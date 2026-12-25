@@ -86,7 +86,7 @@ export function Webhook() {
         <Facts rows={[["Status", e.switched_off_at ? `Switched off since ${moment(e.switched_off_at)}` : "On"], ["Told about", e.events.length ? e.events.map((t) => <span key={t} className="line">{eventWords(t)}</span>) : "Everything"], ["Secret", e.old_secret_until && `The old one works until ${moment(e.old_secret_until)}`]]} />
       </Section>
       <Section title="Deliveries">
-        <Views label="Deliveries" items={[{ to: at(""), name: "All", on: !show }, { to: at("failed"), name: "Given up", on: show === "failed" }, { to: at("waiting"), name: "Waiting", count: e.waiting ? count(e.waiting) : undefined, on: show === "waiting" }]} />
+        <Views label="Deliveries" items={[{ to: at(""), name: "All", on: !show }, { to: at("failed"), name: "Given up", on: show === "failed" }, { to: at("waiting"), name: "Waiting", on: show === "waiting" }]} />
         {sent.error ? <Failed error={sent.error} again={() => sent.refetch()} /> : !sent.data ? <Loading /> : !rows.length ? <Empty title={show ? "None" : "Nothing sent yet"} /> : (
           <List label="Deliveries" first="Event" rows={rows} old={sent.isPlaceholderData} id={(d) => d.id} name={(d) => (d.event_type === "webhook.test" ? "Test" : eventWords(d.event_type))} sub={(d) => d.event_type} open={(d) => go(d.id)} current={one} columns={[
             { name: "When", cell: (d) => when(d.created_at) }, { name: "Tries", right: true, cell: (d) => d.tries }, { name: "Status", phone: true, cell: (d) => <>{stateOf(d)}{d.last_problem && d.state !== "delivered" && <small>{d.last_problem}</small>}</> },

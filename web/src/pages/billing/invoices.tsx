@@ -1,48 +1,17 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
-import { choose, useClub, useOnly, useToday } from "../../club";
-import { date, dayOf, many, money } from "../../format";
+import { choose, useOnly, useToday } from "../../club";
+import { date, dayOf, money } from "../../format";
 import { addMonths } from "../../ui/dates";
-import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, List, Loading, Menu, MoneyField, Page, Problem, Search, Section, Sum, toast, Views } from "../../ui";
-import { TakePayment } from "./payment";
-import { how, NothingHere, sums, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, Loading, Menu, MoneyField, Page, Problem, Section, Sum, TextButton, toast } from "../../ui";
+import { useMay } from "../../session";
+import { PaymentPanel, TakePayment } from "./payment";
+import { how, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Invoice = Schemas["Invoice"];
 const word: Record<string, string> = { paid: "Paid", open: "Not paid yet", overdue: "Overdue", credited: "Taken back", credit_note: "Credit note" };
-const views: [string, string][] = [["", "All"], ["open", "Not paid"], ["overdue", "Overdue"], ["paid", "Paid"], ["credit_notes", "Credit notes"]];
-const stateOf = (state: string) => (state === "overdue" ? <Problem>Overdue</Problem> : word[state] ?? state);
-
-export function Invoices() {
-  const { id: club, clubs } = useClub(), all = !club && clubs.length > 1;
-  // Every club counts its invoices from one, so with all clubs the number alone names nothing.
-  const [params] = useSearchParams();
-  const [search, setSearch] = useState("");
-  const state = params.get("state") ?? "";
-  const q = useInfiniteQuery({
-    queryKey: ["billing", "invoices", club, state, search.trim()], initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => ask(api.GET("/v1/invoices", { params: { query: { club_id: club || undefined, state: state || undefined, search: search.trim() || undefined, after: pageParam, limit: 50 } } })),
-    getNextPageParam: (last) => last.next ?? undefined,
-  });
-  const first = q.data?.pages[0], rows = q.data?.pages.flatMap((p) => p.invoices) ?? [];
-  const open = first?.open.filter((s) => s.amount_minor > 0) ?? [];
-  return (
-    <Page title="Invoices" about={first && `${many(first.count, "invoice")}${open.length ? `, ${sums(open)} not paid` : ""}.`}>
-      <Views label="Invoices" items={views.map(([key, name]) => ({ to: key ? `?state=${key}` : ".", name, on: state === key }))} />
-      <Search label="Find an invoice" hint="Number or name" value={search} onChange={setSearch} />
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? (state || search ? <NothingHere /> : <p className="quiet">None yet. A billing run makes them.</p>) : (
-        <List label="Invoices" first="Number" rows={rows} id={(i) => i.id} to={(i) => `/invoices/${i.id}`} name={(i) => i.number} sub={(i) => i.payer} short={(i) => (all || i.state !== "paid") && <>{all && i.club}{i.state !== "paid" && <>{all && ", "}{stateOf(i.state)}</>}</>} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => q.fetchNextPage() } : undefined} columns={[
-          ...(all ? [{ name: "Club", cell: (i: (typeof rows)[number]) => i.club }] : []),
-          { name: "Date", cell: (i) => date(i.issued_on) },
-          { name: "Status", cell: (i) => <>{stateOf(i.state)}{i.open_minor > 0 && i.state !== "overdue" && <small>Due {date(i.due_on)}</small>}</> },
-          { name: "Not paid", right: true, cell: (i) => (i.open_minor > 0 ? money(i.open_minor, i.currency) : null) },
-          { name: "Total", right: true, phone: true, cell: (i) => money(i.total_minor, i.currency) },
-        ]} />
-      )}
-    </Page>
-  );
-}
 
 const settledBy: Record<string, string> = { payment: "Payment", credit: "Account credit", balance: "Paid ahead", refund: "Refund", dispute: "Disputed payment", write_off: "Written off", to_credit: "Kept as credit", gift_card: "Gift card" };
 
@@ -51,10 +20,10 @@ export function InvoicePage() {
   const [asking, setAsking] = useState<"pay" | "credit" | "parts">();
   const q = useQuery({ queryKey: ["billing", "invoice", id], queryFn: () => ask(api.GET("/v1/invoices/{id}", { params: { path: { id } } })) });
   const account = useQuery({ queryKey: ["billing", "account", q.data?.account_id], enabled: Boolean(q.data), queryFn: () => ask(api.GET("/v1/billing/accounts/{id}", { params: { path: { id: q.data!.account_id } } })) });
-  const go = useNavigate();
-  useOnly(q.data?.club_id ?? "", (id) => { choose(id); go("/invoices"); });
-  const writes = useCan(q.data?.club_id ?? "")("billing.write"), today = useToday(q.data?.club_id);
-  if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such invoice" action={<LinkButton to="/invoices">Go to invoices</LinkButton>} /></Page>;
+  const go = useNavigate(), list = useMay("billing.read"), [payment, setPayment] = useState<string>();
+  useOnly(q.data?.club_id ?? "", (id) => { choose(id); go(list ? "/invoices" : "/members"); });
+  const can = useCan(q.data?.club_id ?? ""), writes = can("billing.write"), today = useToday(q.data?.club_id);
+  if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such invoice" action={<LinkButton to={list ? "/invoices" : "/members"}>{list ? "Go to invoices" : "Go to members"}</LinkButton>} /></Page>;
   if (q.error) return <Page title="Invoice"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Invoice"><Loading rows={8} /></Page>;
   const i = q.data, bill = i.kind === "invoice", open = bill && i.open_minor > 0;
@@ -74,7 +43,7 @@ export function InvoicePage() {
         <Section title="What was paid">
           <Facts rows={[
             ["For", payer],
-            ...i.settlements.map((s): [string, ReactNode] => [date(dayOf(s.created_at)), <>{money(s.amount_minor, i.currency)}<small>{s.kind === "payment" && s.source_id ? <Link className="link" to={`/payments?open=${s.source_id}`}>{s.label ?? how[s.how ?? ""] ?? "Payment"}</Link> : settledBy[s.kind] ?? s.kind}</small></>]),
+            ...i.settlements.map((s): [string, ReactNode] => [date(dayOf(s.created_at)), <>{money(s.amount_minor, i.currency)}<small>{s.kind === "payment" && s.source_id ? (can("billing.read") ? <Link className="link" to={`/payments?open=${s.source_id}`}>{s.label ?? how[s.how ?? ""] ?? "Payment"}</Link> : <TextButton onClick={() => setPayment(s.source_id!)}>{s.label ?? how[s.how ?? ""] ?? "Payment"}</TextButton>) : settledBy[s.kind] ?? s.kind}</small></>]),
             ...i.credit_notes.map((c): [string, ReactNode] => [date(c.issued_on), <><Link className="link" to={`/invoices/${c.id}`}>{c.number}</Link>, {money(c.total_minor, i.currency)}<small>{c.reason}</small></>]),
           ]} />
           {kept > 0 && <p className="quiet">{money(kept, i.currency)} was paid and then taken off, and went to the account as credit, which pays the next bills. A refund of the payment uses up that credit first.</p>}
@@ -82,6 +51,7 @@ export function InvoicePage() {
       )}
       <Paper invoice={i} />
       {asking === "pay" && account.data && <TakePayment account={account.data} invoice={i} amount={i.open_minor} onClose={() => setAsking(undefined)} />}
+      {payment && <PaymentPanel key={payment} id={payment} onClose={() => setPayment(undefined)} />}
       {asking === "credit" && <Credit invoice={i} onClose={() => setAsking(undefined)} />}
       {asking === "parts" && <Parts invoice={i} onClose={() => setAsking(undefined)} />}
     </Page>

@@ -15,7 +15,7 @@ type Line = Schemas["SheetLine"];
 type Gate = Schemas["Gate"];
 
 /** The readiness checks, the run sheet, the rehearsal and the switch. */
-export function Switch({ move: m }: { move: Move }) {
+export function Switch({ move: m, lost }: { move: Move; lost?: boolean }) {
   const [asking, setAsking] = useState<"switch" | "rehearse">();
   const start = useDo((rehearsal: boolean, key) => sure(() => api.POST("/v1/moves/{id}/turns", { params: { path: { id: m.id } }, headers: key, body: { what: "club", rehearsal, activities: [], who: { people: [], plans: [], leave_out: [] } } })), () => setAsking(undefined));
   const freeze = useDo((frozen: boolean, key) => ask(api.PUT("/v1/moves/{id}/freeze", { params: { path: { id: m.id } }, headers: key, body: { frozen } })));
@@ -27,7 +27,7 @@ export function Switch({ move: m }: { move: Move }) {
   const failed = m.turns[0]?.state === "stopped" ? m.turns[0] : undefined;
   return (
     <>
-      {live && live.state !== "switched" ? <UnderWay move={m} turn={live} label="Where it stands" title={turnWords[live.state]!} /> : live ? (
+      {live && live.state !== "switched" ? <UnderWay move={m} turn={live} label="Where it stands" lost={lost} /> : live ? (
         <Now
           label="Where it stands" problem={!live.rehearsal && !live.confirmed_at}
           title={live.rehearsal ? "The rehearsal is on" : live.confirmed_at ? "Harbor runs this club" : "Switched to Harbor. Billing is not active yet."}

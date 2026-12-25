@@ -2,10 +2,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import api, { ask, Failure } from "../api";
+import { fetch } from "../release";
 import { placeOf } from "../areas";
 import { clock, count } from "../format";
 import { INSTALL } from "../hosting";
-import { may } from "../session";
+import { keepSession, may } from "../session";
 import { Button, Facts, Failed, Icon, Logo, Menu, TextButton } from "../ui";
 import "./demo.css";
 
@@ -22,7 +23,7 @@ const roles = [
   { as: "administrator", job: "Administrator", who: "Grace Lin", does: "Everything, with staff, rights and activity", first: "/" },
   { as: "regional-manager", job: "Regional manager", who: "Nora Whitfield", does: "Three of the four clubs", first: "/" },
   { as: "club-manager", job: "Club manager", who: "Maya Lund", does: "One club, its people, classes and money", first: "/" },
-  { as: "front-desk", job: "Front desk", who: "Jo Ek", does: "Members and bookings at one club", first: "/" },
+  { as: "front-desk", job: "Front desk", who: "Jo Ek", does: "Members and bookings at one club", first: "/members" },
   { as: "coach", job: "Coach", who: "Priya Santoro", does: "Own classes, and who is booked", first: "/my-day" },
   { as: "billing", job: "Billing", who: "Ines Duarte", does: "Failed payments, invoices and refunds", first: "/owed" },
 ] as const;
@@ -68,6 +69,7 @@ export function DemoBar({ name }: { name: string }) {
     setProblem(undefined);
     try {
       await read("/v1/demo/staff", { as: next.as });
+      keepSession();
       // Loaded again, so that nothing the last role saw stays.
       window.location.replace(await landing(location.pathname + location.search, next, role));
     } catch (e) {

@@ -54,7 +54,7 @@ pub async fn found(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<Vec<
 /// Clubs with memberships that nobody charges, as far as Harbor knows.
 #[utoipa::path(get, path = "/v1/billing/nobody-charges", operation_id = "listNobodyCharges", tag = "Billing", responses((status = 200, body = Vec<NobodyCharges>), (status = 403, body = Problem)))]
 pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<NobodyCharges>>> {
-    let clubs = caller.clubs("billing.read").or_else(|_| caller.clubs("people.read"))?;
+    let clubs = caller.clubs("billing.read")?;
     Ok(Json(found(&mut *app.pool.acquire().await?, clubs.as_deref()).await?))
 }
 

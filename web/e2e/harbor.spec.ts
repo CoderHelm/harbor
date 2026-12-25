@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { problems } from "./readable";
 import { link } from "./sign-in";
 
 let context: BrowserContext;
@@ -46,7 +46,7 @@ test("a link signs in once, and never stays in the address", async ({ browser })
   await page.goto(url);
   // Back to the page that was asked for before signing in.
   await expect(page.getByRole("heading", { name: "Members" })).toBeVisible();
-  await expect(page).toHaveURL("/members?standing=owes");
+  await expect(page).toHaveURL("/members?view=owing");
   const other = await browser.newContext();
   const second = await other.newPage();
   await second.goto(url);
@@ -57,19 +57,15 @@ test("a link signs in once, and never stays in the address", async ({ browser })
 test("the overview leads to the people behind a number", async () => {
   await page.goto("/");
   await page.getByRole("link", { name: /owe money/ }).click();
-  await expect(page.getByLabel("Status")).toHaveValue("owes");
-  await page.locator("tbody tr").first().getByRole("link").click();
+  await expect(page.getByRole("link", { name: "Owing", exact: true })).toHaveAttribute("aria-current", "page");
+  await page.locator(".row .lead a").first().click();
+  await page.getByRole("link", { name: "Open the full page" }).click();
   await expect(page.getByLabel("Needs attention")).toContainText("Owes $");
-});
-
-test("an account with nothing to pay says so", async () => {
-  await page.goto("/members");
-  await expect(page.getByRole("cell", { name: "Nothing due" }).first()).toBeVisible();
 });
 
 test("anyone is found from the keyboard", async () => {
   await page.goto("/plans");
-  await expect(page.getByRole("heading", { name: "What you sell" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Products" })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
   await page.keyboard.type("Almeida");
   await expect(page.getByRole("dialog").getByRole("option").first()).toContainText("Almeida");
@@ -142,8 +138,7 @@ test("another system's files are matched, answered and loaded", async () => {
     if (await box.count()) await box.selectOption(value);
   }
   await page.getByLabel(/Snoozed/).selectOption("frozen");
-  const axe = await new AxeBuilder({ page }).analyze();
-  expect(axe.violations.map((v) => v.id)).toEqual([]);
+  expect(await problems(page)).toEqual([]);
   await check.click();
   await page.getByRole("button", { name: /^Load/ }).click({ timeout: 20_000 });
   await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 20_000 });

@@ -11,21 +11,23 @@ The member page has everything about a person: the membership, the family, how t
 
 ![The page of a member with a family membership: plan, status, who it covers, the next payment and who pays](../images/member-light.webp)
 
-Look at the top first. **If something is wrong, it is there in red**, above the membership, such as money that is owed or a block.
+Beside the name is the status, with the plan, the club, the age and the number. The black button is what the person needs next: **Take payment** when they owe, **Renew** when the membership has ended, **End the freeze** when it is frozen, and **Book** otherwise.
+
+Look there first. **If something is wrong, it is there in red**, above the membership, such as money that is owed or a block.
 
 | Part | What it says |
 | --- | --- |
 | Membership | The plan and its price, since when, who it covers, the next payment, the commitment and the club |
 | Contact | Emails, phones and addresses |
-| Household | The family, and who may do what for whom |
+| Next bookings | The next three classes and appointments |
+| Household | The family, and who may do what for whom. **Open** is where you [change it](../members/households.md) |
 | Pays with | The card or bank account, by its last digits, and what is owed or in credit |
-| Numbers | The card number, and the numbers the person had in your current system |
+| Member and card numbers | The card number, and the numbers the person had in your current system |
 | Notes | What staff wrote, with the name and the date |
 
 ## Views
 
 - **Overview** is what you see above.
-- **Household** is where you [change the family](../members/households.md) and who may do what.
 - **Bookings** has what is coming and what was, and whether the person came.
 - **Payments** has the bills, the payments and how the person pays. You see it if your role includes billing.
 - **Documents** has what was signed, what is still to sign, and files staff added.

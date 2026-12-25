@@ -29,7 +29,7 @@ export function Classes({ move: m }: { move: Move }) {
   return (
     <>
       <p className="lead">{!kinds.length ? "No class with a time ahead has come in for this club." : there.length === 0 ? "Harbor runs all classes of this club." : there.length === kinds.length ? "Your current system runs all classes. Names, descriptions and photographs are yours to write in Harbor already." : `Harbor runs ${kinds.length - there.length} of ${kinds.length} types of class.`}</p>
-      {busy && <UnderWay move={m} turn={busy} label="Progress" title={`${turnWords[busy.state]}: ${busy.name}`} />}
+      {busy && <UnderWay move={m} turn={busy} label="Progress" name={busy.name} />}
       {failed && <Now label="Progress" title={`${turnWords[failed.state]}: ${failed.name}`} problem><p role="status"><Problem>{failed.failure} Nothing changed.</Problem></p></Now>}
       {kinds.length > 0 && (
         <Section title="Types of class" aside={there.length > 0 && <TextButton onClick={() => setChosen(all ? [] : there.map((k) => k.activity_id))}>{all ? "Choose none" : "Choose all"}</TextButton>}>

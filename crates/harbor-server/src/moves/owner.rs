@@ -444,9 +444,11 @@ pub struct RunByFind {
 }
 
 /// Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor.
+/// Who runs the payments of a club is listed for `billing.read`, and with `person_id` for `accounts.read`.
 #[utoipa::path(get, path = "/v1/run-by", operation_id = "listRunBy", tag = "Moving data", params(RunByFind), responses((status = 200, body = [RunBy]), (status = 403, body = Problem)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<RunByFind>) -> Result<Json<Vec<RunBy>>> {
     let clubs = caller.clubs("people.read").or_else(|_| caller.clubs("billing.read"))?;
+    let money = caller.clubs_or_none(if q.person_id.is_some() { "accounts.read" } else { "billing.read" });
     #[derive(FromRow)]
     struct Line {
         club_id: Uuid,
@@ -489,7 +491,8 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<RunByF
             since: l.since,
         }
     };
-    Ok(Json(lines.into_iter().map(of).collect()))
+    let seen = |l: &Line| l.area != "payments" || money.as_ref().is_none_or(|at| at.contains(&l.club_id));
+    Ok(Json(lines.into_iter().filter(seen).map(of).collect()))
 }
 
 /// Keeps a change that came for something Harbor runs, once for each version of it.

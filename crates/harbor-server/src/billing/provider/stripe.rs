@@ -23,6 +23,26 @@ const KEY_LASTS: Duration = Duration::hours(23);
 /// How old a signed notice may be.
 const TOLERANCE: i64 = 300;
 
+/// What Harbor reads, by Stripe's names. An address at Stripe is told only what was chosen for it.
+pub const EVENTS: &[&str] = &[
+    "payment_intent.succeeded",
+    "payment_intent.payment_failed",
+    "payment_intent.processing",
+    "payment_intent.canceled",
+    "refund.created",
+    "refund.updated",
+    "refund.failed",
+    "charge.dispute.created",
+    "charge.dispute.updated",
+    "charge.dispute.closed",
+    "radar.early_fraud_warning.created",
+    "checkout.session.completed",
+    "payment_method.automatically_updated",
+    "payment_method.updated",
+    "payment_method.detached",
+    "payout.paid",
+];
+
 pub struct Stripe<'a> {
     pub keys: Keys,
     pub http: reqwest::Client,
@@ -159,7 +179,10 @@ fn intent(v: &Value) -> Answer {
 fn trouble(reply: &Reply) -> Answer {
     let error = reply.body.get("error").unwrap_or(&Value::Null);
     let message = text(error, "/message").unwrap_or_else(|| format!("Stripe answered {}.", reply.status));
+    // An earlier request with this key reached Stripe, so this answer says nothing about what became of it.
+    let known = text(error, "/type").as_deref() == Some("idempotency_error") || text(error, "/code").as_deref() == Some("idempotency_key_in_use");
     match reply.status {
+        _ if known => Answer::Unknown { why: message },
         402 => Answer::Charge(declined(error, text(error, "/payment_intent/id"))),
         400 | 401 | 403 | 404 => Answer::Refused { why: message },
         _ => Answer::Unknown { why: message },
@@ -406,50 +429,89 @@ impl Stripe<'_> {
         })
     }
 
+    /// The bank reports a payment as fraud, often before anybody disputes it.
+    async fn reported(&self, object: &Value) -> Result<About, Answer> {
+        let mut payment = text(object, "/payment_intent");
+        if let (None, Some(charge)) = (&payment, text(object, "/charge")) {
+            let reply = self.get(&format!("/charges/{charge}"), &[]).await?;
+            if reply.status != 200 {
+                return Err(trouble(&reply));
+            }
+            payment = text(&reply.body, "/payment_intent");
+        }
+        let Some(payment_ref) = payment else { return Ok(About::Unknown) };
+        Ok(About::Warned { payment_ref, kind: "fraud_report".into(), code: text(object, "/fraud_type"), answer_by: None })
+    }
+
     async fn about(&self, kind: &str, object: &Value) -> Result<About, Answer> {
         Ok(match kind {
             "payment_intent.succeeded" | "payment_intent.payment_failed" | "payment_intent.processing" | "payment_intent.canceled" => {
                 match (intent(object), text(object, "/id")) {
                     (Answer::Charge(outcome), Some(provider_ref)) => About::Charge { reference: our(object, "harbor_payment"), provider_ref, outcome },
-                    _ => About::Other,
+                    _ => About::Unknown,
                 }
             }
             "refund.created" | "refund.updated" | "refund.failed" => match (refund_outcome(object), text(object, "/id")) {
                 (Answer::Refund(outcome), Some(provider_ref)) => About::Refund { reference: our(object, "harbor_refund"), provider_ref, outcome },
-                _ => About::Other,
+                _ => About::Unknown,
             },
-            "charge.dispute.created" | "charge.dispute.closed" => {
-                let state = match text(object, "/status").as_deref() {
-                    Some("won" | "warning_closed" | "prevented") => "won",
-                    Some("lost") => "lost",
-                    // A warning takes no money yet.
-                    Some("warning_needs_response" | "warning_under_review") => {
-                        let answer_by = object.pointer("/evidence_details/due_by").and_then(Value::as_i64).and_then(|t| chrono::DateTime::from_timestamp(t, 0));
-                        return Ok(text(object, "/payment_intent").map_or(About::Other, |payment_ref| About::Warned {
-                            payment_ref,
-                            kind: "inquiry".into(),
-                            code: text(object, "/reason"),
-                            answer_by,
-                        }));
-                    }
-                    _ => "open",
-                };
-                match (text(object, "/payment_intent"), text(object, "/id"), object.get("amount").and_then(Value::as_i64)) {
-                    (Some(payment_ref), Some(provider_ref), Some(amount_minor)) => About::Dispute {
-                        payment_ref,
-                        provider_ref,
-                        amount_minor,
-                        state: state.into(),
-                        reason: text(object, "/reason").map(|r| r.replace('_', " ")),
-                        code: text(object, "/reason"),
-                    },
-                    _ => About::Other,
-                }
-            }
+            "charge.dispute.created" | "charge.dispute.updated" | "charge.dispute.closed" => dispute(object),
             "checkout.session.completed" if text(object, "/mode").as_deref() == Some("setup") => self.stored(object).await?,
+            "radar.early_fraud_warning.created" => self.reported(object).await?,
+            "payment_method.automatically_updated" | "payment_method.updated" => renewed(object),
+            "payment_method.detached" => text(object, "/id").map_or(About::Unknown, |token| About::Gone { token, payer: None }),
             "payout.paid" => About::PayoutReady,
-            _ => About::Other,
+            // Each of these comes beside one that Harbor reads, or moves no money.
+            "charge.succeeded"
+            | "charge.pending"
+            | "charge.failed"
+            | "charge.captured"
+            | "charge.updated"
+            | "charge.refunded"
+            | "charge.refund.updated"
+            | "charge.dispute.funds_withdrawn"
+            | "charge.dispute.funds_reinstated"
+            | "radar.early_fraud_warning.updated"
+            | "payment_method.attached"
+            | "payment_intent.created"
+            | "payment_intent.requires_action"
+            | "payout.created"
+            | "payout.updated"
+            | "payout.reconciliation_completed"
+            | "balance.available" => About::Other,
+            _ if ["checkout.session.", "setup_intent.", "customer."].iter().any(|k| kind.starts_with(k)) => About::Other,
+            _ => About::Unknown,
         })
+    }
+}
+
+fn renewed(method: &Value) -> About {
+    match (text(method, "/id"), method_label(method)) {
+        (Some(token), Some((_, label, expires_on))) => {
+            let last_four = text(method, "/card/last4").or_else(|| text(method, "/us_bank_account/last4"));
+            About::Renewed { token, label: Some(label), last_four, expires_on }
+        }
+        _ => About::Unknown,
+    }
+}
+
+fn dispute(object: &Value) -> About {
+    let Some(payment_ref) = text(object, "/payment_intent") else { return About::Unknown };
+    // Stripe writes 0 when the bank takes no answer.
+    let answer_by = object.pointer("/evidence_details/due_by").and_then(Value::as_i64).filter(|t| *t > 0).and_then(|t| DateTime::from_timestamp(t, 0));
+    let code = text(object, "/reason");
+    let state = match text(object, "/status").as_deref() {
+        Some("won" | "warning_closed" | "prevented") => "won",
+        Some("lost") => "lost",
+        // A warning takes no money yet.
+        Some("warning_needs_response" | "warning_under_review") => return About::Warned { payment_ref, kind: "inquiry".into(), code, answer_by },
+        _ => "open",
+    };
+    match (text(object, "/id"), object.get("amount").and_then(Value::as_i64)) {
+        (Some(provider_ref), Some(amount_minor)) => {
+            About::Dispute { payment_ref, provider_ref, amount_minor, state: state.into(), reason: code.as_ref().map(|r| r.replace('_', " ")), code, answer_by }
+        }
+        _ => About::Unknown,
     }
 }
 
@@ -650,6 +712,25 @@ mod tests {
     }
 
     #[test]
+    fn a_key_stripe_knows_already_is_never_a_no() {
+        for (status, error) in [
+            (400, json!({ "type": "idempotency_error", "message": "Keys for idempotent requests can only be used with the same parameters." })),
+            (402, json!({ "type": "idempotency_error" })),
+            (400, json!({ "type": "invalid_request_error", "code": "idempotency_key_in_use" })),
+            (409, json!({ "type": "invalid_request_error", "code": "idempotency_key_in_use" })),
+        ] {
+            let reply = || Reply { status, body: json!({ "error": error }), retry: false };
+            for (what, answer) in [("charge", read_charge(&reply())), ("refund", read_refund(&reply())), ("page", page(reply()))] {
+                assert!(matches!(answer, Answer::Unknown { .. }), "{what} {status} {error}: {answer:?}");
+            }
+        }
+        let other = || Reply { status: 400, body: json!({ "error": { "type": "invalid_request_error", "message": "x" } }), retry: false };
+        assert!(matches!(read_charge(&other()), Answer::Refused { .. }));
+        assert!(matches!(read_refund(&other()), Answer::Refund(RefundOutcome::Failed { provider_ref: None, .. })));
+        assert!(matches!(page(other()), Answer::Refused { .. }));
+    }
+
+    #[test]
     fn a_signature_is_checked_with_its_time() {
         let body = br#"{"id":"evt_1"}"#;
         let good = hex::encode(hmac_sha256(b"whsec_x", b"1700000000.{\"id\":\"evt_1\"}"));
@@ -660,6 +741,53 @@ mod tests {
         assert!(!signed(&header, body, "whsec_x", 1_700_000_400));
         assert!(!signed(&header, body, "", 1_700_000_100));
         assert!(!signed("", body, "whsec_x", 1_700_000_100));
+    }
+
+    #[tokio::test]
+    async fn a_dispute_says_until_when_it_can_be_answered() {
+        let files = Files::Folder(std::env::temp_dir());
+        let stripe = Stripe { keys: Keys::default(), http: reqwest::Client::new(), host: HOST.into(), files: &files };
+        let object = |status: &str, due_by: Value| json!({ "id": "du_1", "payment_intent": "pi_1", "amount": 1000, "reason": "general", "status": status, "evidence_details": { "due_by": due_by, "submission_count": 0 } });
+        for kind in ["charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed"] {
+            for (due_by, day) in [(json!(1_682_294_399), DateTime::from_timestamp(1_682_294_399, 0)), (json!(0), None), (Value::Null, None)] {
+                let heard = stripe.about(kind, &object("needs_response", due_by.clone())).await.unwrap();
+                assert!(matches!(&heard, About::Dispute { state, answer_by, .. } if state == "open" && *answer_by == day), "{kind} {due_by}: {heard:?}");
+                let asked = stripe.about(kind, &object("warning_needs_response", due_by.clone())).await.unwrap();
+                assert!(matches!(&asked, About::Warned { answer_by, .. } if *answer_by == day), "{kind} {due_by}: {asked:?}");
+            }
+        }
+    }
+
+    /// The guide names the same events as the settings page, and Harbor reads each of them.
+    #[tokio::test]
+    async fn the_guide_names_every_event_that_is_read() {
+        let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/payments/stripe.md")).unwrap();
+        let files = Files::Folder(std::env::temp_dir());
+        let stripe = Stripe { keys: Keys::default(), http: reqwest::Client::new(), host: HOST.into(), files: &files };
+        for kind in EVENTS {
+            assert!(guide.contains(&format!("`{kind}`")), "{kind}");
+            let setup = json!({ "mode": "setup" });
+            if *kind != "checkout.session.completed" {
+                assert_ne!(stripe.about(kind, &setup).await.unwrap(), About::Other, "{kind}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn what_becomes_of_a_card_is_read() {
+        let files = Files::Folder(std::env::temp_dir());
+        let stripe = Stripe { keys: Keys::default(), http: reqwest::Client::new(), host: HOST.into(), files: &files };
+        let card = json!({ "id": "pm_1", "customer": null, "card": { "brand": "visa", "last4": "7777", "exp_month": 12, "exp_year": 2039 } });
+        for kind in ["payment_method.automatically_updated", "payment_method.updated"] {
+            let About::Renewed { token, label, last_four, expires_on } = stripe.about(kind, &card).await.unwrap() else { panic!("{kind}") };
+            assert_eq!((token.as_str(), label.as_deref(), last_four.as_deref()), ("pm_1", Some("Visa ending 7777"), Some("7777")));
+            assert_eq!(expires_on, NaiveDate::from_ymd_opt(2039, 12, 31));
+        }
+        assert_eq!(stripe.about("payment_method.detached", &card).await.unwrap(), About::Gone { token: "pm_1".into(), payer: None });
+        let report = json!({ "id": "issfr_1", "charge": "ch_1", "payment_intent": "pi_1", "fraud_type": "made_with_stolen_card" });
+        let heard = stripe.about("radar.early_fraud_warning.created", &report).await.unwrap();
+        assert!(matches!(&heard, About::Warned { payment_ref, kind, .. } if payment_ref == "pi_1" && kind == "fraud_report"), "{heard:?}");
+        assert_eq!(stripe.about("radar.early_fraud_warning.updated", &report).await.unwrap(), About::Other);
     }
 
     #[test]

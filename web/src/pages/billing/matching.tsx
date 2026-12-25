@@ -4,7 +4,7 @@ import { useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { date, many, money } from "../../format";
-import { Area, Button, Choose, type Column, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, MoneyField, Page, type Someone, PersonField, Problem, Section, Sum, Tick, toast } from "../../ui";
+import { Area, Button, Choose, type Col, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, MoneyField, Page, type Someone, PersonField, Problem, Section, Sum, Tick, toast } from "../../ui";
 import { type ClubLine, how, OneClub, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Line = Schemas["PayoutLine"];
@@ -19,31 +19,28 @@ const what: Record<string, string> = { payment: "Payment", refund: "Refund", dis
 const problem: Record<string, string> = { unknown: "Harbor does not know this payment", amount: "Another amount than Harbor recorded", again: "Paid out before", not_paid_here: "Not paid in Harbor", sum: "The lines do not add up to the payout" };
 
 /** With all clubs chosen: what is not matched yet at each. */
-const unmatched = (clubs: ClubLine[]) => {
-  const open = clubs.reduce((sum, c) => sum + c.unmatched + c.late, 0);
-  const say = (c: ClubLine) => [c.unmatched > 0 && `${many(c.unmatched, "line")} that ${c.unmatched === 1 ? "does" : "do"} not match`, c.late > 0 && `${many(c.late, "payment")} in no payout yet`].filter(Boolean).join(", ");
-  return {
-    about: open ? `${many(open, "thing")} to look at in ${many(clubs.length, "club")}.` : "Everything the bank got is accounted for.",
-    short: (c: ClubLine) => say(c),
-    columns: [
-      { name: "To look at", cell: (c) => say(c) || <span className="quiet">Nothing</span> },
-      { name: "Last payout", cell: (c) => (c.last_payout_on ? date(c.last_payout_on) : <span className="quiet">None yet</span>) },
-      { name: "To deposit", right: true, phone: true, cell: (c) => (c.to_deposit ? money(c.to_deposit_minor, c.currency) : <span className="quiet">None</span>) },
-    ] satisfies Column<ClubLine>[],
-  };
+const say = (c: ClubLine) => [c.unmatched > 0 && `${many(c.unmatched, "line")} that ${c.unmatched === 1 ? "does" : "do"} not match`, c.late > 0 && `${many(c.late, "payment")} in no payout yet`].filter(Boolean).join(", ");
+const unmatched = {
+  sort: "-to_match,name",
+  views: [{ id: "all", name: "All" }, { id: "look", name: "To look at", where: ["to_match:empty:no"] }],
+  columns: [
+    { key: "to_match", name: "To look at", width: 360, sort: "to_match", cell: (c) => say(c) || <span className="quiet">Nothing</span>, phone: "below" },
+    { key: "last_payout", name: "Last payout", width: 140, sort: "last_payout", held: (c) => c.last_payout_on, cell: (c) => c.last_payout_on && date(c.last_payout_on) },
+    { key: "to_deposit", name: "To deposit", width: 140, right: true, held: (c) => c.to_deposit, cell: (c) => (c.to_deposit ? money(c.to_deposit_minor, c.currency) : null), phone: "right" },
+  ] satisfies Col<ClubLine>[],
 };
 
 /** What the bank got, held against what Harbor recorded. */
-export const Matching = () => <OneClub title="Matching" every={unmatched}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
+export const Matching = () => <OneClub title="Payouts" every={unmatched}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
 
 function Those({ club }: { club: Schemas["Club"] }) {
   const [line, setLine] = useState<Line>(), [wire, setWire] = useState<Deposit>(), [adding, setAdding] = useState(false), writes = useCan(club.id)("billing.write");
   const q = useQuery({ queryKey: ["billing", "matching", club.id], queryFn: () => ask(api.GET("/v1/billing/matching", { params: { query: { club_id: club.id } } })) });
-  if (q.error) return <Page title="Matching"><Failed error={q.error} again={() => q.refetch()} /></Page>;
-  if (!q.data) return <Page title="Matching"><Loading rows={8} /></Page>;
+  if (q.error) return <Page title="Payouts"><Failed error={q.error} again={() => q.refetch()} /></Page>;
+  if (!q.data) return <Page title="Payouts"><Loading rows={8} /></Page>;
   const m = q.data, bring = toBring(m), waiting = m.deposits.filter((d) => d.state === "waiting"), open = m.problems.length + m.late.length + waiting.length;
   return (
-    <Page title="Matching" about={open ? `${many(open, "thing")} to look at.` : "Everything the bank got is accounted for."} actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Record a deposit</Button>}>
+    <Page title="Payouts" about={open ? `${many(open, "thing")} to look at.` : "Everything the bank got is accounted for."} actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Record a deposit</Button>}>
       <WhoCan to={open ? "settle these or record a deposit" : "record a deposit"} needs={["billing.write"]} club={club.id} />
       {m.problems.length > 0 && (
         <Section title="Does not match">
@@ -109,7 +106,7 @@ function Whose({ deposit: d, onClose }: { deposit: Deposit; onClose: () => void 
   const accounts = useQuery({ queryKey: ["billing", "accounts", query], enabled: Boolean(who || company), queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query } })) });
   const [chosen, setChosen] = useState(""), account = accounts.data?.find((a) => a.id === chosen) ?? accounts.data?.[0];
   const most = account?.takes_at_most_minor, there = most != null && d.amount_minor > most;
-  const save = useDo((_: void, key) => ask(api.POST("/v1/billing/deposits/{id}/match", { params: { path: { id: d.id } }, headers: key, body: { account_id: account!.id, invoice_id: null } })), () => { toast("Put on the account."); onClose(); });
+  const save = useDo((_: void, key) => ask(api.POST("/v1/billing/deposits/{id}/match", { params: { path: { id: d.id } }, headers: key, body: { account_id: account!.id, invoice_id: null } })), (d) => { toast(d.note ?? "Put on the account."); onClose(); });
   return (
     <Dialog title={`Whose is ${money(d.amount_minor, d.currency)}?`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!save.isPending && account) save.mutate(); }}>

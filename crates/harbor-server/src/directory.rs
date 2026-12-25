@@ -42,6 +42,8 @@ pub enum Question {
     Exchange { way: String, code: String, verifier: String, back_to: String, nonce: String, groups_claim: Option<String> },
     /// Does the directory still know this person?
     Still { way: String, sealed: String, groups_claim: Option<String> },
+    /// Does this provider answer at all?
+    Reach { way: String },
     /// Throw a provider's secret away.
     Forget { provider: Uuid },
     /// Change a password account.
@@ -410,6 +412,7 @@ impl Directory {
                     answer.sealed = Some(self.seal_pass(&way, &pass.subject, refresh).await?);
                 }
             }
+            Question::Reach { way } => self.reach(&way).await?,
             Question::Forget { provider } => self.keep.remove(&provider.to_string()).await?,
             Question::Account { act, username, name } => self.account(act, &username, &name).await?,
             Question::Open { origin, name } => {
@@ -526,6 +529,18 @@ impl Directory {
         let kept = Kept { kind, issuer, client_id, authorize_url: authorize_url.clone(), token_url, keys_url, person_url, in_form, secret: Some(secret) };
         self.keep.put(&name, &serde_json::to_string(&kept).map_err(anyhow::Error::from)?, true).await?;
         Ok((authorize_url, scopes))
+    }
+
+    /// Its keys have to be there, and its sign-in page has to say something, whatever that is.
+    async fn reach(&self, way: &str) -> Told<()> {
+        let silent = || trouble(TroubleKind::Unreachable, "The provider did not answer.");
+        let kept = self.kept(way).await?;
+        let (status, keys) = self.read(self.http.get(self.address(&kept.keys_url, "The provider's address")?)).await?;
+        if status != 200 || !keys["keys"].is_array() {
+            return Err(silent());
+        }
+        let page = self.http.get(self.address(&kept.authorize_url, "The provider's address")?).send().await.map_err(|_| silent())?;
+        if page.status().is_server_error() { Err(silent()) } else { Ok(()) }
     }
 
     async fn kept(&self, way: &str) -> Told<Kept> {

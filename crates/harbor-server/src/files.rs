@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, bail};
 #[cfg(feature = "aws")]
 use aws_sdk_s3::error::ProvideErrorMetadata;
+use chrono::{DateTime, Utc};
 
 #[derive(Clone)]
 pub enum Files {
@@ -216,6 +217,27 @@ impl Files {
                 Err(e) if e.as_service_error().is_some_and(|s| s.is_no_such_key()) => Ok(None),
                 Err(e) if !lists && e.code() == Some("AccessDenied") => Ok(None),
                 Err(e) => Err(e).context("could not read a file"),
+            },
+        }
+    }
+
+    /// When a file was stored, by the clock of the store itself. None when it is not there.
+    pub async fn stored_at(&self, key: &str) -> anyhow::Result<Option<DateTime<Utc>>> {
+        match self {
+            Files::Within { files, place, kinds } => Box::pin(files.stored_at(&Self::within(place, kinds, key)?)).await,
+            Files::Folder(folder) => match tokio::fs::metadata(Self::path(folder, key)?).await {
+                Ok(file) => Ok(Some(file.modified()?.into())),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e).context("could not see when a file was stored"),
+            },
+            #[cfg(feature = "aws")]
+            Files::Bucket { client, bucket, .. } => match client.head_object().bucket(bucket).key(key).send().await {
+                Ok(object) => {
+                    let at = object.last_modified().context("the store does not say when a file was stored")?;
+                    Ok(Some(DateTime::from_timestamp(at.secs(), at.subsec_nanos()).context("not a time")?))
+                }
+                Err(e) if e.as_service_error().is_some_and(|s| s.is_not_found()) => Ok(None),
+                Err(e) => Err(e).context("could not see when a file was stored"),
             },
         }
     }

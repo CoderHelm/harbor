@@ -17,7 +17,7 @@ const WITHOUT = [
   "POST /v1/content/releases/{id}/publish", "PATCH /v1/content/images/{id}", "PATCH /v1/people/{id}", "PATCH /v1/household-people/{id}", "POST /v1/household-people/{id}/leave", "POST /v1/households/{id}/people",
   // Sets something to what it is already, or takes away what is gone.
   "POST /v1/schedule/sessions/{id}/attendance", "PUT /v1/imports/{id}/mapping", "POST /v1/content/{id}/draft", "POST /v1/content/{id}/call-off", "POST /v1/content/{id}/restore", "POST /v1/content/images/{id}/finish", "POST /v1/imports/{id}/arrivals",
-  "DELETE /v1/moves/{id}/gates/{gate}/pass", "DELETE /v1/switch-exceptions/{id}", "DELETE /v1/terminals/{id}", "DELETE /v1/session", "DELETE /v1/session/open/{id}", "POST /v1/session/lock", "POST /v1/unsubscribe/{code}",
+  "DELETE /v1/moves/{id}/gates/{gate}/pass", "DELETE /v1/switch-exceptions/{id}", "DELETE /v1/terminals/{id}", "DELETE /v1/session", "DELETE /v1/session/open/{id}", "POST /v1/session/lock", "POST /v1/sign-in/emergency/read", "POST /v1/unsubscribe/{code}",
   // Refused while the first one is under way.
   "POST /v1/imports/{id}/check", "POST /v1/imports/{id}/load", "POST /v1/updates",
   // The answer holds an address that is given out once, so a repeat has to make a new one. What was begun before stays empty.
@@ -42,8 +42,15 @@ function wrongIn(name, text, used = new Set()) {
     if (WITHOUT.includes(route)) used.add(route);
     else say(m.index, `${route} is sent without a key. Send it with useKept from kept.ts.`);
   }
+  // The shared read function sends something when it is given a body. Working out what would happen saves nothing.
+  if (name !== "api.ts") for (const m of text.matchAll(/\bread(?:<[^()]*>)?\(/g)) {
+    let end = m.index + m[0].length;
+    for (let depth = 1; depth && end < text.length; end++) depth += { "(": 1, ")": -1 }[text[end]] ?? 0;
+    const call = text.slice(m.index, end);
+    if (/, \{\}, |"(POST|PUT|PATCH|DELETE)"/.test(call) && !/, key\)$/.test(call) && !call.includes("dry_run: true")) say(m.index, "is sent without a key. Send it with useKept from kept.ts.");
+  }
   if (!["api.ts", "kept.ts"].includes(name)) for (const m of text.matchAll(/\bonce\(\)|\bconst key = useState|useState\(once\)|useRef\(once/g)) say(m.index, "makes a key of its own. Use useKept from kept.ts.");
-  if (!FETCHES.includes(name)) for (const m of text.matchAll(/(?<![\w.])fetch\(/g)) say(m.index, "sends a request past api.ts.");
+  if (name !== "api.ts" && !FETCHES.includes(name)) for (const m of text.matchAll(/(?<![\w.])fetch\(/g)) say(m.index, "sends a request past api.ts.");
   return found;
 }
 
@@ -60,5 +67,7 @@ test("a new page that forgets the key is found", () => {
   assert.equal(wrong('ask(api.POST("/v1/payments", { body }))'), 1);
   assert.equal(wrong('ask(api.POST("/v1/payments", { headers: once(), body }))'), 2);
   assert.equal(wrong('const key = once(); ask(api.POST("/v1/payments", { headers: key, body }))'), 1);
+  assert.equal(wrong('useKept((_: void, key) => read("/v1/views", {}, { name }, "POST", key))'), 0);
+  assert.equal(wrong('read<Saved>("/v1/views", {}, { name })'), 1);
   assert.equal(wrong('fetch("/v1/payments", { method: "POST" })'), 1);
 });

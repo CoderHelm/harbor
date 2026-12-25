@@ -26,6 +26,7 @@ pub const PERMISSIONS: &[&str] = &[
     "imports.deliver",
     "export.read",
     "audit.read",
+    "reports.read",
     "staff.manage",
     "settings.manage",
     "content.read",
@@ -35,6 +36,7 @@ pub const PERMISSIONS: &[&str] = &[
     "memberships.sell",
     "memberships.write",
     "memberships.except",
+    "accounts.read",
     "billing.read",
     "billing.books",
     "billing.write",
@@ -71,6 +73,8 @@ pub struct Access {
     held: BTreeMap<String, Reach>,
     /// Holds a role that can do everything, at every club.
     everything: bool,
+    /// Roles that count only for someone who came in with the company directory, which this person did not.
+    waiting: Vec<Held>,
 }
 
 impl Access {
@@ -80,6 +84,10 @@ impl Access {
             (Some(Reach::At(at)), Some(clubs)) => at.extend(clubs),
             (_, None) => drop(self.held.insert(permission.into(), Reach::Everywhere)),
             (None, Some(clubs)) => drop(self.held.insert(permission.into(), Reach::At(clubs.iter().copied().collect()))),
+        }
+        // Whoever sees the billing of a whole club sees it of each member there.
+        if permission == "billing.read" {
+            self.add("accounts.read", clubs);
         }
     }
 
@@ -103,6 +111,18 @@ impl Access {
         self.held.is_empty()
     }
 
+    /// What the emergency administrator holds. `sign_in_rule` says how little of it can be used.
+    fn emergency() -> Self {
+        let mut access = Self { everything: true, ..Self::default() };
+        ["settings.manage", "staff.manage", "audit.read"].iter().for_each(|p| access.add(p, None));
+        access
+    }
+
+    /// The names of roles that wait for a sign in with the company directory.
+    pub fn waiting(&self) -> Vec<String> {
+        self.waiting.iter().map(|h| h.role.clone()).collect()
+    }
+
     /// Each permission with its clubs. None is every club.
     pub fn list(&self) -> BTreeMap<String, Option<Vec<Uuid>>> {
         let clubs = |r: &Reach| match r {
@@ -111,6 +131,17 @@ impl Access {
         };
         self.held.iter().map(|(p, r)| (p.clone(), clubs(r))).collect()
     }
+}
+
+/// How the person of a session came in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Came {
+    /// With a company directory that is on.
+    Directory,
+    /// With a password or a link.
+    Otherwise,
+    /// With a password, as the emergency administrator.
+    Emergency,
 }
 
 /// A member of staff with an open session, or a program with a secret key. Nothing else ever becomes
@@ -123,6 +154,7 @@ pub enum Caller {
         email: String,
         session: Uuid,
         proved_at: DateTime<Utc>,
+        came: Came,
         access: Arc<Access>,
     },
     /// `made_by` is the person who made the key.
@@ -141,7 +173,28 @@ impl Caller {
         }
     }
 
+    /// How this person came in. Nothing for a key.
+    pub fn came(&self) -> Option<Came> {
+        match self {
+            Caller::Staff { came, .. } => Some(*came),
+            Caller::Key { .. } => None,
+        }
+    }
+
+    pub fn in_an_emergency(&self) -> bool {
+        self.came() == Some(Came::Emergency)
+    }
+
+    /// Whether this caller may do everything, at every club.
+    pub fn is_administrator(&self) -> bool {
+        self.access().everything
+    }
+
     fn refused(&self, permission: &str) -> Error {
+        let waits = self.access().waiting.iter().find(|h| h.everything || h.permissions.iter().any(|p| p == permission));
+        if let (Some(role), false) = (waits, self.access().held.contains_key(permission)) {
+            return Error::because(403, "directory_needed", format!("Your role {} counts only when you sign in with the company directory.", role.role));
+        }
         match self {
             Caller::Key { .. } => Error::forbidden(format!("This key does not have the permission {permission} for this.")),
             Caller::Staff { access, .. } if access.held.contains_key(permission) => {
@@ -180,6 +233,25 @@ impl Caller {
             Some(Reach::At(at)) => Ok(Some(at.iter().copied().collect())),
             None => Err(self.refused(permission)),
         }
+    }
+
+    /// The clubs this caller may do any of these in. None is every club.
+    pub fn clubs_of(&self, permissions: &[&str]) -> Result<Option<Vec<Uuid>>> {
+        self.need_any(permissions)?;
+        let mut all = BTreeSet::new();
+        for reach in permissions.iter().filter_map(|p| self.access().held.get(*p)) {
+            match reach {
+                Reach::Everywhere => return Ok(None),
+                Reach::At(at) => all.extend(at),
+            }
+        }
+        Ok(Some(all.into_iter().collect()))
+    }
+
+    /// The clubs this caller may do something in, and none at all when they may not do it anywhere. For a part of an answer
+    /// that is left out without refusing the rest.
+    pub fn clubs_or_none(&self, permission: &str) -> Option<Vec<Uuid>> {
+        self.clubs(permission).unwrap_or_else(|_| Some(vec![]))
     }
 
     /// The clubs this caller may do anything at all in. None is every club.
@@ -223,6 +295,12 @@ impl Caller {
         if matches!(self, Caller::Key { .. }) { "billing.refund" } else { "billing.write" }
     }
 
+    /// What billing a whole club takes, such as a run, a payout or a deposit: a person sees all of it too. A key was given
+    /// each of its permissions by hand.
+    pub fn bills_a_club(&self) -> &'static [&'static str] {
+        if matches!(self, Caller::Key { .. }) { &["billing.write"] } else { &["billing.write", "billing.read"] }
+    }
+
     /// For going against the rules of the club, which a person decides each time.
     pub fn may_except(&self, club: Uuid) -> Result<()> {
         self.person()?;
@@ -255,6 +333,14 @@ impl Caller {
         match self {
             Caller::Staff { id, .. } | Caller::Key { id, .. } => *id,
         }
+    }
+}
+
+/// The clubs in both. None is every club.
+pub fn overlap(a: Option<Vec<Uuid>>, b: Option<Vec<Uuid>>) -> Option<Vec<Uuid>> {
+    match (a, b) {
+        (None, one) | (one, None) => one,
+        (Some(a), Some(b)) => Some(a.into_iter().filter(|c| b.contains(c)).collect()),
     }
 }
 
@@ -329,16 +415,17 @@ struct KeyRow {
 
 pub async fn identify(app: &App, method: &Method, headers: &HeaderMap) -> Result<Caller> {
     if let Some(key) = headers.get("x-api-key").and_then(|v| v.to_str().ok()) {
+        let mut db = app.pool.acquire().await.map_err(Error::no_connection)?;
         let row: Option<KeyRow> = sqlx::query_as(
             "SELECT id, name, permissions, clubs, made_by, last_used_at IS NULL OR last_used_at < now() - interval '1 minute' AS note FROM platform.api_key
              WHERE key_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())",
         )
         .bind(hash(key))
-        .fetch_optional(&app.pool)
+        .fetch_optional(&mut *db)
         .await?;
         let KeyRow { id, name, permissions, clubs, made_by, note } = row.ok_or_else(Error::signed_out)?;
         if note {
-            sqlx::query("UPDATE platform.api_key SET last_used_at = now() WHERE id = $1").bind(id).execute(&app.pool).await?;
+            sqlx::query("UPDATE platform.api_key SET last_used_at = now() WHERE id = $1").bind(id).execute(&mut *db).await?;
         }
         let mut access = Access::default();
         access.role(false, &permissions, clubs.as_deref());
@@ -348,35 +435,52 @@ pub async fn identify(app: &App, method: &Method, headers: &HeaderMap) -> Result
     same_site(method, headers)?;
     let live = signin::live(app, &token).await?;
     signin::seen(app, live.id, headers).await?;
-    let access = access_of(&mut *app.pool.acquire().await?, live.staff, live.identity).await?;
-    Ok(Caller::Staff { id: live.staff, name: live.name, email: live.email, session: live.id, proved_at: live.proved_at, access: access.into() })
+    let access = access_of(&mut *app.pool.acquire().await?, live.staff, live.identity, live.came).await?;
+    Ok(Caller::Staff {
+        id: live.staff,
+        name: live.name,
+        email: live.email,
+        session: live.id,
+        proved_at: live.proved_at,
+        came: live.came,
+        access: access.into(),
+    })
 }
 
-#[derive(FromRow)]
+#[derive(Debug, Clone, FromRow)]
 struct Held {
+    role: String,
     everything: bool,
     permissions: Vec<String>,
     clubs: Option<Vec<Uuid>>,
+    waits: bool,
 }
 
-/// What someone may do. Groups count only from the directory they signed in with this time.
-pub async fn access_of(db: &mut PgConnection, staff: Uuid, identity: Option<Uuid>) -> Result<Access> {
+/// What someone may do. Groups count only from the directory they signed in with this time, and a role that needs
+/// a directory only for someone who came in with one.
+pub async fn access_of(db: &mut PgConnection, staff: Uuid, identity: Option<Uuid>, came: Came) -> Result<Access> {
+    if came == Came::Emergency {
+        return Ok(Access::emergency());
+    }
     let held: Vec<Held> = sqlx::query_as(
-        "SELECT r.everything, r.permissions, g.clubs FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1
+        "SELECT r.name AS role, r.everything, r.permissions, g.clubs, r.needs_directory AND NOT $3 AS waits FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1
          UNION ALL
-         SELECT r.everything, r.permissions, g.clubs FROM platform.staff_identity i
+         SELECT r.name, r.everything, r.permissions, g.clubs, r.needs_directory AND NOT $3 FROM platform.staff_identity i
          JOIN platform.sign_in_provider p ON p.id = i.provider_id AND p.on_at IS NOT NULL
          JOIN platform.group_rule g ON g.provider_id = p.id AND g.group_value = ANY(i.groups) JOIN platform.role r ON r.id = g.role_id
          WHERE i.id = $2 AND i.staff_user_id = $1
          UNION ALL
-         SELECT false, permissions, NULL FROM platform.help_grant WHERE staff_user_id = $1 AND ended_at IS NULL AND until > now()",
+         SELECT '', false, permissions, NULL, false FROM platform.help_grant WHERE staff_user_id = $1 AND ended_at IS NULL AND until > now()",
     )
     .bind(staff)
     .bind(identity)
+    .bind(came == Came::Directory)
     .fetch_all(db)
     .await?;
     let mut access = Access::default();
+    let (waiting, held): (Vec<Held>, Vec<Held>) = held.into_iter().partition(|h| h.waits);
     held.iter().for_each(|h| access.role(h.everything, &h.permissions, h.clubs.as_deref()));
+    access.waiting = waiting;
     Ok(access)
 }
 
@@ -386,7 +490,11 @@ pub struct Someone(pub Caller);
 impl FromRequestParts<App> for Someone {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
-        identify(app, &parts.method, &parts.headers).await.map(Someone)
+        let caller = identify(app, &parts.method, &parts.headers).await?;
+        if caller.in_an_emergency() {
+            crate::sign_in_rule::within_emergency(parts)?;
+        }
+        Ok(Someone(caller))
     }
 }
 
@@ -396,6 +504,13 @@ impl FromRequestParts<App> for Caller {
         let Someone(caller) = Someone::from_request_parts(parts, app).await?;
         // Nobody without a role gets as far as a handler, whatever that handler checks.
         if caller.access().is_empty() {
+            if let Some(role) = caller.access().waiting.first() {
+                return Err(Error::because(
+                    403,
+                    "directory_needed",
+                    format!("Your role {} counts only when you sign in with the company directory.", role.role),
+                ));
+            }
             return Err(Error::because(403, "no_role", "Nobody has given you a role in Harbor yet. Ask an administrator."));
         }
         Ok(caller)
@@ -506,7 +621,15 @@ mod tests {
     use super::*;
 
     fn staff(access: Access) -> Caller {
-        Caller::Staff { id: Uuid::nil(), name: String::new(), email: String::new(), session: Uuid::nil(), proved_at: Utc::now(), access: access.into() }
+        Caller::Staff {
+            id: Uuid::nil(),
+            name: String::new(),
+            email: String::new(),
+            session: Uuid::nil(),
+            proved_at: Utc::now(),
+            came: Came::Otherwise,
+            access: access.into(),
+        }
     }
 
     #[test]

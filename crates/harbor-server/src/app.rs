@@ -3,8 +3,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderValue, header};
+use axum::middleware::Next;
+use axum::response::Response;
 use axum::routing::get;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -16,6 +18,7 @@ use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::asking::{self, Asking};
 use crate::developer::{self, parts};
 use crate::directory::{self, Directory, Question};
 use crate::error::{Error, Result};
@@ -24,11 +27,13 @@ use crate::hosted::Place;
 use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, again, balances, connections, feeds, look, owner, payers, proof, shares, sheet, steps, turn};
 use crate::reader::outside::{self, Outside};
+use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{access, desk, documents, keeping, machines, messages, routing, sales, seal, signing, stock, webhooks};
 use crate::{
-    adults, billing, blocks, change, companies, connected, connectors, content, events, export, family, imports, keys, mapping, memberships, merge,
-    moving_payments, overview, people, plans, providers, ready, reports, schedule, staff, updates, watch, web,
+    adults, billing, blocks, change, club_find, companies, company_find, connected, connectors, content, events, export, family, imports, keys, mapping,
+    memberships, merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, updates,
+    watch, web,
 };
 
 #[derive(Clone)]
@@ -49,6 +54,8 @@ pub struct App {
     pub may_call: Arc<Vec<String>>,
     /// Where people open this Harbor, when it was told. Links are built from it.
     pub address: Option<Arc<str>>,
+    /// What payment providers are being asked at the moment.
+    pub asking: Asking,
     /// Set when this is one visitor's copy of the demo. Nothing leaves it.
     pub place: Option<Arc<Place>>,
     /// Set when this is one team of many. Its database, its files and its secrets are its own.
@@ -69,6 +76,7 @@ impl App {
             reads_from: None,
             may_call: Arc::default(),
             address: None,
+            asking: Asking::default(),
             place: None,
             team: None,
         }
@@ -353,6 +361,15 @@ impl App {
         if let Err(e) = Box::pin(again::take_up(self, false)).await {
             tracing::error!(error = %e, "switches that stood still could not be begun again");
         }
+        if let Err(e) = Box::pin(billing::debts::refresh(self)).await {
+            tracing::error!(error = %e, "could not look again at who needs somebody");
+        }
+        if let Err(e) = people_find::later(self).await {
+            tracing::error!(error = %e, "some members are not up to date in the list");
+        }
+        if let Err(e) = plan_find::keep_counts(self).await {
+            tracing::error!(error = %e, "could not count the members of each plan");
+        }
         let fed = Box::pin(feeds::look(self)).await;
         if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
             tracing::error!(error = %e, "could not ask the card readers");
@@ -451,18 +468,37 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(signin::profile))
         .routes(routes!(signin::end))
         .routes(routes!(signin::settings, signin::save_settings))
+        .routes(routes!(sign_in_rule::rule, sign_in_rule::save_rule))
+        .routes(routes!(sign_in_rule::read))
+        .routes(routes!(sign_in_rule::invite))
         .routes(routes!(providers::list, providers::add))
         .routes(routes!(providers::update, providers::remove))
         .routes(routes!(providers::on))
         .routes(routes!(providers::off))
         .routes(routes!(providers::add_group))
         .routes(routes!(providers::remove_group))
+        .routes(routes!(people_find::page))
+        .routes(routes!(people_find::marks))
+        .routes(routes!(people_find::find))
+        .routes(routes!(plan_find::find))
+        .routes(routes!(plan_find::find_club))
+        .routes(routes!(plan_find::find_company))
+        .routes(routes!(people_find::unpaid))
+        .routes(routes!(people_find::unpaid_marks))
         .routes(routes!(staff::list, staff::invite))
-        .routes(routes!(staff::update))
+        .routes(routes!(club_find::page))
+        .routes(routes!(club_find::marks))
+        .routes(routes!(company_find::page))
+        .routes(routes!(company_find::marks))
+        .routes(routes!(staff_find::page))
+        .routes(routes!(staff_find::marks))
+        .routes(routes!(staff_find::find))
+        .routes(routes!(staff::read, staff::update))
         .routes(routes!(staff::sign_out))
         .routes(routes!(staff::second_step))
         .routes(routes!(staff::roles, staff::add_role))
         .routes(routes!(staff::change_role, staff::remove_role))
+        .routes(routes!(staff::role_directory))
         .routes(routes!(keys::list, keys::make))
         .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
@@ -472,6 +508,7 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(reports::report_attendance))
         .routes(routes!(reports::report_members))
         .routes(routes!(reports::report_staying))
+        .routes(routes!(reports::report_coaches))
         .routes(routes!(reports::report_rows))
 }
 
@@ -503,6 +540,7 @@ fn membership_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(companies::list, companies::create))
         .routes(routes!(companies::read, companies::update))
+        .routes(routes!(companies::offered))
         .routes(routes!(companies::agree))
         .routes(routes!(companies::change_agreement))
         .routes(routes!(companies::add_people))
@@ -635,6 +673,13 @@ fn content_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(content::list_kinds))
         .routes(routes!(content::list_items, content::add))
+        .routes(routes!(content::page_records))
+        .routes(routes!(content::mark_records))
+        .routes(routes!(content::page_prices))
+        .routes(routes!(content::mark_prices))
+        .routes(routes!(content::product_prices))
+        .routes(routes!(content::page_hours))
+        .routes(routes!(content::mark_hours))
         .routes(routes!(content::read_item))
         .routes(routes!(content::begin_draft, content::save_draft, content::drop_draft))
         .routes(routes!(content::ask_review))
@@ -666,6 +711,8 @@ fn billing_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(billing::overview::read))
         .routes(routes!(billing::overview::clubs))
+        .routes(routes!(billing::overview::page))
+        .routes(routes!(billing::overview::marks))
         .routes(routes!(billing::runs::list, billing::runs::create))
         .routes(routes!(billing::runs::read, billing::runs::act))
         .routes(routes!(billing::runs::items))
@@ -683,6 +730,8 @@ fn billing_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::debts::write_off))
         .routes(routes!(billing::debts::decide))
         .routes(routes!(billing::invoices::find, billing::invoices::create))
+        .routes(routes!(billing::invoice_find::page))
+        .routes(routes!(billing::invoice_find::marks))
         .routes(routes!(billing::invoices::read))
         .routes(routes!(billing::invoices::credit))
         .routes(routes!(billing::invoices::installments))
@@ -943,6 +992,12 @@ pub fn router_with(app: App, parts: parts::Shared) -> Router {
 
 /// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
 pub(crate) fn routes() -> Router<App> {
+    // Describing them all is slow, and each test asks for a router with every request.
+    static ONCE: std::sync::LazyLock<Router<App>> = std::sync::LazyLock::new(all_routes);
+    ONCE.clone()
+}
+
+fn all_routes() -> Router<App> {
     let (routes, spec) = described();
     developer::pages(routes)
         // Only a local server takes files itself. With a bucket the browser sends them there.
@@ -960,6 +1015,7 @@ pub(crate) fn on(routes: Router<App>, app: App) -> Router {
     routes
         .route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key))
         .route_layer(axum::middleware::from_fn(change::once_more))
+        .route_layer(axum::middleware::from_fn_with_state(app.clone(), asking::in_time))
         .with_state(app)
 }
 
@@ -971,6 +1027,7 @@ pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_cal
          manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     );
     let policy = HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static("default-src 'self'"));
+    let version = HeaderValue::from_str(&crate::version()).ok();
     let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
     routes
         .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
@@ -980,5 +1037,17 @@ pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_cal
         .layer(fixed(header::REFERRER_POLICY, "same-origin"))
         .layer(fixed(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"))
         .layer(fixed(header::HeaderName::from_static("cross-origin-opener-policy"), "same-origin"))
+        .layer(axum::middleware::from_fn(move |request: Request, next: Next| says_version(version.clone(), request, next)))
         .layer(CompressionLayer::new())
+}
+
+/// Says to the app which release answers. Not where other websites and their caches read.
+async fn says_version(version: Option<HeaderValue>, request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let ours = path.starts_with("/v1/") && !["public", "published", "me", "oauth"].contains(&path[4..].split('/').next().unwrap_or_default());
+    let mut answer = next.run(request).await;
+    if let Some(version) = version.filter(|_| ours) {
+        answer.headers_mut().insert("x-harbor-version", version);
+    }
+    answer
 }

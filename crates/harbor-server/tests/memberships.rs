@@ -518,6 +518,7 @@ async fn someone_at_one_club_learns_nothing_of_another(pool: PgPool) {
         ("GET", "/v1/people/{}/timeline", &ben, Value::Null),
         ("GET", "/v1/people/{}/family", &ben, Value::Null),
         ("GET", "/v1/companies?person_id={}", &ben, Value::Null),
+        ("GET", "/v1/people/{}/company-agreements", &ben, Value::Null),
         ("POST", "/v1/people/{}/blocks", &ben, block(Some(NORTH))),
     ]);
     for rise in &rises {
@@ -912,7 +913,12 @@ async fn a_freeze_that_nothing_ends_is_on_a_list(pool: PgPool) {
         let mut names: Vec<&str> = found["people"].as_array().unwrap().iter().map(|p| p["first_name"].as_str().unwrap()).collect();
         names.sort();
         assert_eq!(names, ["Ada", "Cam"]);
-        assert!(c.desk.get("/v1/overview").await.body["attention"].as_array().unwrap().contains(&json!({ "code": "endless_freeze", "count": 2 })));
+        assert!(
+            c.desk.get("/v1/overview").await.body["attention"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({ "code": "endless_freeze", "filter": "needs:any:no_end", "count": 2 }))
+        );
         c.settle(0).await;
     }
     c.made(&undated, json!({ "kind": "unfreeze", "on": day(0) })).await;

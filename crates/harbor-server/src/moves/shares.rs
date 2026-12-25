@@ -399,7 +399,9 @@ pub async fn bill(
     headers: HeaderMap,
     body: Sent<BillOpenPart>,
 ) -> Result<Answer> {
-    caller.need("billing.write")?;
+    for permission in caller.bills_a_club() {
+        caller.need(permission)?;
+    }
     caller.proved_person()?;
     let Json(body) = body?;
     if !body.not_billed_elsewhere {
@@ -454,7 +456,9 @@ pub async fn bill(
 #[utoipa::path(post, path = "/v1/moves/{id}/parts/{part}/waive", operation_id = "waiveOpenPart", tag = "Moving data", params(("id" = Uuid, Path), ("part" = Uuid, Path)), request_body = Why,
     responses((status = 200, body = OpenPart), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn waive(State(app): State<App>, caller: Caller, Path((id, part)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<Why>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    for permission in caller.bills_a_club() {
+        caller.need(permission)?;
+    }
     caller.proved_person()?;
     let Json(body) = body?;
     let why = body.text()?.to_string();

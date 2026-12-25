@@ -34,6 +34,8 @@ When a request is refused, nothing was changed.
 | --- | --- | --- |
 | `forbidden` | The key does not have the permission, or not for this club. Or the route is only for people | Give the key what it needs. The route in the reference says what. |
 | `prove_again` | A person has to have signed in within the last ten minutes | Only for programs that act for a person in a browser. |
+| `directory_needed` | The person's role counts only after a sign in with the company directory | Only for programs that act for a person in a browser. |
+| `emergency` | The emergency administrator can only repair how staff sign in | Only for programs that act for a person in a browser. |
 
 A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One address may send 3,000 requests in five minutes. Wait, and ask less often.
 
@@ -48,6 +50,10 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 `no_price`: the plan has no published price for that club on that day, so it cannot be sold there. `GET /v1/plans-for-sale` lists the ones that can.
 
 `price_changed`: a newer price was published since you looked at a sale, a change of plan or a move to another club. Ask for the preview again, show the new price, and send its `plan_price` back as `shown`.
+
+`full`: no place is left in the class, or on its waitlist. Offer the waitlist or another class.
+
+`in_use`: another request held the same record for ten seconds, as in a rush for one class. Nothing was changed. Wait for as many seconds as the header `Retry-After` says and send the same request again, with the same `Idempotency-Key`.
 
 `terms`: the terms of the plan say no. A person can decide to do it anyway.
 
@@ -78,5 +84,7 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 `busy`: every connection to the database is taken. Wait for as many seconds as the header `Retry-After` says and send the same request again, with the same `Idempotency-Key`. It is done once at most.
 
 `still_checking`: the club's current system may have done it, and Harbor is finding out. Do not ask with a new `Idempotency-Key`. The old one tells how it stands. The same type comes with `409` when somebody asks for something else about the same person or booking in the meantime.
+
+`too_long`: the database stopped a question after 25 seconds. Ask for less at once, such as fewer days. A change may be sent again as it is, with the same `Idempotency-Key`.
 
 `/v1/ready` answers with `503` and `{"ok": false}` while Harbor cannot read its database.

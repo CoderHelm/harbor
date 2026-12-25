@@ -236,9 +236,15 @@ async fn send_image(v: &mut Visitor) -> String {
     id
 }
 
-/// Writes news and publishes it, from a day on or at once, and gives its id.
-async fn tell(v: &mut Visitor, values: Value, on: Option<chrono::NaiveDate>) -> String {
-    let r = v.post("/v1/content", json!({ "kind": "news", "values": values })).await;
+/// What a team says about its first club, with an image.
+async fn about(v: &mut Visitor, image: &str) -> Value {
+    let club = v.get("/v1/clubs").await.body[0]["id"].clone();
+    json!({ "name": "Harbour", "clubs": [club], "image": image })
+}
+
+/// Writes something nobody has to approve and publishes it, from a day on or at once, and gives its id.
+async fn tell(v: &mut Visitor, kind: &str, values: Value, on: Option<chrono::NaiveDate>) -> String {
+    let r = v.post("/v1/content", json!({ "kind": kind, "values": values })).await;
     assert!(r.status.is_success(), "{}", r.body);
     let id = r.body["id"].as_str().unwrap().to_string();
     let draft = v.get(&format!("/v1/content/{id}")).await.body["draft"]["version"].clone();
@@ -596,7 +602,8 @@ async fn what_a_team_publishes_is_shown_only_at_its_own_address(pool: PgPool) {
     let asked = a.at("tidewater").post("/v1/content/images", json!({ "name": "pool.png", "size": png().len(), "alt": "The pool" })).await.body;
     assert_eq!(b.at("saltmarsh").send_bytes("PUT", asked["url"].as_str().unwrap(), png()).await.status, 404);
     let image = send_image(&mut a).await;
-    let news = tell(&mut a, json!({ "title": "New pool", "summary": "It is wet.", "image": image }), None).await;
+    let says = about(&mut a, &image).await;
+    let record = tell(&mut a, "club_details", says, None).await;
     let open = format!("/v1/published/images/{image}/320");
     let mut guest = s.visitor();
     let seen = guest.at("tidewater").get(&open).await;
@@ -604,12 +611,13 @@ async fn what_a_team_publishes_is_shown_only_at_its_own_address(pool: PgPool) {
     for host in ["saltmarsh", BASE, "nobody"] {
         assert_eq!(guest.at(host).get(&open).await.status, 404, "{host}");
     }
-    for path in [format!("/v1/content/{news}"), format!("/v1/content/{news}/history"), format!("/v1/content/images/{image}/320")] {
+    for path in [format!("/v1/content/{record}"), format!("/v1/content/{record}/history"), format!("/v1/content/images/{image}/320")] {
         assert_eq!(a.get(&path).await.status, 200, "{path}");
         assert_eq!(b.get(&path).await.status, 404, "{path}");
     }
-    // Nor can another team put it into news of its own.
-    let r = b.post("/v1/content", json!({ "kind": "news", "values": { "title": "Ours", "summary": "Not so.", "image": image } })).await;
+    // Nor can another team put it into a record of its own.
+    let says = about(&mut b, &image).await;
+    let r = b.post("/v1/content", json!({ "kind": "club_details", "values": says })).await;
     if r.status.is_success() {
         let id = r.body["id"].as_str().unwrap().to_string();
         let draft = b.get(&format!("/v1/content/{id}")).await.body["draft"]["version"].clone();
@@ -626,7 +634,7 @@ async fn what_a_team_publishes_is_shown_only_at_its_own_address(pool: PgPool) {
     // The hourly work of each team says when its own day has come.
     let later = chrono::Utc::now().date_naive() + chrono::Days::new(20);
     for v in [&mut a, &mut b] {
-        tell(v, json!({ "title": "Summer", "summary": "It is warm." }), Some(later)).await;
+        tell(v, "form", json!({ "name": "Summer", "questions": [{ "question": "Can you swim?", "answer": "yes_no" }] }), Some(later)).await;
     }
     let begun = async |app: &App| {
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.outbox_event WHERE type = 'content.in_effect'").fetch_one(&app.pool).await.unwrap()
@@ -1943,7 +1951,8 @@ async fn one_team_is_put_back_and_the_others_are_not_touched(pool: PgPool) {
     let then = s.app("tidewater").await;
     then.files.put("photos/a.webp", b"a picture".to_vec()).await.unwrap();
     let image = send_image(a.at("tidewater")).await;
-    tell(&mut a, json!({ "title": "New pool", "summary": "It is wet.", "image": image }), None).await;
+    let says = about(&mut a, &image).await;
+    tell(&mut a, "club_details", says, None).await;
     let shown = format!("/v1/published/images/{image}/320");
     let looks = s.visitor().at("tidewater").get(&shown).await.bytes;
     // Somebody whose place among the staff ends after the copy.

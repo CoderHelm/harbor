@@ -224,7 +224,7 @@ async fn enter(demo: &Demo, headers: &HeaderMap, place: Place, role: &str, secre
             .execute(&mut *tx)
             .await?;
     }
-    let (token, _) = signin::start(&mut tx, who, None, &signin::device(headers)).await?;
+    let (token, _) = signin::start(&app, &mut tx, who, None, &signin::device(headers)).await?;
     // A visitor has nothing to prove who they are with, so they are never asked to do it again.
     sqlx::query("UPDATE platform.staff_session SET proved_at = $2 WHERE token_hash = $1").bind(auth::hash(&token)).bind(ends_at).execute(&mut *tx).await?;
     tx.commit().await?;

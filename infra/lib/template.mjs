@@ -326,6 +326,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   // Copies of the demo are databases and files, so only a demo's owner may make and remove them.
   const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports/*", "exports/*", "jobs/*", "moves/*", "photos/*", "images/*", "payments/demo/*", "reading/answers/*", "incoming/*", "documents/harbor_demo_*"].map((p) => s3("files", `/${p}`)))];
   const looksAfter = [canTellMissing, allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/jobs/*")), allow("s3:PutObject", s3("files", "/mail/requests/*"))];
+  // One side writes that a payment is stopped and reads whether it is being asked for, and the function that asks does the reverse.
+  const stops = [allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/stopped/*")), allow("s3:GetObject", ["asking", "asks", "answers"].map((p) => s3("files", `/payments/${p}/*`)))];
   // The books of the pretend payment provider. In a demo the copies keep them, and there is no other provider.
   const pretends = allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/demo/*"));
   // In a demo the reader does nothing. A copy reads the invented app by itself.
@@ -357,7 +359,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     statements: [connect("harbor_app"), canTellMissing],
     forOne: [allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "images", "documents"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/imports/images/*"), s3("files", "/documents/photos/*")]),
       allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/documents/signed/*")), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "reading/requests", "reading/errands", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
-      allow("s3:GetObject", [s3("files", "/directory/public.json"), s3("files", "/reading/public.json")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/directory/answers/*"), s3("files", "/reading/answers/*"), s3("files", "/reading/replies/*")]), allow("s3:DeleteObject", s3("files", "/reading/parts/*"))],
+      allow("s3:GetObject", [s3("files", "/directory/public.json"), s3("files", "/reading/public.json")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/directory/answers/*"), s3("files", "/payments/answers/*"), s3("files", "/reading/answers/*"), s3("files", "/reading/replies/*")]), allow("s3:DeleteObject", s3("files", "/reading/parts/*")), ...stops],
     forMany: [...asATeam, allow("s3:PutObject", [s3("files", "/hosted/*"), s3("files", "/mail/requests/*")])],
   });
   // Who the emails of a server with many teams come from.
@@ -427,7 +429,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow(["s3:GetObject", "s3:DeleteObject", "s3:DeleteObjectVersion"], s3("kept", "/documents/signed/*")), allow("s3:ListBucketVersions", s3("kept")),
       // It asks for the next read, and has the address taken away when nothing needs it any more.
       allow("s3:PutObject", [s3("files", "/reading/requests/*"), s3("files", "/reading/errands/*"), s3("files", "/updates/requests/*")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/reading/answers/*"), s3("files", "/reading/replies/*")]), allow("s3:DeleteObject", s3("files", "/reading/parts/*")), allow("s3:GetObject", s3("files", "/updates/status.json")),
-      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/outgoing/*")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/sent/*"))],
+      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/outgoing/*")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/sent/*")), ...stops],
     forMany: asATeam,
   });
   fn("Courier", "courier", {
@@ -464,7 +466,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
       inQueue("Payments"), canTellMissing, allow("secretsmanager:GetSecretValue", ref("PaymentKeys")), pretends,
       allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/asks/*")),
       // What it wrote down before it asked, so that a question that comes twice is known as one.
-      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/begun/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),
+      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/begun/*")), allow("s3:GetObject", s3("files", "/payments/stopped/*")),
+      allow(["s3:PutObject", "s3:DeleteObject"], s3("files", "/payments/asking/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),
     ],
   });
   fn("Updater", "updater", {

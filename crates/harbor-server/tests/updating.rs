@@ -7,6 +7,7 @@ mod common;
 use billing_help::{dispute, paid, world};
 use common::shape::{self, BEFORE, differ, rows};
 use common::{Browser, app};
+use harbor::billing::debts;
 use harbor::billing::provider::{About, Outcome};
 use harbor::{db, demo};
 use serde_json::{Value, json};
@@ -106,6 +107,10 @@ async fn what_an_installation_held_is_there_after_an_update(pool: PgPool) {
     db::migrate(updated).await.unwrap();
     assert_eq!(sqlx::query_as::<_, (i64, i64, i64, i64, i64)>(count).fetch_one(updated).await.unwrap(), held);
 
+    // Who needs a person is worked out by the regular work, on both of them.
+    for pool in [new, updated] {
+        debts::refresh(&app(pool.clone())).await.unwrap();
+    }
     let (one, other) = (answers(new).await, answers(updated).await);
     assert!(one.len() > 30, "{}", one.len());
     for ((path, status, body), (_, now, after)) in one.iter().zip(&other) {

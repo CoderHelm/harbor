@@ -55,7 +55,8 @@ jobs:
           POSTGRES_USER: harbor
           POSTGRES_PASSWORD: harbor
         ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
+        # The usual 64 MB ran out in a run where many tests failed, and hid why they did.
+        options: --shm-size 256m --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

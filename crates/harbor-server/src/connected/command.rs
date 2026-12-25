@@ -730,6 +730,7 @@ async fn release(app: &App, id: Uuid) -> Result<()> {
                 noted(&mut tx, &command, state, words.as_deref()).await?;
             }
             tell(&mut tx, &command, &command.actor, state, reason.as_deref()).await?;
+            crate::billing::payments::stop_what_is_wrong(app, &mut tx, None).await?;
             tx.commit().await?;
             app.publish().await;
             Ok(())
@@ -794,21 +795,34 @@ pub struct SentFilter {
     pub open: bool,
 }
 
-/// What Harbor asked a club's current system to do, newest first. At most 200.
+/// What Harbor asked a club's current system to do, newest first. At most 200. Payments that somebody else asked for take `accounts.read` as well.
 #[utoipa::path(get, path = "/v1/requests", operation_id = "listRequests", tag = "Connected systems", params(SentFilter), responses((status = 200, body = [SentRequest])))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SentFilter>) -> Result<Json<Vec<SentRequest>>> {
     let clubs = caller.clubs("desk.use")?;
+    let money = caller.clubs_or_none("accounts.read");
     let rows = sqlx::query_as(fixed(format!(
         "{SENT} WHERE ($1::uuid IS NULL OR c.club_id = $1) AND ($2::uuid[] IS NULL OR c.club_id = ANY($2))
+           AND (c.kind <> 'pay' OR $4::uuid[] IS NULL OR c.club_id = ANY($4) OR c.actor ->> 'id' = $5)
            AND (NOT $3 OR c.state IN ('held', 'saved', 'sent', 'not_known') OR (c.state = 'refused' AND c.seen_at IS NULL) OR c.copy_problem IS NOT NULL)
          ORDER BY c.asked_at DESC LIMIT 200"
     )))
     .bind(q.club_id)
     .bind(clubs)
     .bind(q.open)
+    .bind(&money)
+    .bind(caller.id().to_string())
     .fetch_all(&app.pool)
     .await?;
     Ok(Json(rows))
+}
+
+/// Whether the caller may see this request, as in the list. For anybody else there is none.
+fn visible(caller: &Caller, command: &Command) -> Result<()> {
+    caller.need_of("desk.use", command.club_id, "request")?;
+    if command.act.kind() == Kind::Pay && command.actor["id"] != json!(caller.id()) {
+        caller.need_of("accounts.read", command.club_id, "request")?;
+    }
+    Ok(())
 }
 
 /// The state of a request.
@@ -818,7 +832,7 @@ pub async fn one(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -
     caller.need_any(&["desk.use"])?;
     let mut db = app.pool.acquire().await?;
     let command = read(&mut db, id).await?;
-    caller.need_of("desk.use", command.club_id, "request")?;
+    visible(&caller, &command)?;
     if command.actor["id"] == json!(caller.id()) {
         seen(&mut db, id).await?;
     }
@@ -831,7 +845,7 @@ pub async fn one(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -
 pub async fn told(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["desk.use"])?;
     let command = read(&mut *app.pool.acquire().await?, id).await?;
-    caller.need_of("desk.use", command.club_id, "request")?;
+    visible(&caller, &command)?;
     let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/requests/{id}/told"));
     let tx = &mut change.tx;
     if locked(tx, id).await?.is_open() {
@@ -872,7 +886,7 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     caller.need_any(&["desk.use"])?;
     let before = read(&mut *app.pool.acquire().await?, id).await?;
     let club = before.club_id;
-    caller.need_of("desk.use", club, "request")?;
+    visible(&caller, &before)?;
     caller.need_at(takes(before.act.kind()), club)?;
     let money = before.act.kind().is_money();
     if money {

@@ -44,6 +44,7 @@ pub const OPEN: &[&str] = &[
     "blocks",
     "booking-rules",
     "bookings",
+    "club-hours",
     "clubs",
     "companies",
     "company-agreements",
@@ -57,6 +58,7 @@ pub const OPEN: &[&str] = &[
     "enrolments",
     "exports",
     "feeds",
+    "find",
     "games",
     "health",
     "help",
@@ -85,6 +87,7 @@ pub const OPEN: &[&str] = &[
     "plans",
     "plans-for-sale",
     "price-increases",
+    "prices",
     "prices-for-new-members",
     "programs",
     "published",
@@ -106,6 +109,7 @@ pub const OPEN: &[&str] = &[
     "team-members",
     "teams",
     "terminals",
+    "unpaid",
 ];
 /// Whoever runs the server updates it, for all teams at once. A team lets in no website and no app.
 pub const CLOSED: &[&str] = &["apps", "public", "updates"];

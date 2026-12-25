@@ -1,21 +1,31 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router";
-import api, { ask, Failure, sure } from "../../api";
+import api, { Failure, type Schemas, sure } from "../../api";
 import { useKept } from "../../kept";
 import { countries, currencies, currencyOf, likelyCountry } from "../../countries";
-import { Button, Choose, Empty, Failed, Field, LinkButton, List, Loading, Page, toast } from "../../ui";
+import { count } from "../../format";
+import { Button, Choose, type Col, Failed, Field, type FilterField, LinkButton, ListPage, Page, toast, type View } from "../../ui";
 
-export function Clubs() {
-  const clubs = useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")) });
-  return (
-    <Page title="Clubs" actions={<LinkButton kind="main" to="/settings/clubs/new">Add a club</LinkButton>}>
-      {clubs.error ? <Failed error={clubs.error} again={() => clubs.refetch()} /> : !clubs.data ? <Loading rows={3} /> : !clubs.data.length ? <Empty title="No clubs yet" /> : (
-        <List label="Clubs" rows={clubs.data} id={(c) => c.id} first="Club" name={(c) => c.name} columns={[{ name: "Time zone", cell: (c) => c.time_zone.replaceAll("_", " ") }, { name: "Currency", right: true, phone: true, cell: (c) => c.currency }]} />
-      )}
-    </Page>
-  );
-}
+type Club = Schemas["ClubRow"];
+const states: Record<string, string> = { open: "Open", planned: "Not open yet", closed: "Closed" };
+const named = new Intl.DisplayNames(undefined, { type: "region" });
+const columns: Col<Club>[] = [
+  { key: "state", name: "Status", width: 140, cell: (c) => <span className={c.state === "open" ? "quiet" : "stands"}>{states[c.state] ?? c.state}</span>, phone: "right" },
+  { key: "country", name: "Country", width: 180, sort: "country", cell: (c) => named.of(c.country) },
+  { key: "time_zone", name: "Time zone", width: 180, cell: (c) => c.time_zone.split("/").at(-1)!.replaceAll("_", " "), phone: "below" },
+  { key: "currency", name: "Currency", width: 110, cell: (c) => c.currency, phone: "below" },
+  { key: "active", name: "Active memberships", width: 170, right: true, sort: "active", cell: (c) => count(c.active ?? 0) },
+];
+const views: View[] = [{ id: "all", name: "All" }, { id: "open", name: "Open", where: ["state:any:open"] }, { id: "planned", name: "Not open yet", where: ["state:any:planned"] }, { id: "closed", name: "Closed", where: ["state:any:closed"] }];
+const fields: FilterField[] = [
+  { key: "state", name: "Status", kind: "choice", options: Object.entries(states).map(([value, name]) => ({ value, name })) }, { key: "active", name: "Active memberships", kind: "number" },
+];
+
+export const Clubs = () => (
+  <ListPage<Club> list="clubs" title="Clubs" noun={["club", "clubs"]} hint="Name of a club" sort="name" first={{ name: "Club", width: 280, sort: "name", cell: (c) => c.name }} columns={columns} views={views} fields={fields} to={(c) => `/members?club=${c.id}`}
+    actions={<LinkButton kind="main" to="/settings/clubs/new">Add a club</LinkButton>} empty={{ title: "No clubs yet" }} />
+);
 
 export function NewClub() {
   const go = useNavigate();
@@ -26,7 +36,7 @@ export function NewClub() {
     (_: void, key) => sure(() => api.POST("/v1/clubs", { headers: key, body: form })),
     () => {
       toast(`${form.name.trim()} is added.`);
-      for (const k of ["clubs", "overview", "audit"]) client.invalidateQueries({ queryKey: [k] });
+      for (const k of ["clubs", "list", "overview", "audit"]) client.invalidateQueries({ queryKey: [k] });
       go("/settings/clubs");
     },
   );

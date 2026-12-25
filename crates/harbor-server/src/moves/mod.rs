@@ -34,7 +34,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version};
-use crate::db::{fixed, lock_key, today};
+use crate::db::{fixed, lock_key, one_moment, today};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::zip_up;
 
@@ -268,7 +268,7 @@ pub(crate) async fn whole(db: &mut PgConnection, about: MoveRow) -> Result<Move>
 #[utoipa::path(get, path = "/v1/moves", operation_id = "listMoves", tag = "Moving data", responses((status = 200, body = [Move])))]
 pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Move>>> {
     caller.need("imports.run")?;
-    let mut db = app.pool.acquire().await?;
+    let mut db = one_moment(&app.pool).await?;
     let rows: Vec<MoveRow> =
         sqlx::query_as(fixed(format!("{MOVE} WHERE state <> 'dropped' ORDER BY state = 'closed', switch_on, name"))).fetch_all(&mut *db).await?;
     let mut out = Vec::with_capacity(rows.len());
@@ -280,7 +280,8 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Mov
 
 #[utoipa::path(get, path = "/v1/moves/{id}", operation_id = "readMove", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Move), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Move>> {
-    let mut db = app.pool.acquire().await?;
+    // A switch that is done in the middle of this would show its turn as switched and the club as not.
+    let mut db = one_moment(&app.pool).await?;
     let about = one(&mut db, &caller, "imports.run", id).await?;
     Ok(Json(whole(&mut db, about).await?))
 }
@@ -573,6 +574,9 @@ pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<U
         _ => return Err(Error::invalid("about", "Say refused, billing, payer or gone.")),
     };
     caller.need(permission)?;
+    if permission == "billing.write" {
+        caller.bills_a_club().iter().try_for_each(|p| caller.need(p))?;
+    }
     if body.reason.trim().len() < 3 {
         return Err(Error::invalid("reason", "Say why, in a few words."));
     }
@@ -700,7 +704,7 @@ pub(crate) fn csv_file(name: &str, head: &[&str], rows: impl Iterator<Item = Vec
 /// The plan of a move as a spreadsheet: every step with its dates, who does it and what proves it.
 #[utoipa::path(get, path = "/v1/moves/{id}/plan.csv", operation_id = "movePlanFile", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn plan_file(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
-    let mut db = app.pool.acquire().await?;
+    let mut db = one_moment(&app.pool).await?;
     let about = one(&mut db, &caller, "imports.run", id).await?;
     let now = whole(&mut db, about).await?;
     let rows = now.steps.iter().zip(&now.dates).map(|(s, d)| {

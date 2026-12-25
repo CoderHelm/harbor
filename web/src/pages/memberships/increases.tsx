@@ -24,9 +24,9 @@ export function Increases() {
   const writes = useMay("memberships.write");
   const q = useQuery({ queryKey: ["increases"], queryFn: () => ask(api.GET("/v1/price-increases")) });
   return (
-    <Page title="Price increases" about="A new price for everyone on a plan. You see who it is for before anything changes." actions={writes && <Button kind="main" onClick={() => setAdding(true)}>New price increase</Button>}>
+    <Page title="Price changes" about="A new price for everyone on a plan. You see who it is for before anything changes." actions={writes && <Button kind="main" onClick={() => setAdding(true)}>New price increase</Button>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : !q.data.length ? <Empty title="No price increases yet" /> : (
-        <List label="Price increases" first="Plan" rows={q.data} id={(r) => r.id} to={(r) => `/price-increases/${r.id}`} name={(r) => r.plan} sub={(r) => r.club ?? "Every club"} columns={[
+        <List label="Price changes" first="Plan" rows={q.data} id={(r) => r.id} to={(r) => `/price-increases/${r.id}`} name={(r) => r.plan} sub={(r) => r.club ?? "Every club"} columns={[
           { name: "Increase", cell: how }, { name: "From", phone: true, cell: (r) => <>{date(r.effective_on)}<small className="only-small">{standing(r)}</small></> }, { name: "Status", cell: standing }, { name: "Members", right: true, cell: (r) => count(r.waiting + r.done) },
         ]} />
       )}
@@ -99,7 +99,7 @@ export function Increase() {
     <Page title={`${r.plan}, ${how(r).toLowerCase()}`} about={`${standing(r)}, from ${date(r.effective_on)}.`}>
       <Section title="Who pays what">
         {r.steps.length ? (
-          <table className="headed">
+          <table className="headed few">
             <thead><tr><th scope="col">Now</th><th scope="col">Then</th><th scope="col" className="right">Members</th></tr></thead>
             <tbody>{r.steps.map((s) => <tr key={`${s.from_minor}-${s.to_minor}`}><th scope="row">{money(s.from_minor, currency)}</th><td>{money(s.to_minor, currency)}</td><td className="right">{count(s.count)}</td></tr>)}</tbody>
           </table>

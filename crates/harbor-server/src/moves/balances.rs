@@ -253,7 +253,9 @@ pub async fn decide(
     headers: HeaderMap,
     body: Sent<DecideBalance>,
 ) -> Result<Answer> {
-    caller.need("billing.write")?;
+    for permission in caller.bills_a_club() {
+        caller.need(permission)?;
+    }
     caller.proved_person()?;
     let Json(body) = body?;
     let reason = body.reason.trim().to_string();

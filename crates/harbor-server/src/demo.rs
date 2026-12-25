@@ -9,6 +9,7 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use crate::app::App;
+use crate::db::fixed;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
 use crate::memberships::today_in;
@@ -130,6 +131,26 @@ pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Res
     // What the invented past holds sets nothing off. What happens from here on does.
     sqlx::query("UPDATE platform.outbox_event SET routed_at = now() WHERE routed_at IS NULL").execute(&app.pool).await?;
     Ok(import)
+}
+
+/// Hundreds of invented clubs, written straight into an empty database. It goes round the rules of the tables, which only a
+/// superuser may.
+pub async fn large(pool: &PgPool, people: usize) -> Result<()> {
+    let used: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.club) OR EXISTS (SELECT 1 FROM people.person)").fetch_one(pool).await?;
+    if used {
+        return Err(Error::conflict("There are clubs or people in this database. The large demo needs an empty one."));
+    }
+    let mut db = pool.acquire().await?;
+    // All of it is one transaction, so a run that stops leaves nothing behind.
+    // Classes are most of the work. A few people need only a few weeks of them.
+    let (busy, back, ahead) = if people < 100_000 { (2, 1, 1) } else { (26, 8, 2) };
+    let sql = format!(
+        "SET large.people = {people}; SET large.busy = {busy}; SET large.back = {back}; SET large.ahead = {ahead}; SET large.bills = 2;\n{}",
+        include_str!("demo_large.sql")
+    );
+    sqlx::raw_sql(fixed(sql)).execute(&mut *db).await?;
+    sqlx::raw_sql("VACUUM (PARALLEL 0, ANALYZE)").execute(&mut *db).await?;
+    Ok(())
 }
 
 /// Refuses a database that holds a club or a person who is not Tidewater's, so an install

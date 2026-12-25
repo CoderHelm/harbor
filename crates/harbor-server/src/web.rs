@@ -42,6 +42,12 @@ pub(crate) fn marked_page(uri: &Uri, hosting: &'static str) -> Response {
     serve(uri, mark)
 }
 
+/// The page with what it has to know from the start. By its version it notices when the answers come from another release.
+fn marked(html: &str, mark: &str, version: &str) -> String {
+    let version: String = version.chars().filter(|c| c.is_ascii_alphanumeric() || "._+-".contains(*c)).collect();
+    html.replacen("<html ", &format!("<html data-version=\"{version}\" {mark}"), 1)
+}
+
 fn serve(uri: &Uri, mark: &str) -> Response {
     let path = uri.path().trim_start_matches('/');
     if let Some(file) = Built::get(path).filter(|_| !path.is_empty()) {
@@ -55,25 +61,18 @@ fn serve(uri: &Uri, mark: &str) -> Response {
     }
     match Built::get("index.html") {
         Some(file) => {
-            let html = told(&String::from_utf8_lossy(&file.data), mark);
+            let html = marked(&String::from_utf8_lossy(&file.data), mark, &crate::version());
             ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], html).into_response()
         }
         None => (StatusCode::NOT_FOUND, "The back office is not built into this program. Run: npm --prefix web run build").into_response(),
     }
 }
 
-fn told(html: &str, mark: &str) -> String {
-    html.replacen("<html ", &format!("<html {mark}"), 1)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{NO_APPS, told};
-
     #[test]
-    fn a_page_is_told_what_to_leave_out() {
-        let page = "<!doctype html><html lang=\"en\">";
-        assert_eq!(told(page, ""), page);
-        assert_eq!(told(page, NO_APPS), "<!doctype html><html data-no-apps lang=\"en\">");
+    fn a_page_knows_its_version() {
+        assert_eq!(super::marked("<html lang=\"en\">", "data-demo ", "v1.2.3"), "<html data-version=\"v1.2.3\" data-demo lang=\"en\">");
+        assert_eq!(super::marked("<html lang=\"en\">", "", "\"><i>v2"), "<html data-version=\"iv2\" lang=\"en\">");
     }
 }

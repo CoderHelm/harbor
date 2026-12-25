@@ -7,35 +7,28 @@
  * Without names it takes them all. Pictures go to photos/app, for a wide screen and for a phone. Each is taken at the width
  * the page shows it at, and twice as fine, so that the words in it are as sharp as the words beside it.
  */
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
-import { DEMO } from "../config.mjs";
+import { copy, withoutDemoLine } from "./copy.mjs";
 
-const KEPT = process.env.HARBOR_STATE, again = Boolean(KEPT && existsSync(KEPT));
 const OUT = join(import.meta.dirname, "../photos/app"), only = process.argv.slice(2);
 mkdirSync(OUT, { recursive: true });
 
 const browser = await chromium.launch();
-const looks = { baseURL: DEMO.url, deviceScaleFactor: 2, colorScheme: "light", reducedMotion: "reduce", locale: "en-US" };
-const first = await browser.newContext({ ...looks, viewport: { width: 1280, height: 1000 }, storageState: again ? KEPT : undefined }), page = await first.newPage();
-page.setDefaultTimeout(20_000);
+const looks = { deviceScaleFactor: 2, colorScheme: "light", reducedMotion: "reduce", locale: "en-US" };
+const { page, get, keep, base } = await copy(browser, { ...looks, viewport: { width: 1280, height: 1000 } });
 const settled = async (p) => { await p.waitForLoadState("networkidle"); await p.waitForTimeout(500); };
 const open = async (p, at) => { await p.goto(at); await settled(p); };
-const get = async (path) => { const a = await first.request.get(DEMO.url + path); if (!a.ok()) throw new Error(`${path} answers ${a.status()}`); return a.json(); };
 
-await page.goto("/");
-if (!again) await page.getByRole("button", { name: "Start the demo" }).click();
-const full = page.getByText("Too many copies are open");
-await page.getByRole("button", { name: "Grace Lin" }).first().or(full).waitFor({ timeout: 120_000 });
-if (await full.isVisible()) { console.error(await page.locator("main").innerText()); process.exit(1); }
 const clubs = await get("/v1/clubs"), clubOf = (name) => clubs.find((c) => c.name === `Tidewater ${name}`).id, harbour = clubOf("Harbour");
 const people = async (club) => (await get(`/v1/people?standing=active&club_id=${club}&limit=100`)).people;
 const box = (p) => p.locator("dialog[open]").last();
 
 /** A move that has begun, for the picture of its steps. */
-if (!again) {
-  await open(page, "/move");
+const begun = () => page.locator('a[href*="/move/club/"]').first();
+await open(page, "/move");
+if (!(await begun().count())) {
   await page.getByText("Start a move").click();
   await box(page).getByLabel("Club").fill("Tidewater Lakeside");
   await page.keyboard.press("Tab");
@@ -49,8 +42,8 @@ if (!again) {
   await page.getByText("It is here", { exact: true }).click();
   await settled(page);
 }
-const storageState = await first.storageState(KEPT ? { path: KEPT } : {});
-const moves = await page.goto("/move").then(() => settled(page)).then(() => page.locator('a[href*="/move/club/"]').first().getAttribute("href").catch(() => null));
+await open(page, "/move");
+const moves = await begun().getAttribute("href"), storageState = await keep();
 
 const active = await people(harbour), run = (await (async () => { await page.evaluate((id) => localStorage.setItem("harbor-club", id), harbour); await open(page, "/billing"); return page.getByRole("link", { name: "Open it" }).getAttribute("href"); })());
 let family;
@@ -74,19 +67,39 @@ const whole = (p, high) => p.evaluate((high) => {
   return y;
 }, high);
 const main = (p) => p.locator("main");
+/** The Monday ahead, so that no class in the pictures is over. */
+const monday = (() => { const d = new Date(); d.setUTCDate(d.getUTCDate() + ((8 - d.getUTCDay()) % 7 || 7)); return d.toISOString().slice(0, 10); })();
+
+/** Opens the class with the fewest people, from four up, so that all of them fit beside the day. */
+const smallest = async (p) => {
+  const rows = main(p).getByRole("row"), booked = (await rows.allInnerTexts()).map((words, n) => [Number(/(\d+) of \d+/.exec(words)?.[1] ?? 0), n]).filter(([people]) => people >= 4);
+  await rows.nth(booked.toSorted(([a], [b]) => a - b)[0][1]).getByRole("button").first().click();
+};
+
+/** Shows when people joined in place of their email, so that the last column is not cut. A phone has no columns. */
+const fitting = async (p) => {
+  const columns = p.getByRole("button", { name: "Columns", exact: true });
+  if (!(await columns.isVisible())) return;
+  await columns.click();
+  await p.getByRole("checkbox", { name: "Email", exact: true }).setChecked(false);
+  await p.getByRole("checkbox", { name: "Owes", exact: true }).setChecked(false);
+  await p.getByRole("checkbox", { name: "Joined", exact: true }).setChecked(true);
+  await p.keyboard.press("Escape");
+};
 
 /**
  * The page to open, what to do there, and what to show: the screen from its top to a height, or the part `show` gives.
- * A `phone` is a picture of the same page on a phone, to that height.
+ * `every` shows all clubs and not one. A `phone` is a picture of the same page on a phone, to that height.
  */
 const SHOTS = {
-  week: { at: "/schedule?view=week", show: (p) => downTo(p.getByRole("row", { name: /^7 AM/ }), 1344, 0), wide: 1344, tall: 1200, phone: 860 },
+  week: { at: `/schedule?view=week&day=${monday}`, show: (p) => downTo(p.getByRole("row", { name: /^9 AM/ }), 1344, 0), wide: 1344, tall: 1200, phone: 860 },
+  members: { at: "/members", every: true, go: fitting, wide: 1344, high: 800, phone: 700 },
   member: { at: `/members/${family.id}`, show: (p) => downTo(main(p).getByText("Commitment", { exact: true }).first().locator("xpath=.."), 904, 1), wide: 904, tall: 1200, phone: 700 },
   freeze: { at: `/members/${family.id}`, go: async (p) => { await p.getByRole("button", { name: "Freeze" }).first().click(); await box(p).getByLabel("Reason").fill("Working abroad"); }, show: (p) => between(heading(p, "What changes"), box(p).getByText("Terms", { exact: true }).locator("xpath=.."), 20, 10), wide: 600, tall: 1300, phone: 1300 },
   run: { at: run, show: (p) => downTo(main(p).getByText("This month", { exact: true }).first().locator("xpath=.."), 860), wide: 860, tall: 1400, phone: 700 },
-  day: { at: "/schedule", go: (p) => p.getByRole("button", { name: "Slow Yoga", exact: true }).first().click(), wide: 1344, high: 860 },
-  "day-list": { at: "/schedule", phone: 700 },
-  steps: { at: moves, show: (p) => between(heading(p, "The steps"), main(p).getByText(/^\d+\. Close$/).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]")), wide: 1280, tall: 1700, phone: 610 },
+  day: { at: `/schedule?day=${monday}`, go: smallest, wide: 1344, high: 860 },
+  "day-list": { at: `/schedule?day=${monday}`, phone: 700 },
+  steps: { at: moves, show: (p) => between(heading(p, "The steps"), main(p).getByText(/^\d+\. Close$/).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]"), 18), wide: 1490, tall: 1400, phone: 610 },
 };
 
 const encoder = await browser.newPage();
@@ -100,17 +113,17 @@ const webp = async (png, scale = 1) => Buffer.from(await encoder.evaluate(async 
 }, [png.toString("base64"), scale]), "base64");
 
 let failed = 0;
-for (const [name, { at, go, show, tall, wide, high = tall, phone }] of Object.entries(SHOTS).filter(([n]) => !only.length || only.includes(n))) for (const [cls, width, height] of [...(wide ? [["", wide, high]] : []), ...(phone ? [["-phone", 390, phone]] : [])]) {
-  const context = await browser.newContext({ ...looks, storageState, viewport: { width, height: tall ?? height } }), p = await context.newPage();
-  await context.addInitScript((id) => localStorage.setItem("harbor-club", id), harbour);
+for (const [name, { at, go, show, tall, wide, high = tall, phone, every }] of Object.entries(SHOTS).filter(([n]) => !only.length || only.includes(n))) for (const [cls, width, height] of [...(wide ? [["", wide, high]] : []), ...(phone ? [["-phone", 390, phone]] : [])]) {
+  const context = await browser.newContext({ ...looks, baseURL: base, storageState, viewport: { width, height: tall ?? height } }), p = await context.newPage();
+  await context.addInitScript((id) => localStorage.setItem("harbor-club", id), every ? "" : harbour);
   p.setDefaultTimeout(9000);
   try {
     await open(p, at);
-    // The line that says it is a demo. Your own Harbor does not have it.
-    await p.getByRole("region", { name: "About this demo" }).evaluate((e) => e.style.setProperty("display", "none"));
+    await withoutDemoLine(p);
     await go?.(p);
     await settled(p);
     await p.evaluate(() => { document.activeElement?.blur?.(); scrollTo(0, 0); });
+    await p.mouse.move(0, 0);
     await p.waitForTimeout(200);
     const part = cls ? (name === "freeze" ? show : null) : show, end = part ? 0 : await whole(p, height);
     if (end) { await p.setViewportSize({ width, height: end }); await settled(p); }

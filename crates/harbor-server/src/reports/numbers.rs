@@ -12,7 +12,7 @@ pub struct Number {
     pub name: &'static str,
     /// What is counted, in one or two sentences to show beside the number.
     pub about: &'static str,
-    /// The permission it takes, at every club it counts.
+    /// The permission it takes beside `reports.read`, at every club it counts.
     pub needs: &'static str,
     /// What comes with it.
     pub also: &'static [Also],
@@ -129,6 +129,23 @@ static LEFT: Number = Number {
         WHERE m.ends_on = ANY($2) AND m.void_from IS NULL AND at.club_id = ANY($1)",
 };
 
+/// Only the coaches report counts it, for one coach at a time, so a class with two of them never stands twice.
+static TAUGHT: Number = Number {
+    code: "taught",
+    name: "Hours in class",
+    about: "The minutes of each class, course and appointment a coach led, assisted or covered, that was held and is over.",
+    needs: "schedule.write",
+    also: &[],
+    counted: concat!(
+        "SELECT s.id AS about, s.club_id, s.on_date AS day, (extract(epoch FROM s.ends_at - s.starts_at) / 60)::bigint AS value,
+          ARRAY[1, s.capacity, s.taken, s.missed, s.cancelled_late, ",
+        classes!(not_marked),
+        "::int]::bigint[] AS parts FROM bookings.session s WHERE ",
+        classes!(which),
+        " AND s.ends_at <= now()"
+    ),
+};
+
 impl Number {
     /// The query of a number, added up for each club and day.
     pub(super) fn summed(&self) -> String {
@@ -147,5 +164,5 @@ impl Number {
 }
 
 pub fn find(code: &str) -> Option<&'static Number> {
-    NUMBERS.iter().chain([&LEFT]).find(|n| n.code == code)
+    NUMBERS.iter().chain([&LEFT, &TAUGHT]).find(|n| n.code == code)
 }

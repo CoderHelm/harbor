@@ -23,7 +23,7 @@ Every command prints its own help with `--help`.
 | `harbor import ...` | Moves data in. See below |
 | `harbor export <folder>` | Writes everything out to a new folder |
 | `harbor openapi` | Prints the API description |
-| `harbor tidy` | Removes old uploads, answers and sessions. On AWS this runs every hour by itself |
+| `harbor tidy` | Does the hourly work once: asks what became of payments without an answer, looks at debts and payouts, and removes old uploads, answers and sessions. On AWS and with many teams it runs every hour by itself |
 
 ### Settings
 
@@ -36,7 +36,7 @@ Every command prints its own help with `--help`.
 | | `HARBOR_LOG` | How much is logged, such as `info` or `debug` |
 | | `HARBOR_CONNECTORS` | A folder with [connectors](connectors.md) to add to the list |
 
-`harbor serve` is for trying Harbor and for working on it. It speaks plain HTTP, so keep it on your own machine.
+`harbor serve` is for trying Harbor and for working on it. It speaks plain HTTP, so keep it on your own machine. Stop it with Ctrl and C. While a payment provider still has to answer, it waits up to 50 seconds for that before it ends, so let whatever ends it wait 60. Run `harbor tidy` every hour beside it when it takes real payments.
 
 ### harbor import
 
@@ -57,7 +57,8 @@ The folder holds Harbor's own files, or another system's files with the `mapping
 
 | Option | What it does |
 | --- | --- |
-| `--people 300` | About how many people to invent. 1,200 unless you say otherwise |
+| `--people 300` | About how many people to invent. 1,200 unless you say otherwise, and a million with `--large` |
+| `--large` | Fills an empty database with 250 clubs, a million members and their bills, to see how Harbor does at that size. The database user has to be a superuser. It takes about 20 minutes and 6 GB, or less with `--people` |
 | `--mistakes` | Puts mistakes in the files, to see how they are reported |
 | `--write <folder>` | Writes the files instead of loading them |
 

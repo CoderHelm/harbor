@@ -174,12 +174,21 @@ fn seen(facts: &[Fact]) -> String {
     hex::encode(&Sha256::digest(text)[..12])
 }
 
-/// The members staff compare by eye, with what Harbor holds on each.
+/// What somebody owes and pays with is left out for whoever may not see it.
+fn shown(caller: &Caller, mut member: SampleMember) -> SampleMember {
+    if caller.need("accounts.read").is_err() {
+        member.facts.retain(|f| !matches!(f.label.as_str(), "Owes" | "Pays with"));
+        member.why.retain(|w| !matches!(w.as_str(), "Owes money" | "Has a credit"));
+    }
+    member
+}
+
+/// The members staff compare by eye, with what Harbor holds on each. What they owe and pay with takes `accounts.read`.
 #[utoipa::path(get, path = "/v1/moves/{id}/sample", operation_id = "readSample", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = [SampleMember])))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<SampleMember>>> {
     let mut db = app.pool.acquire().await?;
     one(&mut db, &caller, "people.read", id).await?;
-    Ok(Json(sample(&mut db, id, None).await?))
+    Ok(Json(sample(&mut db, id, None).await?.into_iter().map(|m| shown(&caller, m)).collect()))
 }
 
 /// Pick the members to compare: two of every awkward kind, then others up to the number chosen.
@@ -224,7 +233,8 @@ pub async fn pick(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
             .await?;
     }
     noted(tx, &caller.actor(), "move.sample_picked", id, None, None, Some(json!({ "people": picked.len() }))).await?;
-    let answer = Answer::new(StatusCode::OK, 1, &sample(tx, id, None).await?)?;
+    let all: Vec<_> = sample(tx, id, None).await?.into_iter().map(|m| shown(&caller, m)).collect();
+    let answer = Answer::new(StatusCode::OK, 1, &all)?;
     change.finish(&app, answer).await
 }
 
@@ -268,6 +278,6 @@ pub async fn mark(State(app): State<App>, caller: Caller, Path((id, person)): Pa
         .await?;
     noted(tx, &caller.actor(), "move.looked", id, Some(person), None, Some(json!({ "state": body.state }))).await?;
     let now = sample(tx, id, Some(person)).await?.pop().ok_or_else(missing)?;
-    let answer = Answer::new(StatusCode::OK, now.version, &now)?;
+    let answer = Answer::new(StatusCode::OK, now.version, &shown(&caller, now))?;
     change.finish(&app, answer).await
 }

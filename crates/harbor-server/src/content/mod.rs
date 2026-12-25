@@ -7,11 +7,13 @@
 mod check;
 pub mod demo;
 mod draft;
+mod find;
 mod history;
 mod image;
 mod new_members;
 mod photos;
 mod preview;
+mod prices;
 mod publish;
 mod published;
 mod read;
@@ -33,10 +35,12 @@ use crate::error::{Error, Result};
 
 pub use check::*;
 pub use draft::*;
+pub use find::*;
 pub use history::*;
 pub use image::*;
 pub use new_members::*;
 pub use preview::*;
+pub use prices::*;
 pub use publish::*;
 pub use published::*;
 pub use read::*;

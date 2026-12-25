@@ -12,7 +12,7 @@ use super::numbers::{ATTENDANCE, CLASSES, CLASSES_OF, CLASSES_ON, NOT_MARKED, Nu
 use super::overview::percent;
 use super::span::Span;
 use super::sums::{SPLIT, ready};
-use super::{Reach, moment, reaches, scope};
+use super::{Reach, may, moment, reaches, scope};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Result};
@@ -136,7 +136,7 @@ pub(super) const LED: &str = "LEFT JOIN bookings.session_staff st ON st.session_
 
 /// Where somebody may see classes split this way. What is said about one coach takes the permission that pay does.
 pub(super) fn reach(caller: &Caller, by: &str) -> Result<(Reach, Reach)> {
-    Ok((caller.clubs("schedule.read")?, if by == "coach" { caller.clubs("schedule.write")? } else { None }))
+    Ok((may(caller, "schedule.read")?, if by == "coach" { may(caller, "schedule.write")? } else { None }))
 }
 
 fn names(by: &str) -> Option<&'static str> {
@@ -341,7 +341,10 @@ pub async fn report_attendance(State(app): State<App>, caller: Caller, Query(q):
     let kept = ready(&mut tx, number, &ids, &days).await?;
     let counted: Vec<NaiveDate> = days.iter().copied().filter(|d| !kept.contains(d)).collect();
     if counted.len() * ids.len() > MOST_COUNTED {
-        return Err(Error::invalid("days", "The sums of these days are not ready yet. Choose a shorter time or one club, or ask again in an hour."));
+        return Err(Error::invalid(
+            "sums",
+            "Harbor is still adding up these days for all clubs. Look again in an hour, or choose one club or a shorter time now.",
+        ));
     }
     let wholes: Vec<Whole> = sqlx::query_as(sqlx::AssertSqlSafe(wholes(number)))
         .bind(&ids)
