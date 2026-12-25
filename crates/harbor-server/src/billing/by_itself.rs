@@ -38,8 +38,8 @@ const BILLS: i64 = 10;
 const FIRST_MONTHS: i64 = 3;
 /// How long until a month that could not be worked out is tried again.
 const AGAIN: Duration = Duration::hours(1);
-/// So many runs in a month for whoever was set aside may bill nobody. After that a person has to look.
-const IN_VAIN: i64 = 3;
+/// So often a payer who was set aside is tried again for the same reason, until something changed about them.
+const IN_VAIN: usize = 3;
 
 /// When a month is billed. An hour the clocks leave out is the next one there is, and one they repeat is the first.
 pub fn due_at(month: NaiveDate, day: i32, hour: i32, zone: Tz) -> DateTime<Utc> {
@@ -355,19 +355,37 @@ async fn hold(tx: &mut PgConnection, club: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Something a person has to hear of. On AWS it becomes an email, and it is written once.
+/// Something a person has to hear of. On AWS it becomes an email, and it is written once. It names the club and the month, and
+/// no member.
 struct Say {
     alarm: &'static str,
-    club: Uuid,
+    club: String,
+    month: NaiveDate,
     run: Option<Uuid>,
+    how_many: i64,
+    /// What happened, and what to do.
     words: &'static str,
 }
 
 impl Say {
-    fn out(self) {
-        tracing::error!(alarm = self.alarm, club = %self.club, run = ?self.run, "{}", self.words);
+    fn new(alarm: &'static str, club: &str, month: NaiveDate, run: Option<Uuid>, words: &'static str) -> Self {
+        Self { alarm, club: club.to_owned(), month, run, how_many: 1, words }
+    }
+
+    fn out(self, app: &App) {
+        let month = self.month.format("%B %Y").to_string();
+        tracing::error!(alarm = self.alarm, club = self.club, month, how_many = self.how_many, run = ?self.run, team = ?app.team_id(), "{}", self.words);
     }
 }
+
+const STOPPED: &str = "Harbor did not start this billing run. Open it under Billing runs, read why, and then start it or put right what it names.";
+const PAUSED: &str = "This billing run paused. Open it under Billing runs, read why, and then let it go on.";
+const NOT_WORKED_OUT: &str =
+    "This month could not be worked out, so nobody is billed yet. Harbor tries again every hour. If it goes on, look at the log of the worker.";
+const APPROVE: &str = "This billing run waits until somebody approves it. Open it under Billing runs.";
+const LEFT_OUT: &str = "A billing run left out some payers after several tries. Open Billing runs, and look at them under Needs attention.";
+const BELOW: &str = "This billing run came to far less than the month before. Open it under Billing runs, and see whether anybody is missing.";
+const PUT_BACK: &str = "The database was put back to an earlier state, so no billing starts by itself. Compare the payments with your payment provider, and then let it go on under Billing runs.";
 
 /// Goes through every club that is billed by itself. One club's trouble does not hold up another's.
 pub async fn look(app: &App) -> Result<()> {
@@ -383,14 +401,20 @@ pub async fn look(app: &App) -> Result<()> {
             failed = Some(e);
         }
     }
-    // A run that paused because of trouble, whatever it was.
-    let told: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "UPDATE billing.run SET told_at = now() WHERE by_itself AND state = 'paused' AND failure IS NOT NULL AND told_at IS NULL RETURNING id, club_id",
+    // A run that paused because of trouble, and one that reached its end without a few payers.
+    let told: Vec<(Uuid, String, NaiveDate, String, i64)> = sqlx::query_as(
+        "UPDATE billing.run r SET told_at = now() FROM platform.club c, LATERAL (SELECT count(*) AS n FROM billing.run_item i WHERE i.run_id = r.id AND i.tries > 0 AND (i.state = 'held' OR i.held_back)) o
+         WHERE c.id = r.club_id AND r.by_itself AND r.told_at IS NULL AND (r.state = 'paused' AND r.failure IS NOT NULL OR r.state = 'done' AND r.rest_of IS NULL AND o.n > 0)
+         RETURNING r.id, c.name, r.period_start, r.state, o.n",
     )
     .fetch_all(&app.pool)
     .await?;
-    for (run, club) in told {
-        Say { alarm: "billing_stopped", club, run: Some(run), words: "a billing run paused and waits for a person" }.out();
+    for (run, club, month, state, left_out) in told {
+        if state == "paused" {
+            Say::new("billing_stopped", &club, month, Some(run), PAUSED).out(app);
+        } else {
+            Say { how_many: left_out, ..Say::new("billing_waits", &club, month, Some(run), LEFT_OUT) }.out(app);
+        }
     }
     failed.map_or(Ok(()), Err)
 }
@@ -422,7 +446,7 @@ async fn at(app: &App, club: Uuid) -> Result<()> {
     super::stops::here().await;
     app.publish().await;
     if let Some(say) = does.say {
-        say.out();
+        say.out(app);
     }
     if let Some(job) = does.job {
         app.start(job).await?;
@@ -510,7 +534,7 @@ async fn afresh(tx: &mut PgConnection, club: &Club, month: NaiveDate, due: DateT
     if let Some((run, at, told)) = failed {
         if told.is_none() && Utc::now() >= due {
             sqlx::query("UPDATE billing.run SET told_at = now() WHERE id = $1").bind(run).execute(&mut *tx).await?;
-            let say = Say { alarm: "billing_stopped", club: club.id, run: Some(run), words: "a month could not be worked out, so nobody was billed" };
+            let say = Say::new("billing_stopped", &club.name, month, Some(run), NOT_WORKED_OUT);
             return Ok(Does { say: Some(say), job: None });
         }
         // Before its hour nobody waits for it.
@@ -545,16 +569,6 @@ async fn rest(tx: &mut PgConnection, club: &Club, plan: &Kept, zone: Tz) -> Resu
     .fetch_optional(&mut *tx)
     .await?;
     let Some(of) = of else { return Ok(Does::default()) };
-    let in_vain: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM billing.run r WHERE club_id = $1 AND rest_of IS NOT NULL AND state = 'done' AND period_start = $2 AND NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND invoice_id IS NOT NULL)",
-    )
-    .bind(club.id)
-    .bind(month)
-    .fetch_one(&mut *tx)
-    .await?;
-    if in_vain >= IN_VAIN {
-        return Ok(Does::default());
-    }
     sqlx::query("UPDATE billing.by_itself SET looked_at = now() WHERE club_id = $1").bind(club.id).execute(&mut *tx).await?;
     let all = Box::pin(runs::work_out(tx, club, month, false, NewPayers::Named)).await?;
     if only_the_rest(tx, club, month, all).await?.is_empty() {
@@ -577,6 +591,7 @@ pub(super) async fn only_the_rest(db: &mut PgConnection, club: &Club, month: Nai
     .await?
     .into_iter()
     .collect();
+    let given_up = in_vain(db, club.id, month).await?;
     let mut groups: HashMap<i32, Vec<NewItem>> = HashMap::new();
     for item in all {
         // Whoever only had a bill last month has no group.
@@ -586,7 +601,11 @@ pub(super) async fn only_the_rest(db: &mut PgConnection, club: &Club, month: Nai
     }
     let mut out = Vec::new();
     for (_, items) in groups {
-        if !items.iter().any(|i| aside.contains(&i.account_id)) || items.iter().all(|i| i.total_minor == 0) || items.iter().any(|i| i.net_minor < 0) {
+        if items.iter().any(|i| given_up.contains(&i.account_id))
+            || !items.iter().any(|i| aside.contains(&i.account_id))
+            || items.iter().all(|i| i.total_minor == 0)
+            || items.iter().any(|i| i.net_minor < 0)
+        {
             continue;
         }
         let mut free = true;
@@ -595,6 +614,43 @@ pub(super) async fn only_the_rest(db: &mut PgConnection, club: &Club, month: Nai
         }
         if free {
             out.extend(items);
+        }
+    }
+    Ok(out)
+}
+
+/// Payers who were set aside again and again for the same reason. A change to them, to their memberships or to the club may have
+/// settled it, so only what was tried since the last one counts.
+async fn in_vain(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Result<HashSet<Uuid>> {
+    let tries: Vec<(Uuid, Option<Uuid>, Vec<Uuid>, Option<String>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT i.account_id, a.person_id, i.memberships, i.note, i.updated_at FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id JOIN billing.account a ON a.id = i.account_id
+         WHERE r.club_id = $1 AND r.kind = 'bill' AND r.state = 'done' AND r.rest_of IS NOT NULL AND r.period_start = $2 AND i.state = 'held' ORDER BY i.updated_at DESC, i.id DESC",
+    )
+    .bind(club)
+    .bind(month)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut of: HashMap<Uuid, Vec<_>> = HashMap::new();
+    for t in tries {
+        of.entry(t.0).or_default().push(t);
+    }
+    let mut out = HashSet::new();
+    for (account, tries) in of {
+        // The newest ones, as long as the reason is the same.
+        let same: Vec<_> = tries.iter().take_while(|t| t.3 == tries[0].3).take(IN_VAIN).collect();
+        if same.len() < IN_VAIN {
+            continue;
+        }
+        let mut about = vec![account, club];
+        about.extend(same.iter().flat_map(|t| t.2.iter().copied().chain(t.1)));
+        let changed: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.audit_log WHERE occurred_at > $1 AND (subject_id = ANY($2) OR person_id = ANY($2)))")
+                .bind(same[IN_VAIN - 1].4)
+                .bind(about)
+                .fetch_one(&mut *db)
+                .await?;
+        if !changed {
+            out.insert(account);
         }
     }
     Ok(out)
@@ -640,10 +696,7 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
             return Ok(Does::default());
         }
         event(tx, &harbor(), "billing_run.stopped", ("billing_run", run.id), version, json!({})).await?;
-        return Ok(Does {
-            job: None,
-            say: Some(Say { alarm: "billing_stopped", club: club.id, run: Some(run.id), words: "a billing run did not start and waits for a person" }),
-        });
+        return Ok(Does { job: None, say: Some(Say::new("billing_stopped", &club.name, run.period_start, Some(run.id), STOPPED)) });
     }
     if run.needs_approval && !run.approved {
         if run.reminded_at.is_some() {
@@ -654,10 +707,7 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
             .fetch_one(&mut *tx)
             .await?;
         event(tx, &harbor(), "billing_run.waits", ("billing_run", run.id), version, json!({})).await?;
-        return Ok(Does {
-            job: None,
-            say: Some(Say { alarm: "billing_waits", club: club.id, run: Some(run.id), words: "a billing run waits until somebody approves it" }),
-        });
+        return Ok(Does { job: None, say: Some(Say::new("billing_waits", &club.name, run.period_start, Some(run.id), APPROVE)) });
     }
     // The last start is kept outside the database as well. When the database does not know that run, it was put back to an earlier
     // state, and whoever was billed since then would be billed again.
@@ -691,7 +741,7 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
                 .fetch_one(&mut *tx)
                 .await?;
             event(tx, &harbor(), "billing_run.far_below", ("billing_run", run.id), version, json!({})).await?;
-            say = Some(Say { alarm: "billing_below", club: club.id, run: Some(run.id), words: "a billing run came to far less than last month" });
+            say = Some(Say::new("billing_below", &club.name, run.period_start, Some(run.id), BELOW));
         }
     }
     Ok(Does { job: Some(Job::Bill(run.id)), say })
@@ -709,10 +759,7 @@ async fn put_back(tx: &mut PgConnection, club: &Club, plan: &Kept, last: Uuid) -
         .await?;
     audit(tx, &harbor(), "billing_by_itself.paused", ("club", club.id), None, None, Some(json!({ "why": why }))).await?;
     event(tx, &harbor(), "billing_by_itself.paused", ("club", club.id), plan.version + 1, json!({})).await?;
-    Ok(Does {
-        job: None,
-        say: Some(Say { alarm: "billing_stopped", club: club.id, run: None, words: "the database was put back, so no billing starts by itself" }),
-    })
+    Ok(Does { job: None, say: Some(Say::new("billing_stopped", &club.name, plan.month, None, PUT_BACK)) })
 }
 
 /// What a run comes to beside last month.

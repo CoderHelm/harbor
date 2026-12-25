@@ -97,6 +97,11 @@ async fn nobody_billed(w: &World) {
     assert_eq!((w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, w.provider_took().await), (0, 0));
 }
 
+/// The next day, for the look at whoever was set aside.
+async fn a_day_later(w: &World) {
+    sqlx::query("UPDATE billing.by_itself SET hour = 0, looked_at = now() - interval '1 day' WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+}
+
 async fn price(w: &World, n: usize, minor: i64) {
     sqlx::query("UPDATE memberships.membership_price_line SET amount_minor = $2 WHERE membership_id = $1")
         .bind(membership(w, n).await)
@@ -503,14 +508,26 @@ async fn trouble_with_one_payer_sets_only_that_one_aside_and_they_are_billed_lat
     let billing = format!("/v1/billing?club_id={}", w.club);
     assert_eq!(w.get(&billing).await["left_out"][0]["payers"], 1);
 
-    // The trouble is over. Once a day Harbor looks, and bills exactly that payer.
-    sqlx::raw_sql("DROP TRIGGER breaks ON billing.invoice").execute(&w.pool).await.unwrap();
-    sqlx::query("UPDATE billing.by_itself SET hour = 0, looked_at = now() - interval '1 day', once_at = NULL WHERE club_id = $1")
-        .bind(w.club)
-        .execute(&w.pool)
-        .await
-        .unwrap();
+    // Each day Harbor tries once more, and after three times for the same reason only when something has changed.
     due_for(&w, month().0 + Months::new(1), -Duration::days(9)).await;
+    for days in 1..=5 {
+        a_day_later(&w).await;
+        work(&w).await;
+        assert_eq!(all(&w).await.len(), 1 + days.min(3), "on day {days}");
+    }
+    assert_eq!(w.get(&billing).await["left_out"][0]["payers"], 1, "they stay in the list");
+    let payer = format!("/v1/billing/accounts/{}", w.accounts[2]);
+    let r = send(&w.desk, "PATCH", &payer, json!({ "collect": "invoice", "terms_days": 14 }), Some(1)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    a_day_later(&w).await;
+    work(&w).await;
+    assert_eq!(all(&w).await.len(), 5, "something about them has changed");
+    let r = send(&w.desk, "PATCH", &payer, json!({ "collect": "charge" }), Some(2)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // The trouble is over, and Harbor bills exactly that payer.
+    sqlx::raw_sql("DROP TRIGGER breaks ON billing.invoice").execute(&w.pool).await.unwrap();
+    a_day_later(&w).await;
     work(&w).await;
     let runs = all(&w).await;
     let rest = runs.last().unwrap();
