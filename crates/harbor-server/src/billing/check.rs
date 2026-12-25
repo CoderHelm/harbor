@@ -29,7 +29,8 @@ use crate::memberships::known;
 pub struct RunCheck {
     /// Every membership that runs on some day of the month. Each is in exactly one of the three lists.
     pub memberships: i64,
-    /// Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later.
+    /// Billed for the whole month: `paid`, `written_off` when nothing is left to pay and a part was given up, `on_its_way`, or `invoiced`
+    /// when it is paid later.
     pub billed: Vec<Tally>,
     /// Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`, or
     /// `billed_before` by another system.
@@ -132,6 +133,8 @@ struct Standing {
     moving: bool,
     unknown: bool,
     too_much: bool,
+    /// At least a part of it was given up, and not paid.
+    written_off: bool,
 }
 
 pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
@@ -371,7 +374,8 @@ async fn standings(db: &mut PgConnection, invoices: Vec<Uuid>) -> Result<HashMap
         "SELECT s.id, s.total_minor, s.open_minor, a.collect = 'invoice' AS later,
            EXISTS (SELECT 1 FROM billing.payment p WHERE p.invoice_id = s.id AND p.state IN ('sent', 'pending')) AS moving,
            EXISTS (SELECT 1 FROM billing.payment p WHERE p.invoice_id = s.id AND p.state = 'unknown') AS unknown,
-           (SELECT coalesce(sum(p.taken_minor), 0) FROM billing.payment p WHERE p.invoice_id = s.id AND p.cause = 'run' AND p.state = 'paid') > s.total_minor AS too_much
+           (SELECT coalesce(sum(p.taken_minor), 0) FROM billing.payment p WHERE p.invoice_id = s.id AND p.cause = 'run' AND p.state = 'paid') > s.total_minor AS too_much,
+           (SELECT i.written_off_minor > 0 FROM billing.invoice i WHERE i.id = s.id) AS written_off
          FROM billing.invoice_standing s JOIN billing.account a ON a.id = s.account_id WHERE s.id = ANY($1)",
     )
     .bind(invoices)
@@ -583,6 +587,7 @@ fn place(m: &Member, known: &[Stretch], standings: &HashMap<Uuid, Standing>, (fi
     }
     if owed > 0 {
         return Some(match (open, bills.iter().all(|b| b.later || b.open_minor == 0), bills.iter().all(|b| b.moving || b.later || b.open_minor == 0)) {
+            (0, _, _) if bills.iter().any(|b| b.written_off) => Place::Billed("written_off", owed),
             (0, _, _) => Place::Billed("paid", owed),
             (_, true, _) => Place::Billed("invoiced", owed),
             (_, _, true) => Place::Billed("on_its_way", owed),
