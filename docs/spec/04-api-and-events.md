@@ -27,7 +27,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `content.write` | Writing drafts and adding images. What every club shows takes it at every club |
 | `content.publish` | Approving, publishing and calling off, at every club the record is for |
 | `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
-| `desk.use` | Checking people in, selling, counting the drawer and the stock |
+| `desk.use` | Checking people in, selling, counting the stock and the drawer they opened themselves |
 | `access.manage` | Entry rules, cards, desks, doors and machines, what a desk sells and how it can be paid |
 | `documents.read`, `documents.write` | Reading signed copies and letters, and changing templates and what must be signed |
 | `messages.send` | Sending messages, and choosing what is sent and when |

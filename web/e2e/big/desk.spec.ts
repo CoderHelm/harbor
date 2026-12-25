@@ -45,6 +45,8 @@ test("sales say what kind they are, and what was given back is below zero", asyn
   await expect(rows(page).first()).not.toContainText(/[AP]M (GMT|[A-Z]ST)/);
   // What the club took in is not for the desk.
   await expect(page.getByText("Sum of")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Returns", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Payments", exact: true })).toHaveCount(0);
   await shot(page, "sales");
   await page.getByRole("link", { name: "Returns", exact: true }).click();
   await expect(rows(page).first()).toContainText("-$");
@@ -52,6 +54,51 @@ test("sales say what kind they are, and what was given back is below zero", asyn
   await page.getByRole("searchbox", { name: "Search receipts" }).fill("goggles");
   await expect(rows(page).first()).toContainText("Swim goggles");
   expect(await problems(page)).toEqual([]);
+});
+
+test("the desk counts its own drawer without hearing what should be in it", async ({ page }) => {
+  const drawer = (n: number, more = {}) => ({ id: `d${n}`, club_id: club.id, club: club.name, time_zone: club.time_zone, point_id: "point-1", point: "Front desk", currency: "USD", float_minor: 15_000, taken_minor: null, expected_minor: null, counted_minor: null, note: null, opened_by: "Jo Ek", opened_at: `${NOW}T14:00:00Z`, closed_by: null, closed_at: null, ...more });
+  const closed = { taken_minor: 21_060, expected_minor: 36_060, closed_by: "Jo Ek", closed_at: `${NOW}T22:50:00Z` };
+  const before = drawer(2, { ...closed, counted_minor: 36_060, opened_at: "2026-12-21T14:00:00Z", closed_at: "2026-12-21T23:00:00Z" });
+  const others = [drawer(3, { point_id: "point-2", point: "Pool desk", opened_by: "Mina Toure" }), drawer(4, { ...closed, counted_minor: 35_060, note: "Two notes stuck together", opened_by: "Mina Toure", closed_by: "Ola Fenn", closed_at: "2026-12-21T22:00:00Z" })];
+  const give = async (all: boolean) => {
+    await page.route("**/v1/access/points?*", (r) => r.fulfill({ json: [{ id: "point-1", club_id: club.id, name: "Front desk", kind: "desk", version: 1 }, { id: "point-2", club_id: club.id, name: "Pool desk", kind: "desk", version: 1 }] }));
+    await page.route("**/v1/desk/drawers?*", (r) => r.fulfill({ json: all ? [drawer(1), others[0], before, others[1]] : [drawer(1), before] }));
+    await page.route("**/v1/desk/drawers/d1/count", (r) => {
+      const { counted_minor, note } = r.request().postDataJSON() as { counted_minor: number; note?: string };
+      return note ? r.fulfill({ json: drawer(1, { ...closed, counted_minor, note }) }) : r.fulfill({ status: 422, contentType: "application/problem+json", json: { type: "invalid", status: 422, field: "note", detail: "This is not what should be in the drawer. Count it once more. If it stays the same, write what happened." } });
+    });
+  };
+  await world(page, { role: "front-desk", at: "club-0-3" });
+  await give(false);
+  await page.goto("/sales?show=drawers");
+  await expect(page.getByRole("button", { name: "Count and close" })).toHaveCount(1);
+  await expect(page.getByText("Mina Toure")).toHaveCount(0);
+  await shot(page, "drawers-front-desk");
+  await page.getByRole("button", { name: "Count and close" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Total cash in the drawer").fill("350.60");
+  await dialog.getByRole("button", { name: "Close drawer" }).click();
+  await expect(dialog.getByText("This is not what should be in the drawer.")).toBeVisible();
+  await expect(dialog).not.toContainText(/\d\.\d\d|short/i);
+  await shot(page, "drawer-differs");
+  await dialog.getByLabel("What happened").fill("Gave too much change");
+  await dialog.getByRole("button", { name: "Close drawer" }).click();
+  await expect(dialog.getByText("Short", { exact: true })).toBeVisible();
+  await shot(page, "drawer-closed");
+  expect(await problems(page)).toEqual([]);
+  // Whoever runs the club sees the drawers of everybody.
+  await page.unrouteAll();
+  await world(page, { role: "administrator", at: "club-0-3" });
+  await give(true);
+  await page.goto("/sales?show=drawers");
+  await expect(page.getByText("Mina Toure").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Payments", exact: true })).toBeVisible();
+  await shot(page, "drawers-manager");
+  await page.route("**/v1/desk/drawers?*", (r) => r.fulfill({ json: r.request().url().includes("differs=true") ? [others[1], drawer(5, { ...closed, counted_minor: 36_560, club: clubs[4]!.name, note: "A member would not take the change", opened_by: "Sam Rowe", closed_at: "2026-12-20T23:10:00Z" })] : [] }));
+  await page.goto("/sales?show=differs");
+  await expect(page.getByRole("table", { name: "Drawers that did not add up" })).toContainText("$10.00 short");
+  await shot(page, "drawers-differ");
 });
 
 test("stock is one list for a club or for all of them", async ({ page }) => {
@@ -149,7 +196,13 @@ test("two things in the basket are taken in cash or put on the account", async (
   await expect(basket.getByRole("button", { name: "On account" })).toBeVisible();
   await shot(page, "desk-basket");
   await basket.getByRole("button", { name: "Take $11.00" }).click();
-  await expect(page.getByRole("dialog").getByLabel("Cash received")).toBeVisible();
+  // With one way to pay there is nothing to choose, and the change is said while it is typed.
+  const take = page.getByRole("dialog");
+  await expect(take.getByRole("heading", { name: "Cash" })).toBeVisible();
+  await expect(take.getByRole("radio")).toHaveCount(0);
+  await expect(take.getByLabel("Cash received")).toBeFocused();
+  await page.keyboard.type("20");
+  await expect(take.getByRole("status")).toHaveText("Change$9.00");
   await shot(page, "desk-take");
   expect(await problems(page)).toEqual([]);
 });

@@ -16,6 +16,7 @@ import { useMethods, useWay, WayFields } from "./pay";
 type Head = Schemas["SaleHead"];
 type Row = Schemas["ListedSale"];
 type Club = Schemas["Club"];
+type Drawer = Schemas["Drawer"];
 const kinds: Record<string, string> = { sale: "Sale", return: "Return", payment: "Payment" };
 const ways: Record<string, string> = { card_terminal: "Card", cash: "Cash", on_account: "On account", credit: "Account credit", gift_card: "Gift card", check: "Check", wire: "Wire" };
 
@@ -32,24 +33,27 @@ const all = (at: ReturnType<typeof useWhen>): Col<Row>[] => [
   { key: "reason", name: "Reason", width: 200, off: true, cell: (s) => s.reason },
 ];
 const views: View[] = [{ id: "all", name: "All" }, { id: "returns", name: "Returns", where: ["kind:any:return"], without: ["kind"], order: ["created_at", "person", "items", "reason"] }, { id: "payments", name: "Payments", where: ["kind:any:payment"], without: ["kind", "items"] }];
-const besides = [{ name: "Cash drawers", to: "/sales?show=drawers" }, { name: "Ways to pay", to: "/sales?show=ways" }];
+const drawersTab = { name: "Cash drawers", to: "/sales?show=drawers" }, differsTab = { name: "Did not add up", to: "/sales?show=differs" }, waysTab = { name: "Ways to pay", to: "/sales?show=ways" };
+const without = (what: Record<string, string>, key: string) => Object.fromEntries(Object.entries(what).filter(([k]) => k !== key));
 
 /** What was sold, given back and paid at the desks. */
 export function Sales() {
   const [query] = useSearchParams(), { club: one } = useOneClub(), { all: clubs } = useScope(), show = query.get("show"), columns = useColumns(useTimed(all)), currency = useCurrency(), sees = useMay("staff.manage");
+  // What members pay toward their balance is the billing of the club. The desk finds it with each member.
+  const bills = useMay("billing.read"), sells = useMay("desk.use"), tabs = bills ? views : views.filter((v) => v.id !== "payments"), besides = [drawersTab, ...(bills ? [differsTab] : []), ...(sells ? [waysTab] : [])];
   if (show) return (
-    <Page title="Sales" views={<ViewLine views={[...views.map((v, n) => ({ key: v.id, name: v.name, to: n ? `/sales?view=${v.id}` : "/sales", on: false })), ...besides.map((b) => ({ key: b.to, ...b, on: b.to.endsWith(`=${show}`) }))]} />}>
-      {!one ? <ChooseClub>{show === "drawers" ? "Each drawer belongs to one club." : "Each club decides how its desks take money."}</ChooseClub> : show === "drawers" ? <Drawers club={one} /> : <Ways club={one} />}
+    <Page title="Sales" views={<ViewLine views={[...tabs.map((v, n) => ({ key: v.id, name: v.name, to: n ? `/sales?view=${v.id}` : "/sales", on: false })), ...besides.map((b) => ({ key: b.to, ...b, on: b.to.endsWith(`=${show}`) }))]} />}>
+      <div className="under-tabs">{show === "differs" ? <Differs club={one} /> : !one ? <ChooseClub>{show === "drawers" ? "Each drawer belongs to one club." : "Each club decides how its desks take money."}</ChooseClub> : show === "drawers" ? <Drawers club={one} sells={sells} all={bills} /> : <Ways club={one} />}</div>
     </Page>
   );
   const fields: FilterField[] = [
-    { key: "created_at", name: "Day", kind: "day" }, { key: "kind", name: "Kind", kind: "choice", options: options(kinds) }, { key: "method", name: "Paid with", kind: "choice", options: options(ways) },
+    { key: "created_at", name: "Day", kind: "day" }, { key: "kind", name: "Kind", kind: "choice", options: options(bills ? kinds : without(kinds, "payment")) }, { key: "method", name: "Paid with", kind: "choice", options: options(ways) },
     { key: "amount", name: `Amount, in ${currency}`, kind: "money", currency, say: (m) => money(m, currency) }, ...(sees ? [{ key: "by_id", name: "By", kind: "pick" as const, find: find("staff") }] : []), club,
   ];
   return (
     <ListPage<Row>
-      list="desk/sales" title="Sales" noun={["receipt", "receipts"]} hint="Receipt number, member or item" sort="-created_at" first={{ name: "Receipt", width: 120, sort: "number", cell: (s) => String(s.number) }} columns={columns} views={views} fields={fields} besides={besides}
-      to={(s) => `/sales?open=${s.id}`} actions={<LinkButton kind="main" to="/desk">Open front desk</LinkButton>} empty={{ title: "Nothing sold yet", children: "Every sale, return and payment at a desk is listed here." }}
+      list="desk/sales" title="Sales" noun={["receipt", "receipts"]} hint="Receipt number, member or item" sort="-created_at" first={{ name: "Receipt", width: 120, sort: "number", cell: (s) => String(s.number) }} columns={columns} views={tabs} fields={fields} besides={besides}
+      to={(s) => `/sales?open=${s.id}`} actions={sells && <LinkButton kind="main" to="/desk">Open front desk</LinkButton>} empty={{ title: "Nothing sold yet", children: bills ? "Every sale, return and payment at a desk is listed here." : "Every sale and return at a desk is listed here." }}
       panel={(s, close) => { const at = clubs.find((c) => c.id === s.club_id); return at && <SalePanel key={s.id} id={s.id} club={at} onClose={close} />; }}
     />
   );
@@ -69,12 +73,12 @@ function Ways({ club }: { club: Club }) {
 }
 
 function SalePanel({ id, club, onClose }: { id: string; club: Club; onClose: () => void }) {
-  const [returning, setReturning] = useState(false), at = useWhen();
+  const [returning, setReturning] = useState(false), at = useWhen(), sells = useMay("desk.use");
   const sale = useQuery({ queryKey: ["sales", "one", id], queryFn: () => ask(api.GET("/v1/desk/sales/{id}", { params: { path: { id } } })) });
   const s = sale.data, h: Head | undefined = s;
   const left = s?.lines.some((l) => l.returned < l.quantity);
   return (
-    <Panel title={h ? `${kinds[h.kind]} ${h.number}` : "Receipt"} about={h && at(h.created_at, club.time_zone)} follows onClose={onClose} foot={h?.kind === "sale" && left && <Button onClick={() => setReturning(true)}>Return items</Button>}>
+    <Panel title={h ? `${kinds[h.kind]} ${h.number}` : "Receipt"} about={h && at(h.created_at, club.time_zone)} follows onClose={onClose} foot={sells && h?.kind === "sale" && left && <Button onClick={() => setReturning(true)}>Return items</Button>}>
       {sale.error ? <Failed error={sale.error} again={() => sale.refetch()} /> : !s || !h ? <Loading rows={3} /> : (
         <>
           <Sum lines={[...s.lines.map((l): [React.ReactNode, string] => [<>{l.quantity > 1 && `${l.quantity} `}{l.name}{l.off_reason && <small>{money(l.off_minor, h.currency)} off. {l.off_reason}</small>}{l.returned > 0 && <small>{many(l.returned, "returned", "returned")}</small>}</>, money(l.unit_minor * l.quantity - l.off_minor, h.currency)]), ...(h.tax_minor ? [["Tax", money(h.tax_minor, h.currency)] as [string, string]] : [])]} total={[h.kind === "return" ? "Given back" : "Total", money(h.total_minor, h.currency)]} />
@@ -129,22 +133,42 @@ function Return({ sale, club, onClose }: { sale: Schemas["Sale"]; club: Club; on
   );
 }
 
-function Drawers({ club }: { club: Club }) {
+/** Drawers that did not hold what they should have, over every club in sight. */
+function Differs({ club }: { club?: Club }) {
+  const at = useWhen();
+  const drawers = useQuery({ queryKey: ["drawers", club?.id, "differs"], queryFn: () => ask(api.GET("/v1/desk/drawers", { params: { query: { club_id: club?.id, differs: true } } })) });
+  if (drawers.error) return <Failed error={drawers.error} again={() => drawers.refetch()} />;
+  if (!drawers.data) return <Loading />;
+  if (!drawers.data.length) return <p className="quiet">Every drawer that was counted held what it should have.</p>;
+  return (
+    <List label="Drawers that did not add up" first="Closed" rows={drawers.data} id={(d) => d.id} name={(d) => at(d.closed_at!, d.time_zone)} columns={[
+      ...(club ? [] : [{ name: "Club", cell: (d: Drawer) => d.club }]), { name: "Drawer", cell: (d) => d.point }, { name: "Opened by", cell: (d) => d.opened_by }, { name: "Counted by", cell: (d) => d.closed_by }, { name: "Reason", cell: (d) => d.note },
+      { name: "Expected", right: true, cell: (d) => money(d.expected_minor ?? 0, d.currency) }, { name: "Counted", right: true, cell: (d) => money(d.counted_minor ?? 0, d.currency) },
+      { name: "Difference", right: true, phone: true, cell: (d) => { const off = (d.counted_minor ?? 0) - (d.expected_minor ?? 0); return <Problem>{money(Math.abs(off), d.currency)} {off < 0 ? "short" : "over"}</Problem>; } },
+    ]} />
+  );
+}
+
+function Drawers({ club, sells, all }: { club: Club; /** Whether they work at a desk. */ sells: boolean; /** Whether they see the drawers of everybody. */ all: boolean }) {
   const drawers = useDrawers(club.id);
-  const desks = (usePoints(club.id).data ?? []).filter((p) => p.kind === "desk");
+  const desks = (usePoints(sells ? club.id : undefined).data ?? []).filter((p) => p.kind === "desk");
   const [at, setAt] = useState<{ id: string; name: string }>();
   if (drawers.error) return <Failed error={drawers.error} again={() => drawers.refetch()} />;
   if (!drawers.data) return <Loading />;
   const open = drawers.data.filter((d) => !d.closed_at), closed = drawers.data.filter((d) => d.closed_at);
+  const since = (d: Schemas["Drawer"]) => `Open since ${when(d.opened_at, club.time_zone)}${all && d.opened_by ? `, ${d.opened_by}` : ""}`;
   return (
     <>
       <Section title="Now">
         <ul className="lines">
-          {desks.map((p) => { const d = open.find((o) => o.point_id === p.id); return <li key={p.id}><span><strong>{p.name}</strong><small>{d ? `Open since ${when(d.opened_at, club.time_zone)}` : "Closed"}</small></span><Button small onClick={() => setAt(p)}>{d ? "Count and close" : "Open"}</Button></li>; })}
+          {sells
+            ? desks.map((p) => { const d = open.find((o) => o.point_id === p.id); return <li key={p.id}><span><strong>{p.name}</strong>{d ? <small>{since(d)}</small> : all && <small>Closed</small>}</span><Button small onClick={() => setAt(p)}>{d ? "Count and close" : "Open"}</Button></li>; })
+            : open.map((d) => <li key={d.id}><span><strong>{d.point}</strong><small>{since(d)}</small></span></li>)}
         </ul>
+        {!sells && !open.length && <p className="quiet">No drawer is open.</p>}
       </Section>
       {closed.length > 0 && (
-        <Section title="Counted">
+        <Section title={all ? "Counted" : "Your earlier drawers"}>
           <List label="Counted drawers" first="Closed" rows={closed} id={(d) => d.id} name={(d) => when(d.closed_at!, club.time_zone)} sub={(d) => d.point} columns={[
             { name: "By", cell: (d) => d.closed_by }, { name: "Note", cell: (d) => d.note },
             { name: "Counted", right: true, phone: true, cell: (d) => { const off = (d.counted_minor ?? 0) - (d.expected_minor ?? 0); return <>{money(d.counted_minor ?? 0, d.currency)}<small>{off ? <Problem>{money(Math.abs(off), d.currency)} {off < 0 ? "short" : "over"}</Problem> : "Matches"}</small></>; } },
