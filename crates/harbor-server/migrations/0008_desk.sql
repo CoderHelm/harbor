@@ -260,6 +260,8 @@ CREATE TABLE desk.drawer (
   CHECK (counted_minor = expected_minor OR note IS NOT NULL)
 );
 CREATE UNIQUE INDEX drawer_open ON desk.drawer (point_id) WHERE closed_at IS NULL;
+CREATE INDEX drawer_club ON desk.drawer (club_id, closed_at DESC, id DESC);
+CREATE INDEX drawer_differs ON desk.drawer (closed_at DESC, id DESC) WHERE counted_minor <> expected_minor;
 
 CREATE TABLE desk.sale (
   id            uuid PRIMARY KEY,
