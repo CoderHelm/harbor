@@ -2,10 +2,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import api, { ask, Failure, type Key, type Schemas } from "../../api";
 import { choose, useClub } from "../../club";
-import { local, money } from "../../format";
+import { ago, local, many, money } from "../../format";
 import { useKept } from "../../kept";
 import { useSession } from "../../session";
-import { Button, type Column, Dialog, Empty, Failed, List, Loading, Page } from "../../ui";
+import { Button, type Column, Dialog, Empty, Failed, List, Loading, Page, Problem } from "../../ui";
 import { right } from "../settings/rights";
 import "../billing.css";
 
@@ -90,4 +90,23 @@ export const sums = (all: Sum[]) => all.map((s) => money(s.amount_minor, s.curre
 
 export const how: Record<string, string> = { card: "Card", bank: "Bank account", cash: "Cash", check: "Check", wire: "Wire", invoice: "Sent an invoice", none: "No way to pay" };
 export const paymentWord: Record<string, string> = { sent: "Being charged", unknown: "No answer yet", pending: "On its way", paid: "Paid", declined: "Refused", missed: "Never charged" };
+/** When a provider last sent word, and what is wrong when it did not. */
+export function lastNotice(p: Schemas["ProviderAccount"]) {
+  if (p.provider === "demo") return null;
+  if (p.silent) return <Problem>{p.last_notice_at ? `The last one came ${ago(p.last_notice_at)}` : "None yet"}, although Harbor took payments. Look at the provider whether it sends them to the address below.</Problem>;
+  return p.last_notice_at ? ago(p.last_notice_at) : <Problem>None yet</Problem>;
+}
+
+export const lookedWord = (provider: string) => (provider === "adyen" ? "Last dispute report" : "Harbor last looked itself");
+
+/** What Harbor read by itself in the provider's own list or report. */
+export const looked = (p: Schemas["ProviderAccount"]) => (p.looked_at || p.look_failed || p.provider === "adyen") && (
+  <>
+    {(p.looked_at || p.provider === "adyen") && <div>{p.looked_at ? ago(p.looked_at) : "None yet"}</div>}
+    {p.look_failed && <Problem>Not everything could be read the last time. {p.look_failed}</Problem>}
+    {p.found > 0 && <div>{many(p.found, "notice")} found in 30 days that never arrived</div>}
+    {p.left_out > 0 && <div className="quiet">{many(p.left_out, "notice")} left out, about payments Harbor did not take</div>}
+  </>
+);
+
 export const NothingHere = () => <Empty title="Nothing matches">Try other words, or look at all of them.</Empty>;

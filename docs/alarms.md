@@ -106,10 +106,11 @@ Nothing is lost. The next run makes up for the days in between, in order.
 
 ### Billing work that fails
 
-Part of the hourly billing work still failed at a club after three tries. The parts are asking the provider about payments without an answer, installments, debts and payouts.
+Part of the hourly billing work still failed at a club after three tries. The parts are asking the provider about payments without an answer, reading the news that never arrived, installments, debts and payouts.
 
 1. Open the log group `/aws/lambda/harbor-<name>-worker` and search for `billing_work`. The line says which part and which club.
 2. Look at the lines before it for the reason, such as a key of the payment provider that was changed.
+3. For `news that never came`, open **Settings**, **Billing setup**, **Payment provider**. It says whether the provider sends nothing any more, or what Harbor could not read there.
 
 Harbor tries again every hour, and never charges twice for it.
 

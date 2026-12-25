@@ -15,6 +15,7 @@ pub mod fees;
 pub mod invoices;
 pub mod ledger;
 pub mod matching;
+pub mod news;
 pub mod overview;
 pub mod owed;
 pub mod pay_links;
@@ -74,6 +75,7 @@ pub async fn daily(app: &App) -> Vec<&'static str> {
     // The version before this one may still have been at work while the database was changed.
     left.extend(part(app, "earlier payments that failed", None, || failures::read_earlier(&app.pool)).await);
     left.extend(part(app, "payment notices that wait", None, || payments::left_waiting(app)).await);
+    left.extend(part(app, "news that never came", None, || news::look(app)).await);
     let sql = "SELECT id FROM platform.club WHERE state <> 'closed' ORDER BY id";
     let clubs: Vec<Uuid> = match sqlx::query_scalar(sql).fetch_all(&app.pool).await {
         Ok(clubs) => clubs,
