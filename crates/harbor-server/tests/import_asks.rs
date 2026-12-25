@@ -781,8 +781,8 @@ async fn a_merge_without_rights_keeps_the_doubt_about_an_email(pool: PgPool) {
     assert!(detail.contains("cal@example.com") && !detail.contains("ada@example.com"), "{detail}");
 }
 
-/// The migration that brings member sign-in.
-const OWN: i64 = 18;
+/// The migrations that bring member sign-in, in their order.
+const OWN: [i64; 2] = [18, 92];
 const STAFF: &str = r#"{"kind":"staff","name":"Ivy"}"#;
 const KEY: &str = r#"{"kind":"key","name":"Bridge"}"#;
 
@@ -791,7 +791,7 @@ struct Before(PgPool);
 
 impl Before {
     async fn new(pool: PgPool) -> Self {
-        for m in harbor::db::MIGRATIONS.iter().filter(|m| m.version != OWN) {
+        for m in harbor::db::MIGRATIONS.iter().filter(|m| !OWN.contains(&m.version)) {
             sqlx::raw_sql(m.sql.clone()).execute(&pool).await.unwrap();
         }
         Self(pool)
@@ -842,8 +842,9 @@ impl Before {
         id
     }
     async fn update(self) -> PgPool {
-        let own = harbor::db::MIGRATIONS.iter().find(|m| m.version == OWN).unwrap();
-        sqlx::raw_sql(own.sql.clone()).execute(&self.0).await.unwrap();
+        for m in harbor::db::MIGRATIONS.iter().filter(|m| OWN.contains(&m.version)) {
+            sqlx::raw_sql(m.sql.clone()).execute(&self.0).await.unwrap();
+        }
         self.0
     }
 }

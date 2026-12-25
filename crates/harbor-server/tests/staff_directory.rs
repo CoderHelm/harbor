@@ -261,6 +261,10 @@ async fn the_emergency_administrator_only_repairs_the_sign_in(pool: PgPool) {
             continue;
         }
         let r = ask(&b, &all, name, &body).await;
+        if asks == Asks::ItsOwnKey {
+            assert!(matches!(r.status.as_u16(), 401 | 404), "{name}: {} {}", r.status, r.body);
+            continue;
+        }
         assert_eq!(why(&r) == (403, "emergency"), !EMERGENCY.contains(&name), "{name}: {} {}", r.status, r.body);
         assert_ne!(r.status, 401, "{name}");
     }
@@ -430,6 +434,10 @@ async fn a_waiting_role_opens_no_route(pool: PgPool) {
             continue;
         }
         let r = ask(&only, &all, name, &body).await;
+        if matches!(inner, Asks::ItsOwnKey) {
+            assert!(matches!(r.status.as_u16(), 401 | 404), "{name}: {} {}", r.status, r.body);
+            continue;
+        }
         assert_eq!(why(&r), (403, "directory_needed"), "{name} with a role that waits: {}", r.body);
         // With a second role they get exactly what somebody gets who has only that one.
         let (r, same) = (ask(&both, &all, name, &body).await, ask(&kept, &all, name, &body).await);

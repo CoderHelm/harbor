@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use axum::routing::get;
@@ -685,12 +685,13 @@ pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_cal
         .layer(CompressionLayer::new())
 }
 
-/// Says to the app which release answers. Not where other websites and their caches read.
+/// Says to the app which release answers. Not where other websites and their caches read, and not where nothing is
+/// found: a route that is switched off must not differ from an address Harbor does not have.
 async fn says_version(version: Option<HeaderValue>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
     let ours = path.starts_with("/v1/") && !["public", "published", "me", "oauth"].contains(&path[4..].split('/').next().unwrap_or_default());
     let mut answer = next.run(request).await;
-    if let Some(version) = version.filter(|_| ours) {
+    if let Some(version) = version.filter(|_| ours && answer.status() != StatusCode::NOT_FOUND) {
         answer.headers_mut().insert("x-harbor-version", version);
     }
     answer
