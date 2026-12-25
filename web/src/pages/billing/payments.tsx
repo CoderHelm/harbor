@@ -17,15 +17,17 @@ const statuses: Record<string, string> = { paid: "Paid", declined: "Declined", o
 const Standing = ({ row: p }: { row: Payment }) => <span className={p.standing === "paid" ? "quiet" : p.standing === "declined" ? "late" : "stands"}>{paymentWord[p.standing] ?? p.standing}</span>;
 /** What happened in a few words. The panel has the whole sentence. */
 const Short = ({ row: p }: { row: Payment }) => <span className={p.look && p.standing === "paid" ? "stands" : undefined} title={p.look ?? p.decline_text ?? undefined}>{p.in_short}</span>;
-function columnsOf(clubs: Clubs, looking: boolean): Col<Payment>[] {
+function columnsOf(clubs: Clubs, view: string | null): Col<Payment>[] {
   const its = (id: string) => clubs.find((c) => c.id === id), day = (p: Payment) => { const zone = its(p.club_id)?.time_zone; return zone ? dayIn(p.created_at, zone) : dayOf(p.created_at); };
+  // On a phone the reason stands where the status would say the same in every row.
+  const why = view === "look" || view === "declined";
   return [
     { key: "club", name: "Club", width: 190, spare: 4, cell: (p) => its(p.club_id)?.name },
     { key: "on", name: "Date", width: 130, sort: "on", cell: (p) => date(day(p)), phone: "below", small: (p) => <span className="whole">{soon(day(p))}</span> },
     { key: "how", name: "Paid with", width: 180, spare: 5, cell: (p) => p.label ?? how[p.how] },
     { key: "reference", name: "Reference", width: 170, spare: 2, cell: (p) => <span title={p.reference ?? p.provider_ref ?? undefined}>{p.reference ?? p.provider_ref}</span> },
-    { key: "status", name: "Status", width: 150, cell: (p) => <Standing row={p} />, phone: looking ? undefined : "below" },
-    { key: "why", name: "What happened", width: 200, spare: looking ? 6 : 1, held: (p) => p.in_short, cell: (p) => <Short row={p} />, phone: looking ? "below" : undefined },
+    { key: "status", name: "Status", width: 150, cell: (p) => <Standing row={p} />, phone: why ? undefined : "below" },
+    { key: "why", name: "What happened", width: 200, spare: view === "look" ? 6 : 1, held: (p) => p.in_short, cell: (p) => <Short row={p} />, phone: why ? "below" : undefined },
     { key: "refunded", name: "Refunded", width: 120, right: true, off: true, cell: (p) => (p.refunded_minor > 0 ? money(p.refunded_minor, p.currency) : null) },
     { key: "amount", name: "Amount", width: 130, right: true, cell: (p) => money(p.taken_minor ?? p.amount_minor, p.currency), phone: "right" },
   ];
@@ -41,7 +43,7 @@ export function Payments() {
   // A link can open a payment and ask for a refund of it. That goes for this one only, and once.
   const [asked, setAsked] = useState({ id: params.get("open"), refund: Number(params.get("refund")) || undefined });
   useEffect(() => { if (params.has("refund")) setParams((p) => { p.delete("refund"); return p; }, { replace: true }); }, []);
-  const looking = params.has("own") ? params.getAll("where").includes("status:any:look") : params.get("view") === "look", all = useMemo(() => columnsOf(clubs, looking), [clubs, looking]);
+  const view = params.has("own") ? params.getAll("where").find((w) => w.startsWith("status:any:"))?.slice(11) ?? null : params.get("view"), all = useMemo(() => columnsOf(clubs, view), [clubs, view]);
   const columns = useColumns(all);
   if (before) return <Navigate to={`/payments?view=${before}`} replace />;
   const fields: FilterField[] = [

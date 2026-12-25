@@ -111,9 +111,11 @@ test("whoever has one club does not read its name in every row", async ({ page }
 test("payments fit a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await world(page);
-  for (const at of ["/payments", "/payments?view=look"]) {
+  for (const [at, says] of [["/payments", /Paid/], ["/payments?view=look", /Taken back by the bank/], ["/payments?view=declined", /Not enough money/]] as const) {
     await page.goto(at);
-    await expect(page.locator(".phone-rows .row .lead a").first()).toBeVisible();
+    await expect(page.locator(".phone-rows .row .below").filter({ hasText: says }).first()).toBeVisible();
+    // The day is never cut off.
+    expect(await page.locator(".below > span:has(.whole)").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth).length)).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     expect(await problems(page)).toEqual([]);
   }
