@@ -1623,10 +1623,33 @@ async fn everyone_who_pays_a_part_is_on_every_list_and_billed_to_the_cent(pool: 
         assert_eq!((&b["membership_old_id"], &b["members"]), (&json!("m4"), &json!([{ "name": "Fay Lund", "old_id": "fay" }])), "{b}");
     }
     let sheet = String::from_utf8(boss.get(&format!("{path}/billed.csv")).await.bytes).unwrap();
-    assert!(sheet.lines().any(|l| l.starts_with("m4,fay,Fay Lund,,Tidewater Foods,Solo,") && l.ends_with(",13.33,USD,open")), "{sheet}");
+    assert!(sheet.lines().any(|l| l.starts_with("m4,fay,Fay Lund,,Tidewater Foods,Solo,") && l.ends_with(",13.33,USD,open,13.33,0.00,0.00")), "{sheet}");
     let billed: Vec<_> =
         billed.as_array().unwrap().iter().map(|b| (b["payer"].as_str().unwrap(), b["amount_minor"].as_i64().unwrap(), b["state"].as_str().unwrap())).collect();
     assert_eq!(billed, [("Fay Lund", 4_027, "paid"), ("Cy Moss", 2_640, "paid"), ("Tidewater Foods", 1_333, "open")]);
+
+    // A part of the company's bill is paid and the rest given up, which nobody may enter there as paid.
+    let bill: Uuid = sqlx::query_scalar("SELECT id FROM billing.invoice WHERE total_minor = 1333").fetch_one(&pool).await.unwrap();
+    let settle = async |minor: i64, kind: &str| {
+        let put = "INSERT INTO billing.settlement (id, invoice_id, amount_minor, kind, source_id) VALUES (gen_random_uuid(), $1, $2, $3, $1)";
+        sqlx::query(put).bind(bill).bind(minor).bind(kind).execute(&pool).await.unwrap();
+    };
+    let company = async || {
+        let all = boss.get(&format!("{path}/billed")).await.body;
+        let row = all.as_array().unwrap().iter().find(|b| b["payer"] == "Tidewater Foods").unwrap().clone();
+        let sheet = String::from_utf8(boss.get(&format!("{path}/billed.csv")).await.bytes).unwrap();
+        let line = sheet.lines().find(|l| l.contains(",Tidewater Foods,")).unwrap().split(",USD,").nth(1).unwrap().to_string();
+        (json!([row["state"], row["bill_minor"], row["paid_minor"], row["written_off_minor"]]), line)
+    };
+    settle(500, "payment").await;
+    settle(833, "write_off").await;
+    assert_eq!(company().await, (json!(["written off", 1_333, 500, 833]), "written off,13.33,5.00,8.33".into()));
+    settle(-833, "write_off").await;
+    assert_eq!(company().await, (json!(["open", 1_333, 500, 0]), "open,13.33,5.00,0.00".into()));
+    let credit = json!({ "amount_minor": 1_333, "reason": "Never came" });
+    let credited = boss.send("POST", &format!("/v1/invoices/{bill}/credit"), Some(credit)).await;
+    assert_eq!(credited.status, 201, "{}", credited.body);
+    assert_eq!(company().await, (json!(["credited", 1_333, 0, 0]), "credited,13.33,0.00,0.00".into()));
 }
 
 /// Bills everybody in a run, and says whether it was ready to begin. The first run of a club
