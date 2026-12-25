@@ -5334,6 +5334,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/rules/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Places spread over the list of rules, for moving through it quickly. */
+        get: operations["markRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rules/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page of the rules for freezes, for leaving, for changing plan and for exceptions, and of the kinds of freeze and the reasons they name. */
+        get: operations["pageRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/run-by": {
         parameters: {
             query?: never;
@@ -7843,7 +7877,7 @@ export interface components {
             names: Record<string, never>;
             /** Format: date */
             on: string;
-            /** @description The whole rule in a few sentences. Given for a freeze rule. */
+            /** @description The whole rule in a few sentences. Given for a rule about freezes, leaving, changing plan or exceptions. */
             says?: string | null;
             sold?: components["schemas"]["ContentSold"] | null;
             title: string;
@@ -12859,7 +12893,10 @@ export interface components {
              * @description The first and the last day of a price or a discount.
              */
             starts_on?: string | null;
-            /** @description `live`, `later` when its day has not come, `draft` when it was never published, or `gone`. */
+            /**
+             * @description `live`, `later` when its day has not come, `draft` when it was never published, `not_applied` when it was
+             *     published before Harbor followed it, or `gone`.
+             */
             state: string;
             /** @description What tells it from the next one, in words, beside its clubs. */
             summary: string[];
@@ -13661,6 +13698,37 @@ export interface components {
             /** Format: int32 */
             waitlist_cutoff_minutes: number;
             who: string;
+        };
+        RulePage: components["schemas"]["ListPlace"] & {
+            rows: components["schemas"]["RuleRow"][];
+        };
+        RuleRow: {
+            /**
+             * Format: date-time
+             * @description Since when it waits for a second person. Null when it does not.
+             */
+            asked_at?: string | null;
+            /** Format: date-time */
+            changed_at: string;
+            changed_by?: string | null;
+            /** @description How far its draft is: `writing`, `asked`, `sent_back` or `approved`. Null without one. */
+            draft?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description `freeze_policy`, `cancel_policy`, `plan_change`, `exception_rule`, `freeze_kind` or `reason`. */
+            kind: string;
+            name: string;
+            /** @description What it says in each of its fields, in words, by the name of the field. `early` is what leaving early costs. */
+            says: {
+                [key: string]: string;
+            };
+            /**
+             * @description `live`, `later` when its day has not come, `draft` when it was never published, `not_applied` when it was
+             *     published before rules like it were followed, or `gone`.
+             */
+            state: string;
+            /** @description The club it is for, or how many there are. */
+            where: string;
         };
         RunAction: {
             /** @description `approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`. Only a person can approve, start or resume. */
@@ -26955,6 +27023,106 @@ export interface operations {
                 };
             };
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    markRules: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListMarks"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pageRules: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulePage"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

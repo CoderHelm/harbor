@@ -4,7 +4,6 @@ import { Navigate, useNavigate, useParams, useSearchParams } from "react-router"
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { ago, local, money } from "../../format";
-import { find } from "../../lists";
 import { useScope } from "../../scope";
 import { useMay } from "../../session";
 import { Bone, Button, type Col, Empty, Failed, type FilterField, LinkButton, ListPage, Loading, Page, Panel, type View } from "../../ui";
