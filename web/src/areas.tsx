@@ -118,7 +118,7 @@ const all: Place[] = [
   { area: "Settings", part: "People", name: "Staff", to: "/settings/staff", page: StaffList, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite users" },
   { area: "Settings", part: "People", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", part: "People", name: "Sign in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
-  { area: "Settings", part: "People", name: "Members' sign in", to: "/settings/member-sign-in", page: MemberWays, needs: ["settings.manage"], inner: { ":id": MemberWay }, also: "passkeys passwords address" },
+  { area: "Settings", part: "People", name: "Members' sign-in", to: "/settings/member-sign-in", page: MemberWays, needs: ["settings.manage"], inner: { ":id": MemberWay }, also: "passkeys passwords address" },
   { area: "Settings", part: "People", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
   { area: "Settings", part: "Rules", name: "Schedule and booking", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications set up" },
   { area: "Settings", part: "Rules", name: "Automatic messages", to: "/settings/messages", page: Messages, needs: ["content.read"], inner: { ":kind": Messages, ":kind/:id/*": Entry }, also: "email text templates reminders" },

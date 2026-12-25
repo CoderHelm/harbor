@@ -27,7 +27,7 @@ To take somebody out, open the menu beside them and choose **Take out of the hou
 
 1. Under **Who may do what**, press **Add**.
 2. Choose the other person and what they are to each other.
-3. Tick what is allowed: book, pay, see everything, sign, pick up.
+3. Tick what is allowed: book, pay, see the details, sign, pick up.
 4. If it should end by itself, choose a last day.
 5. Press **Add**. Harbor may ask you to sign in again first.
 

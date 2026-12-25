@@ -35,7 +35,7 @@ An email is also how a member signs in, so a wrong one lets somebody else in. Ch
 3. Write how you know that it is theirs, such as: came to the desk with a passport.
 4. Press **Save**. Harbor may ask you to sign in again first.
 
-Harbor writes to the old email, and whoever reads it can say that it was not them. Then nobody can sign in as this person until it is settled under **Settings**, **Members' sign-in**, **Changed emails**. The member cannot pay online until they have signed in with the new one.
+Harbor writes to the old email, and whoever reads it can say that it was not them. Then nobody can sign in as this person until it is settled under **Members**, **Changed emails**. The member cannot pay online until they have signed in with the new one.
 
 When the person is known at a club you do not work at, that club has to agree, because the email signs them in there too. Harbor names the clubs you may see. Ask somebody who can edit members at all of them.
 
