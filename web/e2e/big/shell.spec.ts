@@ -186,3 +186,23 @@ for (const width of [1440, 390]) test(`the line about who charges stands where t
     expect(under, to).toBeLessThanOrEqual(1);
   }
 });
+
+test("a filled button stays as easy to read under the mouse", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.goto("/settings/keys/new");
+    const button = page.getByRole("button", { name: "Add key", exact: true });
+    const look = () => button.evaluate((b) => { const s = getComputedStyle(b); return { opacity: s.opacity, background: s.backgroundColor }; });
+    for (const kind of ["main", "blue"]) {
+      await button.evaluate((b, kind) => { b.className = `button ${kind}`; }, kind);
+      await page.mouse.move(0, 0);
+      const rest = await look();
+      await button.hover();
+      const over = await look();
+      expect(over.opacity).toBe("1");
+      expect(over.background).not.toBe(rest.background);
+      expect(await problems(page, ".button")).toEqual([]);
+    }
+  }
+});
