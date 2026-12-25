@@ -66,7 +66,8 @@ async fn asked(w: &World, n: usize) -> Result<u32> {
 }
 
 /// From the moment on in which Harbor gave up waiting: it finds out by itself what it can, and lists the rest.
-async fn all_ends_well(mut w: World, amount: i64, bills: &[Value]) -> Result<()> {
+/// With `finds_all` the provider can be asked for a payment by its number, so after a night nothing is left open.
+async fn all_ends_well(mut w: World, amount: i64, bills: &[Value], finds_all: bool) -> Result<()> {
     until_these_are_paid(&w, &[0, 1]).await?;
     for n in [0, 1] {
         ensure!(asked(&w, n).await? == 1, "the charge of Ada{n} was answered in time, and asked for {} times", asked(&w, n).await?);
@@ -81,11 +82,22 @@ async fn all_ends_well(mut w: World, amount: i64, bills: &[Value]) -> Result<()>
     }
     w.nights_without_word(1).await?;
     ensure!(is_paid(&w, 2).await?, "the provider answers again, and Harbor did not find out by itself what became of it: {:?}", w.payments(2).await?);
-    says_that_it_does_not_know(&w, 3).await?;
+    if finds_all {
+        ensure!(is_paid(&w, 3).await?, "the provider can say that it took the money, and Harbor did not find out: {:?}", w.payments(3).await?);
+        let lost = w.payments(LOST).await?;
+        ensure!(
+            lost.last().is_some_and(|p| p["state"] == "missed"),
+            "the provider can say that it never had the charge, and Harbor did not find out: {lost:?}"
+        );
+    } else {
+        says_that_it_does_not_know(&w, 3).await?;
+    }
     // The notice comes for what was taken. Of the last one nobody ever hears.
     w.deliver().await?;
     ensure!(is_paid(&w, 3).await?, "the notice came, and the charge is not paid: {:?}", w.payments(3).await?);
-    says_that_it_does_not_know(&w, LOST).await?;
+    if !finds_all {
+        says_that_it_does_not_know(&w, LOST).await?;
+    }
     for n in 0..LOST {
         ensure!(w.times_taken_from(n).await? == 1, "Ada{n} paid {} times", w.times_taken_from(n).await?);
     }
@@ -99,7 +111,7 @@ async fn a_run_with_slow_answers(stripe: bool) -> Result<()> {
     let run = w.preview().await?;
     w.act(&run, json!({ "action": "start" })).await?;
     w.asked_all(&run).await?;
-    all_ends_well(w, PRICE, &[]).await
+    all_ends_well(w, PRICE, &[], stripe).await
 }
 
 #[tokio::test]
@@ -133,5 +145,5 @@ async fn staff_charge_and_are_answered_late_or_never() -> Result<()> {
         let said = said.done()?;
         ensure!(matches!(said["state"].as_str(), Some("sent" | "unknown" | "paid")), "whoever pressed the button was told {said}");
     }
-    all_ends_well(w, LOCKER, &bills).await
+    all_ends_well(w, LOCKER, &bills, false).await
 }

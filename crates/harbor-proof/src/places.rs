@@ -220,7 +220,9 @@ impl Places {
             ensure!(account["currency"] == m.currency, "a bill in {} is kept in another currency: {account}", m.currency);
             if clubs.contains(&m.club) {
                 let once = [(m.amount, m.currency.to_string(), State::Taken, m.shopper.clone())];
-                ensure!(taken == once, "NOT TAKEN ONCE: {m:?} is {taken:?} at the provider");
+                if taken != once {
+                    bail!("NOT TAKEN ONCE: {m:?} is {taken:?} at the provider. {}", self.what_stands_at(m).await?);
+                }
                 ensure!(number(&account, "/owes_minor") == 0, "{m:?} was paid, and Harbor says they owe something: {account}");
             } else {
                 ensure!(taken.is_empty(), "{m:?} was taken by a club that has no key: {taken:?}");
@@ -230,6 +232,22 @@ impl Places {
         }
         ensure!(whose.is_empty(), "money was taken from accounts that owe nothing: {whose:?}");
         Ok(())
+    }
+
+    /// What Harbor has for a month that was not taken: its membership, who charges the club, and what its runs did.
+    async fn what_stands_at(&self, m: &Month) -> Result<Value> {
+        let found: (Value,) = sqlx::query_as(
+            "SELECT jsonb_build_object(
+               'memberships', (SELECT jsonb_agg(to_jsonb(x) || jsonb_build_object('harbor_from', billing.harbor_from(x.id))) FROM memberships.membership x WHERE x.account_id = $1::uuid),
+               'charged_by', (SELECT jsonb_agg(to_jsonb(r)) FROM platform.run_by r WHERE r.club_id = $2::uuid),
+               'runs', (SELECT jsonb_agg(to_jsonb(r)) FROM billing.run r WHERE r.club_id = $2::uuid),
+               'items', (SELECT jsonb_agg(to_jsonb(i)) FROM billing.run_item i WHERE i.account_id = $1::uuid))",
+        )
+        .bind(&m.account)
+        .bind(&self.clubs[m.club])
+        .fetch_one(&self.w.pool)
+        .await?;
+        Ok(found.0)
     }
 
     /// Every sum of a run is of one currency, and holds nothing of another.

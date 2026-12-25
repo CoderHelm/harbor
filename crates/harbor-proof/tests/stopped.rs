@@ -173,21 +173,19 @@ async fn a_question_comes_after_somebody_let_go() -> Result<()> {
     x.charge_goes_through_anew().await
 }
 
-/// They have two cards. One charge waits with the first, one that staff asked for later waits with the second, and then
-/// somebody lets go of the first. Whether that was right is for a person to say, so neither card is charged for now.
+/// They have two cards, and a charge waits with the first. Staff cannot charge the second meanwhile, not for another bill
+/// either, so letting go of a charge never leaves one behind that waits with another card.
 #[tokio::test]
-async fn letting_go_of_one_card_stops_what_waits_with_another() -> Result<()> {
+async fn nothing_is_asked_of_another_card_while_a_charge_waits() -> Result<()> {
     let Some(mut x) = a_charge_waits_of(Member::with_a_spare_card(), At::Adyen).await? else { return Ok(()) };
     x.w.minutes(JUST_BEFORE + 4)?;
     ensure!(x.w.use_spare_card(0).await?, "the other card could not be chosen");
     let towels = x.w.rents_a_locker(0, LOCKER / 2).await?;
-    x.cloud.post("payments", &[Post::Kept]);
-    let other = id(&x.w.charge(0, LOCKER / 2, Some(&towels)).await?.done()?);
-    let waits = x.w.get(&format!("/v1/payments/{other}")).await?;
-    ensure!(waits["state"] == "sent" && x.w.times_taken_from(0).await? == 1, "nothing waits with the other card, so this story shows nothing: {waits}");
+    let said = x.w.charge(0, LOCKER / 2, Some(&towels)).await?;
+    ensure!(said.status == 409, "the other card was charged while a charge had no answer: {} {}", said.status, said.body);
     x.somebody_lets_go().await?;
     x.question_comes().await?;
-    x.ends(0, "somebody let go of a charge while another waited with the other card").await
+    x.ends(0, "somebody had let go of the charge that waited").await
 }
 
 /// The provider was asked in the last minute in which it may be, and its answer takes longer than that.
