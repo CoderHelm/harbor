@@ -18,6 +18,27 @@ pub(super) fn listed(names: &[String], what: &str) -> String {
     }
 }
 
+pub(super) fn amount<'a>(v: &'a Values, field: &str) -> Option<(i64, &'a str)> {
+    let m = v.get(field)?;
+    Some((m["amount_minor"].as_i64()?, m["currency"].as_str()?))
+}
+
+fn said(v: &Values, field: &str) -> Option<String> {
+    amount(v, field).map(|(minor, currency)| format!("{} {currency}", money::format(minor, currency)))
+}
+
+fn on(plans: &[String]) -> String {
+    if plans.is_empty() { String::new() } else { format!(" on {}", listed(plans, "plans")) }
+}
+
+fn at(clubs: &[String]) -> String {
+    if clubs.is_empty() { String::new() } else { format!(" at {}", listed(clubs, "clubs")) }
+}
+
+fn times(n: i64) -> String {
+    if n == 1 { "once".into() } else { format!("{n} times") }
+}
+
 /// What a freeze rule allows and asks for. `kind` is named when it is not the ordinary freeze.
 pub(super) fn freeze(v: &Values, kind: Option<&str>, plans: &[String], clubs: &[String]) -> String {
     let number = |f: &str| v.get(f).and_then(Value::as_i64);
@@ -30,8 +51,7 @@ pub(super) fn freeze(v: &Values, kind: Option<&str>, plans: &[String], clubs: &[
         Some(kind) => format!("{kind}: members"),
         None => "Members".into(),
     };
-    let on = if plans.is_empty() { String::new() } else { format!(" on {}", listed(plans, "plans")) };
-    let at = if clubs.is_empty() { String::new() } else { format!(" at {}", listed(clubs, "clubs")) };
+    let (on, at) = (on(plans), at(clubs));
     let once = number("max_days").map(|n| format!("{} at a time", days(n)));
     let all = number("days_a_year").filter(|_| counts).map(|n| format!("{} in {year}", days(n)));
     let long = match (once, all) {
@@ -39,14 +59,13 @@ pub(super) fn freeze(v: &Values, kind: Option<&str>, plans: &[String], clubs: &[
         (Some(one), None) | (None, Some(one)) => format!("up to {one}"),
         (None, None) => "for as long as they like".into(),
     };
-    let cost = v.get("monthly_fee").and_then(|m| Some((m["amount_minor"].as_i64()?, m["currency"].as_str()?))).filter(|m| m.0 > 0);
-    let cost = match cost {
-        Some((minor, currency)) => format!("for {} {currency} {}", money::format(minor, currency), if yes("fee_once") { "once" } else { "a month" }),
+    let cost = match said(v, "monthly_fee").filter(|_| amount(v, "monthly_fee").is_some_and(|m| m.0 > 0)) {
+        Some(fee) => format!("for {fee} {}", if yes("fee_once") { "once" } else { "a month" }),
         None => "at no cost".into(),
     };
     let mut out = vec![format!("{who}{on}{at} can freeze {long}, {cost}.")];
     if let Some(n) = number("times_a_year").filter(|_| counts) {
-        out.push(format!("They can do it {} in {year}.", if n == 1 { "once".into() } else { format!("{n} times") }));
+        out.push(format!("They can do it {} in {year}.", times(n)));
     }
     if let Some(n) = number("min_days").filter(|n| *n > 1) {
         out.push(format!("A freeze is at least {}.", days(n)));
@@ -82,6 +101,70 @@ pub(super) fn freeze(v: &Values, kind: Option<&str>, plans: &[String], clubs: &[
     out.join(" ")
 }
 
+/// What leaving asks for and costs. The notice and the shortest stay are not here, as they stand on each plan.
+pub(super) fn leaving(v: &Values, plans: &[String], clubs: &[String], reasons: &[String]) -> String {
+    let number = |f: &str| v.get(f).and_then(Value::as_i64);
+    let text = |f: &str| v.get(f).and_then(Value::as_str);
+    let mut out = Vec::new();
+    let end = if text("ends") == Some("month") { "at the end of the month in which their notice is over" } else { "when their notice is over" };
+    out.push(format!("Members{}{} can leave {end}.", on(plans), at(clubs)));
+    if let Some(n) = number("cooling_days").filter(|n| *n > 0) {
+        out.push(format!("Whoever leaves within {} of joining gets everything back.", days(n)));
+    }
+    let early = super::rule_find::early(v);
+    let early = match text("early_is") {
+        _ if early.is_empty() => String::new(),
+        Some("months") | Some("amount") => format!("{early}, and never more than what is left"),
+        _ if early == "Nothing" => "nothing".into(),
+        _ => early,
+    };
+    if !early.is_empty() {
+        out.push(format!("Leaving before the shortest stay is over costs {early}."));
+    }
+    match reasons {
+        [] => {}
+        [one] => out.push(format!("It costs nothing when the reason is {one}.")),
+        [rest @ .., last] => out.push(format!("It costs nothing when the reason is {} or {last}.", rest.join(", "))),
+    }
+    let offers: Vec<&str> = v.get("offer").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+    let offers: Vec<&str> =
+        [("freeze", "a freeze"), ("plan", "another plan")].iter().filter(|(code, _)| offers.contains(code)).map(|(_, words)| *words).collect();
+    if !offers.is_empty() {
+        out.push(format!("Staff offer {} first.", offers.join(" or ")));
+    }
+    out.join(" ")
+}
+
+/// When somebody may go to another plan.
+pub(super) fn changing(v: &Values, from: &[String], into: &[String], clubs: &[String]) -> String {
+    let to = if into.is_empty() { "to any other plan".into() } else { format!("to {}", listed(into, "other plans")) };
+    let begins = if v.get("begins").and_then(Value::as_str) == Some("month") { "on the first day of a month" } else { "on any day" };
+    let mut out = vec![format!("Members{}{} can change {to} {begins}.", on(from), at(clubs))];
+    if let Some(n) = v.get("times_a_year").and_then(Value::as_i64) {
+        out.push(format!("They can do it {} in any twelve months.", times(n)));
+    }
+    if v.get("no_cheaper").and_then(Value::as_bool) == Some(true) {
+        out.push("They cannot go to a cheaper plan before their shortest stay is over.".into());
+    }
+    out.join(" ")
+}
+
+/// From when somebody else has to agree to an exception.
+pub(super) fn exceptions(v: &Values, clubs: &[String]) -> String {
+    let at = at(clubs);
+    let when: Vec<String> = [
+        said(v, "second_amount").map(|m| format!("gives up more than {m}")),
+        v.get("second_days").and_then(Value::as_i64).map(|n| format!("goes over a limit by more than {}", days(n))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if when.is_empty() {
+        return format!("Exceptions{at} do not need a second person.");
+    }
+    format!("A second person has to agree when an exception{at} {}.", when.join(" or "))
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -110,6 +193,50 @@ mod tests {
              They can do it 2 times in each year since they joined. A freeze is at least 7 days. They ask for it at least 1 day ahead. It starts on the first day of a month. \
              They cannot freeze in the first 90 days of a membership, while a payment is late or after a cancellation. Staff have to see this first: A letter. \
              Their shortest stay does not get longer."
+        );
+    }
+
+    #[test]
+    fn leaving_is_said_with_its_cost() {
+        let own = |names: &[&str]| names.iter().map(|n| (*n).to_string()).collect::<Vec<_>>();
+        let says = |rule: serde_json::Value, reasons: &[&str]| super::leaving(rule.as_object().unwrap(), &own(&["Annual"]), &[], &own(reasons));
+        assert_eq!(
+            says(
+                json!({ "cooling_days": 14, "early_is": "part", "early_percent": 50, "ends": "month", "offer": ["plan", "freeze"] }),
+                &["Health", "Moved away"]
+            ),
+            "Members on Annual can leave at the end of the month in which their notice is over. Whoever leaves within 14 days of joining gets everything back. \
+             Leaving before the shortest stay is over costs 50% of what is left. It costs nothing when the reason is Health or Moved away. Staff offer a freeze or another plan first."
+        );
+        assert_eq!(
+            says(json!({ "cooling_days": 0, "early_is": "months", "early_months": 1 }), &[]),
+            "Members on Annual can leave when their notice is over. Leaving before the shortest stay is over costs 1 month, and never more than what is left."
+        );
+        assert!(says(json!({ "early_is": "part", "early_percent": 0 }), &[]).ends_with("is over costs nothing."));
+        // Nothing is said of an amount that nobody has written yet.
+        assert_eq!(says(json!({ "early_is": "amount" }), &[]), "Members on Annual can leave when their notice is over.");
+    }
+
+    #[test]
+    fn changing_plan_and_exceptions_are_said() {
+        let own = |names: &[&str]| names.iter().map(|n| (*n).to_string()).collect::<Vec<_>>();
+        assert_eq!(super::changing(json!({}).as_object().unwrap(), &[], &[], &[]), "Members can change to any other plan on any day.");
+        assert_eq!(
+            super::changing(
+                json!({ "begins": "month", "times_a_year": 1, "no_cheaper": true }).as_object().unwrap(),
+                &own(&["Annual"]),
+                &own(&["Family"]),
+                &own(&["North"])
+            ),
+            "Members on Annual at North can change to Family on the first day of a month. They can do it once in any twelve months. They cannot go to a cheaper plan before their shortest stay is over."
+        );
+        assert_eq!(super::exceptions(json!({}).as_object().unwrap(), &[]), "Exceptions do not need a second person.");
+        assert_eq!(
+            super::exceptions(
+                json!({ "second_amount": { "amount_minor": 5000, "currency": "USD" }, "second_days": 14 }).as_object().unwrap(),
+                &own(&["North"])
+            ),
+            "A second person has to agree when an exception at North gives up more than 50.00 USD or goes over a limit by more than 14 days."
         );
     }
 

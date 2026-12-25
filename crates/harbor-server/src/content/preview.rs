@@ -82,7 +82,7 @@ pub struct Preview {
     #[schema(value_type = Object)]
     pub values: Values,
     pub facts: Vec<Fact>,
-    /// The whole rule in a few sentences. Given for a freeze rule.
+    /// The whole rule in a few sentences. Given for a rule about freezes, leaving, changing plan or exceptions.
     pub says: Option<String>,
     pub sold: Option<Sold>,
     /// What the words in braces turn into for this person.
@@ -165,7 +165,7 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     if let Some(s) = &sold {
         called.insert(s.id, s.title.clone());
     }
-    let says = if this.kind == "freeze_policy" { Some(freeze(&mut db, &this).await?) } else { None };
+    let says = says(&mut db, &this).await?;
     Ok(Json(Preview {
         on,
         says,
@@ -180,14 +180,24 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     }))
 }
 
-async fn freeze(db: &mut PgConnection, this: &Version) -> Result<String> {
+async fn says(db: &mut PgConnection, this: &Version) -> Result<Option<String>> {
+    if !matches!(this.kind.as_str(), "freeze_policy" | "cancel_policy" | "plan_change" | "exception_rule") {
+        return Ok(None);
+    }
     let known = names(db, &ids_in(&this.values)).await?;
     let called = |ids: Vec<Uuid>| ids.iter().map(|id| known.get(id).cloned().unwrap_or_else(|| "something removed".into())).collect::<Vec<_>>();
+    let (v, plans, clubs) = (&this.values, called(this.ids("products")), called(this.ids("clubs")));
+    match this.kind.as_str() {
+        "cancel_policy" => return Ok(Some(sentence::leaving(v, &plans, &clubs, &called(this.ids("free_for"))))),
+        "plan_change" => return Ok(Some(sentence::changing(v, &plans, &called(this.ids("into")), &clubs))),
+        "exception_rule" => return Ok(Some(sentence::exceptions(v, &clubs))),
+        _ => {}
+    }
     let kind = this.ids("freeze_kind").first().copied();
     let ordinary: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT FROM memberships.freeze_kind WHERE item_id = $1 AND code = 'ordinary')").bind(kind).fetch_one(db).await?;
     let kind = kind.filter(|_| !ordinary).and_then(|k| known.get(&k));
-    Ok(sentence::freeze(&this.values, kind.map(String::as_str), &called(this.ids("products")), &called(this.ids("clubs"))))
+    Ok(Some(sentence::freeze(v, kind.map(String::as_str), &plans, &clubs)))
 }
 
 fn after_ids(this: &Version, shelf: &Shelf, product: Option<Uuid>) -> Vec<Uuid> {
