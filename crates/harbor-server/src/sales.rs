@@ -731,24 +731,34 @@ pub struct SaleFilter {
     pub limit: Option<i64>,
 }
 
-/// Desk sales, returns and payments, newest first.
+/// Who may see what was sold: whoever works at the desk, and whoever follows the money of the club.
+pub const SEES: &[&str] = &["desk.use", "billing.read"];
+
+fn sees(caller: &Caller, club: Uuid, what: &str) -> Result<()> {
+    caller.need_of("desk.use", club, what).or_else(|_| caller.need_of("billing.read", club, what))
+}
+
+/// Desk sales and returns, newest first. Payments toward a balance are there for one person, or with the right to read the
+/// billing of the club.
 #[utoipa::path(get, path = "/v1/desk/sales", operation_id = "listSales", tag = "Desk sales", params(SaleFilter), responses((status = 200, body = Vec<SaleHead>)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SaleFilter>) -> Result<Json<Vec<SaleHead>>> {
-    let clubs = caller.clubs("desk.use")?;
+    let clubs = caller.clubs_of(SEES)?;
     if let Some(club) = q.club_id {
-        caller.need_at("desk.use", club)?;
+        sees(&caller, club, "club")?;
         Club::read(&mut *app.pool.acquire().await?, club).await?;
     }
     Ok(Json(
         sqlx::query_as(crate::db::fixed(format!(
             "{HEAD} WHERE ($1::uuid IS NULL OR s.club_id = $1) AND ($2::uuid IS NULL OR s.person_id = $2) AND ($3::bigint IS NULL OR s.number = $3)
-               AND ($4::uuid[] IS NULL OR s.club_id = ANY($4)) ORDER BY s.created_at DESC, s.id DESC LIMIT $5"
+               AND ($4::uuid[] IS NULL OR s.club_id = ANY($4)) AND (s.kind <> 'payment' OR $2 IS NOT NULL OR $6::uuid[] IS NULL OR s.club_id = ANY($6))
+             ORDER BY s.created_at DESC, s.id DESC LIMIT $5"
         )))
         .bind(q.club_id)
         .bind(q.person_id)
         .bind(q.number)
         .bind(clubs)
         .bind(q.limit.unwrap_or(30).clamp(1, 200))
+        .bind(caller.clubs_or_none("billing.read"))
         .fetch_all(&app.pool)
         .await?,
     ))
@@ -758,21 +768,25 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SaleFi
 #[utoipa::path(get, path = "/v1/desk/sales/{id}", operation_id = "readSale", tag = "Desk sales", params(("id" = Uuid, Path)),
     responses((status = 200, body = Sale), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Sale>> {
-    caller.need_any(&["desk.use"])?;
+    caller.need_any(SEES)?;
     let sale = read_sale(&mut *app.pool.acquire().await?, id).await?;
-    caller.need_of("desk.use", sale.head.club_id, "sale")?;
+    sees(&caller, sale.head.club_id, "sale")?;
     Ok(Json(sale))
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
 pub struct Drawer {
     pub id: Uuid,
+    pub club_id: Uuid,
+    pub club: String,
+    /// Of the club, so the time can be read as its clock shows it.
+    pub time_zone: String,
     pub point_id: Uuid,
     pub point: String,
     pub currency: String,
     pub float_minor: i64,
-    /// Cash taken less cash given back since it was opened.
-    pub taken_minor: i64,
+    /// Cash taken less cash given back since it was opened. Null until it is counted, so that the count is a real one.
+    pub taken_minor: Option<i64>,
     pub opened_by: Option<String>,
     pub opened_at: DateTime<Utc>,
     pub expected_minor: Option<i64>,
@@ -781,22 +795,49 @@ pub struct Drawer {
     pub closed_by: Option<String>,
     pub closed_at: Option<DateTime<Utc>>,
 }
-const DRAWER: &str = "SELECT d.id, d.point_id, p.name AS point, d.currency::text AS currency, d.float_minor, d.opened_by->>'name' AS opened_by, d.opened_at,
-    d.expected_minor, d.counted_minor, d.note, d.closed_by->>'name' AS closed_by, d.closed_at,
-    coalesce((SELECT sum(CASE s.kind WHEN 'return' THEN -sp.amount_minor ELSE sp.amount_minor END) FROM desk.sale_payment sp JOIN desk.sale s ON s.id = sp.sale_id WHERE sp.drawer_id = d.id), 0)::bigint
-      - coalesce((SELECT sum(amount_minor) FROM desk.drawer_refund WHERE drawer_id = d.id), 0)::bigint AS taken_minor
-  FROM desk.drawer d JOIN access.point p ON p.id = d.point_id";
+/// Cash taken less cash given back since the drawer `d` was opened.
+const TAKEN: &str = "(coalesce((SELECT sum(CASE s.kind WHEN 'return' THEN -sp.amount_minor ELSE sp.amount_minor END) FROM desk.sale_payment sp JOIN desk.sale s ON s.id = sp.sale_id WHERE sp.drawer_id = d.id), 0)::bigint
+      - coalesce((SELECT sum(amount_minor) FROM desk.drawer_refund WHERE drawer_id = d.id), 0)::bigint)";
 
-/// The drawers of a club: those open now, then the last ones counted.
-#[utoipa::path(get, path = "/v1/desk/drawers", operation_id = "listDrawers", tag = "Desk sales", params(AtClub), responses((status = 200, body = Vec<Drawer>)))]
-pub async fn drawers(State(app): State<App>, caller: Caller, Query(q): Query<AtClub>) -> Result<Json<Vec<Drawer>>> {
-    caller.need_at("desk.use", q.club_id)?;
-    Club::read(&mut *app.pool.acquire().await?, q.club_id).await?;
+fn drawer_where(rest: &str) -> String {
+    format!(
+        "SELECT d.id, d.club_id, c.name AS club, c.time_zone, d.point_id, p.name AS point, d.currency::text AS currency, d.float_minor, d.opened_by->>'name' AS opened_by, d.opened_at,
+           d.expected_minor, d.counted_minor, d.note, d.closed_by->>'name' AS closed_by, d.closed_at, CASE WHEN d.closed_at IS NOT NULL THEN {TAKEN} END AS taken_minor
+         FROM desk.drawer d JOIN access.point p ON p.id = d.point_id JOIN platform.club c ON c.id = d.club_id WHERE {rest}"
+    )
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DrawerFilter {
+    /// Every club you may see when it is left out.
+    pub club_id: Option<Uuid>,
+    /// Only those that did not hold what they should have when they were counted.
+    #[serde(default)]
+    pub differs: bool,
+}
+
+/// The drawers: those open now, then the last ones counted. Without the right to read billing only those you opened.
+#[utoipa::path(get, path = "/v1/desk/drawers", operation_id = "listDrawers", tag = "Desk sales", params(DrawerFilter), responses((status = 200, body = Vec<Drawer>)))]
+pub async fn drawers(State(app): State<App>, caller: Caller, Query(q): Query<DrawerFilter>) -> Result<Json<Vec<Drawer>>> {
+    let clubs = caller.clubs_of(SEES)?;
+    if let Some(club) = q.club_id {
+        sees(&caller, club, "club")?;
+        Club::read(&mut *app.pool.acquire().await?, club).await?;
+    }
+    let differs = if q.differs { "AND d.counted_minor <> d.expected_minor" } else { "" };
     Ok(Json(
-        sqlx::query_as(crate::db::fixed(format!("{DRAWER} WHERE d.club_id = $1 ORDER BY d.closed_at DESC NULLS FIRST, d.id DESC LIMIT 20")))
-            .bind(q.club_id)
-            .fetch_all(&app.pool)
-            .await?,
+        sqlx::query_as(crate::db::fixed(drawer_where(&format!(
+            "($1::uuid IS NULL OR d.club_id = $1) AND ($2::uuid[] IS NULL OR d.club_id = ANY($2)) AND ($3::uuid[] IS NULL OR d.club_id = ANY($3) OR d.opened_by ->> 'id' = $4) {differs}
+             ORDER BY d.closed_at DESC NULLS FIRST, d.id DESC LIMIT $5"
+        ))))
+        .bind(q.club_id)
+        .bind(clubs)
+        .bind(caller.clubs_or_none("billing.read"))
+        .bind(caller.id().to_string())
+        .bind(if q.differs { 200_i64 } else { 20 })
+        .fetch_all(&app.pool)
+        .await?,
     ))
 }
 
@@ -824,6 +865,13 @@ pub async fn open_one(State(app): State<App>, caller: Caller, headers: HeaderMap
     let club = club.ok_or_else(|| Error::not_found("desk"))?;
     caller.need_of("desk.use", club, "desk")?;
     let club = Club::read(tx, club).await?;
+    let by: Option<String> = sqlx::query_scalar("SELECT coalesce(opened_by ->> 'name', '') FROM desk.drawer WHERE point_id = $1 AND closed_at IS NULL")
+        .bind(body.point_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    if let Some(name) = by.filter(|n| !n.is_empty()) {
+        return Err(Error::because(409, "drawer_open", format!("{name} opened this drawer. {name} or a manager counts it before it is opened again.")));
+    }
     let (id, actor) = (Uuid::now_v7(), caller.actor());
     sqlx::query("INSERT INTO desk.drawer (id, club_id, point_id, currency, float_minor, opened_by) VALUES ($1, $2, $3, $4, $5, $6)")
         .bind(id)
@@ -846,7 +894,7 @@ pub async fn open_one(State(app): State<App>, caller: Caller, headers: HeaderMap
     )
     .await?;
     event(tx, &actor, "drawer.opened", ("drawer", id), 1, json!({ "club_id": club.id })).await?;
-    let made: Drawer = sqlx::query_as(crate::db::fixed(format!("{DRAWER} WHERE d.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
+    let made: Drawer = sqlx::query_as(crate::db::fixed(drawer_where("d.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
 }
 
@@ -858,7 +906,8 @@ pub struct CountDrawer {
     pub note: Option<String>,
 }
 
-/// Count the drawer and close it. A difference is posted to the ledger with its note.
+/// Count the drawer and close it. A difference is posted to the ledger with its note, and what it should be is said only after that.
+/// Whoever opened it counts it, or somebody who may read the billing of the club.
 #[utoipa::path(post, path = "/v1/desk/drawers/{id}/count", operation_id = "countDrawer", tag = "Desk sales", params(("id" = Uuid, Path)), request_body = CountDrawer,
     responses((status = 200, body = Drawer), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CountDrawer>) -> Result<Answer> {
@@ -869,23 +918,29 @@ pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/desk/drawers/{id}/count"));
     let tx = &mut change.tx;
     // Held first: a sale that is taking cash finishes before the drawer is added up.
-    let drawer: Option<(Uuid, bool)> =
-        sqlx::query_as("SELECT club_id, closed_at IS NOT NULL FROM desk.drawer WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
-    let (club, counted) = drawer.ok_or_else(|| Error::not_found("drawer"))?;
+    let drawer: Option<(Uuid, bool, Option<String>)> =
+        sqlx::query_as("SELECT club_id, closed_at IS NOT NULL, opened_by ->> 'id' FROM desk.drawer WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let (club, counted, opener) = drawer.ok_or_else(|| Error::not_found("drawer"))?;
     caller.need_of("desk.use", club, "drawer")?;
+    if opener != Some(caller.id().to_string()) && caller.need_at("billing.read", club).is_err() {
+        return Err(Error::forbidden("Somebody else opened this drawer. They count it, or a manager does."));
+    }
     if counted {
         return Err(Error::conflict("This drawer has already been counted."));
     }
     let club = Club::read(tx, club).await?;
-    let sql = format!("{DRAWER} WHERE d.id = $1");
-    let open: Drawer = sqlx::query_as(crate::db::fixed(sql.clone())).bind(id).fetch_one(&mut **tx).await?;
-    let expected = open.float_minor + open.taken_minor;
+    let (currency, expected): (String, i64) =
+        sqlx::query_as(crate::db::fixed(format!("SELECT d.currency::text, d.float_minor + {TAKEN} FROM desk.drawer d WHERE d.id = $1")))
+            .bind(id)
+            .fetch_one(&mut **tx)
+            .await?;
     let difference = body.counted_minor - expected;
     let note = body.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
     if difference != 0 && note.is_none() {
-        let by = harbor_core::money::format(difference.abs(), &open.currency);
-        let words = if difference < 0 { "short" } else { "over" };
-        return Err(Error::invalid("note", format!("It is {by} {} {words}. Add a note about what happened.", open.currency)));
+        return Err(Error::invalid("note", "This is not what should be in the drawer. Count it once more. If it stays the same, write what happened."));
     }
     let actor = caller.actor();
     sqlx::query(
@@ -900,7 +955,7 @@ pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     .await?;
     post(
         tx,
-        Post { club: club.id, kind: "drawer_count", source: id, on: club.today(), currency: &open.currency, memo: "Drawer difference", actor: &actor },
+        Post { club: club.id, kind: "drawer_count", source: id, on: club.today(), currency: &currency, memo: "Drawer difference", actor: &actor },
         &[("undeposited", None, difference), ("drawer_difference", None, -difference)],
     )
     .await?;
@@ -910,12 +965,12 @@ pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         "drawer.closed",
         ("drawer", id),
         None,
-        Some(json!({ "amount_minor": expected, "currency": open.currency })),
-        Some(json!({ "amount_minor": body.counted_minor, "currency": open.currency, "reason": note, "club_id": club.id })),
+        Some(json!({ "amount_minor": expected, "currency": currency })),
+        Some(json!({ "amount_minor": body.counted_minor, "currency": currency, "reason": note, "club_id": club.id })),
     )
     .await?;
     event(tx, &actor, "drawer.closed", ("drawer", id), 2, json!({ "club_id": club.id, "difference_minor": difference })).await?;
-    let now: Drawer = sqlx::query_as(crate::db::fixed(sql)).bind(id).fetch_one(&mut **tx).await?;
+    let now: Drawer = sqlx::query_as(crate::db::fixed(drawer_where("d.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
     change.finish(&app, Answer::unversioned(StatusCode::OK, &now)?).await
 }
 
