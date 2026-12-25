@@ -278,7 +278,7 @@ async fn news_about_a_payment_is_never_left_lying_quietly(pool: PgPool) {
     left_unread(&program).await.unwrap();
     left_waiting(&program).await.unwrap();
     assert_eq!(a.text(held).await, ["news person over"]);
-    let warned = About::Warned { payment_ref: payment.to_string(), kind: "fraud_report".into(), code: "fraudulent".into(), answer_by: None };
+    let warned = About::Warned { payment_ref: payment.to_string(), kind: "fraud_report".into(), code: Some("fraudulent".into()), answer_by: None };
     assert_eq!(b.notice(warned, "more").await, StatusCode::OK);
     assert_eq!(a.text(held).await, ["news person"]);
     left_unread(&program).await.unwrap_err();
