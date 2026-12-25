@@ -558,3 +558,33 @@ async fn on_a_persons_own_machine_the_emergency_way_is_a_link(pool: PgPool) {
     admin.link("grace@tidewater.example.com").await;
     assert_eq!(admin.get("/v1/session").await.body["emergency"], true);
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_role_over_a_region_waits_for_the_directory_like_any_other(pool: PgPool) {
+    let c = Club::open(pool).await;
+    exec(
+        &c.app,
+        "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES (gen_random_uuid(), 'Tidewater North', 'America/New_York', 'USD', 'US');
+         INSERT INTO platform.region (id, name) VALUES (gen_random_uuid(), 'East');
+         INSERT INTO platform.club_region (club_id, region_id) SELECT c.id, r.id FROM platform.club c, platform.region r WHERE c.name = 'Tidewater North';
+         INSERT INTO platform.role (name, permissions, needs_directory) VALUES ('Exports', '{export.read}', true);
+         INSERT INTO platform.role_over (staff_user_id, role_id, region_id) SELECT u.id, o.id, r.id FROM platform.staff_user u, platform.role o, platform.region r
+           WHERE u.email = 'ben@tidewater.example.com' AND o.name = 'Exports'",
+    )
+    .await;
+    let me = c.ben.get("/v1/session").await;
+    assert_eq!(me.body["waiting_roles"], json!(["Exports"]));
+    assert!(!permissions(&me).contains("export.read"));
+    let list = c.ada.get("/v1/staff/page?where=waits_for_directory:is:yes").await.body;
+    assert_eq!(list["rows"][0]["name"], "Ben Ode", "{list}");
+    let held = list["rows"][0]["roles"].as_array().unwrap().iter().find(|r| r["name"] == "Exports").unwrap();
+    assert_eq!((&held["region"], &held["waits"]), (&json!("East"), &json!(true)));
+    let roles = c.ada.get("/v1/roles").await.body;
+    let role = roles["roles"].as_array().unwrap().iter().find(|r| r["name"] == "Exports").unwrap();
+    assert_eq!((&role["people"], &role["without_directory"]), (&json!(1), &json!(1)));
+    c.directory.person(Club::who("d", "ben"));
+    assert_eq!(trip(&c.ben, &c.directory, "link", Some(&c.id)).await.status, 200);
+    assert_eq!(c.with_directory(&c.ben, "ben").await.status, 200);
+    let me = c.ben.get("/v1/session").await;
+    assert!(permissions(&me).contains("export.read"), "{}", me.body);
+}

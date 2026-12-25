@@ -27,8 +27,8 @@ use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps,
 use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{
-    billing, blocks, change, club_find, companies, company_find, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments,
-    overview, people, people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, updates, watch, web,
+    billing, blocks, change, club_find, club_sets, companies, company_find, content, events, export, family, imports, keys, mapping, memberships, merge,
+    moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, staff, staff_find, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -335,6 +335,12 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(reports::report_coaches))
         .routes(routes!(reports::report_rows))
         .routes(routes!(plans::clubs, plans::add_club))
+        .routes(routes!(regions::list, regions::add))
+        .routes(routes!(regions::update, regions::remove))
+        .routes(routes!(regions::look))
+        .routes(routes!(regions::find))
+        .routes(routes!(club_sets::list, club_sets::add))
+        .routes(routes!(club_sets::update, club_sets::remove))
         .routes(routes!(help::read, help::let_in, help::end))
         .routes(routes!(plans::plans))
         .routes(routes!(people::find, people::create))

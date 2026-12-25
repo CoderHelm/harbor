@@ -23,6 +23,8 @@ use crate::people::like;
 pub(crate) const GUESS: &str = "EXPLAIN (FORMAT JSON) SELECT 1";
 /// So many rows are quickly sorted.
 pub(crate) const FEW: i64 = 150_000;
+/// From so many clubs on, collecting all that is theirs takes longer than looking at each row that is found.
+pub(crate) const MANY: usize = 50;
 /// Up to here a list is counted. Above it the number is the database's estimate.
 const COUNTED: i64 = 10_000;
 /// How long counting may take, in milliseconds. What somebody searched or filtered for is counted to its end within the longer time.
@@ -41,7 +43,7 @@ const WORDS: usize = 6;
 #[derive(Default, Clone, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct Ask {
-    /// `club:<id>`. Every club you may see when it is left out.
+    /// `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.
     pub scope: Option<String>,
     /// Words to look for. A row has to hold all of them.
     pub search: Option<String>,
@@ -107,6 +109,8 @@ impl Ask {
 /// What a field holds, which decides the questions that can be asked about it.
 pub enum Holds {
     Id,
+    /// A region. The condition gets the clubs in it.
+    Region,
     OneOf(&'static [&'static str]),
     /// Words that only the data knows.
     Word,
@@ -191,6 +195,8 @@ pub struct List {
     pub mine: &'static str,
     /// Whether the row belongs to one of the clubs `{}`.
     pub at: &'static str,
+    /// Both of them for more than `MANY` clubs, when there is a better way to ask then.
+    pub many: Option<(&'static str, &'static str)>,
     /// Whether the row holds the word `{}`.
     pub search: &'static str,
     /// The same for a word of one or two letters, where `{}` is what a name begins with.
@@ -344,9 +350,16 @@ fn values(text: &str) -> Vec<String> {
 pub async fn scope(db: &mut PgConnection, scope: Option<&str>, mine: Option<&[Uuid]>) -> Result<Option<Vec<Uuid>>> {
     let Some(scope) = scope else { return Ok(None) };
     let gone = || Error::invalid("scope", "There is no such club here.");
-    let club: Uuid = scope.strip_prefix("club:").and_then(|id| id.parse().ok()).ok_or_else(gone)?;
-    let there: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.club WHERE id = $1)").bind(club).fetch_one(db).await?;
-    if there && mine.is_none_or(|m| m.contains(&club)) { Ok(Some(vec![club])) } else { Err(gone()) }
+    let (kind, id) = scope.split_once(':').and_then(|(kind, id)| Some((kind, id.parse::<Uuid>().ok()?))).ok_or_else(gone)?;
+    let sql = match kind {
+        "club" => "SELECT id FROM platform.club WHERE id = $1",
+        "region" => "SELECT unnest(platform.region_clubs($1))",
+        "set" => "SELECT club_id FROM platform.club_in_set WHERE set_id = $1",
+        _ => return Err(gone()),
+    };
+    let mut clubs: Vec<Uuid> = sqlx::query_scalar(sql).bind(id).fetch_all(db).await?;
+    clubs.retain(|c| mine.is_none_or(|m| m.contains(c)));
+    if clubs.is_empty() { Err(gone()) } else { Ok(Some(clubs)) }
 }
 
 /// Every list can be asked for rows by their id.
@@ -382,7 +395,7 @@ impl List {
             tests.push(Test::Some(field.some));
         }
         let test = match (&field.holds, how) {
-            (Holds::Id, "any" | "none") => {
+            (Holds::Id | Holds::Region, "any" | "none") => {
                 let ids = values(value).iter().map(|v| v.parse()).collect::<std::result::Result<Vec<Uuid>, _>>();
                 Test::Ids(field.is, ids.map_err(|_| Error::invalid("where", format!("{name} is asked for by id.")))?, how == "any")
             }
@@ -497,7 +510,11 @@ impl List {
         let mut joins = Vec::new();
         let mut tests = Vec::new();
         for filter in &filters {
-            let (more, join) = self.test(filter, today)?;
+            let (mut more, join) = self.test(filter, today)?;
+            let regions = self.field(filter.split(':').next().unwrap_or_default()).is_some_and(|f| matches!(f.holds, Holds::Region));
+            if let (true, [Test::Ids(_, ids, _)]) = (regions, &mut more[..]) {
+                *ids = sqlx::query_scalar("SELECT platform.clubs_in($1)").bind(&*ids).fetch_one(&mut *db).await?;
+            }
             tests.extend(more);
             joins.push(join);
         }
@@ -707,10 +724,11 @@ impl Asked {
             self.part(q, join, None::<&i64>);
         }
         q.push(" WHERE true");
-        for (sql, clubs) in [(self.list.mine, &self.mine), (self.list.at, &self.at)] {
+        let (mine, at) = self.list.many.unwrap_or((self.list.mine, self.list.at));
+        for (few, many, clubs) in [(self.list.mine, mine, &self.mine), (self.list.at, at, &self.at)] {
             if let Some(clubs) = clubs {
                 q.push(" AND (");
-                self.part(q, sql, Some(clubs));
+                self.part(q, if clubs.len() > MANY { many } else { few }, Some(clubs));
                 q.push(")");
             }
         }
@@ -1002,7 +1020,16 @@ impl Asked {
         let value_at = usize::from(self.apart);
         let mut first = None;
         if about.is_some() {
-            first = self.take(&mut db, self.keys(), false, 1).await?.pop().and_then(|l| l.keys.into_iter().nth(value_at));
+            let mut found = Vec::new();
+            if !self.first.is_empty() {
+                let mut q = self.keys();
+                q.push(" AND ").push(self.first);
+                found = self.take(&mut db, q, false, 1).await?;
+            }
+            if found.is_empty() {
+                found = self.take(&mut db, self.keys(), false, 1).await?;
+            }
+            first = found.pop().and_then(|l| l.keys.into_iter().nth(value_at));
         }
         let top = format!("({})::text", self.order[value_at].sql);
         let mut q = QueryBuilder::new(format!(
@@ -1034,7 +1061,7 @@ impl Asked {
 #[derive(Default, Clone, IntoParams, serde::Deserialize)]
 #[into_params(parameter_in = Query)]
 pub struct Seek {
-    /// `club:<id>`. Every club you may see when it is left out.
+    /// `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.
     pub scope: Option<String>,
     /// Words to look for. The likely ones come when it is left out.
     pub search: Option<String>,
