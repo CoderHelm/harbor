@@ -195,6 +195,21 @@ struct Earlier {
     over: bool,
 }
 
+/// Finds failed payments that are missing on the list that keeps their way to pay from being charged, and puts them on it.
+/// A few thousand at a time, so that the database is never busy with it for long.
+pub async fn compare(app: &App) -> Result<()> {
+    let mut after = Some(Uuid::nil());
+    while let Some(last) = after {
+        let (upto, missing): (Option<Uuid>, Vec<Uuid>) =
+            sqlx::query_as("SELECT upto, missing FROM billing.mend_unread($1, 5000)").bind(last).fetch_one(&app.pool).await?;
+        for payment in missing {
+            tracing::error!(alarm = "not_held", %payment, "this payment failed and did not hold its way to pay back, and is put right");
+        }
+        after = upto;
+    }
+    Ok(())
+}
+
 /// Reads what failed under an earlier version by the rules for what fails now. Until then the database refuses to charge
 /// those ways to pay, so one that cannot be read keeps nobody else waiting. What is written down already stays as it is.
 pub(crate) async fn read_earlier(pool: &PgPool) -> Result<()> {
