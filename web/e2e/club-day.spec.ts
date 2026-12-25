@@ -54,7 +54,7 @@ for (const timezoneId of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
       const open = await whole((await own(invoices, async (i) => {
         if (i.open_minor <= 0) return false;
         const { state, installments } = await whole(i.id);
-        return state === "open" && !installments.length;
+        return ["open", "overdue"].includes(state) && !installments.length;
       })).id);
       await page.goto(`/invoices/${open.id}`);
       await page.getByRole("button", { name: "More" }).click();
