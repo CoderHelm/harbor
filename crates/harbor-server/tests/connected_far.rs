@@ -404,7 +404,11 @@ async fn a_slow_system_holds_up_only_its_own_clubs(pool: PgPool) {
     let began = Instant::now();
     assert_eq!(who(&c.f.app, &quick, "0042").await, Ended::Said(Word::Person(Some("P1".into()))));
     assert!(began.elapsed() < Duration::from_millis(900), "the other connection answers while the first is busy: {:?}", began.elapsed());
-    while waiting.join_next().await.is_some() {}
+    let mut turned_away = 0;
+    while let Some(ended) = waiting.join_next().await {
+        turned_away += usize::from(matches!(ended.unwrap(), Ended::NotReached(why) if why.starts_with("Too many requests")));
+    }
+    assert!(turned_away >= 18, "with no place free nobody stands waiting: {turned_away}");
     // Whoever gave up has given its place back.
     tokio::time::sleep(Duration::from_millis(300)).await;
     let taken: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.connected_call WHERE until > now()").fetch_one(&c.f.pool).await.unwrap();

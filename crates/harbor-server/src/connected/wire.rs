@@ -29,6 +29,8 @@ const AT_ONCE: i32 = 12;
 const CHANGES_AT_ONCE: i32 = 8;
 /// How long a change waits for its turn before it ends as not done.
 const TURN: Duration = Duration::from_secs(4);
+/// The same for a question. A crowd at the doors gets its turn in this time, and with a slow system nobody stands waiting.
+const TURN_TO_ASK: Duration = Duration::from_millis(300);
 
 fn is_invented(link: &Link) -> bool {
     link.connector.about().code == pretend::CODE
@@ -130,7 +132,11 @@ async fn away(app: &App, link: &Link, mark: Uuid, what: What, within: Duration) 
         return Err(Silence::NotSent(NO_WAY));
     }
     let changes = matches!(what, What::Act(_));
-    let (places, patience) = if changes { ((CHANGES_AT_ONCE, WHOLE), TURN) } else { ((AT_ONCE, within), within) };
+    let (places, patience) = match what {
+        What::Act(_) => ((CHANGES_AT_ONCE, WHOLE), TURN),
+        What::Find(..) => ((AT_ONCE, within), TURN),
+        What::Ask(_) => ((AT_ONCE, within), TURN_TO_ASK.min(within)),
+    };
     let began = Instant::now();
     let (its, connection) = (app.clone(), link.connection);
     // On its own, so that a place that was just taken is given back when nobody waits for it any more.

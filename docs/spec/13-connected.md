@@ -73,7 +73,7 @@ On an own server Harbor calls the other system itself. On AWS the API and the wo
 | Nothing that takes money | Payments and sales are refused before anything is opened, whatever a connector lists |
 | Sent once | The carrier writes a mark that only one can write before it sends a request. A message that a queue delivers twice finds the mark. If the carrier stops after the mark, nobody knows whether the request left, so it is looked up. Where the other system cannot be asked, staff read what to check there |
 | A limit on time | 8 seconds for a call and 20 for a request with all its calls. After that nothing is sent |
-| A few calls at once | 12 for each connection, and 8 of them for changes. A slow system holds up only its own clubs |
+| A few calls at once | 12 for each connection, and 8 of them for changes. With none free a question waits 0.3 seconds and then counts as not answered. A slow system holds up only its own clubs |
 | The key | Kept sealed, and opened only where the call is made. It is taken out of every reply before anything else reads it |
 | Who asks | The other system sees Harbor's key and nothing else: no token of a member and no address of a visitor |
 
