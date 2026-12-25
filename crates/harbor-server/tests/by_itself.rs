@@ -715,7 +715,37 @@ async fn a_copy_from_the_middle_of_a_run_charges_nobody_again(pool: PgPool) {
     assert!(runs::bill(&app, run, None).await.unwrap());
     let now = copy.get(&format!("/v1/billing/runs/{run}")).await;
     assert!(now["state"] == "paused" && now["failure"].as_str().unwrap().starts_with("The database was put back"), "{now}");
+    let let_go = sqlx::query_scalar::<_, Option<Uuid>>("SELECT let_go FROM billing.on_record").fetch_one(&copy.pool).await.unwrap();
+    assert_eq!(let_go, None, "only a person lets it go on");
     stands_still(&copy, PRICE * 4).await;
+    gone(copy).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_bill_that_was_held_back_is_not_charged_again_from_a_copy(pool: PgPool) {
+    let mut w = world(app(pool), &["good", "good"]).await;
+    let sql = format!(
+        "CREATE FUNCTION public.vanish() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+         CREATE TRIGGER vanish BEFORE INSERT ON billing.payment FOR EACH ROW WHEN (NEW.account_id = '{}') EXECUTE FUNCTION public.vanish();",
+        w.accounts[0]
+    );
+    sqlx::raw_sql(AssertSqlSafe(sql)).execute(&w.pool).await.unwrap();
+    let run = w.looked(false).await;
+    does(&w, run, "start").await;
+    assert!(runs::bill(&program(&w.app).await, run, None).await.unwrap());
+    sqlx::raw_sql("DROP TRIGGER vanish ON billing.payment").execute(&w.pool).await.unwrap();
+    assert_eq!(taken(&w).await, PRICE);
+    let copy = backup(&mut w).await;
+    let held_back = async |w: &World| {
+        let club = harbor::billing::settings::club(&mut w.pool.acquire().await.unwrap(), w.club).await.unwrap();
+        runs::held_back(&program(&w.app).await, &club).await.unwrap();
+    };
+    held_back(&w).await;
+    assert_eq!(taken(&w).await, PRICE * 2);
+    for _ in 0..2 {
+        held_back(&copy).await;
+        assert_eq!(taken(&copy).await, PRICE * 2, "nobody is charged a second time");
+    }
     gone(copy).await;
 }
 

@@ -770,7 +770,7 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
     let Some((club, month, actor)) = row else { return Ok(Pass::Through) };
     // Who decided that Harbor starts it stands on the run, and not on every bill.
     let actor = if actor["kind"] == "harbor" { harbor() } else { actor };
-    let record = match on_record::begin(app, club, month, id).await? {
+    let record = match on_record::begin(app, club, month, id, false).await? {
         Ok(record) => record,
         Err(mark) => {
             Box::pin(by_itself::stand_still(app, club, id, mark)).await?;
@@ -793,7 +793,7 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
         let mut db = app.pool.acquire().await?;
         settings::to_bill(&mut db, club).await?
     };
-    let run = Run { app, id, club: &club, month, actor: &actor, deadline, record };
+    let run = Run { app, id, club: &club, month, actor: &actor, deadline, record: &record };
     // Whoever something went wrong with waits for the next try, so nobody else waits for them.
     let (mut groups, mut bills): (Vec<i32>, Vec<Uuid>) = Default::default();
     let mut cut_off = 0;
@@ -998,7 +998,7 @@ struct Run<'a> {
     month: NaiveDate,
     actor: &'a Value,
     deadline: Option<Instant>,
-    record: on_record::Writing<'a>,
+    record: &'a on_record::Writing<'a>,
 }
 
 #[derive(FromRow)]
@@ -1422,10 +1422,15 @@ pub async fn held_back(app: &App, club: &Club) -> Result<()> {
     .bind(club.id)
     .fetch_all(&app.pool)
     .await?;
+    let Some(&(_, run, month)) = held.last() else { return Ok(()) };
+    let record = match on_record::begin(app, club.id, month, run, true).await? {
+        Ok(record) => record,
+        Err(mark) => return by_itself::nobody_charged(app, club, month, mark).await,
+    };
     let actor = harbor();
     let mut went = Ok(());
     for (item, run, month) in held {
-        let run = Run { app, id: run, club, month, actor: &actor, deadline: None };
+        let run = Run { app, id: run, club, month, actor: &actor, deadline: None, record: &record };
         if let Err(e) = run.charge(item).await {
             tracing::error!(%item, error = %e, "a bill that had to wait could not be charged");
             went = Err(e);
@@ -1924,6 +1929,9 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     }
     if done == "billing_run.approved" {
         sqlx::query("UPDATE billing.run SET approved_by = $2 WHERE id = $1").bind(id).bind(&actor).execute(&mut **tx).await?;
+    }
+    if done == "billing_run.resumed" {
+        on_record::let_go(tx, club).await?;
     }
     let detail = few.then(|| json!({ "first": body.first, "first_accounts": body.first_accounts }));
     goes_to(tx, id, to, done, &actor, detail).await?;

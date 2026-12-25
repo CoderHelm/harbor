@@ -66,13 +66,15 @@ pub(super) async fn unknown(app: &App, db: &mut PgConnection, club: Uuid) -> Res
     })
 }
 
-/// A person is told now. What they let go on afterwards goes on.
-pub(super) async fn told(tx: &mut PgConnection, club: Uuid, mark: Uuid) -> Result<()> {
-    sqlx::query("INSERT INTO billing.on_record (club_id, let_go) VALUES ($1, $2) ON CONFLICT (club_id) DO UPDATE SET let_go = excluded.let_go")
-        .bind(club)
-        .bind(mark)
-        .execute(tx)
-        .await?;
+/// A person is told now. True the first time.
+pub(super) async fn told(tx: &mut PgConnection, club: Uuid, mark: Uuid) -> Result<bool> {
+    let sql = "INSERT INTO billing.on_record (club_id, told) VALUES ($1, $2) ON CONFLICT (club_id) DO UPDATE SET told = excluded.told WHERE on_record.told IS DISTINCT FROM excluded.told";
+    Ok(sqlx::query(sql).bind(club).bind(mark).execute(tx).await?.rows_affected() > 0)
+}
+
+/// A person who was told lets the billing of the club go on.
+pub(super) async fn let_go(tx: &mut PgConnection, club: Uuid) -> Result<()> {
+    sqlx::query("UPDATE billing.on_record SET let_go = told WHERE club_id = $1 AND told IS NOT NULL").bind(club).execute(tx).await?;
     Ok(())
 }
 
@@ -83,13 +85,14 @@ pub(super) struct Writing<'a> {
     written: tokio::sync::Mutex<u64>,
 }
 
-/// Writes down that a run started, before it charges anybody. Err is what the database does not know.
-pub(super) async fn begin(app: &App, club: Uuid, month: NaiveDate, run: Uuid) -> Result<std::result::Result<Writing<'_>, Uuid>> {
+/// Writes down that a run started, before it charges anybody. Err is what the database does not know. With `after` the run is
+/// over and only what it held back is charged, so the last start that stands there stays.
+pub(super) async fn begin(app: &App, club: Uuid, month: NaiveDate, run: Uuid, after: bool) -> Result<std::result::Result<Writing<'_>, Uuid>> {
     let mut db = app.pool.acquire().await?;
-    let asked = match look(app, &mut db, club).await? {
+    let (month, run, asked) = match look(app, &mut db, club).await? {
         Found::Unknown(mark, false) => return Ok(Err(mark)),
-        Found::Known(r) if r.run == run => r.asked,
-        _ => Vec::new(),
+        Found::Known(r) if r.run == run || after => (r.month, r.run, r.asked),
+        _ => (month, run, Vec::new()),
     };
     let record = Record { mark: Uuid::now_v7(), club, month, run, written_at: Utc::now(), asked };
     app.files.put(&file(club), serde_json::to_vec(&record)?).await?;

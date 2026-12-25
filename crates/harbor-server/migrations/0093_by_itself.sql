@@ -32,10 +32,12 @@ CREATE TABLE billing.by_itself (
 );
 
 -- Whether Harbor's files hold what the runs of a club started and asked for. When they say something this database does not know, it
--- was put back to an earlier state. `let_go` is what a person was told about, and goes on after.
+-- was put back to an earlier state. `told` is what a person was told about, and
+-- `let_go` what they let go on.
 CREATE TABLE billing.on_record (
   club_id uuid PRIMARY KEY REFERENCES platform.club (id),
   kept    boolean NOT NULL DEFAULT false,
+  told    uuid,
   let_go  uuid
 );
 

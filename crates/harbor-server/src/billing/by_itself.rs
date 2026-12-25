@@ -341,6 +341,9 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
+        if !pause {
+            on_record::let_go(tx, id).await?;
+        }
         let what = if pause { "billing_by_itself.paused" } else { "billing_by_itself.resumed" };
         audit(tx, &actor, what, ("club", id), None, None, None).await?;
         event(tx, &actor, what, ("club", id), now.version + 1, json!({})).await?;
@@ -773,8 +776,8 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
 const STOOD_STILL: &str = "The database was put back to an earlier state, and Harbor has billed since. Whoever paid since then would be charged again. Compare the payments with your payment provider, and then let it go on.";
 
 /// Nothing more starts by itself here until a person says so.
-async fn nothing_more(tx: &mut PgConnection, club: Uuid, mark: Uuid) -> Result<()> {
-    on_record::told(tx, club, mark).await?;
+async fn nothing_more(tx: &mut PgConnection, club: Uuid, mark: Uuid) -> Result<bool> {
+    let first = on_record::told(tx, club, mark).await?;
     let version: Option<i32> = sqlx::query_scalar(
         "UPDATE billing.by_itself SET paused_by = $2, paused_at = now(), paused_why = $3, version = version + 1, updated_at = now() WHERE club_id = $1 AND bills AND paused_at IS NULL RETURNING version",
     )
@@ -786,6 +789,17 @@ async fn nothing_more(tx: &mut PgConnection, club: Uuid, mark: Uuid) -> Result<(
     if let Some(version) = version {
         audit(tx, &harbor(), "billing_by_itself.paused", ("club", club), None, None, Some(json!({ "why": STOOD_STILL }))).await?;
         event(tx, &harbor(), "billing_by_itself.paused", ("club", club), version, json!({})).await?;
+    }
+    Ok(first)
+}
+
+/// What the runs held back is not charged either, and somebody is told once.
+pub(super) async fn nobody_charged(app: &App, club: &Club, month: NaiveDate, mark: Uuid) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let first = nothing_more(&mut tx, club.id, mark).await?;
+    tx.commit().await?;
+    if first {
+        Say::new("billing_stopped", &club.name, month, None, PUT_BACK).out(app);
     }
     Ok(())
 }
