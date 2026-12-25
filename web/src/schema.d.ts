@@ -4294,6 +4294,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/{id}/keep-credit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays the next
+         *     bills from then on, and the payment is no longer
+         *     among those to look at. Only a person who signed in can do this.
+         */
+        post: operations["keepPaymentAsCredit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/{id}/let-go": {
         parameters: {
             query?: never;
@@ -4320,7 +4341,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Clears the mark on a payment that somebody has looked at. */
+        /**
+         * Clears the mark on a payment that somebody has looked at. Not while money that came twice is neither given back nor used:
+         *     that is given back, or kept as credit with a reason.
+         */
         post: operations["markPaymentLookedAt"];
         delete?: never;
         options?: never;
@@ -8236,8 +8260,6 @@ export interface components {
             id: string;
             /** @description `cash`, `check` or `wire`. */
             kind: string;
-            /** @description What whoever matched this has to know now. Only in the answer to matching it. */
-            note?: string | null;
             /** Format: int64 */
             payments: number;
             /** Format: date */
@@ -9478,6 +9500,10 @@ export interface components {
             /** @description The account's number in the club's accounting system, when one is set. */
             export_code?: string | null;
             name: string;
+        };
+        KeepCredit: {
+            /** @description Why it is not given back. */
+            reason: string;
         };
         KindCount: {
             /** Format: int64 */
@@ -10744,7 +10770,7 @@ export interface components {
             again?: boolean;
             /** Format: int64 */
             amount_minor: number;
-            /** @description Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. */
+            /** @description Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`. */
             even_if_open?: boolean;
             /** @description `stored` for a way to pay on file, or `cash`, `check` or `wire`. */
             how: string;
@@ -10760,6 +10786,8 @@ export interface components {
             method_id?: string | null;
             /** @description Take more than they owe. The rest becomes account credit. */
             more_than_owed?: boolean;
+            /** @description Why cash, a check or a wire is taken although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. If that is paid too, they have paid twice and it has to be given back. Only for a person who has just signed in. */
+            open_reason?: string | null;
             /**
              * Format: int64
              * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken.
@@ -11752,6 +11780,11 @@ export interface components {
             taken_minor?: number | null;
             /** @description What a person has to do about a payment nobody knows the end of. Only with `billing.write` at its club. */
             to_do?: string | null;
+            /**
+             * Format: int64
+             * @description What came twice, was never asked for or came back from a refund, and is still account credit, neither given back nor used. Until somebody gives it back or keeps it as credit with a reason, the payment stays among those to look at. Only with `billing.write` at its club.
+             */
+            twice_minor?: number | null;
             /** Format: int32 */
             version: number;
         };
@@ -14797,8 +14830,10 @@ export interface components {
              */
             amount_minor?: number | null;
             code: string;
-            /** @description Use it although a card or bank payment has no answer yet, so both may be taken. */
+            /** @description Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`. */
             even_if_open?: boolean;
+            /** @description Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in. */
+            open_reason?: string | null;
         };
         Verdict: {
             /** @description What is wrong. Needed for `wrong`. */
@@ -24256,6 +24291,63 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Payment"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    keepPaymentAsCredit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeepCredit"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             409: {

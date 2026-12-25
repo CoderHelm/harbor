@@ -14687,6 +14687,83 @@
         }
       }
     },
+    "/v1/payments/{id}/keep-credit": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays the next\nbills from then on, and the payment is no longer\namong those to look at. Only a person who signed in can do this.",
+        "operationId": "keepPaymentAsCredit",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepCredit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/payments/{id}/let-go": {
       "post": {
         "tags": [
@@ -14751,7 +14828,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Clears the mark on a payment that somebody has looked at.",
+        "summary": "Clears the mark on a payment that somebody has looked at. Not while money that came twice is neither given back nor used:\nthat is given back, or kept as credit with a reason.",
         "operationId": "markPaymentLookedAt",
         "parameters": [
           {
@@ -27597,13 +27674,6 @@
             "type": "string",
             "description": "`cash`, `check` or `wire`."
           },
-          "note": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "What whoever matched this has to know now. Only in the answer to matching it."
-          },
           "payments": {
             "type": "integer",
             "format": "int64"
@@ -31288,6 +31358,18 @@
           }
         }
       },
+      "KeepCredit": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Why it is not given back."
+          }
+        }
+      },
       "KindCount": {
         "type": "object",
         "required": [
@@ -34967,7 +35049,7 @@
           },
           "even_if_open": {
             "type": "boolean",
-            "description": "Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken."
+            "description": "Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`."
           },
           "how": {
             "type": "string",
@@ -34992,6 +35074,13 @@
           "more_than_owed": {
             "type": "boolean",
             "description": "Take more than they owe. The rest becomes account credit."
+          },
+          "open_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why cash, a check or a wire is taken although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. If that is paid too, they have paid twice and it has to be given back. Only for a person who has just signed in."
           },
           "owed_minor": {
             "type": [
@@ -37889,6 +37978,14 @@
               "null"
             ],
             "description": "What a person has to do about a payment nobody knows the end of. Only with `billing.write` at its club."
+          },
+          "twice_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What came twice, was never asked for or came back from a refund, and is still account credit, neither given back nor used. Until somebody gives it back or keeps it as credit with a reason, the payment stays among those to look at. Only with `billing.write` at its club."
           },
           "version": {
             "type": "integer",
@@ -46904,7 +47001,14 @@
           },
           "even_if_open": {
             "type": "boolean",
-            "description": "Use it although a card or bank payment has no answer yet, so both may be taken."
+            "description": "Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`."
+          },
+          "open_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in."
           }
         }
       },
