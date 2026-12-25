@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useSearchParams } from "react-router";
 import { count } from "../format";
 import { type Question, useList } from "../lists";
@@ -7,6 +7,7 @@ import { Icon } from "./icon";
 import { useKeys } from "./keys";
 import { State } from "./states";
 import { type Col, ColumnsButton, heights, Table, useLayout, usePhone } from "./table";
+import { useTyped } from "./typed";
 
 const SHOWN = 25;
 
@@ -19,9 +20,7 @@ export function ListPart<T extends { id: string }>({ list: name, title, noun, fi
   const [params, setParams] = useSearchParams(), layout = useLayout(`${name}-part`, columns), phone = usePhone();
   const search = params.get("search") ?? "", sort = params.get("sort") ?? usual, page = Math.max(0, Number(params.get("page") ?? 1) - 1 || 0);
   const set = (key: string, value: string) => setParams((p) => { if (value) p.set(key, value); else p.delete(key); if (key !== "page") p.delete("page"); return p; }, { replace: true });
-  const [typed, setTyped] = useState(search);
-  useEffect(() => setTyped(search), [search]);
-  useEffect(() => { if (typed.trim() === search) return; const t = setTimeout(() => set("search", typed.trim()), 180); return () => clearTimeout(t); }, [typed]);
+  const [typed, setTyped] = useTyped(search, (text) => set("search", text));
   useKeys([{ key: "/", says: "Search this list", run: () => document.getElementById(`${name}-search`)?.focus() }]);
 
   const always_ = always?.join("\n");

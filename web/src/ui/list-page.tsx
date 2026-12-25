@@ -18,6 +18,7 @@ import { Page, ViewLine } from "./page";
 import { Panel } from "./panel";
 import { type Action, Menu, Pop } from "./pop";
 import { Slow, State } from "./states";
+import { useTyped } from "./typed";
 import { type Col, ColumnsButton, howMany, nobody, type Selected, Table, useLayout } from "./table";
 import { toast } from "./toast";
 
@@ -73,9 +74,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
     if (now.sort !== usual) p.set("sort", now.sort); else p.delete("sort");
     return p;
   }, { replace: true });
-  const [typed, setTyped] = useState(search);
-  useEffect(() => setTyped(search), [view.id, search]);
-  useEffect(() => { if (typed.trim() === search) return; const t = setTimeout(() => set({ search: typed.trim() }), 180); return () => clearTimeout(t); }, [typed]);
+  const [typed, setTyped] = useTyped(search, (text) => set({ search: text }), view.id);
 
   // Amounts are only compared in one currency, which the filter names.
   const inOne = fields.flatMap((f) => (f.kind === "money" && where.some((w) => w.startsWith(`${f.key}:`) && !w.startsWith(`${f.key}:empty:`)) ? [`currency:any:${f.currency}`] : [])).slice(0, 1);
