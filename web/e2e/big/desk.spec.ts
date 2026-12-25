@@ -34,6 +34,9 @@ test("check-ins have a column for each fact, and are found by day, answer and re
   await expect(page.getByRole("complementary").getByText("Overdue: $89.00", { exact: true })).toBeVisible();
   await shot(page, "check-ins-open");
   expect(await problems(page)).toEqual([]);
+  // Over several days, a time of an earlier day has its day.
+  await page.goto(`/entries?own=1&where=${encodeURIComponent("happened_at:from:2026-12-20")}&sort=happened_at`);
+  await expect(rows(page).first()).toContainText(/Dec 2\d,\s\d+:\d\d\s[AP]M/);
 });
 
 test("sales say what kind they are, and what was given back is below zero", async ({ page }) => {
@@ -74,6 +77,8 @@ test("the desk counts its own drawer without hearing what should be in it", asyn
   await page.goto("/sales?show=drawers");
   await expect(page.getByRole("button", { name: "Count and close" })).toHaveCount(1);
   await expect(page.getByText("Mina Toure")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Ways to pay" })).toHaveCount(0);
+  await expect(page.getByRole("table", { name: "Counted drawers" })).not.toContainText("Jo Ek");
   await shot(page, "drawers-front-desk");
   await page.getByRole("button", { name: "Count and close" }).click();
   const dialog = page.getByRole("dialog");
@@ -99,6 +104,7 @@ test("the desk counts its own drawer without hearing what should be in it", asyn
   await page.goto("/sales?show=differs");
   await expect(page.getByRole("table", { name: "Drawers that did not add up" })).toContainText("$10.00 short");
   await shot(page, "drawers-differ");
+  await page.goto("/sales?show=differs&club=all");
 });
 
 test("stock is one list for a club or for all of them", async ({ page }) => {

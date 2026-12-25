@@ -38,9 +38,10 @@ const without = (what: Record<string, string>, key: string) => Object.fromEntrie
 
 /** What was sold, given back and paid at the desks. */
 export function Sales() {
-  const [query] = useSearchParams(), { club: one } = useOneClub(), { all: clubs } = useScope(), show = query.get("show"), columns = useColumns(useTimed(all)), currency = useCurrency(), sees = useMay("staff.manage");
+  const [query] = useSearchParams(), { club: one } = useOneClub(), { all: clubs } = useScope(), columns = useColumns(useTimed(all)), currency = useCurrency(), sees = useMay("staff.manage");
   // What members pay toward their balance is the billing of the club. The desk finds it with each member.
-  const bills = useMay("billing.read"), sells = useMay("desk.use"), tabs = bills ? views : views.filter((v) => v.id !== "payments"), besides = [drawersTab, ...(bills ? [differsTab] : []), ...(sells ? [waysTab] : [])];
+  const bills = useMay("billing.read"), sells = useMay("desk.use"), sets = useMay("access.manage"), tabs = bills ? views : views.filter((v) => v.id !== "payments"), besides = [drawersTab, ...(bills ? [differsTab] : []), ...(sets ? [waysTab] : [])];
+  const asked = query.get("show"), show = asked && besides.some((b) => b.to.endsWith(`=${asked}`)) ? asked : null;
   if (show) return (
     <Page title="Sales" views={<ViewLine views={[...tabs.map((v, n) => ({ key: v.id, name: v.name, to: n ? `/sales?view=${v.id}` : "/sales", on: false })), ...besides.map((b) => ({ key: b.to, ...b, on: b.to.endsWith(`=${show}`) }))]} />}>
       <div className="under-tabs">{show === "differs" ? <Differs club={one} /> : !one ? <ChooseClub>{show === "drawers" ? "Each drawer belongs to one club." : "Each club decides how its desks take money."}</ChooseClub> : show === "drawers" ? <Drawers club={one} sells={sells} all={bills} /> : <Ways club={one} />}</div>
@@ -60,14 +61,14 @@ export function Sales() {
 }
 
 function Ways({ club }: { club: Club }) {
-  const ways = useMethods(club.id), sets = useMay("access.manage");
+  const ways = useMethods(club.id);
   const turn = useChange((m: Schemas["PayMethod"], key) => ask(api.PUT("/v1/desk/pay-methods", { headers: key, body: { club_id: club.id, methods: (ways.data ?? []).filter((w) => (w.code === m.code ? !m.switched_on : w.switched_on)).map((w) => w.code) } })), { fresh: ["pay-methods"] });
   if (ways.error) return <Failed error={ways.error} again={() => ways.refetch()} />;
   if (!ways.data) return <Loading />;
   return (
     <Section title={`At the desks of ${club.name}`}>
       {turn.error && <Failed error={turn.error} />}
-      <ul className="lines">{ways.data.map((m) => <li key={m.code}><span><strong>{m.name}</strong><small>{m.switched_on ? "Switched on" : "Switched off"}</small></span>{sets && <Button small busy={turn.busy} aria-label={`Switch ${m.switched_on ? "off" : "on"} ${m.name}`} onClick={() => turn.go(m)}>{m.switched_on ? "Switch off" : "Switch on"}</Button>}</li>)}</ul>
+      <ul className="lines">{ways.data.map((m) => <li key={m.code}><span><strong>{m.name}</strong><small>{m.switched_on ? "Switched on" : "Switched off"}</small></span><Button small busy={turn.busy} aria-label={`Switch ${m.switched_on ? "off" : "on"} ${m.name}`} onClick={() => turn.go(m)}>{m.switched_on ? "Switch off" : "Switch on"}</Button></li>)}</ul>
     </Section>
   );
 }
@@ -170,7 +171,7 @@ function Drawers({ club, sells, all }: { club: Club; /** Whether they work at a 
       {closed.length > 0 && (
         <Section title={all ? "Counted" : "Your earlier drawers"}>
           <List label="Counted drawers" first="Closed" rows={closed} id={(d) => d.id} name={(d) => when(d.closed_at!, club.time_zone)} sub={(d) => d.point} columns={[
-            { name: "By", cell: (d) => d.closed_by }, { name: "Note", cell: (d) => d.note },
+            ...(all ? [{ name: "By", cell: (d: Drawer) => d.closed_by }] : []), { name: "Note", cell: (d) => d.note },
             { name: "Counted", right: true, phone: true, cell: (d) => { const off = (d.counted_minor ?? 0) - (d.expected_minor ?? 0); return <>{money(d.counted_minor ?? 0, d.currency)}<small>{off ? <Problem>{money(Math.abs(off), d.currency)} {off < 0 ? "short" : "over"}</Problem> : "Matches"}</small></>; } },
           ]} />
         </Section>
