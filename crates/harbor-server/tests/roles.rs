@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use common::{Browser, Client, actor, app, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Any, Both, BothAtIts, ItsOwnKey, May, Nothing, PersonOnly, SignedIn};
+use routes::Asks::{Any, Bills, Both, May, Nothing, PersonOnly, Report, SignedIn};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -67,25 +67,34 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         .execute(&app.pool)
         .await
         .unwrap();
-    // What members ask for is only there once they can sign in.
-    sqlx::query("UPDATE members.setting SET open = true").execute(&app.pool).await.unwrap();
-    // Three people for each permission: with everything but it, with it and little else, and with that at one club.
+    // For each permission somebody with everything but it. For what a route needs together somebody with that and little
+    // else, and somebody with that at one club.
     let needs = |a: &Asks| match inside(a) {
         May(p, _) => vec![*p],
-        Both(p, q) | BothAtIts(p, q) => vec![*p, *q],
+        Both(p, q) => vec![*p, *q],
+        Bills(_) => vec!["billing.write", "billing.read"],
+        Report(p) => vec!["reports.read", *p],
         Any(list) => list.to_vec(),
         _ => vec![],
     };
+    // Everything a route needs at once, or each thing that is enough by itself.
+    let ways = |a: &Asks| match inside(a) {
+        Both(..) | Bills(_) | Report(_) => vec![needs(a)],
+        _ => needs(a).into_iter().map(|p| vec![p]).collect(),
+    };
     let needed: BTreeSet<&str> = table.iter().flat_map(|r| needs(&r.1)).collect();
-    let (mut people, mut none_of) = (HashMap::new(), HashMap::new());
+    let (mut without, mut with, mut none_of) = (HashMap::new(), HashMap::new(), HashMap::new());
     for p in needed {
-        let without: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|x| *x != p).collect();
-        let with: BTreeSet<&str> = [p, "staff.manage", "people.read"].into();
-        let with: Vec<&str> = with.into_iter().collect();
-        let role = format!("with {p}");
-        let (without, with) = (someone(&app, &format!("no {p}"), &without).await, someone(&app, &role, &with).await);
-        let at_one = Browser::staff(&app, &format!("one-{p}@example.com"), &[(&role, Some(vec![club]))]).await;
-        people.insert(p, (without, with, at_one));
+        // Whoever sees the billing of a club sees that of each member, so both have to be missing.
+        let rest: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|x| *x != p && (p != "accounts.read" || *x != "billing.read")).collect();
+        without.insert(p, someone(&app, &format!("no {p}"), &rest).await);
+    }
+    for way in table.iter().flat_map(|r| ways(&r.1)).collect::<BTreeSet<_>>() {
+        let has: BTreeSet<&str> = way.iter().copied().chain(["staff.manage", "people.read", "memberships.read"]).collect();
+        let role = format!("with {}", way.join(" "));
+        let everywhere = someone(&app, &role, &has.into_iter().collect::<Vec<_>>()).await;
+        let at_one = Browser::staff(&app, &format!("one-{}@example.com", way.join("-")), &[(&role, Some(vec![club]))]).await;
+        with.insert(way, (everywhere, at_one));
     }
     for (_, asks, _) in &table {
         if let Any(list) = inside(asks)
@@ -96,7 +105,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             none_of.insert(*list, someone(&app, &name, &without).await);
         }
     }
-    let (guest, everyone) = (Browser::new(&app), someone(&app, "with everything", auth::PERMISSIONS).await);
+    let guest = Browser::new(&app);
     // A key that was given all there is.
     let key = common::with_key(&app, auth::PERMISSIONS).await;
     for (name, asks, body) in &table {
@@ -107,11 +116,6 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         let r = ask(&guest).await;
         if *asks == Nothing {
             assert_ne!(r.body["type"], "signed_out", "{name}");
-            continue;
-        }
-        if *asks == ItsOwnKey {
-            let staff = ask(&everyone).await;
-            assert_eq!((r.status.as_u16(), staff.status.as_u16()), (401, 401), "{name} without a key of its own");
             continue;
         }
         assert_eq!((r.status.as_u16(), &r.body["type"]), (401, &json!("signed_out")), "{name} without signing in");
@@ -132,11 +136,11 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             r.status,
             r.body
         );
-        let without: Vec<&Browser> = match asks {
+        let lacking: Vec<&Browser> = match asks {
             Any(list) => vec![&none_of[list]],
-            _ => needs(asks).into_iter().map(|p| &people[p].0).collect(),
+            _ => needs(asks).into_iter().map(|p| &without[p]).collect(),
         };
-        for b in without {
+        for b in lacking {
             let r = ask(b).await;
             assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without what it needs: {}", r.body);
             if *method != "GET" && path.starts_with("/v1/moves") {
@@ -144,36 +148,74 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
                 assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without what it needs, and nothing in it: {}", r.body);
             }
         }
-        let with = needs(asks);
-        for p in if matches!(asks, Any(_)) { &with[..] } else { &with[..with.len().min(1)] } {
-            let r = match asks {
-                Both(p, q) | BothAtIts(p, q) => ask(&someone(&app, name, &[*p, *q, "staff.manage", "people.read"]).await).await,
-                _ => ask(&people[p].1).await,
-            };
-            assert!(![401, 403].contains(&r.status.as_u16()), "{name} with {p}: {} {}", r.status, r.body);
-        }
-        if matches!(asks, BothAtIts(..)) {
-            let r = ask(&Browser::staff(&app, &format!("one-{name}@example.com"), &[(name, Some(vec![club]))]).await).await;
-            assert!(![401, 403].contains(&r.status.as_u16()), "{name} with both at one club: {} {}", r.status, r.body);
-            continue;
-        }
-        // The same permission at one club only. What names a club names another one here.
-        for p in needs(asks) {
-            let r = ask(&people[p].2).await;
+        for way in ways(asks) {
+            let (everywhere, at_one) = &with[&way];
+            let r = ask(everywhere).await;
+            assert!(![401, 403].contains(&r.status.as_u16()), "{name} with {way:?}: {} {}", r.status, r.body);
+            // The same at one club only. What names a club names another one here.
+            let r = ask(at_one).await;
             let refused = (r.status.as_u16(), &r.body["type"]) == (403, &json!("forbidden"));
-            let passes = matches!(asks, May(_, Its) | Any(_));
-            assert_eq!(refused, !passes, "{name} with {p} at one club: {} {}", r.status, r.body);
+            let passes = matches!(asks, May(_, Its) | Bills(Its) | Report(_) | Any(_));
+            assert_eq!(refused, !passes, "{name} with {way:?} at one club: {} {}", r.status, r.body);
         }
     }
     // The routes for staff that are not in the description: files sent straight to a local server.
     for (upload, needs) in [(format!("/v1/imports/{NOBODY}/files/0"), "imports.run"), (format!("/v1/content/images/{NOBODY}/file"), "content.write")] {
         assert_eq!(guest.send("PUT", &upload, None, None).await.status, 401);
-        assert_eq!(people[needs].0.send("PUT", &upload, None, None).await.status, 403);
+        assert_eq!(without[needs].send("PUT", &upload, None, None).await.status, 403);
     }
 }
 
+const BUILT_IN: [&str; 9] =
+    ["Club manager", "Front desk", "Member services", "Finance", "Schedule manager", "Coach", "Content editor", "Content approver", "Read only"];
+
+/// Asks for every route as every role, and says where the answer is not the one in `routes::who`.
+async fn not_as_written(app: &App, round: &str) -> Vec<String> {
+    let (table, spec) = (routes::all(), spec());
+    let mut wrong = Vec::new();
+    for role in BUILT_IN {
+        let who = Browser::staff(app, &format!("{round}-{}@example.com", role.to_lowercase().replace(' ', "-")), &[(role, None)]).await;
+        for (roles, names) in routes::who::WHO {
+            for name in *names {
+                let (method, path, _) = spec.iter().find(|r| r.2 == *name).unwrap();
+                let body = &table.iter().find(|r| r.0 == *name).unwrap().2;
+                let path = body.as_str().map_or(path.clone(), |q| format!("{path}?{q}"));
+                let r = who.send(method, &path, Some(1), (method != "GET").then(|| body.clone())).await;
+                let refused = (r.status.as_u16(), &r.body["type"]) == (403, &json!("forbidden"));
+                if refused == roles.contains(&role) || r.status == 401 {
+                    wrong.push(format!("{role} {name}: {} {}", r.status, r.body));
+                }
+            }
+        }
+    }
+    wrong
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn every_role_harbor_begins_with_may_do_its_work_and_no_more(pool: PgPool) {
+    let app = app(pool);
+    Browser::staff(&app, "ada@example.com", &[]).await;
+    let spec = spec();
+    let there: BTreeSet<&str> = spec.iter().map(|r| r.2.as_str()).collect();
+    let placed: Vec<&str> = routes::who::WHO.iter().flat_map(|w| w.1).chain(routes::who::ANYONE).copied().collect();
+    let known: BTreeSet<&str> = placed.iter().copied().collect();
+    assert_eq!(known.len(), placed.len(), "a route has two places in tests/routes/who.rs");
+    let forgotten: Vec<_> = there.symmetric_difference(&known).collect();
+    assert!(forgotten.is_empty(), "say in tests/routes/who.rs which roles use these, and take out what is gone: {forgotten:?}");
+    let built_in: BTreeSet<String> =
+        sqlx::query_scalar("SELECT name FROM platform.role WHERE NOT everything").fetch_all(&app.pool).await.unwrap().into_iter().collect();
+    assert_eq!(built_in, BUILT_IN.map(String::from).into());
+
+    let wrong = not_as_written(&app, "first").await;
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // The table notices when the front desk sees the money of the whole club.
+    sqlx::query("UPDATE platform.role SET permissions = permissions || '{billing.read}' WHERE name = 'Front desk'").execute(&app.pool).await.unwrap();
+    let wrong = not_as_written(&app, "second").await;
+    assert!(wrong.iter().any(|w| w.starts_with("Front desk readBilling:")) && wrong.iter().all(|w| w.starts_with("Front desk ")), "{}", wrong.join("\n"));
+}
+
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 34] = [
+const BESIDE: [&str; 19] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
@@ -199,23 +241,6 @@ const BESIDE: [&str; 34] = [
     "/v1/payments/notices/{id}",
     // The description itself, which is public.
     "/v1/openapi.json",
-    // The pages where a member signs in, tried in developers.rs, member_sign_in.rs and member_ways.rs.
-    "/v1/oauth/email",
-    "/v1/oauth/code",
-    "/v1/oauth/person",
-    "/v1/oauth/password",
-    "/v1/oauth/passkey",
-    "/v1/oauth/passkey/ask",
-    "/v1/oauth/go-on",
-    "/v1/oauth/provider",
-    "/v1/oauth/back",
-    "/v1/oauth/my-sign-in",
-    "/v1/oauth/my-sign-in/ask",
-    "/v1/oauth/not-me",
-    // The reference made from the description, and files for a club's own pages. All public.
-    "/v1/reference",
-    "/v1/pages/{file}",
-    "/elements/{file}",
     // Everything that does not exist.
     "/v1/{*rest}",
 ];
