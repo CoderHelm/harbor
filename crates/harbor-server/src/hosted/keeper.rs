@@ -23,7 +23,7 @@ END $$;
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['role', 'role_grant', 'group_rule', 'sign_in_provider', 'sign_in_setting', 'sign_in_link', 'sign_in_attempt', 'staff_identity', 'api_key'] LOOP
+  FOREACH t IN ARRAY ARRAY['role', 'role_grant', 'role_over', 'group_rule', 'group_over', 'region', 'club_region', 'sign_in_provider', 'sign_in_setting', 'sign_in_link', 'sign_in_attempt', 'staff_identity', 'api_key'] LOOP
     EXECUTE format('CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR UPDATE OR DELETE ON platform.%I FOR EACH ROW EXECUTE FUNCTION platform.closed_in_the_demo()', t);
   END LOOP;
   -- Signing in writes down when somebody was last here.
@@ -157,7 +157,7 @@ async fn fill(main: &App, pool: &PgPool, files: Files, limits: &Limits) -> Resul
     sqlx::query(
         "INSERT INTO platform.staff_identity (id, staff_user_id, issuer, subject, email, last_sign_in_at)
          SELECT gen_random_uuid(), id, 'demo', id::text, email, coalesce(last_sign_in_at, now()) FROM platform.staff_user u
-         WHERE invited_to IS NULL AND EXISTS (SELECT 1 FROM platform.role_grant WHERE staff_user_id = u.id)",
+         WHERE invited_to IS NULL AND EXISTS (SELECT 1 FROM platform.staff_role WHERE staff_user_id = u.id)",
     )
     .execute(pool)
     .await?;

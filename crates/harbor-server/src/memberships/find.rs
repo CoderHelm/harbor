@@ -43,6 +43,7 @@ const CHANGES: List = List {
        FROM memberships.membership_change c JOIN memberships.membership m ON m.id = c.membership_id WHERE c.state = 'scheduled' AND m.state <> 'ended') r",
     mine: "r.club_id = ANY({})",
     at: "r.club_id = ANY({})",
+    many: None,
     search: "r.membership_id IN (SELECT mp.membership_id FROM people.listed l JOIN memberships.membership_person mp ON mp.person_id = l.id WHERE l.words LIKE {})",
     short: "",
     fields: &[
@@ -109,6 +110,7 @@ const INCREASES: List = List {
     // One for every club is there only for those who look after them all.
     mine: "r.club_id = ANY({})",
     at: "r.club_id = ANY({}) OR r.club_id IS NULL",
+    many: None,
     search: "lower(concat_ws(' ', p.name, c.name, r.reason)) LIKE {}",
     short: "",
     fields: &[

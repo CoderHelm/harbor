@@ -68,6 +68,7 @@ pub(crate) const RECORDS: List = List {
     from: RECORDS_FROM,
     mine: AT,
     at: AT,
+    many: None,
     search: "lower(r.name) LIKE {}",
     short: "",
     fields: &[
@@ -276,6 +277,7 @@ const HOURS: List = List {
     from: HOURS_FROM,
     mine: "r.id = ANY({})",
     at: "r.id = ANY({})",
+    many: None,
     search: "lower(r.name) LIKE {}",
     short: "",
     fields: &[

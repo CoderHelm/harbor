@@ -1706,6 +1706,55 @@ async fn one_team_is_put_back_and_the_others_are_not_touched(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_old_copy_gives_nobody_a_region_back(pool: PgPool) {
+    let s = Server::new(pool).await;
+    s.team("tidewater", "ada@example.com").await;
+    s.team("saltmarsh", "ben@example.com").await;
+    let then = s.app("tidewater").await;
+    let [north, south, pier, east, omar, maya] = [0; 6].map(|_| Uuid::now_v7());
+    let club = "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, $2, 'America/New_York', 'USD', 'US')";
+    for (id, name) in [(north, "Tidewater North"), (south, "Tidewater South")] {
+        sqlx::query(club).bind(id).bind(name).execute(&then.pool).await.unwrap();
+    }
+    for (id, name) in [(omar, "omar"), (maya, "maya")] {
+        let sql = "INSERT INTO platform.staff_user (id, email, name) VALUES ($1, $2 || '@example.com', $2)";
+        sqlx::query(sql).bind(id).bind(name).execute(&then.pool).await.unwrap();
+    }
+    sqlx::query("INSERT INTO platform.region (id, name) VALUES ($1, 'East')").bind(east).execute(&then.pool).await.unwrap();
+    let into = "INSERT INTO platform.club_region (club_id, region_id) VALUES ($1, $2)";
+    for id in [north, south] {
+        sqlx::query(into).bind(id).bind(east).execute(&then.pool).await.unwrap();
+    }
+    for id in [omar, maya] {
+        sqlx::query("INSERT INTO platform.role_over (staff_user_id, role_id, region_id) SELECT $1, id, $2 FROM platform.role WHERE name = 'Front desk'")
+            .bind(id)
+            .bind(east)
+            .execute(&then.pool)
+            .await
+            .unwrap();
+    }
+    s.teams.copy_all(None).await.unwrap();
+
+    // Since then Omar lost the role, South left the region, and a new club came into it.
+    sqlx::query("DELETE FROM platform.role_over WHERE staff_user_id = $1").bind(omar).execute(&then.pool).await.unwrap();
+    sqlx::query("DELETE FROM platform.club_region WHERE club_id = $1").bind(south).execute(&then.pool).await.unwrap();
+    sqlx::query(club).bind(pier).bind("Tidewater Pier").execute(&then.pool).await.unwrap();
+    sqlx::query(into).bind(pier).bind(east).execute(&then.pool).await.unwrap();
+    let copy = copies_of(&s, "tidewater").await.0[0].id.to_string();
+    let done = put_back(&s, "tidewater", &copy).await;
+    assert_eq!((done.state.as_str(), &done.problem), ("done", &None));
+    let now = s.app("tidewater").await;
+    let clubs: Vec<String> = sqlx::query_scalar("SELECT name FROM platform.club ORDER BY 1").fetch_all(&now.pool).await.unwrap();
+    assert_eq!(clubs, ["Tidewater North", "Tidewater South"], "the clubs are those of the copy");
+    let held: Vec<(Uuid, Vec<Uuid>)> =
+        sqlx::query_as("SELECT staff_user_id, clubs FROM platform.staff_role WHERE region_id IS NOT NULL").fetch_all(&now.pool).await.unwrap();
+    assert_eq!(held, [(maya, vec![north])], "and the rights are those of now");
+    let theirs: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.region").fetch_one(&s.app("saltmarsh").await.pool).await.unwrap();
+    assert_eq!(theirs, 0);
+    s.end().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_copy_that_is_not_whole_changes_nothing(pool: PgPool) {
     let s = Server::new(pool).await;
     s.team("tidewater", "ada@example.com").await;

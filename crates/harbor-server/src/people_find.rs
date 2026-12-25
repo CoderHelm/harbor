@@ -12,7 +12,7 @@ use crate::app::App;
 use crate::auth::{Caller, overlap};
 use crate::db::fixed;
 use crate::error::{Problem, Result};
-use crate::lists::{Adds, Ask, Asked, Choice, ChoiceList, Field, Holds, List, ListMarks, ListPlace, Seek};
+use crate::lists::{self, Adds, Ask, Asked, Choice, ChoiceList, Field, Holds, List, ListMarks, ListPlace, Seek};
 
 const STATUSES: &[&str] = &["active", "leaving", "frozen", "starts", "ended", "none"];
 const WHY: &[&str] = &["no_method", "closed", "expired", "funds", "declined", "invoice"];
@@ -33,6 +33,17 @@ macro_rules! looked_after_by {
 }
 pub(crate) use looked_after_by;
 const MINE: &str = looked_after_by!("{}");
+/// The same without an index on the clubs. Nearly everybody is at home at one of them, which is seen at once.
+macro_rules! at_many {
+    () => {
+        "(r.home_club_id = ANY({})) IS TRUE OR (r.clubs && {}) IS TRUE"
+    };
+}
+const MINE_OF_MANY: &str = concat!(
+    at_many!(),
+    " OR (r.plan_ids && ARRAY(SELECT plan_id FROM catalog.plan_reach WHERE cardinality(clubs) = 0 OR clubs && {})
+  AND (NOT r.leaves_one OR people.at_clubs(r.id, {}))) IS TRUE"
+);
 const SEARCH: &str = "r.words LIKE {}";
 const SHORT: &str = "r.last_name LIKE {} OR r.first_name LIKE {}";
 
@@ -40,6 +51,7 @@ const NAME: Field = Field::new("name", Holds::Text).sort(&["r.last_name", "r.fir
 const NUMBER: Field = Field::new("number", Holds::Text).empty("r.number = ''").sort(&["r.number"]);
 const PLAN: Field = Field::new("plan_id", Holds::Id).is("r.plan_ids && {}");
 const CLUB: Field = Field::new("club_id", Holds::Id).is("r.home_club_id = ANY({})");
+const REGION: Field = Field::new("region_id", Holds::Region).is("r.home_club_id = ANY({})");
 const COMPANY: Field = Field::new("company_id", Holds::Id).is("r.company_ids && {}").empty("cardinality(r.company_ids) = 0");
 const JOINED: Field =
     Field::new("joined", Holds::Day).is("r.joined_on").some("r.joined_on > '-infinity'").empty("r.joined_on = '-infinity'").sort(&["r.joined_on"]);
@@ -68,7 +80,7 @@ pub(crate) const NO_GUARDIAN: &str = no_guardian!("(SELECT platform.today(NULL))
 /// Leaves only those of `people.listed r` whom these clubs look after.
 pub(crate) fn looked_after(q: &mut QueryBuilder<Postgres>, clubs: &[Uuid]) {
     q.push("(");
-    for (n, part) in MINE.split("{}").enumerate() {
+    for (n, part) in (if clubs.len() > lists::MANY { MINE_OF_MANY } else { MINE }).split("{}").enumerate() {
         if n > 0 {
             q.push_bind(clubs.to_vec());
         }
@@ -93,6 +105,7 @@ const PEOPLE: List = List {
     from: "people.listed r {sample}",
     mine: MINE,
     at: "r.clubs && {}",
+    many: Some((MINE_OF_MANY, at_many!())),
     search: SEARCH,
     short: SHORT,
     fields: &[
@@ -101,6 +114,7 @@ const PEOPLE: List = List {
         STATUS,
         PLAN,
         CLUB,
+        REGION,
         COMPANY,
         // What they owe in one currency. For whoever owes in several it is the one most clubs use.
         Field::new("owes", Holds::Money)
@@ -151,6 +165,7 @@ const UNPAID: List = List {
     // The clubs are asked where the money is owed.
     mine: "true",
     at: "true",
+    many: None,
     search: SEARCH,
     short: SHORT,
     fields: &[
@@ -159,6 +174,7 @@ const UNPAID: List = List {
         STATUS,
         PLAN,
         CLUB,
+        REGION,
         COMPANY,
         Field::new("owes", Holds::Money).is("d.owes").empty("false").of("d.currency").sort(&["d.owes"]),
         Field::new("late_days", Holds::Number).is("coalesce(d.late_days, 0)").sort(&["coalesce(d.late_days, 0)"]),

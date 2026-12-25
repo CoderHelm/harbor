@@ -51,6 +51,8 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 `in_use`: another request held the same record for ten seconds, as in a rush for one class. Nothing was changed. Wait for as many seconds as the header `Retry-After` says and send the same request again, with the same `Idempotency-Key`.
 
+`look_first`: a change of a region gives or takes roles, and that is not what was looked at. [Look again](regions.md#move-clubs-into-a-region).
+
 `terms`: the terms of the plan say no. A person can decide to do it anyway.
 
 ## 412
