@@ -26,7 +26,7 @@ use super::invoices::{self, Payer, hold, limit, put, reason, settle};
 use super::ledger::{self, PAYER, Post, post};
 use super::provider::{
     self, About, Answer as Said, Ask, CAPTURE_FAILED, Charge, Gate, MISSING, Moves, NOT_COLLECTED, Notice, Outcome, PageNow, Refund as RefundAsk,
-    RefundOutcome, What,
+    RefundOutcome, Seen, What,
 };
 use super::settings::{self, Club};
 use super::{accounts, debts, failures, harbor, matching, pay_links, provider_said, stops, terminals};
@@ -1766,15 +1766,15 @@ async fn named(tx: &mut PgConnection, account: Uuid, about: &About, seen: &Seen)
     let (mut payments, mut ids, mut refund, mut dispute) = (Vec::from_iter(seen.payment_ref.as_deref()), Vec::new(), (None, None), None);
     match about {
         About::Charge { reference, provider_ref, .. } => {
-            payments = vec![provider_ref];
+            payments = vec![provider_ref.as_str()];
             ids.extend(*reference);
         }
         About::Refund { reference, provider_ref, .. } => refund = (*reference, Some(provider_ref)),
         About::Dispute { payment_ref, provider_ref, .. } => {
-            payments = vec![payment_ref];
+            payments = vec![payment_ref.as_str()];
             dispute = Some(provider_ref.trim_end_matches("-second"));
         }
-        About::Warned { payment_ref, .. } => payments = vec![payment_ref],
+        About::Warned { payment_ref, .. } => payments = vec![payment_ref.as_str()],
         About::Unknown => {}
         _ => return Ok(None),
     }
