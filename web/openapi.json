@@ -3773,7 +3773,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`.",
+        "summary": "Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "waiveBookingFee",
         "parameters": [
@@ -10899,7 +10899,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Take an amount off an invoice with a credit note. What was already paid for it becomes account credit.",
+        "summary": "Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "creditInvoice",
         "parameters": [
@@ -10929,6 +10929,15 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -23227,6 +23236,13 @@
             "type": "string",
             "description": "- `not_billed`: the next bill has it.\n- `before_harbor`: from before Harbor began to charge this payer.\n- `went_back`: another system charges the payer again since.\n- `theirs`: another system runs and charges this payer.\n- `give_back`: it was billed, and the booking has no fee any more.\n\nHarbor never bills the three in the middle by itself. Somebody bills them once, or lets them go."
           },
+          "waits": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why one that is to be given back has to wait, and what settles it: what was paid for the bill is disputed or on its way back."
+          },
           "what": {
             "type": "string",
             "description": "The class or court."
@@ -30906,6 +30922,9 @@
               "net_minor",
               "tax_minor",
               "credited_minor",
+              "can_come_off_minor",
+              "disputed_minor",
+              "going_back_minor",
               "bill_to",
               "bill_from",
               "lines",
@@ -30920,6 +30939,11 @@
               },
               "bill_to": {
                 "type": "object"
+              },
+              "can_come_off_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "The most that a credit note can take off now. Less than what is left of the invoice while some of what was paid may still go."
               },
               "club_id": {
                 "type": "string",
@@ -30941,6 +30965,16 @@
                   "null"
                 ],
                 "format": "uuid"
+              },
+              "disputed_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Paid, and disputed by the payer. It can come off once the dispute has ended."
+              },
+              "going_back_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Paid, and in a refund on its way. It can come off once the refund has gone out or has failed."
               },
               "installments": {
                 "type": "array",
@@ -47075,6 +47109,13 @@
             ],
             "format": "uuid",
             "description": "Set when the fee was billed already. What was paid of it is then account credit."
+          },
+          "waits": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a fee that was billed is not off the bill yet, and what settles it. It stays listed under `booking_fees` of the payer's\naccount and of the check after a run, until somebody gives it back."
           }
         }
       },

@@ -133,7 +133,7 @@ export const REFERENCE = [
       ["promoteBooking", "Move a person off the waitlist", "Gives a waiting person a place when there is one. For staff, also after the waitlist has closed."],
       ["cancelBooking", "Cancel a booking", "Cancels a booking, or leaves the waitlist. Cancelling late costs what the booking rule says, unless staff waive it."],
       ["billBookingFee", "Bill a booking fee", "Bills a fee that Harbor does not bill by itself, because another system charged the payer then or does now. It is billed once."],
-      ["waiveBookingFee", "Waive a booking fee", "Waives the fee for a late cancel or a no show. A fee that is on a bill is taken off with a credit note, which needs `billing.write`."],
+      ["waiveBookingFee", "Waive a booking fee", "Waives the fee for a late cancel or a no show. A fee that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill."],
     ] },
     { slug: "appointments", name: "Appointments", object: "Opening", about: "Time with an instructor.", routes: [
       ["listOpenings", "List open times", "Lists when an appointment can be booked: in the instructor's bookable hours, while they are free and qualified. At most 14 days."],
@@ -218,7 +218,7 @@ export const REFERENCE = [
       ["markInvoices", "Get places in the list of invoices", "Returns places spread over the list, for moving through it quickly."],
       ["readInvoice", "Get an invoice", "Returns one invoice or credit note, with every line and everything put against it."],
       ["createInvoice", "Create an invoice", "Bills an account for something that is not a membership."],
-      ["creditInvoice", "Credit an invoice", "Takes an amount off an invoice with a credit note. What was already paid for it becomes account credit."],
+      ["creditInvoice", "Credit an invoice", "Takes an amount off an invoice with a credit note. What was already paid for it becomes account credit, and what was written off is never given back."],
       ["payInInstallments", "Split an invoice into installments", "Lets what is left on an invoice be paid in parts. Each part is charged on its day."],
     ] },
     { slug: "shared-bills", name: "Shared bills", object: "MembershipShares", about: "Several people who each pay a part of one membership.", routes: [
@@ -708,7 +708,7 @@ export const SAMPLES = {
   "Enrolment.state": "enrolled", "Rental.purpose": "Choir practice",
   "Company.agreements": 1, "Company.employees": 1, "Company.members": 1, "Agreement.used_by": 1, "OfferedAgreement.name": "Staff membership", "OfferedAgreement.company": "Larkfield Studios",
   "IncreaseRow.by": "Lena Marsh", "Increase.by": "Lena Marsh",
-  "Invoice.credit_notes": [], "Invoice.settlements": [], "Installment.amount_minor": 13020, "BillingAccount.entries": [], "BillingAccount.booking_fees": [], "BillingAccount.way_to_pay": "chosen",
+  "Invoice.credit_notes": [], "Invoice.disputed_minor": 0, "Invoice.going_back_minor": 0, "Invoice.settlements": [], "Installment.amount_minor": 13020, "BillingAccount.entries": [], "BillingAccount.booking_fees": [], "BillingAccount.way_to_pay": "chosen",
   "BillingRun.kind": "bill", "BillingRun.odd": [], "BillingRun.payers": 185, "BillingRun.total_minor": 4216404, "BillingRun.net_minor": 3900094, "BillingRun.tax_minor": 316310, "BillingRun.previous_minor": 3575658,
   "Payment.refunds": [], "Payment.disputes": [], "DepositRow.payments": 0,
   "DebtPage.count": 1, "DebtPage.people": 1, "DebtPage.companies": 0, "DebtPage.total": [{ amount_minor: 12900, currency: "USD" }],
