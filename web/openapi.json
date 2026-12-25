@@ -10537,7 +10537,7 @@
           {
             "name": "state",
             "in": "query",
-            "description": "`open`, `overdue`, `paid` or `credit_notes`.",
+            "description": "`open`, `overdue`, `paid`, `written_off` or `credit_notes`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -22658,13 +22658,23 @@
           "to",
           "amount_minor",
           "currency",
-          "state"
+          "state",
+          "paid_minor",
+          "written_off_minor"
         ],
         "properties": {
           "amount_minor": {
             "type": "integer",
             "format": "int64",
             "description": "Their part, with tax."
+          },
+          "bill_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The whole bill these days are on, which can hold more than them. Nothing where nobody had anything to pay."
           },
           "currency": {
             "type": "string"
@@ -22694,6 +22704,11 @@
             ],
             "description": "The number of the payer in the current system."
           },
+          "paid_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was paid on that bill, also with credit or a gift card."
+          },
           "payer": {
             "type": "string"
           },
@@ -22702,11 +22717,16 @@
           },
           "state": {
             "type": "string",
-            "description": "`paid`, `open`, or `on its way` for a bank payment that is not settled."
+            "description": "`paid`, `open`, `on its way` for a bank payment that is not settled, `written off` when nothing is left to pay and a part\nwas given up, or `credited` when all of it was taken back."
           },
           "to": {
             "type": "string",
             "format": "date"
+          },
+          "written_off_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was written off of it. Nobody paid that."
           }
         }
       },
@@ -31101,6 +31121,7 @@
           "due_on",
           "total_minor",
           "open_minor",
+          "paid_minor",
           "currency",
           "state"
         ],
@@ -31139,6 +31160,11 @@
             "format": "int64",
             "description": "What is still to be paid."
           },
+          "paid_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it."
+          },
           "payer": {
             "type": [
               "string",
@@ -31154,7 +31180,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`paid`, `open`, `overdue`, `credited` or `credit_note`."
+            "description": "`paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay\non it and at least a part of it was written off."
           },
           "total_minor": {
             "type": "integer",
@@ -32257,6 +32283,7 @@
           "due_on",
           "total_minor",
           "open_minor",
+          "paid_minor",
           "currency",
           "late_days",
           "status"
@@ -32310,6 +32337,11 @@
             "format": "int64",
             "description": "What is still to be paid."
           },
+          "paid_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it."
+          },
           "payer": {
             "type": [
               "string",
@@ -32326,7 +32358,7 @@
           },
           "status": {
             "type": "string",
-            "description": "`paid`, `open`, `overdue`, `credited` or `credit_note`."
+            "description": "`paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay\non it and at least a part of it was written off."
           },
           "total_minor": {
             "type": "integer",
@@ -42510,7 +42542,7 @@
             "items": {
               "$ref": "#/components/schemas/Tally"
             },
-            "description": "Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later."
+            "description": "Billed for the whole month: `paid`, `written_off` when nothing is left to pay and a part was given up, `on_its_way`, or `invoiced`\nwhen it is paid later."
           },
           "booking_fees": {
             "type": "array",
