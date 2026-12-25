@@ -360,11 +360,15 @@ test("the next month is billed by itself, and nobody has to press anything", asy
   await chooseClub(page);
   await page.goto("/billing");
   const next = page.getByRole("region", { name: "Next run" });
-  await expect(next.getByRole("heading", { name: /^Next run: .+, by itself$/ })).toBeVisible();
+  await expect(next.getByRole("heading", { name: /^Next run: / })).toBeVisible();
+  await expect(next.getByText("Automatic. The amounts are worked out again at that hour.")).toBeVisible();
   for (const says of ["Payers", "Total", "Difference to last month", "Needs attention"]) await expect(next.getByText(says, { exact: true })).toBeVisible();
   await expect(next.getByText("Not yet known")).toHaveCount(0);
   await sound(page, "billing by itself");
   await page.setViewportSize({ width: 1440, height: 900 });
+  await next.getByRole("button", { name: "More" }).click();
+  await expect(page.getByRole("menuitem", { name: "Compare with another system" })).toBeVisible();
+  await page.keyboard.press("Escape");
   await next.getByRole("button", { name: "Pause" }).click();
   await expect(page.getByRole("heading", { name: "Nothing is billed by itself" })).toBeVisible();
   await page.getByRole("button", { name: "Go on" }).click();
@@ -394,7 +398,7 @@ test("whoever may only look sees who can do the rest", async ({ page }) => {
   const debt = (await debts(page)).find((d) => d.person_id)!, open = (await runs(page)).find((r) => r.state === "ready")!;
   const { invoices } = await get<{ invoices: { id: string }[] }>(page, "/v1/invoices?state=open&limit=1");
   const tries: [string, string, string[]][] = [
-    ["/billing", "Take payments, send bills and refund up to the club's limit", ["Compare with another system", "Pause", "Run now"]],
+    ["/billing", "Take payments, send bills and refund up to the club's limit", ["More", "Pause", "Run now"]],
     [`/billing/${open.id}`, "Take payments, send bills and refund up to the club's limit", ["Start billing", "Run now", "Approve", "More"]],
     [`/members/${debt.person_id}/payments`, "Take payments, send bills and refund up to the club's limit", ["Take payment", "Remove", "Use first"]],
     [`/invoices/${invoices[0]!.id}`, "Take payments, send bills and refund up to the club's limit", ["Take payment", "More"]],

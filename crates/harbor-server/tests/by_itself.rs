@@ -227,7 +227,11 @@ async fn when_harbor_was_down_over_the_hour_it_catches_up(pool: PgPool) {
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn killed_at_any_step_it_bills_everybody_once(pool: PgPool) {
-    let app = app(pool);
+    // It ends after about thirty rounds. Should it ever go on, it fails here and does not hold up every other test.
+    tokio::time::timeout(std::time::Duration::from_secs(600), killed_at_any_step(app(pool))).await.expect("it goes on without an end");
+}
+
+async fn killed_at_any_step(app: harbor::app::App) {
     let mut steps = 0;
     for n in 1.. {
         let w = club(app.clone(), &format!("k{n}x"), &["good", "good"]).await;

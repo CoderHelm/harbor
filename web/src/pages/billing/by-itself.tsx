@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { count, date, dayIn, hour, momentIn, money, month } from "../../format";
@@ -56,10 +56,16 @@ export function BillingDay({ club, zone }: { club: string; zone: string }) {
   );
 }
 
-/** What comes next, on top of the billing runs. */
-export function NextRun({ plan: p, club, live, waits }: { plan: Plan; club: Club; live?: Schemas["RunRow"]; waits: number }) {
+type Live = Schemas["RunRow"] | undefined;
+/** The run Harbor has worked out for the month that comes next. */
+const worked = (p: Plan, live: Live) => (live?.by_itself && !live.rest_of && live.state === "ready" && live.period_start === p.month ? live : undefined);
+/** Whether the next run is said on top, with its buttons. */
+export const hasNext = (p: Plan, live: Live) => Boolean(p.bills && !p.not_yet && !p.paused_at && !worked(p, live)?.stopped);
+
+/** What comes next, on top of the billing runs. `more` stands beside its buttons. */
+export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club: Club; live: Live; waits: number; more: ReactNode }) {
   const go = useNavigate(), can = useCan(club.id), [asking, setAsking] = useState(false);
-  const own = live?.by_itself && !live.rest_of && live.state === "ready" && live.period_start === p.month ? live : undefined;
+  const own = worked(p, live);
   const run = useQuery({ queryKey: ["billing", "run", own?.id], enabled: Boolean(own), queryFn: () => ask(api.GET("/v1/billing/runs/{id}", { params: { path: { id: own!.id } } })) }).data;
   const act = useDo((action: string, key) => sure(() => api.POST("/v1/clubs/{id}/billing/by-itself", { params: { path: { id: club.id } }, headers: key, body: { action } })), (now) => toast(now.paused_at ? "Paused. No run starts by itself." : "Harbor goes on by itself."));
   const early = useDo((_: void, key) => ask(api.POST("/v1/billing/runs", { headers: key, body: { club_id: club.id, month: p.month, compare: false, needs_approval: false } })), (r) => go(`/billing/${r.id}`, { state: { start: true } }));
@@ -89,14 +95,15 @@ export function NextRun({ plan: p, club, live, waits }: { plan: Plan; club: Club
     <Now problem title={`Harbor did not bill ${month(own.period_start, true)}`} action={<LinkButton kind="main" to={`/billing/${own.id}`}>Open it</LinkButton>}><Reasons of={own.stopped} /></Now>
   );
   const difference = run && run.net_minor - run.previous_minor;
-  const waiting = own?.needs_approval && !own.approved_by;
+  const waiting = own?.needs_approval && !own.approved_by, which = dayIn(p.next_at, club.time_zone).slice(0, 7) === p.month.slice(0, 7) ? "" : ` It bills ${month(p.month, true)}.`;
   return (
     <section className="next-run" aria-label="Next run">
       <header>
-        <div><h2>Next run: {momentIn(p.next_at, club.time_zone)}, by itself</h2><p className="quiet">{waiting ? "It waits until somebody approves it." : own ? `${month(p.month, true)}. It is worked out once more at that hour.` : `${month(p.month, true)}. Harbor works it out three days before.`}</p></div>
+        <div><h2>Next run: {momentIn(p.next_at, club.time_zone)}</h2><p className="quiet">{waiting ? "It waits until somebody approves it." : own ? "Automatic. The amounts are worked out again at that hour." : "Automatic. The amounts are worked out three days before."}{which}</p></div>
         {can("billing.write") && <div className="actions">
           <Button busy={act.isPending} onClick={() => { if (!act.isPending) act.mutate("pause"); }}>Pause</Button>
           {own ? <LinkButton to={`/billing/${own.id}`} state={waiting ? undefined : { start: true }}>{waiting ? "Open it" : "Run now"}</LinkButton> : !live && <Button busy={early.isPending} onClick={() => { if (!early.isPending) early.mutate(); }}>Run now</Button>}
+          {more}
         </div>}
       </header>
       <dl>
