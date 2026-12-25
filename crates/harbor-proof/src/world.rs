@@ -25,6 +25,7 @@ use crate::history::{self, Whose};
 use crate::page::PAGE;
 use crate::reader::AtReader;
 use crate::relay::{Cut, Relay};
+use crate::stands::Asked;
 use crate::teams::House;
 use crate::{Deliver, Delivered, plain};
 
@@ -979,6 +980,7 @@ impl World {
         if let Some(body) = body {
             r = r.json(&body);
         }
+        let _asked = Asked::new(format!("{method} {path}"));
         let said = r.send().await.with_context(|| format!("{method} {path}"))?;
         let status = said.status().as_u16();
         Ok(Reply { to: format!("{method} {path}"), status, body: serde_json::from_slice(&said.bytes().await?).unwrap_or(Value::Null) })

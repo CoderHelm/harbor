@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::bank::{Event, Next, State};
 use crate::page::{Habits, OnPage};
 use crate::relay::Cut;
+use crate::stands::Asked;
 use crate::world::{Reply, World, list, string};
 
 impl World {
@@ -34,6 +35,7 @@ impl World {
     /// The same, whatever the answer is.
     pub async fn payer_sends(&self, what: &str, body: Value) -> Result<Reply> {
         let to = format!("/v1/method-links/{what}");
+        let _asked = Asked::new(format!("POST {to}"));
         let said = self.ask(0, "POST", &to)?.json(&body).send().await?;
         let status = said.status().as_u16();
         Ok(Reply { to, status, body: serde_json::from_slice(&said.bytes().await?).unwrap_or(Value::Null) })

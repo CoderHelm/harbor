@@ -29,6 +29,8 @@ struct Shared {
     server: String,
     statements: AtomicU64,
     cut: Mutex<Option<Cut>>,
+    /// What the power last went off at.
+    fell: Mutex<String>,
     /// True once the power is off. Nothing passes until it is on again.
     off: watch::Sender<bool>,
 }
@@ -68,6 +70,10 @@ impl Shared {
         *self.cut.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn falls(&self, at: Cut, statement: u64) {
+        *self.fell.lock().unwrap_or_else(PoisonError::into_inner) = format!("{at:?}, which was statement {statement}");
+    }
+
     async fn pass(self: Arc<Self>, harbor: TcpStream) -> Result<()> {
         let server = TcpStream::connect(&self.server).await?;
         harbor.set_nodelay(true)?;
@@ -86,13 +92,16 @@ impl Shared {
                     let saves = kind == b'Q' && bytes[5..].starts_with(b"COMMIT");
                     let n = self.statements.fetch_add(1, Ordering::SeqCst) + 1;
                     match self.cut() {
-                        Some(Cut::Before(at)) if at == n => {
+                        Some(cut @ Cut::Before(at)) if at == n => {
+                            self.falls(cut, n);
                             self.off.send_replace(true);
                         }
-                        Some(Cut::After(at)) if at == n => {
+                        Some(cut @ Cut::After(at)) if at == n => {
+                            self.falls(cut, n);
                             lose.send_replace(true);
                         }
-                        Some(Cut::AfterCommit) if saves => {
+                        Some(cut @ Cut::AfterCommit) if saves => {
+                            self.falls(cut, n);
                             lose.send_replace(true);
                         }
                         _ => {}
@@ -135,7 +144,7 @@ impl Relay {
     pub async fn open(server: String) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
-        let shared = Arc::new(Shared { server, statements: AtomicU64::new(0), cut: Mutex::new(None), off: watch::Sender::new(false) });
+        let shared = Arc::new(Shared { server, statements: AtomicU64::new(0), cut: Mutex::new(None), fell: Mutex::default(), off: watch::Sender::new(false) });
         let mine = shared.clone();
         let task = tokio::spawn(async move {
             while let Ok((harbor, _)) = listener.accept().await {
@@ -160,6 +169,13 @@ impl Relay {
             Cut::AfterCommit => Cut::AfterCommit,
         });
         *self.shared.cut.lock().unwrap_or_else(PoisonError::into_inner) = at;
+    }
+
+    /// What it last cut off, what it is told to cut off, whether the power is off, and how many statements went through.
+    pub fn stands(&self) -> String {
+        let fell = self.shared.fell.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let last = if fell.is_empty() { "nothing" } else { &fell };
+        format!("{last}. Told to cut: {:?}. The power is off: {}. Statements so far: {}", self.shared.cut(), *self.shared.off.borrow(), self.statements())
     }
 
     /// Whether the power went off within this time.

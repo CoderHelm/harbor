@@ -4,7 +4,7 @@
 
 use std::future::poll_fn;
 use std::task::Poll;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::{Event, Next};
@@ -13,6 +13,7 @@ use harbor_proof::page::{CLOSE, Habits, OnPage, PAGE};
 use harbor_proof::person::Press;
 use harbor_proof::reader::AtReader;
 use harbor_proof::relay::{Cut, places};
+use harbor_proof::stands::notes;
 use harbor_proof::world::{Member, PRICE, World, shopper};
 use serde_json::json;
 
@@ -460,6 +461,28 @@ async fn there_is_no_page_while_a_reader_waits_for_a_card() -> Result<()> {
     w.proven().await
 }
 
+/// Far more than one place needs, which is about ten seconds.
+const AT_ONE_CUT: Duration = Duration::from_secs(180);
+
+/// Gives whether the power went off.
+async fn pays_through_a_power_cut(w: &mut World, link: &str, cut: Cut) -> Result<bool> {
+    let off = w.open_link_through_a_power_cut(link, cut).await?;
+    // Refused when Harbor already asked for a page, and allowed when it had not come to that.
+    w.charge(0, PRICE, None).await?.went()?;
+    w.minutes(11)?;
+    w.pages_are_asked_about().await?;
+    let now = w.open_link(link).await?;
+    ensure!(w.book().await?.pages.len() <= 1, "there are two pages for one bill");
+    if now["state"] == "ready" {
+        w.on_page(now["url"].as_str().unwrap_or_default(), OnPage::Pays).await?;
+    }
+    w.deliver().await?;
+    w.half_hours(5).await?;
+    w.days(9).await?;
+    ensure!(w.times_taken().await? == 1, "it was not paid once");
+    Ok(off)
+}
+
 #[tokio::test]
 async fn a_page_is_made_once_when_the_power_was_cut() -> Result<()> {
     let (w, link) = somebody_owes("card", OPEN).await?;
@@ -467,29 +490,24 @@ async fn a_page_is_made_once_when_the_power_was_cut() -> Result<()> {
     // Only one world can be open.
     drop(w);
     let step = (all / places()).max(1);
-    let (mut cut_off, mut tried) = (0, 0);
+    let (mut cut_off, mut tried, mut longest) = (0, 0, Duration::ZERO);
     for at in (1..=all).step_by(usize::try_from(step)?) {
         for cut in [Cut::Before(at), Cut::After(at)] {
             tried += 1;
             let place = || format!("the power was cut {cut:?} of {all}");
-            let (mut w, link) = somebody_owes("card", OPEN).await?;
-            cut_off += u64::from(w.open_link_through_a_power_cut(&link, cut).await.with_context(place)?);
-            // Refused when Harbor already asked for a page, and allowed when it had not come to that.
-            w.charge(0, PRICE, None).await?.went()?;
-            w.minutes(11)?;
-            w.pages_are_asked_about().await?;
-            let now = w.open_link(&link).await.with_context(place)?;
-            ensure!(w.book().await?.pages.len() <= 1, "there are two pages for one bill, and {}", place());
-            if now["state"] == "ready" {
-                w.on_page(now["url"].as_str().unwrap_or_default(), OnPage::Pays).await?;
-            }
-            w.deliver().await?;
-            w.half_hours(5).await?;
-            w.days(9).await?;
-            ensure!(w.times_taken().await? == 1, "it was not paid once, and {}", place());
-            w.proven().await.with_context(place)?;
+            // The world is waited for before the time begins, since other stories have theirs open first.
+            let (w, link) = somebody_owes("card", OPEN).await?;
+            let begun = Instant::now();
+            let (w, off) = w.within(AT_ONE_CUT, async |w| pays_through_a_power_cut(w, &link, cut).await).await.with_context(place)?;
+            cut_off += u64::from(off);
+            longest = longest.max(begun.elapsed());
+            tokio::time::timeout(AT_ONE_CUT, w.proven())
+                .await
+                .with_context(|| format!("holding the books against each other took too long, and {}", place()))?
+                .with_context(place)?;
         }
     }
+    notes(&format!("the power went {cut_off} times at {tried} places of {all} statements, and the slowest took {longest:.0?}"))?;
     // Counting differs a little from one time to the next, so the last places can be missed.
     ensure!(cut_off * 10 >= tried * 7, "the power went only {cut_off} times of {tried}");
     Ok(())

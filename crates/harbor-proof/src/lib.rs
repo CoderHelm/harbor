@@ -20,6 +20,7 @@ pub mod plain;
 pub mod random;
 pub mod reader;
 pub mod relay;
+pub mod stands;
 pub mod steps;
 pub mod stopped;
 pub mod stripe;
