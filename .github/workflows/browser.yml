@@ -1,0 +1,89 @@
+name: Browser
+
+on:
+  push:
+    branches: ["try-*"]
+
+permissions:
+  contents: read
+
+env:
+  DATABASE_URL: postgres://harbor:harbor@127.0.0.1:5432/harbor
+
+jobs:
+  browser:
+    name: Browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: harbor
+          POSTGRES_PASSWORD: harbor
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: mkdir -p web/dist && test -e web/dist/index.html || echo '<!doctype html>' > web/dist/index.html
+      - run: cargo build --locked && ./target/debug/harbor openapi > web/openapi.json
+      - run: npm ci && npm run api && npm run build
+        working-directory: web
+      - run: touch crates/harbor-server/src/web.rs && cargo build --locked
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Every story
+        if: ${{ !cancelled() }}
+        run: |
+          ./target/debug/harbor demo
+          ./target/debug/harbor serve > "$RUNNER_TEMP/harbor.log" 2>&1 &
+          curl --retry 20 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4600/v1/health
+          psql "$DATABASE_URL" -qc "CREATE DATABASE harbor_demo"
+          DATABASE_URL="${DATABASE_URL%/*}/harbor_demo" HARBOR_FILES="$RUNNER_TEMP/demo-files" ./target/debug/harbor serve --demo --listen 127.0.0.1:4617 > "$RUNNER_TEMP/demo.log" 2>&1 &
+          curl --retry 400 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4617/v1/health
+          psql "$DATABASE_URL" -qc "CREATE DATABASE harbor_teams"
+          export HARBOR_TEAMS_FILES="$RUNNER_TEMP/teams-files"
+          DATABASE_URL="${DATABASE_URL%/*}/harbor_teams" HARBOR_FILES="$HARBOR_TEAMS_FILES" ./target/debug/harbor serve --teams teams.localhost:4627 --sign-up https://example.com/terms --listen 127.0.0.1:4627 > "$RUNNER_TEMP/teams.log" 2>&1 &
+          curl --retry 400 --retry-delay 1 --retry-connrefused -fsS -H "Host: teams.localhost:4627" http://127.0.0.1:4627/v1/health
+          npm --prefix web test -- e2e/desk.spec.ts e2e/roles.spec.ts e2e/billing.spec.ts e2e/demo.spec.ts
+      - name: Ten in a row, ten times
+        if: ${{ !cancelled() && false }}
+        working-directory: web
+        run: |
+          mv shots shots-all 2>/dev/null || true; mv test-results results-all 2>/dev/null || true; bad=0
+          for n in 1 2 3 4 5 6 7 8 9 10; do
+            psql "$DATABASE_URL" -qc "CREATE DATABASE again_$n"
+            export HARBOR_URL="http://127.0.0.1:470$((n - 1))"
+            DATABASE_URL="${DATABASE_URL%/*}/again_$n" ../target/debug/harbor migrate
+            DATABASE_URL="${DATABASE_URL%/*}/again_$n" ../target/debug/harbor demo
+            DATABASE_URL="${DATABASE_URL%/*}/again_$n" ../target/debug/harbor serve --listen "127.0.0.1:470$((n - 1))" > "$RUNNER_TEMP/again.log" 2>&1 & s=$!
+            curl --retry 20 --retry-delay 1 --retry-connrefused -fsS "$HARBOR_URL/v1/health"
+            if DATABASE_URL="${DATABASE_URL%/*}/again_$n" npx playwright test e2e/desk.spec.ts --workers=1 -g "whole morning|is one code|arrive whole|loaded again before|two windows"; then echo "ROUND $n clean"; else echo "ROUND $n lost"; bad=1; mv test-results "results-$n"; fi
+            kill $s
+          done
+          mv shots shots-ten 2>/dev/null || true; mv shots-all shots 2>/dev/null || true; exit $bad
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: screens
+          path: web/shots
+          retention-days: 3
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: rest
+          path: |
+            web/openapi.json
+            web/results-*
+            web/test-results
+            ${{ runner.temp }}/*.log
+          retention-days: 3
+          if-no-files-found: ignore
