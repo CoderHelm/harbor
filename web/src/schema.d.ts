@@ -1320,6 +1320,33 @@ export interface paths {
         patch: operations["changeBillingSettings"];
         trace?: never;
     };
+    "/v1/clubs/{id}/billing/by-itself": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether Harbor bills this club by itself, and when it does so next. */
+        get: operations["readBillingByItself"];
+        /**
+         * Decide whether Harbor bills this club every month by itself, on which day, and when it has to ask. Needs a person who signed in
+         *     within the last ten minutes, and `If-Match` with the version you read, which is 0 before anybody has decided.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        put: operations["decideBillingByItself"];
+        /**
+         * Pause the billing that starts by itself, or let it go on. While it is paused Harbor starts no run for this club. A run that has
+         *     started is paused on its own.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["pauseBillingByItself"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/clubs/{id}/method-links": {
         parameters: {
             query?: never;
@@ -6651,7 +6678,53 @@ export interface components {
             /** @description `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`. */
             way_to_pay: string;
         };
+        /** @description What a club decided about the run that starts by itself, and what comes next. */
+        BillingByItself: {
+            /** @description None until somebody has decided. */
+            bills?: boolean | null;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: int32
+             * @description The day of the month, on the club's own clock.
+             */
+            day: number;
+            /** Format: date-time */
+            decided_at?: string | null;
+            decided_by?: string | null;
+            /**
+             * Format: int32
+             * @description The hour of that day, from 0 to 23.
+             */
+            hour: number;
+            /**
+             * Format: int32
+             * @description So far above last month, in percent, a run waits for a person.
+             */
+            limit_percent: number;
+            /**
+             * Format: date
+             * @description The first day of the month that is billed next, and when. It says what would come when nobody has decided.
+             */
+            month: string;
+            /** Format: date-time */
+            next_at: string;
+            /**
+             * @description Why Harbor starts no run here: `other_system` when another system charges the members, or `first_run` when the first run
+             *     since the club moved is still to be made by a person.
+             */
+            not_yet?: string | null;
+            /** Format: date-time */
+            paused_at?: string | null;
+            paused_by?: string | null;
+            /** @description Why, when Harbor paused it. */
+            paused_why?: string | null;
+            /** Format: int32 */
+            version: number;
+        };
         BillingOverview: components["schemas"]["Waits"] & {
+            /** @description What the club decided about the run that starts by itself. */
+            by_itself: components["schemas"]["BillingByItself"];
             currency: string;
             has_provider: boolean;
             /** @description Whoever a run left out because something went wrong, until they are billed or owe nothing for these days. */
@@ -6783,6 +6856,10 @@ export interface components {
             /** Format: int32 */
             minutes: number;
             starts_local: string;
+        };
+        ByItselfAction: {
+            /** @description `pause` or `go_on`. Only a person who signed in within the last ten minutes lets it go on. */
+            action: string;
         };
         CancelBooking: {
             /** @description Why staff let a late cancel go without its cost. */
@@ -7039,7 +7116,7 @@ export interface components {
             late: number;
             /** @description Whoever a run left out because something went wrong, until they are billed or owe nothing for these days. */
             left_out: components["schemas"]["LeftOutOfRun"][];
-            /** @description What the club has not set up yet: `provider` or `address`. */
+            /** @description What the club has not set up yet: `provider`, `address`, or `by_itself` when nobody has decided whether Harbor bills it by itself. */
             missing: string[];
             run?: components["schemas"]["RunRow"] | null;
             /**
@@ -7083,7 +7160,7 @@ export interface components {
              * @description Payments somebody should look at.
              */
             look: number;
-            /** @description What the club has not set up yet: `provider` or `address`. */
+            /** @description What the club has not set up yet: `provider`, `address`, or `by_itself` when nobody has decided whether Harbor bills it by itself. */
             missing: string[];
             name: string;
             /**
@@ -7092,6 +7169,11 @@ export interface components {
              */
             needs_person: number;
             run?: components["schemas"]["RunRow"] | null;
+            /**
+             * Format: int64
+             * @description Billing runs that Harbor did not start or that paused by themselves, until a person decides.
+             */
+            stopped: number;
             /**
              * Format: int64
              * @description Cash, checks and wires that are in no deposit, and what they come to.
@@ -7111,7 +7193,7 @@ export interface components {
             unmatched: number;
             /**
              * Format: int64
-             * @description Everything that waits for somebody: the next seven numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days.
+             * @description Everything that waits for somebody: the next eight numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days.
              */
             waits: number;
             /** Format: int64 */
@@ -7350,6 +7432,11 @@ export interface components {
             result: components["schemas"]["Compared"];
         };
         Confirm: {
+            /**
+             * @description Whether Harbor bills the club by itself from its second run on. The first one is started by a person. Left out, nothing is
+             *     decided. It counts when the whole club moved, and takes `settings.manage`.
+             */
+            bills_by_itself?: boolean | null;
             /**
              * Format: int64
              * @description How many payers are on the list you worked through. Harbor refuses when its list has another number.
@@ -8196,6 +8283,26 @@ export interface components {
             provider_says_final?: boolean;
             /** @description For `allow` after the payer had taken the permission back: how and when they agreed again. */
             reason: string;
+        };
+        /** @description Only the fields you send are changed. */
+        DecideByItself: {
+            /** @description Whether Harbor bills this club every month and charges what is stored, without anybody starting it. */
+            bills?: boolean | null;
+            /**
+             * Format: int32
+             * @description From 1 to 28.
+             */
+            day?: number | null;
+            /**
+             * Format: int32
+             * @description From 0 to 23.
+             */
+            hour?: number | null;
+            /**
+             * Format: int32
+             * @description From 1 to 1000.
+             */
+            limit_percent?: number | null;
         };
         /** @description What the files do not say. */
         Defaults: {
@@ -13488,14 +13595,22 @@ export interface components {
         };
         RunRow: {
             approved_by?: string | null;
+            /** @description Harbor made it, and starts it at `due_at` when nothing speaks against it. */
+            by_itself: boolean;
             club: string;
             /** Format: uuid */
             club_id: string;
             /** Format: date-time */
             created_at: string;
             currency: string;
+            /** @description Who decided that Harbor bills this club by itself, when Harbor started it. */
+            decided_by?: string | null;
+            /** Format: date-time */
+            due_at?: string | null;
             /** @description What went wrong. While it is `running`, Harbor tries again by itself. */
             failure?: string | null;
+            /** @description Harbor started it, and it came to far less than last month. */
+            far_below?: string | null;
             /** Format: date-time */
             finished_at?: string | null;
             /** @description It is billing the first group, and pauses after them. */
@@ -13519,11 +13634,18 @@ export interface components {
             period_start: string;
             /** Format: date-time */
             previewed_at?: string | null;
+            /**
+             * Format: uuid
+             * @description The run whose payers it bills, because they were set aside then.
+             */
+            rest_of?: string | null;
             /** Format: date-time */
             started_at?: string | null;
             started_by?: string | null;
             /** @description `previewing`, `ready`, `running`, `paused`, `done`, `dropped` or `failed`. */
             state: string;
+            /** @description Why Harbor did not start it at its hour, a line for each reason. A person decides. */
+            stopped?: string | null;
             /** Format: int64 */
             total_minor: number;
             /** Format: int32 */
@@ -14818,6 +14940,11 @@ export interface components {
              * @description Taken and not in the bank yet.
              */
             on_the_way_minor: number;
+            /**
+             * Format: int64
+             * @description Billing runs that Harbor did not start or that paused by themselves, until a person decides.
+             */
+            stopped: number;
             /**
              * Format: int64
              * @description Payments and refunds the provider has not answered for.
@@ -17846,6 +17973,127 @@ export interface operations {
                 };
             };
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readBillingByItself: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingByItself"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    decideBillingByItself: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideByItself"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingByItself"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pauseBillingByItself: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ByItselfAction"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingByItself"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

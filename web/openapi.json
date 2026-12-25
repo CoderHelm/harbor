@@ -4524,6 +4524,179 @@
         }
       }
     },
+    "/v1/clubs/{id}/billing/by-itself": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Whether Harbor bills this club by itself, and when it does so next.",
+        "operationId": "readBillingByItself",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingByItself"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Decide whether Harbor bills this club every month by itself, on which day, and when it has to ask. Needs a person who signed in\nwithin the last ten minutes, and `If-Match` with the version you read, which is 0 before anybody has decided.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "decideBillingByItself",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideByItself"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingByItself"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Pause the billing that starts by itself, or let it go on. While it is paused Harbor starts no run for this club. A run that has\nstarted is paused on its own.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "pauseBillingByItself",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ByItselfAction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingByItself"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/clubs/{id}/method-links": {
       "get": {
         "tags": [
@@ -22839,6 +23012,100 @@
           }
         }
       },
+      "BillingByItself": {
+        "type": "object",
+        "description": "What a club decided about the run that starts by itself, and what comes next.",
+        "required": [
+          "club_id",
+          "day",
+          "hour",
+          "limit_percent",
+          "month",
+          "next_at",
+          "version"
+        ],
+        "properties": {
+          "bills": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "None until somebody has decided."
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "day": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The day of the month, on the club's own clock."
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hour": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The hour of that day, from 0 to 23."
+          },
+          "limit_percent": {
+            "type": "integer",
+            "format": "int32",
+            "description": "So far above last month, in percent, a run waits for a person."
+          },
+          "month": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of the month that is billed next, and when. It says what would come when nobody has decided."
+          },
+          "next_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "not_yet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why Harbor starts no run here: `other_system` when another system charges the members, or `first_run` when the first run\nsince the club moved is still to be made by a person."
+          },
+          "paused_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "paused_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paused_why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, when Harbor paused it."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "BillingOverview": {
         "allOf": [
           {
@@ -22850,10 +23117,15 @@
               "currency",
               "next_month",
               "has_provider",
+              "by_itself",
               "left_out",
               "runs"
             ],
             "properties": {
+              "by_itself": {
+                "$ref": "#/components/schemas/BillingByItself",
+                "description": "What the club decided about the run that starts by itself."
+              },
               "currency": {
                 "type": "string"
               },
@@ -23259,6 +23531,18 @@
           },
           "starts_local": {
             "type": "string"
+          }
+        }
+      },
+      "ByItselfAction": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`pause` or `go_on`. Only a person who signed in within the last ten minutes lets it go on."
           }
         }
       },
@@ -24045,7 +24329,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "What the club has not set up yet: `provider` or `address`."
+                "description": "What the club has not set up yet: `provider`, `address`, or `by_itself` when nobody has decided whether Harbor bills it by itself."
               },
               "run": {
                 "oneOf": [
@@ -24118,6 +24402,7 @@
           "look",
           "decide",
           "unmatched",
+          "stopped",
           "late",
           "answer_soon",
           "to_deposit",
@@ -24172,7 +24457,7 @@
             "items": {
               "type": "string"
             },
-            "description": "What the club has not set up yet: `provider` or `address`."
+            "description": "What the club has not set up yet: `provider`, `address`, or `by_itself` when nobody has decided whether Harbor bills it by itself."
           },
           "name": {
             "type": "string"
@@ -24192,6 +24477,11 @@
                 "type": "null"
               }
             ]
+          },
+          "stopped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Billing runs that Harbor did not start or that paused by themselves, until a person decides."
           },
           "to_deposit": {
             "type": "integer",
@@ -24215,7 +24505,7 @@
           "waits": {
             "type": "integer",
             "format": "int64",
-            "description": "Everything that waits for somebody: the next seven numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days."
+            "description": "Everything that waits for somebody: the next eight numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days."
           },
           "write_offs": {
             "type": "integer",
@@ -24877,6 +25167,13 @@
           "payers"
         ],
         "properties": {
+          "bills_by_itself": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether Harbor bills the club by itself from its second run on. The first one is started by a person. Left out, nothing is\ndecided. It counts when the whole club moved, and takes `settings.manage`."
+          },
           "payers": {
             "type": "integer",
             "format": "int64",
@@ -27504,6 +27801,43 @@
           "reason": {
             "type": "string",
             "description": "For `allow` after the payer had taken the permission back: how and when they agreed again."
+          }
+        }
+      },
+      "DecideByItself": {
+        "type": "object",
+        "description": "Only the fields you send are changed.",
+        "properties": {
+          "bills": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether Harbor bills this club every month and charges what is stored, without anybody starting it."
+          },
+          "day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "From 1 to 28."
+          },
+          "hour": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "From 0 to 23."
+          },
+          "limit_percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "From 1 to 1000."
           }
         }
       },
@@ -42800,6 +43134,7 @@
           "payers",
           "needs_approval",
           "first_only",
+          "by_itself",
           "created_at",
           "version"
         ],
@@ -42809,6 +43144,10 @@
               "string",
               "null"
             ]
+          },
+          "by_itself": {
+            "type": "boolean",
+            "description": "Harbor made it, and starts it at `due_at` when nothing speaks against it."
           },
           "club": {
             "type": "string"
@@ -42824,12 +43163,33 @@
           "currency": {
             "type": "string"
           },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who decided that Harbor bills this club by itself, when Harbor started it."
+          },
+          "due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
           "failure": {
             "type": [
               "string",
               "null"
             ],
             "description": "What went wrong. While it is `running`, Harbor tries again by itself."
+          },
+          "far_below": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Harbor started it, and it came to far less than last month."
           },
           "finished_at": {
             "type": [
@@ -42881,6 +43241,14 @@
             ],
             "format": "date-time"
           },
+          "rest_of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run whose payers it bills, because they were set aside then."
+          },
           "started_at": {
             "type": [
               "string",
@@ -42897,6 +43265,13 @@
           "state": {
             "type": "string",
             "description": "`previewing`, `ready`, `running`, `paused`, `done`, `dropped` or `failed`."
+          },
+          "stopped": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why Harbor did not start it at its hour, a line for each reason. A person decides."
           },
           "total_minor": {
             "type": "integer",
@@ -46887,6 +47262,7 @@
           "decide",
           "answer_soon",
           "unmatched",
+          "stopped",
           "collected_minor",
           "on_the_way_minor"
         ],
@@ -46929,6 +47305,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Taken and not in the bank yet."
+          },
+          "stopped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Billing runs that Harbor did not start or that paused by themselves, until a person decides."
           },
           "unanswered": {
             "type": "integer",
