@@ -163,12 +163,12 @@ async fn a_fraud_report_at_one_club_stops_the_card_at_both() -> Result<()> {
 async fn a_card_that_is_gone_ends_at_both_clubs() -> Result<()> {
     let (mut p, theirs, of_another) = one_card_for_two_clubs().await?;
     for club in [0, 1] {
-        club_bills(&p, club).await?;
+        p.bills(club).await?;
     }
     p.each_was_taken_once(&[0, 1]).await?;
     p.card_is_gone(theirs[0]).await?;
     p.w.days(30).await?;
-    let april = [club_bills(&p, 0).await?, club_bills(&p, 1).await?];
+    let april = [p.bills(0).await?, p.bills(1).await?];
     p.w.days(8).await?;
     p.nobody_asks_for_what_is_gone().await?;
     for club in [0, 1] {
@@ -185,7 +185,7 @@ async fn a_card_that_is_gone_ends_at_both_clubs() -> Result<()> {
 async fn two_disputes_about_one_card_never_wait_for_each_other() -> Result<()> {
     let (p, theirs, _) = one_card_for_two_clubs().await?;
     for club in [0, 1] {
-        club_bills(&p, club).await?;
+        p.bills(club).await?;
     }
     p.are_disputed_across(theirs).await?;
     p.each_shows_its_dispute(&p.payments_of(theirs).await?).await
@@ -198,8 +198,8 @@ async fn two_disputes_about_one_card_never_wait_for_each_other() -> Result<()> {
 async fn many_disputes_and_answers_about_one_card_at_once_are_all_kept() -> Result<()> {
     let (mut p, theirs, of_another) = one_card_for_two_clubs().await?;
     for _ in 0..3 {
-        club_bills(&p, 0).await?;
-        club_bills(&p, 1).await?;
+        p.bills(0).await?;
+        p.bills(1).await?;
         p.w.days(31).await?;
     }
     let june = [p.preview(0).await?, p.preview(1).await?];
@@ -277,13 +277,6 @@ async fn one_card_for_two_clubs() -> Result<(Places, [usize; 2], [usize; 2])> {
     Ok((Places::open(2, &[Club::new("Tidewater South", "USD")], more).await?, [0, 2], [1, 3]))
 }
 
-async fn club_bills(p: &Places, club: usize) -> Result<String> {
-    let run = p.preview(club).await?;
-    p.all_start(std::slice::from_ref(&run)).await?;
-    p.finish(std::slice::from_ref(&run)).await?;
-    Ok(run)
-}
-
 /// The bank refuses a card at one club in the morning. The other club bills on the same day and leaves that card alone
 /// until the next one, whichever club was first. Then each month is taken once.
 #[tokio::test]
@@ -292,11 +285,11 @@ async fn a_card_refused_at_one_club_is_left_alone_at_the_other_that_day() -> Res
         let (mut p, theirs, of_another) = one_card_for_two_clubs().await?;
         let other = 1 - first;
         p.is_refused(theirs[first], 1).await?;
-        club_bills(&p, first).await?;
+        p.bills(first).await?;
         ensure!(p.asked_and_refused(&theirs).await? == (1, 1), "the card was not refused once, so this story shows nothing");
         // Longer than two charges sent at once can be apart.
         tokio::time::sleep(std::time::Duration::from_secs(25)).await;
-        club_bills(&p, other).await?;
+        p.bills(other).await?;
         ensure!(p.asked_and_refused(&theirs).await? == (1, 1), "REFUSED TODAY at club {first}, and club {other} asked for the same card again");
         for month in of_another {
             p.has_paid(month, 1).await?;
@@ -336,9 +329,9 @@ async fn a_card_refused_at_two_clubs_at_once_is_tried_once_a_day_at_each() -> Re
 async fn a_person_may_charge_a_card_that_another_club_was_refused_today() -> Result<()> {
     let (mut p, theirs, _) = one_card_for_two_clubs().await?;
     p.is_refused(theirs[0], 1).await?;
-    club_bills(&p, 0).await?;
+    p.bills(0).await?;
     tokio::time::sleep(std::time::Duration::from_secs(25)).await;
-    club_bills(&p, 1).await?;
+    p.bills(1).await?;
     ensure!(p.asked_and_refused(&theirs).await? == (1, 1), "REFUSED TODAY at one club, and the other asked for the same card by itself");
     ensure!(p.staff_charge(theirs[1]).await?, "a person asked for this charge, and Harbor did not let them");
     p.has_paid(theirs[1], 1).await?;
@@ -354,7 +347,7 @@ async fn a_person_may_charge_a_card_that_another_club_was_refused_today() -> Res
 async fn six_refusals_of_a_card_count_over_all_clubs() -> Result<()> {
     let (mut p, theirs, of_another) = one_card_for_two_clubs().await?;
     p.is_refused(theirs[0], 40).await?;
-    let runs = [club_bills(&p, 0).await?, club_bills(&p, 1).await?];
+    let runs = [p.bills(0).await?, p.bills(1).await?];
     for day in 0..14 {
         p.w.days(1).await?;
         if p.asked_and_refused(&theirs).await?.1 >= 6 {
@@ -394,8 +387,8 @@ async fn an_old_charge_may_mean_two_clubs(one_card: bool) -> Result<()> {
         p.another_system_was_here().await?;
         p.is_taken_by_the_other_system(theirs[0]).await?;
 
-        club_bills(&p, free).await?;
-        club_bills(&p, meant).await?;
+        p.bills(free).await?;
+        p.bills(meant).await?;
         p.w.days(3).await?;
         for club in [0, 1] {
             ensure!(p.asked_and_refused(&theirs[club..=club]).await?.0 == 0, "PAID TWICE: the other system took one of these months, and club {club} charged");
@@ -405,8 +398,8 @@ async fn an_old_charge_may_mean_two_clubs(one_card: bool) -> Result<()> {
 
         p.it_was_for(&waits, theirs[meant]).await?;
         p.nothing_waits_for_a_word().await?;
-        club_bills(&p, free).await?;
-        club_bills(&p, meant).await?;
+        p.bills(free).await?;
+        p.bills(meant).await?;
         p.w.days(3).await?;
         p.has_paid(theirs[free], 1).await.context("the club that the payment was not for")?;
         p.has_paid(theirs[meant], 0).await.context("the club that the payment was for")?;
@@ -450,7 +443,7 @@ async fn what_is_told_to_one_club_counts_for_all_of_its_key_at_stripe() -> Resul
     let clubs = [Club::new("Tidewater South", "USD"), Club::new("Tidewater East", "USD"), Club::new("Quayside", "USD").with_its_own_key()];
     let mut p = Places::open_with_stripe(PEOPLE, &clubs, more).await?;
     for club in 0..CLUBS {
-        club_bills(&p, club).await?;
+        p.bills(club).await?;
     }
     p.w.debits_arrive().await?;
     p.each_was_taken_once(&[0, 1, 2, 3]).await?;
@@ -462,7 +455,7 @@ async fn what_is_told_to_one_club_counts_for_all_of_its_key_at_stripe() -> Resul
     p.w.days(30).await?;
     let mut april = Vec::new();
     for club in 0..CLUBS {
-        april.push(club_bills(&p, club).await?);
+        april.push(p.bills(club).await?);
     }
     p.w.days(8).await?;
     let stopped = [(1, DISPUTES), (1, GONE), (2, FRAUD), (2, DEBIT)];

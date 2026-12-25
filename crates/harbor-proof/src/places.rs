@@ -312,6 +312,23 @@ impl Places {
         futures(runs.iter().map(start).collect()).await
     }
 
+    /// Bills the month of one club, up to the end. The first run after another system had the club begins with a small
+    /// group, and goes on once somebody looked at it.
+    pub async fn bills(&self, club: usize) -> Result<String> {
+        let run = self.preview(club).await?;
+        let (small,): (bool,) = sqlx::query_as("SELECT billing.first_run_due($1::uuid)").bind(&self.clubs[club]).fetch_one(&self.w.pool).await?;
+        if small {
+            ensure!(self.w.starts(&run).await?, "a small group could not be billed first");
+            if self.w.run_in(&run, &["paused", "done"]).await?["state"] == "paused" {
+                self.w.act(&run, json!({ "action": "resume" })).await?;
+            }
+        } else {
+            self.w.act(&run, json!({ "action": "start" })).await?;
+        }
+        self.finish(std::slice::from_ref(&run)).await?;
+        Ok(run)
+    }
+
     /// Waits until these runs have asked for all they can. Two minutes are far more than they need.
     pub async fn finish(&self, runs: &[String]) -> Result<()> {
         for _ in 0..1200 {
