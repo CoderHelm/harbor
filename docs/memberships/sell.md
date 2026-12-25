@@ -17,7 +17,7 @@ The membership starts on the day you choose, and you see the first payment befor
 6. If the plan has a joining fee, **What it costs** says how much it is and who pays it. To sell without it, tick **Without the joining fee** and say why.
 7. Read **What it costs**, and press **Start the membership**.
 
-![Selling a membership: the member, the club and the plans with their prices](../images/sell-light.webp)
+![Selling a membership: the member, the club and the plans with their prices](../images/sell-wide-light.webp)
 
 What is owed goes on the next bill. Harbor takes no payment at this step.
 

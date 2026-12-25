@@ -7,7 +7,7 @@
   --line: light-dark(#e4e4e7, #2b2b2f); --edge: light-dark(#8e8e98, #75757f);
   /* Blue is for links and the button that moves money or finishes a job. Red is for a problem, in words. There is no other color */
   --blue: light-dark(#0058d6, #6ea8ff); --red: light-dark(#c01c1c, #ff8f8f);
-  --main: light-dark(#000, #fff); --on-main: light-dark(#fff, #0a0a0a); --bar: #171717; --on-bar: #c4c4cc;
+  --main: light-dark(#000, #fff); --on-main: light-dark(#fff, #0a0a0a); --main-over: light-dark(#2e2e33, #d4d4d8); --blue-over: light-dark(#0047ad, #94bfff); --bar: #171717; --on-bar: #c4c4cc;
   /* One height for buttons, menus and fields. These are the sizes for a finger */
   --control: 44px; --small: 36px; --row: 17px; --row-two: 18px; --radius: 6px;
 }
@@ -102,7 +102,7 @@ p.more { max-width: none; padding: 24px 0; text-align: center; }
 
 /* Buttons and fields */
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--control); padding: 0 14px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--page); color: var(--ink); font-weight: 600; white-space: nowrap; } .button:hover { border-color: var(--ink); } .button:focus-visible { border-radius: var(--radius); }
-.button.main { background: var(--main); border-color: var(--main); color: var(--on-main); } .button.blue { background: var(--blue); border-color: var(--blue); color: light-dark(#fff, #0a0a0a); } .button:is(.main, .blue):hover { opacity: .86; }
+.button.main { background: var(--main); border-color: var(--main); color: var(--on-main); } .button.blue { background: var(--blue); border-color: var(--blue); color: light-dark(#fff, #0a0a0a); } .button.main:hover { background: var(--main-over); border-color: var(--main-over); } .button.blue:hover { background: var(--blue-over); border-color: var(--blue-over); }
 .button.small { min-height: var(--small); padding: 0 10px; font-size: .8125rem; } .button[aria-disabled] { cursor: progress; } .button:disabled { opacity: .45; cursor: not-allowed; }
 .either { display: inline-flex; padding: 2px; border: 1px solid var(--edge); border-radius: var(--radius); } .either button { min-height: calc(var(--control) - 6px); padding: 0 12px; border-radius: 4px; color: var(--mute); font-weight: 500; } .either button:hover { color: var(--ink); } .either [aria-pressed="true"] { background: var(--soft); color: var(--ink); }
 .icon-button { display: grid; place-items: center; flex: none; width: var(--control); height: var(--control); border-radius: var(--radius); color: var(--mute); } .icon-button:hover { color: var(--ink); background: var(--soft); }

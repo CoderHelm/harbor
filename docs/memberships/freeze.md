@@ -16,7 +16,7 @@ A freeze pauses a membership. The member pays what the rule for this kind of fre
 5. Read **What changes**.
 6. Press the button. It says until when, such as **Freeze until Jan 21, 2027**.
 
-![Freezing a membership: the kind, the days, a reason, and what changes: the price while frozen, the next payment and the terms](../images/freeze-light.webp)
+![Freezing a membership: the kind, the days, a reason, and what changes: the price while frozen, the next payment and the terms](../images/freeze-wide-light.webp)
 
 ## What a freeze changes
 

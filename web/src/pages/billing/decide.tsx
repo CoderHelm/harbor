@@ -8,6 +8,7 @@ import { useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type PaymentFailure = Schemas["Failure"];
 type PaidThere = Schemas["PaidThere"];
+type Fits = Schemas["Fits"];
 type Unseen = Schemas["Unseen"];
 
 export const causeWord: Record<string, string> = {
@@ -54,8 +55,8 @@ export function ToDecide({ club }: { club?: string }) {
       {there.error ? <Failed error={there.error} again={() => there.refetch()} /> : there.data && there.data.length > 0 && (
         <Section title="Charged by the old system too">
           <p className="quiet">The old system charged these people although Harbor charges them now. Harbor charges them nothing by itself until you say what it was for, or it is given back.</p>
-          <List label="Charged by the old system too" first="Payer" rows={there.data} id={(p) => p.id} name={(p) => p.payer ?? "A company"} sub={(p) => p.payment_ref} open={setAbout} current={about?.id} columns={[
-            { name: "Harbor", cell: (p) => p.harbor_payment_id ? <Problem>Charged {money(p.harbor_amount_minor ?? 0, p.currency)}</Problem> : "Waits" },
+          <List label="Charged by the old system too" first="Payer" rows={there.data} id={(p) => p.id} name={(p) => p.payer || [...new Set(p.fits.map((f) => f.payer))].filter(Boolean).join(" or ") || "A company"} sub={(p) => p.fits.length ? `May be for ${[...p.fits.map((f) => f.club), ...(p.fits_elsewhere ? ["another club"] : [])].join(" or ")}` : p.payment_ref} open={setAbout} current={about?.id} columns={[
+            { name: "Harbor", cell: (p) => p.harbor_payment_id ? <Problem>Charged {money(p.harbor_amount_minor ?? 0, p.currency)}</Problem> : p.fits.some((f) => f.harbor_payment_id) ? <Problem>Charged at one of them</Problem> : "Waits" },
             { name: "Taken", right: true, cell: (p) => date(dayOf(p.taken_at)) },
             { name: "Amount", right: true, phone: true, cell: (p) => money(p.amount_minor, p.currency) },
           ]} />
@@ -70,7 +71,7 @@ export function ToDecide({ club }: { club?: string }) {
         </Section>
       )}
       {settling && <Settled key={settling.id} unseen={settling} onClose={() => setSettling(undefined)} />}
-      {about && <WhatFor key={about.id} paid={about} onClose={() => setAbout(undefined)} />}
+      {about && <Whose key={about.id} paid={about} onClose={() => setAbout(undefined)} />}
       {open && <PaymentPanel key={open} id={open} onClose={() => setOpen(undefined)} />}
     </>
   );
@@ -95,15 +96,35 @@ function Settled({ unseen: u, onClose }: { unseen: Unseen; onClose: () => void }
   );
 }
 
+/** One that fits several payers belongs to nobody until somebody says to whom. */
+function Whose({ paid: p, onClose }: { paid: PaidThere; onClose: () => void }) {
+  const [account, setAccount] = useState(""), [chosen, setChosen] = useState<Fits>();
+  if (!p.fits.length && p.club_id && p.account_id) return <WhatFor paid={p} club={p.club_id} account={p.account_id} onClose={onClose} />;
+  if (chosen) return <WhatFor paid={{ ...p, payer: chosen.payer, harbor_payment_id: chosen.harbor_payment_id }} club={chosen.club_id} account={chosen.account_id} onClose={onClose} />;
+  return (
+    <Dialog title={`Whose ${money(p.amount_minor, p.currency)} was it?`} onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); setChosen(p.fits.find((f) => f.account_id === account)); }}>
+        <p>The old system took it once, and it can be for any of these. Harbor charges none of them by itself until you say whose it was.</p>
+        <Choose label="It was for" value={account} onChange={(e) => setAccount(e.target.value)}>
+          <option value="">Choose</option>
+          {p.fits.map((f) => <option key={f.account_id} value={f.account_id}>{f.club}, {f.payer ?? "a company"}</option>)}
+        </Choose>
+        {p.fits_elsewhere && <p className="quiet">It may also be for a club you do not see. If it is, leave it to somebody who sees both.</p>}
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" disabled={!account}>Go on</Button></footer>
+      </form>
+    </Dialog>
+  );
+}
+
 /** What a payment was for that the old system took beside Harbor. */
-function WhatFor({ paid: p, onClose }: { paid: PaidThere; onClose: () => void }) {
+function WhatFor({ paid: p, club, account, onClose }: { paid: PaidThere; club: string; account: string; onClose: () => void }) {
   const [dues, setDues] = useState(true), [chosen, setChosen] = useState<string>(), [from, setFrom] = useState(""), [to, setTo] = useState(""), [reason, setReason] = useState("");
-  const found = useQuery({ queryKey: ["billing", "pays-with", p.club_id, p.payer], queryFn: () => ask(api.GET("/v1/clubs/{id}/moving/pays-with", { params: { path: { id: p.club_id }, query: { search: p.payer ?? undefined, limit: 200 } } })) });
-  const theirs = found.data?.filter((m) => m.account_id === p.account_id) ?? [];
+  const found = useQuery({ queryKey: ["billing", "pays-with", club, p.payer], queryFn: () => ask(api.GET("/v1/clubs/{id}/moving/pays-with", { params: { path: { id: club }, query: { search: p.payer ?? undefined, limit: 200 } } })) });
+  const theirs = found.data?.filter((m) => m.account_id === account) ?? [];
   const membership = chosen ?? theirs[0]?.membership_id ?? "";
-  const does = useDo((_: void, key) => sure(() => api.POST("/v1/old-payments/{id}/what-for", { params: { path: { id: p.id } }, headers: key, body: { days: dues ? [{ membership_id: membership, from, to }] : [], reason } })), () => { toast("Saved."); onClose(); });
-  const writes = useCan(p.club_id)("billing.write"), done = Boolean(reason.trim()) && (!dues || Boolean(membership && from && to));
-  if (!writes) return <Dialog title={`What was ${money(p.amount_minor, p.currency)} for?`} onClose={onClose}><WhoCan to="say what this was for" needs={["billing.write"]} club={p.club_id} /><footer><Button onClick={onClose}>Close</Button></footer></Dialog>;
+  const does = useDo((_: void, key) => sure(() => api.POST("/v1/old-payments/{id}/what-for", { params: { path: { id: p.id } }, headers: key, body: { days: dues ? [{ membership_id: membership, from, to }] : [], account_id: p.fits.length ? account : undefined, reason } })), () => { toast("Saved."); onClose(); });
+  const writes = useCan(club)("billing.write"), done = Boolean(reason.trim()) && (!dues || Boolean(membership && from && to));
+  if (!writes) return <Dialog title={`What was ${money(p.amount_minor, p.currency)} for?`} onClose={onClose}><WhoCan to="say what this was for" needs={["billing.write"]} club={club} /><footer><Button onClick={onClose}>Close</Button></footer></Dialog>;
   return (
     <Dialog title={`What was ${money(p.amount_minor, p.currency)} for?`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending && done) does.mutate(); }}>

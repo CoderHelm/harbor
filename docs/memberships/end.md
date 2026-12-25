@@ -15,7 +15,7 @@ The membership ends on the day you choose. Harbor fills in the first day the ter
 4. If **Offer first** stands there, offer the member a freeze or another plan before you go on.
 5. Read **What changes**, and press **End the membership**.
 
-![Ending a membership: the last day by the terms, the reason, the next payment and the notice](../images/end-light.webp)
+![Ending a membership: the last day by the terms, the reason, the next payment and the notice](../images/end-wide-light.webp)
 
 Until the last day comes, press **Undo** beside it on the person's page to take it back.
 
