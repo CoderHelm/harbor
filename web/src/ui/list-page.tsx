@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router";
 import { read } from "../api";
-import { count } from "../format";
+import { count, rough } from "../format";
 import { useKept } from "../kept";
 import { type List, type Question, useList } from "../lists";
 import { useScope } from "../scope";
@@ -19,7 +19,6 @@ import { type Col, ColumnsButton, howMany, nobody, type Selected, Table, useLayo
 import { toast } from "./toast";
 
 /** What is only estimated is said in three digits. */
-const round = (n: number) => { const by = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 2); return Math.round(n / by) * by; };
 export type View = { id: string; name: string; where?: string[]; sort?: string; search?: string; /** How many wait, only where that is work. */ waits?: number; /** The columns in the order this view needs them, while nobody has put them in another. */ order?: string[]; /** Columns that say nothing here. */ without?: string[]; /** Found behind the button for more views. */ later?: boolean };
 type Saved = { id: string; name: string; shared: boolean; mine: boolean; query: string };
 /** What is to be done to the chosen rows. It opens a dialog with the count, the list and what will happen. */
@@ -111,7 +110,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
       <div className="tool-row" role={n ? "region" : "search"} aria-label={n ? "Chosen rows" : title}>
         {n > 0 ? (
           <>
-            <b role="status">{"all" in selected && list.total?.exact === false ? `About ${count(round(n))}` : count(n)} chosen</b>
+            <b role="status">{"all" in selected && list.total?.exact === false ? `About ${count(rough(n))}` : count(n)} chosen</b>
             {some && n < total && <button type="button" className="link" onClick={() => setSelected({ all: true, except: new Set() })}>Choose all {list.total?.exact === false ? "that match" : count(total)}</button>}
             <span className="bulk">{bulk?.map((a) => <Button key={a.name} onClick={() => a.run({ selected, count: n, question, rows: list.loaded().filter((r) => ("all" in selected ? !selected.except.has(r.id) : selected.ids.has(r.id))) })}>{a.name}</Button>)}</span>
             <button type="button" className="link" onClick={() => setSelected(nobody)}>Choose none</button>
@@ -120,7 +119,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
           <>
             <span className="search-in"><Icon name="search" size={16} /><input ref={field} type="search" aria-label={`Search ${noun[1]}`} placeholder={hint} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); box.current?.querySelector<HTMLElement>("[role=grid]")?.focus(); } }} /></span>
             {fields.length > 0 && <Conditions fields={fields} value={said} onChange={(w) => { const keys = w.map((x) => x.split(":")[0]); set({ where: [...where.filter((x) => meant.includes(x) && !keys.includes(x.split(":")[0])), ...w] }); }} />}
-            <span className="how-many" role="status">{list.total ? `${list.total.exact ? count(total) : `About ${count(round(total))}`} ${total === 1 ? noun[0] : noun[1]}` : "\u00a0"}</span><Slow waits={!list.ready && !list.error} />
+            <span className="how-many" role="status">{list.total ? `${list.total.exact ? count(total) : `About ${count(rough(total))}`} ${total === 1 ? noun[0] : noun[1]}` : "\u00a0"}</span><Slow waits={!list.ready && !list.error} />
             {Boolean(list.error) && list.ready && <span role="alert"><span className="problem">Not renewed.</span> <button type="button" className="link" onClick={list.again}>Try again</button></span>}
             <span className="right-tools">
               {jump && <Jump list={list} sort={sort} columns={columns} first={first} box={box} />}
