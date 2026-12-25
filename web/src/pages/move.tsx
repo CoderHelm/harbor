@@ -126,7 +126,7 @@ export function Import() {
   const counts = i.state === "done" || i.rows_done > 0 ? i.counts : i.preview ?? [];
   const refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept");
   return (
-    <Page title={i.name} about={<>{i.source && `From ${i.source}. `}{i.started_by}, {ago(i.created_at)}</>}>
+    <Page title={i.name} about={`${i.source ? `From ${i.source}. ` : ""}${i.started_by}, ${ago(i.created_at)}`}>
       <ol className="steps" aria-label="Progress">{steps.map((s, n) => <li key={s} className={n < at ? "done" : undefined} aria-current={n === at ? "step" : undefined}>{n + 1}. {s}{n < at && <span className="hidden">, done</span>}</li>)}</ol>
       {matching && <Match id={id} onSaved={(saved) => { setAgain(false); client.setQueryData(["import", id], saved); }} />}
       {i.state === "checking" && <Working text="Reading every row and every link between files." />}
