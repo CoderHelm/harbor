@@ -1638,7 +1638,8 @@ fn shows(tells: Tells) -> &'static str {
     }
 }
 
-/// It counts at every club with this key, and at no other. After what stops a card the next run charges nothing there.
+/// It counts at every club with this key, and at no other. After what stops a card the next run charges nothing there. News
+/// about a payment of the club with another key changes nothing in its books, and its card waits until somebody has looked.
 async fn is_told_at_one_address(pool: PgPool, tells: Tells) {
     let bank = matches!(tells, Tells::DebitPaid | Tells::DebitBack);
     let one = OneKey::new(pool, if bank { "bank" } else { "card" }, tells == Tells::DebitPaid).await;
@@ -1661,7 +1662,7 @@ async fn is_told_at_one_address(pool: PgPool, tells: Tells) {
         }
         found.push((shown, one.charges() - before));
     }
-    let after = usize::from(stops);
+    let after = usize::from(tells == Tells::Gone);
     assert_eq!(found, [(1, 0), (1, 0), (1, 0), (0, after)], "{tells:?}: what each club heard, and what its next run charged");
 }
 
