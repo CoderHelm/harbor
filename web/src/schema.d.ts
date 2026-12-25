@@ -7037,7 +7037,7 @@ export interface components {
             unmatched: number;
             /**
              * Format: int64
-             * @description Everything that waits for somebody: the next seven numbers and whoever the newest run left over.
+             * @description Everything that waits for somebody: the next seven numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days.
              */
             waits: number;
             /** Format: int64 */

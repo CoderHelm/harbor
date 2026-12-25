@@ -283,6 +283,8 @@ impl World {
         for (name, value) in row.as_object().unwrap() {
             assert!(["id", "name", "waits"].contains(&name.as_str()) || &line[name] == value, "{name} on the page: {value}, {}", line[name]);
         }
+        let named = row["left_out"].as_array().is_some_and(|l| !l.is_empty());
+        assert!(!named || row["waits"].as_i64() > Some(0), "a payer is named and not counted: {row}");
         assert_eq!(self.number("SELECT billing.mend_banked($1)").await, 0, "the list of payments that are not in the bank is what the payouts say");
     }
 

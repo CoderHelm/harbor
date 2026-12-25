@@ -180,7 +180,7 @@ impl Field {
 
 /// A list as its module describes it. The row is called `r` and has an `id`. In all of its parts `{at}` is the clubs that
 /// were asked for, or those the caller looks after, and null for every club. `{currency}` is the one amounts are in, or null.
-/// `{today}` is the day at these clubs, and `{currencies}` their currencies, the one most clubs use last.
+/// `{found}` is what the module found out before it asked, or null. `{today}` is the day at these clubs, and `{currencies}` their currencies, the one most clubs use last.
 pub struct List {
     pub name: &'static str,
     /// `{sample}` stands after a table that can be read in part to tell about where things lie.
@@ -273,6 +273,7 @@ pub struct Asked {
     currencies: Vec<String>,
     zone: String,
     today: NaiveDate,
+    found: Option<serde_json::Value>,
     after: Option<Line>,
     before: Option<Line>,
     until: Option<Line>,
@@ -546,6 +547,7 @@ impl List {
             currencies,
             zone,
             today,
+            found: None,
             after,
             before,
             until,
@@ -620,6 +622,11 @@ fn took_too_long(e: &sqlx::Error) -> bool {
 }
 
 impl Asked {
+    /// Hands over what the database cannot work out by itself, for `{found}`.
+    pub fn with(self, found: serde_json::Value) -> Asked {
+        Asked { found: Some(found), ..self }
+    }
+
     /// The clubs that were asked for, or those the caller looks after. None is every club.
     pub fn clubs(&self) -> Option<&Vec<Uuid>> {
         self.at.as_ref().or(self.mine.as_ref())
@@ -675,6 +682,7 @@ impl Asked {
                 ("{currency}", _) => drop(q.push_bind(self.currency.clone())),
                 ("{currencies}", _) => drop(q.push_bind(self.currencies.clone())),
                 ("{today}", _) => drop(q.push_bind(self.today)),
+                ("{found}", _) => drop(q.push_bind(self.found.clone())),
                 ("{}", Some(value)) => drop(q.push_bind(value.clone())),
                 (other, _) => drop(q.push(other)),
             }

@@ -104,3 +104,11 @@ CREATE INDEX dispute_open ON billing.dispute (payment_id) WHERE state = 'open';
 CREATE INDEX payment_failure_open ON billing.payment_failure (payment_id) WHERE lifted_at IS NULL AND next IN ('person', 'stop');
 CREATE INDEX deposit_waiting ON billing.deposit (club_id) WHERE state = 'waiting';
 CREATE INDEX payout_account ON billing.payout (provider_account_id, arrived_on);
+
+-- Whoever a run left out because something went wrong each time. Nearly all of them were billed since.
+CREATE INDEX run_item_left_out ON billing.run_item (run_id) WHERE state = 'held' AND tries > 0;
+CREATE INDEX membership_change_owes ON memberships.membership_change (membership_id) WHERE kind IN ('buy_out', 'add_addon');
+-- Who `left_over` counts: payers, memberships and bookings. Somebody an older run left out as well is counted once by it.
+ALTER TABLE billing.run ADD COLUMN left_who uuid[] NOT NULL DEFAULT '{}';
+UPDATE billing.run r SET left_who = ARRAY(SELECT DISTINCT x.id FROM billing.run_item i CROSS JOIN LATERAL unnest(i.account_id || i.memberships) x(id)
+  WHERE i.run_id = r.id AND i.state IN ('held', 'declined', 'unknown')) WHERE r.left_over > 0;
