@@ -18,6 +18,7 @@ mod publish;
 mod published;
 mod read;
 mod release;
+mod rule_find;
 mod sentence;
 mod touched;
 
@@ -47,6 +48,7 @@ pub use publish::*;
 pub use published::*;
 pub use read::*;
 pub use release::*;
+pub use rule_find::*;
 
 /// What somebody wrote or brought. The rules that every Harbor begins with are not among them until somebody changes them.
 pub(crate) const OWN: &str = r#"SELECT 1 FROM catalog.item i WHERE (EXISTS (SELECT 1 FROM catalog.draft d WHERE d.item_id = i.id)

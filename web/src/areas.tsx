@@ -6,7 +6,8 @@ import { Calendar, OneRelease, Releases, Reviews } from "./pages/content/going";
 import { Images } from "./pages/content/images";
 import { ClubHours } from "./pages/lists/club-hours";
 import { Prices } from "./pages/lists/prices";
-import { Discounts, Messages, Paperwork, Rules, Sell, TaxCodes } from "./pages/lists/records";
+import { Discounts, Messages, Paperwork, Sell, TaxCodes } from "./pages/lists/records";
+import { Rules } from "./pages/lists/rules";
 import { Entry } from "./pages/content/record";
 import { InvoicePage } from "./pages/billing/invoices";
 import { Matching, PayoutPage } from "./pages/billing/matching";
@@ -117,7 +118,7 @@ export const places: Place[] = [
   { area: "Settings", part: "People", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
   { area: "Settings", part: "Rules", name: "Schedule and booking", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications set up" },
   { area: "Settings", part: "Rules", name: "Automatic messages", to: "/settings/messages", page: Messages, needs: ["content.read"], inner: { ":kind": Messages, ":kind/:id/*": Entry }, also: "email text templates reminders" },
-  { area: "Settings", part: "Money", name: "Tax and account codes", to: "/settings/tax-codes", page: TaxCodes, needs: ["content.read"], inner: { ":kind": TaxCodes, ":kind/:id/*": Entry }, also: "accounting revenue ledger category" },
+  { area: "Settings", part: "Money", name: "Tax and account codes", to: "/settings/tax-codes", page: TaxCodes, needs: ["content.read"], inner: { ":kind": TaxCodes, ":kind/:id/*": Entry }, linked: true },
   { area: "Settings", part: "Money", name: "Billing setup", to: "/billing-setup", page: Setup, needs: ["billing.read"], inner: { "*": Setup }, also: "provider tax accounts journal export settings income accounts" },
   { area: "Settings", part: "Connections and data", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs developers" },
   { area: "Settings", part: "Connections and data", name: "Move data", to: "/move", page: MoveData, needs: ["imports.run", "export.read"], inner: { ":id": Import, "club/:id/*": MoveOf }, also: "import export files copy download" },
