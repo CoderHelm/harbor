@@ -362,7 +362,7 @@ test("every kind of rule has a list of its own, and what rules name opens from t
   await page.goto("/rules");
   const views = page.getByRole("navigation", { name: "Views" }), head = (name: string) => page.getByRole("columnheader", { name, exact: true });
   await expect(views.getByRole("link")).toHaveText(["Freezes", "Changing plan", "Leaving", "Exceptions"]);
-  for (const name of ["Kind", "Plans", "Limit in a year", "Fee", "Status", "Waiting for review", "Changed"]) await expect(head(name)).toBeVisible();
+  for (const name of ["Kind", "Plans", "Limit in a year", "Fee", "Status", "In review", "Changed"]) await expect(head(name)).toBeVisible();
   await expect(page.locator(".how-many")).toHaveText(/^300 rules$/);
   await expect(page.getByRole("button", { name: "New freeze rule" })).toBeVisible();
   const asked = page.waitForRequest((r) => r.url().includes("/v1/rules/page") && r.url().includes("sort=-days_a_year"));

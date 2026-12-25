@@ -23,7 +23,7 @@ const plans: Col<Rule> = { key: "plans", name: "Plans", width: 140, sort: "plans
 const clubs: Col<Rule> = { key: "club", name: "Clubs", width: 140, sort: "club", cell: (r) => r.where, phone: "below" };
 const last: Col<Rule>[] = [
   { key: "state", name: "Status", width: 90, sort: "state", cell: (r) => states[r.state], phone: "right" },
-  { key: "asked_at", name: "Waiting for review", width: 140, sort: "asked_at", cell: (r) => r.asked_at && ago(r.asked_at) },
+  { key: "asked_at", name: "In review", width: 110, sort: "asked_at", cell: (r) => r.asked_at && ago(r.asked_at) },
   { key: "changed_at", name: "Changed", width: 115, sort: "changed_at", cell: (r) => ago(r.changed_at) },
   { key: "changed_by", name: "By", width: 120, spare: 2, sort: "changed_by", cell: (r) => r.changed_by },
 ];
