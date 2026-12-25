@@ -149,7 +149,7 @@ FROM large_member;
 INSERT INTO people.person_contact (id, person_id, kind, value, is_primary) SELECT pg_temp.id('mail', n), id, 'email', 'member' || n || '@example.com', true FROM large_member WHERE NOT child;
 INSERT INTO people.person_contact (id, person_id, kind, value, is_primary) SELECT pg_temp.id('phone', n), id, 'phone', '+1555' || lpad(n::text, 7, '0'), true FROM large_member WHERE NOT child AND n % 5 <> 0;
 -- One child in twelve has nobody who can sign for them.
-INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) SELECT pg_temp.id('guardian', n), payer_id, id, 'guardian', '{book_for,pay_for,pick_up,sign_for,view}' FROM large_member WHERE child AND n % 108 <> 0;
+INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights, confirmed) SELECT pg_temp.id('guardian', n), payer_id, id, 'guardian', '{book_for,pay_for,pick_up,sign_for,view}', true FROM large_member WHERE child AND n % 108 <> 0;
 INSERT INTO people.company_employee (id, company_id, person_id, name, email, added_on)
 SELECT pg_temp.id('employee', m.n), pg_temp.id('company', 1 + m.n / 20 % 3000), m.id, p.first_name || ' ' || p.last_name, 'member' || m.n || '@example.com', m.joined_on FROM large_member m JOIN people.person p ON p.id = m.id WHERE m.n % 20 = 7 AND NOT m.child;
 

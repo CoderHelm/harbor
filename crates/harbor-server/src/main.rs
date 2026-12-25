@@ -3,11 +3,12 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
-use harbor::app::{App, Job, Work, openapi, router};
+use harbor::app::{App, Job, Work, openapi, router, router_with};
 use harbor::asking::{Asking, ENDS_WITHIN};
+use harbor::developer::sample::Sample;
 use harbor::directory::{Accounts, Directory, Keep, Question};
 use harbor::files::Files;
-use harbor::hosted::front::{self, Address, Demo};
+use harbor::hosted::front::{self, Demo};
 use harbor::hosted::teams::address::Base;
 use harbor::hosted::teams::front::Hostname;
 use harbor::hosted::teams::operator::Ask;
@@ -45,6 +46,9 @@ enum Command {
         store: Store,
         #[arg(long, env = "HARBOR_LISTEN", default_value = "127.0.0.1:4600")]
         listen: String,
+        /// Answer a club's website with invented classes, prices and bills. For building a website, never for a club.
+        #[arg(long, conflicts_with_all = ["demo", "teams"])]
+        sample_parts: bool,
         /// The address people open Harbor at, such as https://harbor.example.com. Links are built from it.
         #[arg(long, env = "HARBOR_URL")]
         url: Option<String>,
@@ -180,6 +184,10 @@ enum Import {
         /// Replace records that were changed in Harbor since they were loaded.
         #[arg(long)]
         overwrite: bool,
+        /// Also give the rights over somebody, the emails and the birth dates in it that otherwise wait for a person.
+        /// Only for somebody who looked at the files, never in a script.
+        #[arg(long)]
+        allow_rights: bool,
     },
     /// Hand over an export of a system Harbor follows. It is checked and loaded within a minute.
     Deliver {
@@ -255,7 +263,7 @@ fn start() -> anyhow::Result<()> {
 
 async fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve { store, listen, url, demo, teams, sign_up } => {
+        Command::Serve { store, listen, url, sample_parts, demo, teams, sign_up } => {
             let mut app = open(&store, Work::Here).await?;
             app.address = url.map(|u| Arc::from(u.trim_end_matches('/'))).filter(|u: &Arc<str>| !u.is_empty());
             db::migrate(&app.pool).await?;
@@ -265,6 +273,10 @@ async fn run(command: Command) -> anyhow::Result<()> {
             if let Some(base) = teams {
                 return serve_teams(app, &store, &base, sign_up, &listen).await;
             }
+            // Members' tokens are tied to an address. It is this one until staff save another.
+            let here = app.address.as_deref().filter(|a| a.starts_with("https://")).map(String::from);
+            let here = here.unwrap_or_else(|| format!("http://localhost:{}", listen.rsplit(':').next().unwrap_or("4600")));
+            sqlx::query("UPDATE members.setting SET address = $1 WHERE address IS NULL").bind(here).execute(&app.pool).await?;
             // A load cut off by a stop carries on where it was.
             let left: Vec<(uuid::Uuid, String)> =
                 sqlx::query_as("SELECT id, state FROM platform.import_batch WHERE state IN ('checking', 'loading')").fetch_all(&app.pool).await?;
@@ -325,7 +337,8 @@ async fn run(command: Command) -> anyhow::Result<()> {
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
             let asking = app.asking.clone();
-            axum::serve(listener, router(app)).with_graceful_shutdown(told_to_stop()).await?;
+            let service = if sample_parts { router_with(app, Arc::new(Sample::default())) } else { router(app) };
+            axum::serve(listener, service.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(told_to_stop()).await?;
             end(asking).await;
         }
         Command::Teams { store, base, what } => {
@@ -440,15 +453,7 @@ async fn serve_demo(app: App, listen: &str) -> anyhow::Result<()> {
     });
     let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("could not listen on {listen}"))?;
     tracing::info!("The demo is running at http://{}", listener.local_addr()?);
-    let routes = front::router(demo).layer(axum::middleware::from_fn(
-        |axum::extract::ConnectInfo(from): axum::extract::ConnectInfo<std::net::SocketAddr>,
-         mut request: axum::extract::Request,
-         next: axum::middleware::Next| async move {
-            request.extensions_mut().insert(Address(from.ip().to_string()));
-            next.run(request).await
-        },
-    ));
-    let service = routes.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    let service = front::router(demo).into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, service).with_graceful_shutdown(told_to_stop()).await?;
     end(asking).await;
     Ok(())
@@ -555,11 +560,12 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
             show_problems(&checked, &told);
             show_counts(&counts);
         }
-        Import::Run { store, folder, overwrite } => {
+        Import::Run { store, folder, overwrite, allow_rights } => {
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
             let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "folder".into());
-            load(&app, &imports::read_folder(&folder)?, &name, overwrite).await?;
+            let actor = json!({ "kind": "command", "name": "Command line" });
+            show_done(imports::bring_folder(&app, &imports::read_folder(&folder)?, &name, overwrite, &actor, allow_rights).await?)?;
         }
         Import::Deliver { store, folder, source, changes, taken_at } => {
             let app = open(&store, Work::Caller).await?;
@@ -575,16 +581,14 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn load(app: &App, folder: &Folder, name: &str, overwrite: bool) -> anyhow::Result<()> {
-    let actor = json!({ "kind": "command", "name": "Command line" });
-    show_done(imports::run_folder(app, folder, name, overwrite, &actor).await?)
-}
-
 fn show_done(done: imports::Import) -> anyhow::Result<()> {
     if let Some(why) = done.failure {
         bail!(why);
     }
     show_counts(&done.counts);
+    if done.waiting > 0 {
+        println!("Waiting for a person to allow it, on the page of this import under Move data: {}", done.waiting);
+    }
     match done.reconcile {
         Some(proof) => show_proof(&proof),
         None => bail!("the load did not finish"),
@@ -624,6 +628,13 @@ fn show_proof(proof: &imports::Reconcile) -> anyhow::Result<()> {
         let write = |n| harbor_core::money::format(n, &m.currency);
         let agrees = if m.files_minor == m.harbor_minor { "agrees" } else { "DIFFERS" };
         println!("{:<14}{:<24}files {:>14}  Harbor {:>14} {}  {agrees}", m.file, m.club, write(m.files_minor), write(m.harbor_minor), m.currency);
+    }
+    for l in &proof.left_over {
+        let amount = harbor_core::money::format(l.owed_minor, &l.currency);
+        println!(
+            "{}: {amount} {} is left on the closed account of {} ({}), so what {} owes is wrong by that much. A person can move it on the page of an import of these files.",
+            l.club, l.currency, l.payer, l.account_id, l.kept_payer
+        );
     }
     if !proof.agrees {
         bail!("Harbor does not agree with the files");
