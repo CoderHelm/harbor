@@ -10,7 +10,6 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use harbor::app::{App, Work, router};
-use harbor::asking::Asking;
 use harbor::directory::{Accounts, Directory, Keep};
 use harbor::files::Files;
 use harbor::signin::Install;
@@ -33,7 +32,6 @@ pub fn app(pool: PgPool) -> App {
         directory: Some(Arc::new(directory)),
         may_call: Arc::default(),
         address: None,
-        asking: Asking::default(),
         place: None,
         team: None,
     }
