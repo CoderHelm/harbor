@@ -5090,6 +5090,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/roles/{id}/directory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Say whether a role needs the company directory. Someone who came in another way keeps their other roles. */
+        put: operations["changeRoleDirectory"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/run-by": {
         parameters: {
             query?: never;
@@ -5504,24 +5521,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/setup": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Every step of setting Harbor up, and how each one stands now. */
-        get: operations["readSetupSteps"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/setup/look": {
+    "/v1/sign-in/emergency/read": {
         parameters: {
             query?: never;
             header?: never;
@@ -5530,25 +5530,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Look at the address, the alarms and the backups again. AWS is asked once a minute at most, whoever asks. The answer comes under a later `checked_at`. */
-        post: operations["checkSetupSteps"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/setup/steps/{step}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Leave a step for later, or take it up again. */
-        put: operations["leaveSetupStep"];
-        post?: never;
+        /** Mark what happened with the emergency account as read, up to this one. Other administrators still see it. */
+        post: operations["readEmergencyNotices"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5625,6 +5608,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sign-in/providers/{id}/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once. */
+        post: operations["inviteToDirectory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sign-in/providers/{id}/off": {
         parameters: {
             query?: never;
@@ -5653,6 +5653,24 @@ export interface paths {
         put?: never;
         /** Put it on the sign-in page. It has to have signed an administrator in first. */
         post: operations["switchProviderOn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/rule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who has to sign in with the company directory, and who can still come in when it does not work. */
+        get: operations["readSignInRule"];
+        /** Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago. */
+        put: operations["saveSignInRule"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8015,6 +8033,16 @@ export interface components {
             /** Format: int64 */
             there_minor: number;
         };
+        DirectoryInvitations: {
+            /** @description Left out for everyone who has no way in with a directory. */
+            staff?: string[] | null;
+        };
+        DirectoryInvited: {
+            /** Format: int64 */
+            invited: number;
+            /** @description Whether there are more. Send the same again with a new key. */
+            more: boolean;
+        };
         DisputeRow: {
             /** Format: int64 */
             amount_minor: number;
@@ -8068,6 +8096,33 @@ export interface components {
              * @description Send this in `If-Match` to save. It no longer fits if anything changed in between.
              */
             version: number;
+        };
+        /** @description Something about the emergency account that every administrator should know. */
+        EmergencyNotice: {
+            /** Format: date-time */
+            at: string;
+            /** @description Who did it. */
+            by: string;
+            /** Format: uuid */
+            id: string;
+            /** @description The emergency administrator. */
+            name: string;
+            /** @description Whether it was you. */
+            own: boolean;
+            /**
+             * Format: int64
+             * @description How often this account signed in for an emergency before.
+             */
+            used_before: number;
+            /** @description `signed_in`, `second_step_reset` or `rule_off`. */
+            what: string;
+        };
+        EmergencyRead: {
+            /**
+             * Format: uuid
+             * @description The newest one that was on the page.
+             */
+            id: string;
         };
         Employee: {
             /** Format: date */
@@ -9203,10 +9258,6 @@ export interface components {
             /** Format: uuid */
             membership_id: string;
             why?: string | null;
-        };
-        LeaveStep: {
-            /** @description True to leave it for later, false to take it up again. */
-            later: boolean;
         };
         LedgerAccount: {
             /**
@@ -11806,6 +11857,8 @@ export interface components {
         };
         ProviderKind: {
             code: string;
+            /** @description What to choose for the address that takes the notices, by the provider's own names. Empty when its guide says more. */
+            events: string[];
             name: string;
             settings: components["schemas"]["ProviderField"][];
         };
@@ -12803,6 +12856,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description Whether it counts only for someone who signed in with the company directory. */
+            needs_directory: boolean;
             /** @description New permissions Harbor suggests for it. Saving the role answers them, whether they are taken or not. */
             offered: string[];
             /** @description Permissions Harbor suggests to take from it. The same answer settles these. */
@@ -12815,9 +12870,18 @@ export interface components {
             permissions: string[];
             /** Format: int32 */
             version: number;
+            /**
+             * Format: int64
+             * @description How many of those who hold it by name have no way in with a directory.
+             */
+            without_directory: number;
         };
         RoleChange: {
             role: string;
+        };
+        RoleDirectory: {
+            /** @description True makes the role count only for someone who signed in with the company directory. */
+            needs_directory: boolean;
         };
         RoleHeld: {
             /** @description Whether it comes from a directory group. */
@@ -12832,6 +12896,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description Whether it waits, because it needs the company directory and they have not signed in with it. */
+            waits: boolean;
         };
         RoleTerms: {
             about?: string;
@@ -13242,6 +13308,8 @@ export interface components {
             /** @description Whether this person teaches, so that they have a day of their own. */
             coach: boolean;
             email: string;
+            /** @description Whether this is the emergency administrator, who can only repair how staff sign in. */
+            emergency: boolean;
             /** Format: date-time */
             expires_at?: string | null;
             /** Format: uuid */
@@ -13254,6 +13322,8 @@ export interface components {
             /** @description `staff` or `key`. */
             kind: string;
             name: string;
+            /** @description What happened with the emergency account since this administrator last read it. */
+            notices: components["schemas"]["EmergencyNotice"][];
             /** @description Each permission held, with the clubs it is held at. Null is every club. */
             permissions: {
                 [key: string]: string[] | null;
@@ -13263,9 +13333,10 @@ export interface components {
              * @description Until when the most serious actions need no new sign in.
              */
             proved_until?: string | null;
-            setup?: components["schemas"]["SetupLeft"] | null;
             /** @description The name of the team, on a server that holds many. */
             team?: string | null;
+            /** @description Roles this person holds that count only after a sign in with the company directory. */
+            waiting_roles: string[];
             way?: components["schemas"]["Way"] | null;
         };
         /** @description Only the fields you send are changed. Send an empty text to clear one. */
@@ -13455,60 +13526,6 @@ export interface components {
             /** Format: uuid */
             source_id?: string | null;
         };
-        Setup: {
-            /** @description Whether you can ask for another look at them. */
-            can_look: boolean;
-            /**
-             * Format: date-time
-             * @description When the address, the alarms and the backups were last looked at. Only an install on AWS does.
-             */
-            checked_at?: string | null;
-            /** @description The first step that is neither done nor left for later. */
-            next?: string | null;
-            steps: components["schemas"]["SetupStep"][];
-        };
-        SetupCopy: {
-            name: string;
-            value: string;
-        };
-        SetupLater: {
-            /** Format: date-time */
-            at: string;
-            by?: string | null;
-        };
-        /** @description How many steps are left that nobody put off, and whether every one is settled. */
-        SetupLeft: {
-            finished: boolean;
-            /** Format: int32 */
-            left: number;
-        };
-        SetupStep: {
-            /** @description Such as `address` or `club`. */
-            code: string;
-            /** @description What has to be put in somewhere else, letter by letter. */
-            copy: components["schemas"]["SetupCopy"][];
-            /** @description What was found. */
-            found: string;
-            /** @description Whether it has waited longer than it usually takes. */
-            late: boolean;
-            later?: components["schemas"]["SetupLater"] | null;
-            /** @description Whether you may do it yourself. */
-            may: boolean;
-            /** @description How to go on, or how to mend it. */
-            mend?: string | null;
-            /** @description Whether the first page still speaks of it. */
-            on_today: boolean;
-            /** @description What to do when it does not come. */
-            otherwise?: string | null;
-            /** @description The part of the step to go on with, where it has more than one. */
-            part?: string | null;
-            /** @description `done`, `todo`, `waiting` for somebody or something, `wrong`, `unknown`, or `not_yet` when this Harbor cannot do it yet. */
-            state: string;
-            /** @description How long it takes, where that is known. */
-            takes?: string | null;
-            /** @description Who can do it. */
-            who: string;
-        };
         ShareChange: {
             /** Format: int64 */
             amount_minor?: number | null;
@@ -13650,12 +13667,42 @@ export interface components {
             version: number;
         };
         SignInOptions: {
+            /** @description How the emergency administrator comes in, where staff use the company directory only: `password` or `link`. */
+            emergency?: string | null;
             /** @description Whether one time links are used here. */
             links: boolean;
+            /** @description The names of directories that do not answer at the moment. */
+            not_answering: string[];
             /** @description The name of the team, on a server that holds many. */
             team?: string | null;
             /** @description The ways that are on, in the order to show them. */
             ways: components["schemas"]["Way"][];
+        };
+        SignInRule: {
+            /** @description Administrators who could be that one: each has signed in with a password before. */
+            can_be_emergency: components["schemas"]["StaffName"][];
+            /** @description Whether staff come in with the company directory only. */
+            directory_only: boolean;
+            emergency?: components["schemas"]["StaffName"] | null;
+            /** @description Whether a directory is on. */
+            has_directory: boolean;
+            /**
+             * Format: int64
+             * @description How many people could not sign in under the rule, the emergency administrator left out. The staff list names them with
+             *     `where=only_password:is:yes`.
+             */
+            left_out: number;
+            /** @description Whether an emergency administrator has to stay named, because of this rule or because the role that can do everything needs the directory. */
+            needs_emergency: boolean;
+        };
+        SignInRuleChange: {
+            /** @description True lets staff come in with the company directory only, and signs everybody out who came in another way. */
+            directory_only: boolean;
+            /**
+             * Format: uuid
+             * @description The administrator who can still come in with a password.
+             */
+            emergency_id?: string | null;
         };
         SignInSettings: {
             /**
@@ -13806,6 +13853,8 @@ export interface components {
             email: string;
             /** @description Roles that come from directory groups. */
             group_roles: components["schemas"]["Grant"][];
+            /** @description Whether one of these is a company directory that is on. A role that needs one waits without it. */
+            has_directory: boolean;
             /** Format: uuid */
             id: string;
             /**
@@ -13834,6 +13883,12 @@ export interface components {
             /** Format: int32 */
             version: number;
             ways: components["schemas"]["StaffWay"][];
+        };
+        StaffName: {
+            email: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         StaffPage: components["schemas"]["ListPlace"] & {
             rows: components["schemas"]["StaffRow"][];
@@ -13867,6 +13922,8 @@ export interface components {
             two_step?: boolean | null;
             /** Format: int32 */
             version: number;
+            /** @description The ways they have signed in, the first one first. */
+            ways: components["schemas"]["StaffWay"][];
         };
         StaffWay: {
             email: string;
@@ -25621,6 +25678,57 @@ export interface operations {
             };
         };
     };
+    changeRoleDirectory: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleDirectory"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listRunBy: {
         parameters: {
             query?: {
@@ -26577,71 +26685,31 @@ export interface operations {
             };
         };
     };
-    readSetupSteps: {
+    readEmergencyNotices: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Setup"];
-                };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmergencyRead"];
             };
         };
-    };
-    checkSetupSteps: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
         responses: {
-            202: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            409: {
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    leaveSetupStep: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                step: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LeaveStep"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Setup"];
                 };
             };
             404: {
@@ -26837,6 +26905,47 @@ export interface operations {
             };
         };
     };
+    inviteToDirectory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectoryInvitations"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryInvited"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     switchProviderOff: {
         parameters: {
             query?: never;
@@ -26886,6 +26995,74 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSignInRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInRule"];
+                };
+            };
+        };
+    };
+    saveSignInRule: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInRuleChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInRule"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
