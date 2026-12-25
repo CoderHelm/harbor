@@ -162,6 +162,7 @@ Open the run and look at the check. Every membership is in one of three lists: c
 
 - **Harbor has not charged them:** say which days it paid for, and Harbor never bills those. If it was for something else, say so, and Harbor goes on as usual.
 - **Both have charged them:** give one of the two back, here or in the old system.
+- **It can be for several clubs:** somebody can pay at two of your clubs, and the notice does not say for which one it was. It is on the list once, with the clubs it may be for, and Harbor charges that person at none of them by itself. Say which one it was, and Harbor goes on at the others at once.
 
 Harbor can only hold back what it has heard of in time. When both charge in the same minutes, the payer has paid twice, and is on this list.
 
