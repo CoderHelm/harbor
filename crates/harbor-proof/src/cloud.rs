@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use tokio::process::Child;
 use tokio::sync::{Mutex as Turn, Notify, Semaphore, mpsc, oneshot, watch};
 
-use crate::world::{Clock, program, setting};
+use crate::world::{Clock, listens, program, setting};
 
 const BUCKET: &str = "files";
 const EDGE: &str = "edge";
@@ -485,6 +485,7 @@ impl Cloud {
         if let Some(proxy) = &*hold(&self.proxy) {
             c.env("HTTPS_PROXY", proxy).env("NO_PROXY", "127.0.0.1,localhost").env("SSL_CERT_FILE", setting("PROOF_CA")?);
         }
+        listens(&mut c)?;
         Ok(Running { child: c.spawn().with_context(|| format!("the function {role} did not start"))?, events, falls })
     }
 
