@@ -9275,6 +9275,11 @@ export interface components {
             quantity: number;
             /**
              * Format: int64
+             * @description The tax the clerk saw for the whole line. The sale is refused if it has changed since.
+             */
+            tax_minor?: number | null;
+            /**
+             * Format: int64
              * @description The price the clerk saw. The sale is refused if it has changed since.
              */
             unit_minor: number;
@@ -17609,6 +17614,8 @@ export interface components {
              * @description How many of them came back since.
              */
             returned: number;
+            /** @description The price has the tax in it. Otherwise it is added. */
+            tax_included: boolean;
             /** Format: int64 */
             tax_minor: number;
             /** Format: int64 */
@@ -18181,11 +18188,15 @@ export interface components {
              * @description How many were sold at this club in the last 30 days. Only in the list of what a club sells.
              */
             sold_lately: number;
+            /** @description The price has the tax in it. Otherwise it is added. */
+            tax_included: boolean;
             /**
              * Format: int64
-             * @description Millionths, added to the price. 88750 is 8.875 percent.
+             * @description All rates together in millionths. 88750 is 8.875 percent.
              */
             tax_ppm: number;
+            /** @description Each rate in millionths. The tax of a line is worked out for each of them. */
+            tax_rates: number[];
             /** Format: int32 */
             version: number;
         };
@@ -18198,7 +18209,7 @@ export interface components {
             not_yet?: string | null;
             /**
              * Format: int64
-             * @description Millionths, added to the price.
+             * @description All rates together in millionths.
              */
             tax_ppm: number;
         };

@@ -573,6 +573,25 @@ test("scanned items are sold for cash, and one comes back", async () => {
   await axe();
 });
 
+test("on account names who pays, and the sale is on their account", async () => {
+  await openDesk();
+  await field().fill(nameOf(member));
+  await page.getByRole("option", { name: new RegExp(nameOf(member)) }).first().click();
+  await expect(personAt(nameOf(member))).toBeVisible();
+  await scan("0850001000078");
+  const { payers } = await get<{ payers: { person_id: string; name: string; on_account: boolean; owes_minor: number }[] }>(`/v1/desk/people/${member.person_id}?club_id=${club}`), payer = payers.find((p) => p.on_account)!;
+  const basket = page.getByRole("region", { name: "Basket" });
+  await expect(basket.getByText(`On account comes on the next bill of ${payer.name}.`)).toBeVisible();
+  await axe();
+  await pictures("desk-on-account");
+  const [made] = await Promise.all([page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/v1/desk/sales")), basket.getByRole("button", { name: "On account" }).click()]);
+  expect(made.status()).toBe(201);
+  const sale = await made.json();
+  expect(sale.payments).toMatchObject([{ method: "on_account", payer_id: payer.person_id, amount_minor: sale.total_minor }]);
+  const now = await get<{ payers: { person_id: string; owes_minor: number }[] }>(`/v1/desk/people/${member.person_id}?club_id=${club}`);
+  expect(now.payers.find((p) => p.person_id === payer.person_id)!.owes_minor).toBe(payer.owes_minor + sale.total_minor);
+});
+
 /** Different people of the demo who are refused for this reason at this club, read from the search of the desk. */
 async function refused(reason: string, most: number) {
   const out = new Map<string, string>();

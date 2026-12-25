@@ -46035,6 +46035,14 @@
             "type": "integer",
             "format": "int32"
           },
+          "tax_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The tax the clerk saw for the whole line. The sale is refused if it has changed since."
+          },
           "unit_minor": {
             "type": "integer",
             "format": "int64",
@@ -70297,6 +70305,7 @@
           "unit_minor",
           "off_minor",
           "tax_minor",
+          "tax_included",
           "returned"
         ],
         "properties": {
@@ -70363,6 +70372,10 @@
             "type": "integer",
             "format": "int64",
             "description": "How many of them came back since."
+          },
+          "tax_included": {
+            "type": "boolean",
+            "description": "The price has the tax in it. Otherwise it is added."
           },
           "tax_minor": {
             "type": "integer",
@@ -72149,6 +72162,8 @@
           "price_minor",
           "currency",
           "tax_ppm",
+          "tax_rates",
+          "tax_included",
           "counted",
           "on_hand",
           "version",
@@ -72226,10 +72241,22 @@
             "format": "int64",
             "description": "How many were sold at this club in the last 30 days. Only in the list of what a club sells."
           },
+          "tax_included": {
+            "type": "boolean",
+            "description": "The price has the tax in it. Otherwise it is added."
+          },
           "tax_ppm": {
             "type": "integer",
             "format": "int64",
-            "description": "Millionths, added to the price. 88750 is 8.875 percent."
+            "description": "All rates together in millionths. 88750 is 8.875 percent."
+          },
+          "tax_rates": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Each rate in millionths. The tax of a line is worked out for each of them."
           },
           "version": {
             "type": "integer",
@@ -72263,7 +72290,7 @@
           "tax_ppm": {
             "type": "integer",
             "format": "int64",
-            "description": "Millionths, added to the price."
+            "description": "All rates together in millionths."
           }
         }
       },
