@@ -99,3 +99,13 @@ ALTER VIEW bookings.booking_block ALTER COLUMN starts_on SET DEFAULT platform.to
 -- Who approves a paper has to be able to open it. A role somebody already works with stays as it is.
 UPDATE platform.role SET permissions = permissions || '{documents.read}'
 WHERE name = 'Content approver' AND NOT 'documents.read' = ANY(permissions) AND NOT EXISTS (SELECT 1 FROM platform.staff_user);
+
+-- The newest entries and sales of every club together, without sorting all of them. The few that were refused are found among many.
+CREATE INDEX entry_in_order ON access.entry (happened_at DESC, id DESC);
+CREATE INDEX entry_refused ON access.entry (happened_at DESC, id DESC) WHERE NOT let_in;
+CREATE INDEX sale_in_order ON desk.sale (created_at DESC, id DESC);
+CREATE UNIQUE INDEX sale_number ON desk.sale (number);
+-- A sale is also found by what was sold and who sold it, and sorted by its amount, which is below zero when money went back.
+CREATE INDEX sale_line_item ON desk.sale_line (item_id);
+CREATE INDEX sale_by ON desk.sale ((actor ->> 'id'), created_at DESC);
+CREATE INDEX sale_amount ON desk.sale ((CASE WHEN kind = 'return' THEN -total_minor ELSE total_minor END), id);

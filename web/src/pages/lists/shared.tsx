@@ -19,7 +19,7 @@ export function whichFirst(all: { currency: string }[], here = all) {
   const usual = [...used].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([c]) => c).filter((c) => its.has(c));
   return usual.length > 1 ? { up: `${usual.at(-1)} first`, down: `${usual[0]} first` } : undefined;
 }
-const amounts = ["owes", "open", "price", "billed", "lowest", "highest"];
+const amounts = ["owes", "open", "price", "billed", "lowest", "highest", "amount"];
 /** Whoever has one club does not need its name in every row. */
 export const useColumns = <T,>(all: Col<T>[]) => {
   const { all: known, clubs } = useScope(), one = clubs.length === 1, first = useMemo(() => whichFirst(known, clubs), [known, clubs.map((c) => c.id).join()]);

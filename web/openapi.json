@@ -45577,6 +45577,702 @@
           }
         ]
       }
+    },
+    "/v1/desk/entries/page": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "A page of the invoices and credit notes.",
+        "operationId": "pageEntries",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListedEntries"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/desk/entries/marks": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "Places spread over the list of invoices, for moving through it quickly.",
+        "operationId": "markEntries",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/desk/sales/page": {
+      "get": {
+        "tags": [
+          "Desk sales"
+        ],
+        "summary": "A page of the invoices and credit notes.",
+        "operationId": "pageSales",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListedSales"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/desk/sales/marks": {
+      "get": {
+        "tags": [
+          "Desk sales"
+        ],
+        "summary": "Places spread over the list of invoices, for moving through it quickly.",
+        "operationId": "markSales",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stock/page": {
+      "get": {
+        "tags": [
+          "Stock"
+        ],
+        "summary": "A page of the invoices and credit notes.",
+        "operationId": "pageStock",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListedItems"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stock/marks": {
+      "get": {
+        "tags": [
+          "Stock"
+        ],
+        "summary": "Places spread over the list of invoices, for moving through it quickly.",
+        "operationId": "markStock",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -79436,6 +80132,272 @@
             "description": "Sent back to say that the payer agreed to these words and no others."
           }
         }
+      },
+      "ListedEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "happened_at",
+          "club_id",
+          "club",
+          "time_zone",
+          "answer",
+          "reason",
+          "words",
+          "how",
+          "offline"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "happened_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "club": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "words": {
+            "type": "string"
+          },
+          "how": {
+            "type": "string"
+          },
+          "offline": {
+            "type": "boolean"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "point": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ListedSale": {
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "created_at",
+          "club_id",
+          "club",
+          "time_zone",
+          "kind",
+          "items",
+          "lines",
+          "methods",
+          "amount_minor",
+          "currency"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "club": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "lines": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ListedItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "club",
+          "time_zone",
+          "item"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "club": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "item": {
+            "$ref": "#/components/schemas/Shelf"
+          }
+        }
+      },
+      "ListedEntries": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ListedEntry"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ListedSales": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ListedSale"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ListedItems": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ListedItem"
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "securitySchemes": {

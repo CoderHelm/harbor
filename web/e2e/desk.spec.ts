@@ -75,6 +75,8 @@ test.afterAll(async () => { await context.close(); expect(trouble).toEqual([]); 
 
 const line = () => page.getByRole("region", { name: "At the desk" });
 const cameIn = () => page.getByRole("region", { name: "Came in" });
+/** The rows of a long list. */
+const rows = (on = page) => on.locator(".row:not(.wait)");
 const personAt = (name: string, on = page) => on.getByRole("article", { name, exact: true });
 const codeOf = async (c: Card) => (await get<{ code: string }>(`/v1/people/${c.person_id}/entry-code`)).code;
 /** The number of somebody who came in today. */
@@ -484,11 +486,12 @@ test("with the length of its cards known, a scan that pauses is waited for and o
   await scan(value.slice(0, 6));
   await expect(page.getByText("This card was not read completely. This says nothing about the person.")).toBeVisible();
   await say("");
-  await page.goto("/entries?show=unread");
-  await expect(page.getByText("Card not read").first()).toBeVisible();
-  await expect(page.getByRole("heading", { name: "The last 7 days" })).toBeVisible();
+  await page.goto("/entries?view=unread");
+  await expect(rows().first()).toContainText("Not read");
+  await page.goto("/entries?show=readers");
+  await expect(rows().first()).toBeVisible();
   await axe();
-  await pictures("entries-not-read");
+  await pictures("entries-readers");
 });
 
 test("a card nobody has is said, stays in the field, and can be given to somebody", async () => {
@@ -497,7 +500,7 @@ test("a card nobody has is said, stays in the field, and can be given to somebod
   await expect(page.getByText("Scan it again", { exact: true })).toBeVisible();
   await expect(page.getByText("This says nothing about the person.")).toBeVisible();
   await expect(field()).toHaveValue("");
-  await expect(page.getByRole("region", { name: "Last entries" }).getByText("Card not read").first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "Not let in" }).getByText("Card not read").first()).toBeVisible();
   await axe();
   await pictures("desk-not-read");
   await scan("9990001112223");
@@ -632,7 +635,7 @@ test("scanned items are sold for cash, and one comes back", async () => {
   await expect(page.getByRole("status").getByText("Change $7.74")).toBeVisible();
 
   await page.goto("/sales");
-  await page.getByRole("table", { name: "Sales" }).getByRole("button").first().click();
+  await rows().first().click();
   await page.getByRole("button", { name: "Return items" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("How many of Swim goggles").selectOption("1");
@@ -641,12 +644,12 @@ test("scanned items are sold for cash, and one comes back", async () => {
   await dialog.getByRole("button", { name: "Give back $26.13" }).click();
   await expect(page.getByText("$26.13 given back.")).toBeVisible();
   // The list and the panel say the same sum, and the return leads to its sale.
-  const row = page.getByRole("table", { name: "Sales" }).getByRole("row").filter({ hasText: "Return" }).first();
-  await expect(row).toContainText("$26.13Given back");
-  await row.getByRole("button").click();
+  const row = rows().filter({ hasText: "Return" }).first();
+  await expect(row).toContainText("-$26.13");
+  await row.click();
   await expect(page.getByRole("complementary").getByText("Given back", { exact: true })).toBeVisible();
   await pictures("sale-returned");
-  await page.getByRole("button", { name: /^Receipt \d+$/ }).click();
+  await page.getByRole("complementary").getByRole("link", { name: /^Receipt \d+$/ }).click();
   await expect(page.getByRole("heading", { name: /^Sale \d+$/ })).toBeVisible();
   await axe();
 });
@@ -1099,13 +1102,13 @@ test("a link that is not whole says so without signing in", async ({ browser }) 
 test("what opens beside a list reads well", async () => {
   test.setTimeout(120_000);
   const open: [name: string, path: string, press: string][] = [
-    ["sale-panel", "/sales", ".opens"], ["stock-panel", "/stock", ".opens"], ["machine-panel", "/access/machines", ".opens"], ["message-panel", "/messages", ".opens"],
+    ["sale-panel", "/sales", ".row:not(.wait)"], ["stock-panel", "/stock", ".row:not(.wait)"], ["entry-panel", "/entries", ".row:not(.wait)"], ["machine-panel", "/access/machines", ".opens"], ["message-panel", "/messages", ".opens"],
     ["stock-add", "/stock", ".top .button.main"], ["sign-rule", "/documents/rules", ".top .button.main"], ["message-new", "/messages/texts", ".top .button.main"], ["plan-times", "/access", ".lines .button"],
   ];
   for (const [name, path, press] of open) {
     await page.goto(path);
     await page.locator(press).first().click();
-    await expect(page.locator(".drawer, dialog[open]")).toBeVisible();
+    await expect(page.locator(".drawer, .panel, dialog[open]").first()).toBeVisible();
     await expect(page.locator(".loading")).toHaveCount(0);
     await axe();
     await pictures(name);
@@ -1175,7 +1178,7 @@ test("a webhook is added, and its secret is shown once", async () => {
   await expect(page.getByRole("heading", { level: 1, name: "Door screen" })).toBeVisible();
 });
 
-const pages = ["/entries", "/sales", "/sales?show=ways", "/stock", "/documents", "/documents/rules", "/documents/texts", "/documents/letters", "/access", "/access/doors", "/access/machines", "/messages", "/messages/texts", "/messages/texts/booking_made", "/messages/texts/receipt", "/messages/setup", "/webhooks"];
+const pages = ["/entries", "/entries?show=readers", "/sales", "/sales?show=ways", "/stock", "/documents", "/documents/rules", "/documents/texts", "/documents/letters", "/access", "/access/doors", "/access/machines", "/messages", "/messages/texts", "/messages/texts/booking_made", "/messages/texts/receipt", "/messages/setup", "/webhooks"];
 for (const colorScheme of ["light", "dark"] as const) {
   test(`every page of the desk works for everyone on any screen, ${colorScheme}`, async () => {
     test.setTimeout(240_000);

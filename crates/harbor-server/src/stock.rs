@@ -40,7 +40,7 @@ pub struct Shelf {
     #[schema(required = true)]
     pub sold_lately: i64,
 }
-const SHELF: &str =
+pub(crate) const SHELF: &str =
     "SELECT i.id, c.club_id, i.name, i.category, ARRAY(SELECT barcode FROM desk.item_barcode WHERE item_id = i.id ORDER BY barcode) AS barcodes,
     c.price_minor, c.currency::text AS currency, c.tax_rate, i.counted, c.on_hand, c.low_at, c.version
   FROM desk.item i JOIN desk.item_club c ON c.item_id = i.id";

@@ -21,7 +21,7 @@ import { JoinNow, NewMember } from "./new-member";
 import { type Answer, GuestDialog, type Panel, PersonNow } from "./person-now";
 import { TakePhoto } from "./photo";
 import { type Line as Taken, oneMore, Sell } from "./sell";
-import { LastEntries } from "./last-entries";
+import { NotLetIn } from "./last-entries";
 import { shortWhy } from "./why";
 import { DESK_WINDOW } from "./window";
 import "../desk.css";
@@ -100,7 +100,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const typed = useDeferredValue(text.trim());
   const card = now?.card, person = card?.person_id;
 
-  const refresh = useCallback(() => { for (const k of ["floor", "entries", "guests"]) client.invalidateQueries({ queryKey: [k] }); }, [client]);
+  const refresh = useCallback(() => { for (const k of ["floor", "entries", "guests", "list"]) client.invalidateQueries({ queryKey: [k] }); }, [client]);
   /** Puts somebody else at the desk, or nobody. The basket belongs to one person and is never handed on. */
   const show = useCallback((answer?: Answer, keep = false) => {
     turn.current++;
@@ -268,7 +268,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
           <Clock zone={club.time_zone} />
           <Menu words="More" items={[
             ...(sample ? [{ name: "Scan a sample card", do: sample }] : []),
-            { name: "Cash drawer", do: () => setPanel("drawer") }, { name: "Check ins", to: "/entries" }, { name: "Sales", to: "/sales" },
+            { name: "Cash drawer", do: () => setPanel("drawer") }, { name: "Check-ins", to: "/entries" }, { name: "Sales", to: "/sales" },
             { name: dark ? "Light screen" : "Dark screen", line: true, do: () => { applyTheme(dark ? "light" : "dark"); setDark(!dark); } },
             ...(onLeave ? [{ name: "Another club", do: onLeave }] : []),
             { name: "Leave the front desk", to: away, line: true },
@@ -313,7 +313,7 @@ function Ready({ club, unread, onGuest, onAddGuest, onNext, onSample }: { club: 
       {unread ? <div className="verdict again" role="status"><Icon name="stop" size={28} /><div><strong>Scan it again</strong><span>{unread.replace(/ Scan it again\.$/, "")} This says nothing about the person.</span></div></div> : <h2>Ready to scan</h2>}
       <div className="desk-acts">{onSample && <Button kind="main" onClick={onSample}>Scan a sample card</Button>}{onNext && <Button kind={onSample ? undefined : "main"} onClick={onNext}>Next in line</Button>}<Button onClick={onAddGuest}>Add a guest</Button></div>
       <NextClasses club={club} most={8} onFresh={() => undefined} />
-      <LastEntries club={club.id} />
+      <NotLetIn club={club.id} />
       {expected.length > 0 && (
         <section className="desk-expected" aria-label="Guests expected today">
           <h2>Guests expected today</h2>

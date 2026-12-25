@@ -29,7 +29,7 @@ const said = (e: Schemas["CameIn"]) => [
 export function Line({ club, open, folds, onOpen }: { club: Schemas["Club"]; open?: string; /** Something is open, so on a phone the lists are one line to press. */ folds: boolean; onOpen: (id: string, name: string, came?: Schemas["CameIn"]) => void }) {
   const floor = useFloor(club.id);
   const [shown, setShown] = useState(false);
-  const waiting = floor.data?.waiting ?? [], came = floor.data?.came_in ?? [];
+  const waiting = floor.data?.waiting ?? [], came = floor.data?.came_in ?? [], groups = waiting.length > MANY ? grouped(waiting) : [];
   const twins = new Set(waiting.map((w) => w.name).filter((name, n, all) => all.indexOf(name) !== n));
   const row = (w: Waiting, says: boolean) => (
     <li key={w.person_id}>
@@ -49,8 +49,8 @@ export function Line({ club, open, folds, onOpen }: { club: Schemas["Club"]; ope
         {!floor.data && !floor.error && <Loading rows={3} />}
         {floor.data && !waiting.length && <p className="quiet">Nobody is waiting.</p>}
         <div className="desk-scroll">
-          {waiting.length > MANY
-            ? grouped(waiting).map(([why, all]) => <div key={why} className="line-group"><h3>{why}<span>{all.length}</span></h3><ul>{all.map((w) => row(w, false))}</ul></div>)
+          {groups.length > 1
+            ? groups.map(([why, all]) => <div key={why} className="line-group"><h3>{why}<span>{all.length}</span></h3><ul>{all.map((w) => row(w, false))}</ul></div>)
             : waiting.length > 0 && <ul>{waiting.map((w) => row(w, true))}</ul>}
         </div>
       </section>

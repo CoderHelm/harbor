@@ -28,7 +28,7 @@ The desk can never charge more than is owed. If the card was declined, Harbor sa
 
 ## Give money back
 
-1. Open **Front desk**, **Sales** and find the sale by its receipt number.
+1. Open **Sales** and find the sale by its receipt number, the member or the item. Press it.
 2. Press **Return items** and choose what is returned.
 3. Write the reason. If it is damaged, say so, and it does not go back in stock.
 

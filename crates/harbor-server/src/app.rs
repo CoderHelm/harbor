@@ -24,10 +24,12 @@ use crate::hosted::Place;
 use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
-use crate::{access, desk, documents, floor, keeping, machines, messages, routing, sales, seal, signing, stock, texts, webhooks};
 use crate::{
-    adults, billing, blocks, change, club_find, companies, company_find, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments,
-    overview, people, people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, updates, watch, web,
+    access, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, seal, signing, stock, stock_find, texts, webhooks,
+};
+use crate::{
+    adults, billing, blocks, change, club_find, companies, company_find, content, events, export, family, imports, keys, mapping, memberships, merge,
+    moving_payments, overview, people, people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -733,6 +735,8 @@ fn desk_routes() -> OpenApiRouter<App> {
         .routes(routes!(desk::find))
         .routes(routes!(desk::read_card))
         .routes(routes!(desk::entries, desk::record_entry))
+        .routes(routes!(entry_find::page))
+        .routes(routes!(entry_find::marks))
         .routes(routes!(desk::readings))
         .routes(routes!(desk::undo_entry))
         .routes(routes!(desk::guests, desk::add_guest))
@@ -771,11 +775,15 @@ fn access_routes() -> OpenApiRouter<App> {
 fn sale_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(stock::list, stock::add))
+        .routes(routes!(stock_find::page))
+        .routes(routes!(stock_find::marks))
         .routes(routes!(stock::update))
         .routes(routes!(stock::retire))
         .routes(routes!(stock::movements, stock::add_movement))
         .routes(routes!(sales::methods, sales::choose_methods))
         .routes(routes!(sales::sell, sales::list))
+        .routes(routes!(sale_find::page))
+        .routes(routes!(sale_find::marks))
         .routes(routes!(sales::take_back))
         .routes(routes!(sales::take_payment))
         .routes(routes!(sales::read))

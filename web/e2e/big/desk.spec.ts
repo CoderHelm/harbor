@@ -1,0 +1,112 @@
+import { expect, type Page, test } from "@playwright/test";
+import { problems } from "../readable";
+import { world } from "./open";
+import { clubs, NOW, person } from "./world";
+
+const club = clubs[3]!, sizes = [[1440, 900], [1024, 768]] as const;
+const shot = async (page: Page, name: string) => {
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator(".row.wait, .loading")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} moves sideways at ${width}`).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `shots/big-${name}-${width}.png` });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+};
+const heads = (page: Page) => page.getByRole("columnheader");
+const rows = (page: Page) => page.locator(".row:not(.wait)");
+
+test("check-ins have a column for each fact, and are found by day, answer and reason", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/entries");
+  await expect(page.locator(".how-many")).toContainText("180,000 check-ins");
+  await expect(heads(page)).toContainText(["Name", "When", "Answer", "Reason", "Note", "Where", "With", "Club"]);
+  await shot(page, "check-ins");
+  await page.getByRole("link", { name: "Not let in", exact: true }).click();
+  await expect(heads(page).filter({ hasText: "Answer" })).toHaveCount(0);
+  await expect(rows(page).first()).toBeVisible();
+  await shot(page, "check-ins-refused");
+  await page.goto(`/entries?own=1&where=${encodeURIComponent("reason:any:owes")}&where=${encodeURIComponent(`happened_at:from:${NOW}`)}`);
+  await expect(rows(page).first()).toContainText("Overdue");
+  await rows(page).first().click();
+  await expect(page.getByRole("complementary").getByText("Overdue: 89.00 USD")).toBeVisible();
+  await shot(page, "check-ins-open");
+  expect(await problems(page)).toEqual([]);
+});
+
+test("sales say what kind they are, and what was given back is below zero", async ({ page }) => {
+  await world(page, { role: "front-desk", at: "club-0-3" });
+  await page.goto("/sales");
+  await expect(heads(page)).toContainText(["Receipt", "When", "Kind", "Member", "Items", "Paid with", "By", "Amount"]);
+  // What the club took in is not for the desk.
+  await expect(page.getByText("Sum of")).toHaveCount(0);
+  await shot(page, "sales");
+  await page.getByRole("link", { name: "Returns", exact: true }).click();
+  await expect(rows(page).first()).toContainText("-$");
+  await shot(page, "sales-returns");
+  await page.getByRole("searchbox", { name: "Search receipts" }).fill("goggles");
+  await expect(rows(page).first()).toContainText("Swim goggles");
+  expect(await problems(page)).toEqual([]);
+});
+
+test("stock is one list for a club or for all of them", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/stock");
+  await expect(page.locator(".how-many")).toContainText("4,000 items");
+  await shot(page, "stock");
+  await page.getByRole("link", { name: "Running low", exact: true }).click();
+  await expect(rows(page).first().locator(".problem")).toHaveText("0");
+  await shot(page, "stock-low");
+  // With every club in sight it first asks which one sells it.
+  await page.getByRole("button", { name: "Add an item" }).click();
+  await expect(page.getByRole("dialog").getByText("Choose a club")).toBeVisible();
+  expect(await problems(page)).toEqual([]);
+});
+
+const someone = (n: number) => person(4_000 + n * 911), at = (minutes: number) => new Date(Date.parse(`${NOW}T22:52:00Z`) - minutes * 60_000).toISOString();
+/** The desk of one club, with so many in line for the same reason. */
+async function desk(page: Page, waiting: number, reasons = ["ended"]) {
+  await world(page, { role: "administrator", at: "club-0-3" });
+  const entry = (n: number, more = {}) => ({ id: `e${n}`, happened_at: at(3 + n * 2), person_id: someone(n).id, name: someone(n).name, photo: null, point: "Front desk", let_in: true, how: "card", reason: "ok", words: "One Club", overruled: false, note: null, offline: false, undone: false, time_zone: club.time_zone, ...more });
+  const no = { let_in: false, reason: "owes", words: "Overdue: 89.00 USD." }, classes = ["Ride 45", "Mat Pilates", "Row 45", "Lane Coaching", "Barre", "Slow Yoga"];
+  const kept: Record<string, unknown> = {
+    "desk/floor": { waiting: Array.from({ length: waiting }, (_, n) => ({ person_id: someone(20 + n).id, name: someone(20 + n).name, photo: null, reason: reasons[n % reasons.length], words: "", since: at(1 + n), taken_by: null, mine: false, born_in: null })), came_in: Array.from({ length: 12 }, (_, n) => ({ entry_id: `e${n}`, person_id: someone(n).id, name: someone(n).name, photo: null, happened_at: at(3 + n * 2), how: "card", note: null, class: null, class_starts_local: null, times: 1, fresh: false })), in_today: 1204, card_lengths: [] },
+    "access/points": [{ id: "point-1", club_id: club.id, name: "Front desk", kind: "desk", state: "ok" }],
+    "desk/guests": [], stock: [],
+    schedule: { now_local: `${NOW}T17:52`, sessions: classes.map((name, n) => ({ id: `s${n}`, name, state: "published", starts_local: `${NOW}T${18 + Math.floor(n / 2)}:${n % 2 ? "30" : "00"}`, starts_at: at(-10), ends_at: at(-55), minutes: 45, capacity: 24, taken: 14 + n * 2, waiting: 0, waitlist_size: 5, staff: [{ name: "Ola Fenn" }], space: "Studio 2" })) },
+  };
+  await page.route((url) => url.pathname.slice(4) in kept || /^\/v1\/desk\/(entries|people\/\w+)$/.test(url.pathname), (route) => {
+    const url = new URL(route.request().url()), path = url.pathname.slice(4), q = url.searchParams, p = someone(0);
+    const body = path === "desk/entries" ? { next: null, in_today: 1204, entries: q.get("let_in") === "false" ? [entry(1, { ...no, person_id: null, name: null, reason: "not_read", words: "This card was not read completely. Scan it again." }), entry(2, { ...no, person_id: someone(20).id, name: someone(20).name }), entry(3, no)] : [entry(0), entry(700, no), entry(2200)] }
+      : path.startsWith("desk/people") ? { person_id: p.id, first_name: p.name.split(" ")[0], last_name: p.name.split(" ").slice(1).join(" "), goes_by: null, age: 34, photo: null, home_club: club.name, joined_on: p.joined, phone: p.phone, decision: { allowed: true, reason: "ok", words: "One Club", plan: "One Club", until: null }, classes: [{ session_id: "s1", booking_id: "b1", name: "Mat Pilates", space: "Studio 2", starts_local: `${NOW}T18:30`, state: "booked" }], household: [{ person_id: someone(9).id, name: someone(9).name, age: 9, photo: null, allowed: true, reason: "ok", inside: true }], loans: [], payers: [], todos: [], guests_left: 2, visits_this_month: 11, last_in: at(3) }
+        : kept[path];
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/desk");
+}
+
+test("between two people the desk names those who came in once, and who did not come in", async ({ page }) => {
+  await desk(page, 12);
+  await expect(page.getByRole("heading", { name: "Ready to scan" })).toBeVisible();
+  const not = page.getByRole("region", { name: "Not let in" });
+  // The one who still waits at the left is not named a second time.
+  await expect(not.getByRole("listitem")).toHaveCount(2);
+  await expect(not).toContainText("Card not read");
+  await expect(page.getByRole("region", { name: "Last entries" })).toHaveCount(0);
+  // Twelve for one reason need no heading of their own.
+  await expect(page.locator(".line-group")).toHaveCount(0);
+  await shot(page, "desk-empty");
+  await desk(page, 12, ["ended", "owes"]);
+  await expect(page.locator(".line-group h3")).toHaveText(["Membership ended6", "Overdue6"]);
+});
+
+test("one person fits above the buttons of the desk", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await desk(page, 3);
+  await page.getByRole("region", { name: "Came in" }).getByRole("button").first().click();
+  await expect(page.getByRole("region", { name: "Last entries" })).toBeVisible();
+  await shot(page, "desk-person");
+  const [last, bar] = [(await page.locator(".desk-last").boundingBox())!, (await page.locator(".desk-more").boundingBox())!];
+  expect(last.y + last.height).toBeLessThanOrEqual(bar.y);
+  expect(await problems(page)).toEqual([]);
+});

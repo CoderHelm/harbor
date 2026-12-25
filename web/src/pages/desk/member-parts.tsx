@@ -8,7 +8,7 @@ import { Button, Choose, Dialog, Facts, Failed, Field, List, Loading, Problem, S
 import { Say } from "../adult";
 import { Face, save, useChange } from "./common";
 import { kindWords, whyWords } from "./documents";
-import { EntryList, useEntries } from "./entries";
+import { Visits } from "./entries";
 import { Language } from "./message-text";
 import { MessageList, useMessages } from "./messages";
 import { cameBy, Keeping, otherName, Paper, Signers } from "./papers";
@@ -108,7 +108,7 @@ function Health({ id, onClose }: { id: string; onClose: () => void }) {
 /** When they came, and what they come in with. */
 export function MemberVisits({ person: p }: { person: Person }) {
   const cards = useQuery({ queryKey: ["cards", p.id], queryFn: () => ask(api.GET("/v1/people/{id}/cards", { params: { path: { id: p.id } } })) });
-  const entries = useEntries({ person_id: p.id });
+  const last = useQuery({ queryKey: ["entries", "last", p.id], queryFn: () => ask(api.GET("/v1/desk/entries", { params: { query: { person_id: p.id, limit: 1 } } })) });
   const [adding, setAdding] = useState(false);
   const [ending, setEnding] = useState<string>();
   const [code, setCode] = useState(false);
@@ -128,9 +128,9 @@ export function MemberVisits({ person: p }: { person: Person }) {
       <Section title="Photo" aside={<TextButton disabled={put.busy} onClick={() => picture.current?.click()}>Choose a photo</TextButton>}>
         <input ref={picture} type="file" hidden accept="image/jpeg,image/png,image/webp" aria-label="Photo" onChange={(e) => { const f = e.target.files?.[0]; if (f) put.go(f); e.target.value = ""; }} />
         {put.error && <Failed error={put.error} />}
-        <div className="photo-row"><Face id={p.id} name={`${p.first_name} ${p.last_name}`} photo={photo ?? entries.data?.pages[0]?.entries[0]?.photo} large /><p className="quiet">The front desk sees it next to the name. JPEG, PNG or WebP, up to 2 MB.</p></div>
+        <div className="photo-row"><Face id={p.id} name={`${p.first_name} ${p.last_name}`} photo={photo ?? last.data?.entries[0]?.photo} large /><p className="quiet">The front desk sees it next to the name. JPEG, PNG or WebP, up to 2 MB.</p></div>
       </Section>
-      <Section title="Visits"><EntryList query={entries} person /></Section>
+      <Section title="Visits"><Visits person={p.id} /></Section>
       {adding && (
         <Dialog title="Add a card" onClose={() => setAdding(false)}>
           <form onSubmit={(e) => { e.preventDefault(); add.go(new FormData(e.currentTarget)); }} noValidate>

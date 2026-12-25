@@ -151,7 +151,7 @@ CREATE TABLE access.entry (
   CHECK ((machine_id IS NULL) = (sequence IS NULL)),
   UNIQUE (machine_id, sequence)
 );
-CREATE INDEX entry_club ON access.entry (club_id, happened_at DESC);
+CREATE INDEX entry_club ON access.entry (club_id, happened_at DESC, id DESC);
 -- A desk looks through the people of its own club first.
 CREATE INDEX person_home ON people.person (home_club_id);
 CREATE INDEX entry_person ON access.entry (person_id, happened_at DESC) WHERE person_id IS NOT NULL;
@@ -210,6 +210,7 @@ CREATE INDEX item_barcode_item ON desk.item_barcode (item_id);
 
 -- An item at a club: its price there, and how many are on hand.
 CREATE TABLE desk.item_club (
+  id            uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
   item_id       uuid NOT NULL REFERENCES desk.item (id),
   club_id       uuid NOT NULL REFERENCES platform.club (id),
   price_minor   bigint NOT NULL CHECK (price_minor >= 0),
@@ -280,7 +281,7 @@ CREATE TABLE desk.sale (
   CHECK ((kind = 'return') = (returns_id IS NOT NULL)),
   CHECK (kind <> 'return' OR reason IS NOT NULL)
 );
-CREATE INDEX sale_club ON desk.sale (club_id, created_at DESC);
+CREATE INDEX sale_club ON desk.sale (club_id, created_at DESC, id DESC);
 CREATE INDEX sale_person ON desk.sale (person_id, created_at DESC) WHERE person_id IS NOT NULL;
 CREATE INDEX sale_returns ON desk.sale (returns_id) WHERE returns_id IS NOT NULL;
 

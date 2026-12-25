@@ -29,7 +29,7 @@ export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, on
   const payers = card?.payers ?? [], its = useWay(club.id, payers, false), all = useWay(club.id, payers);
   const net = lines.reduce((sum, l) => sum + l.item.price_minor * l.quantity, 0), tax = lines.reduce((sum, l) => sum + taxOf(l), 0), total = net + tax;
   const sell = useChange((payments: Schemas["NewSale"]["payments"], key) => ask(api.POST("/v1/desk/sales", { headers: key, body: { club_id: club.id, point_id: point, person_id: card?.person_id, lines: lines.map((l) => ({ item_id: l.item.id, quantity: l.quantity, unit_minor: l.item.price_minor, off_minor: 0 })), payments } })), {
-    fresh: ["stock", "sales", "drawers", "person"],
+    fresh: ["stock", "sales", "list", "drawers", "person"],
     done: (sale) => {
       setSold({ sale, change: asking && its.method?.code === "cash" && its.way.given ? Math.max(0, its.way.given - sale.total_minor) : 0 });
       its.setWay({ method: "", reference: "", payer: "", given: null });
