@@ -8,6 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
 use harbor_core::bring;
 use harbor_core::check::Folder;
+use harbor_core::zone::day_of_import;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -22,7 +23,6 @@ use crate::change::{self, Answer, Begin, audit, event, expected_version};
 use crate::db::lock_key;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::{self, Counts, Delivery, Import, LoadChoice};
-use crate::memberships::today_in;
 
 /// Where a club's own programs put deliveries: `incoming/<source>/<any name>/`, with `ready.json` last.
 const INCOMING: &str = "incoming/";
@@ -60,7 +60,7 @@ pub async fn recipe(app: &App, batch: Uuid, folder: &Folder) -> Result<Option<br
     let tables = bring::read(folder).map_err(|e| Error::invalid("files", e.0))?;
     let sketches: Vec<bring::Sketch> = tables.iter().map(bring::sketch).collect();
     let Some(recipe) = bring::reuse(&settled, bring::guess(&sketches), &sketches) else { return Ok(None) };
-    let review = bring::review(&sketches, &recipe, today_in(&recipe.defaults.time_zone, Utc::now()));
+    let review = bring::review(&sketches, &recipe, day_of_import(&recipe.defaults.time_zone, Utc::now()));
     // A heading or a word nobody has seen before is a question for a person.
     if review.needs.iter().any(|n| n.must) || !review.unknown.is_empty() {
         return Ok(None);

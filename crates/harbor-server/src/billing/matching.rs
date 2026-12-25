@@ -584,7 +584,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
                p.currency::text AS currency, t.on AS taken_on, t.today - t.on AS days, u.days AS usual_days
              FROM billing.not_banked n JOIN billing.payment p ON p.id = n.payment_id JOIN billing.account a ON a.id = p.account_id JOIN platform.club c ON c.id = p.club_id
              LEFT JOIN billing.payout_usual u ON u.provider_account_id = p.provider_account_id
-             CROSS JOIN LATERAL (SELECT coalesce(p.received_on, (p.settled_at AT TIME ZONE c.time_zone)::date) AS on, (now() AT TIME ZONE c.time_zone)::date AS today) t
+             CROSS JOIN LATERAL (SELECT coalesce(p.received_on, platform.local(p.settled_at, c.zone_moments, c.zone_offsets)::date) AS on, platform.local(now(), c.zone_moments, c.zone_offsets)::date AS today) t
              WHERE n.club_id = $1 AND {filter}) x WHERE amount_minor > 0 ORDER BY taken_on, payment_id LIMIT 300"
         )
     };

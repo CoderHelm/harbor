@@ -8,6 +8,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use harbor_core::bring::{self, FieldKind, Recipe, Review, SUBJECTS, Sketch, Subject};
+use harbor_core::zone::day_of_import;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Row as _;
@@ -18,7 +19,6 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::{Import, fetch};
-use crate::memberships::today_in;
 
 /// What was seen in the files, and whether an earlier answer fits them.
 #[derive(Serialize, Deserialize)]
@@ -110,7 +110,7 @@ async fn stored(app: &App, id: Uuid) -> Result<(Seen, Recipe, DateTime<Utc>)> {
 
 /// The files have no day of their own, so it is the day the import was made, where the club is.
 fn look(tables: &[Sketch], recipe: &Recipe, made_at: DateTime<Utc>) -> Review {
-    bring::review(tables, recipe, today_in(&recipe.defaults.time_zone, made_at))
+    bring::review(tables, recipe, day_of_import(&recipe.defaults.time_zone, made_at))
 }
 
 /// What the files hold and what Harbor takes each column to be.

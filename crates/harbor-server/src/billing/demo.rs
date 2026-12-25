@@ -48,7 +48,7 @@ pub async fn fill(app: &App) -> Result<()> {
         }
         // The second club is still charged by the system it comes from.
         if n != 1 {
-            sqlx::query("UPDATE platform.run_by r SET runner = 'here', charge_from = $2::date::timestamp AT TIME ZONE c.time_zone, version = r.version + 1 FROM platform.club c WHERE c.id = $1 AND r.club_id = c.id AND r.area = 'payments'")
+            sqlx::query("UPDATE platform.run_by r SET runner = 'here', charge_from = platform.moment($2::date::timestamp, c.zone_moments, c.zone_offsets), version = r.version + 1 FROM platform.club c WHERE c.id = $1 AND r.club_id = c.id AND r.area = 'payments'")
                 .bind(id)
                 .bind(this)
                 .execute(&mut *tx)

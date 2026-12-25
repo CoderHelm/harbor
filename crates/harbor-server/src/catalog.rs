@@ -348,7 +348,7 @@ fn applies(offer: &Version, who: Option<&Who>, code: Option<&str>) -> bool {
 
 /// The date it is now at a club.
 pub async fn today(db: &mut PgConnection, club: Uuid) -> Result<NaiveDate> {
-    sqlx::query_scalar("SELECT (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE id = $1")
+    sqlx::query_scalar("SELECT platform.local(now(), zone_moments, zone_offsets)::date FROM platform.club WHERE id = $1")
         .bind(club)
         .fetch_optional(db)
         .await?

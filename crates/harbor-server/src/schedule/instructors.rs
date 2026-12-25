@@ -767,19 +767,22 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
     let who = q.instructor_id.or(own);
     // Somebody else's day is a part of the schedule of their clubs.
     let clubs = if who == own { None } else { caller.clubs("schedule.read")? };
-    let Some(who) = who else {
+    let instructor = match who {
+        Some(who) => Some(one(&mut db, who).await?),
+        None => None,
+    };
+    if let Some(i) = &instructor {
+        seen(i, &clubs)?;
+    }
+    // Without a club there is no clock to go by, and nothing to teach.
+    let (Some(who), Some(club)) = (who, instructor.as_ref().and_then(|i| i.club_ids.first().copied())) else {
         let date = match q.date {
             Some(date) => date,
             None => crate::db::today(&mut db, None).await?,
         };
-        return Ok(Json(MyDay { instructor: None, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new() }));
+        return Ok(Json(MyDay { instructor, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new() }));
     };
-    let instructor = one(&mut db, who).await?;
-    seen(&instructor, &clubs)?;
-    let zone = match instructor.club_ids.first() {
-        Some(club) => site(&mut db, *club).await?.zone,
-        None => chrono_tz::UTC,
-    };
+    let zone = site(&mut db, club).await?.zone;
     let date = q.date.unwrap_or_else(|| time::today(zone));
     let monday = date - chrono::Days::new(time::weekday(date) as u64 - 1);
     let (from, to) = time::span(zone, monday, monday + chrono::Days::new(6));
@@ -789,7 +792,7 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
     let sessions = week.into_iter().filter(|s| s.on_date == date).collect();
     let mut covers = super::cover::open_for(&mut db, who).await?;
     covers.retain(|c| clubs.as_ref().is_none_or(|at| at.contains(&c.club_id)));
-    Ok(Json(MyDay { instructor: Some(instructor), date, sessions, busy_days, covers }))
+    Ok(Json(MyDay { instructor, date, sessions, busy_days, covers }))
 }
 
 /// A session given to someone without a current qualification, and why.

@@ -806,6 +806,58 @@ pub(super) fn can_undo(r: &Record, c: &store::Stored) -> bool {
     (c.state == "scheduled" && c.effective_on > r.today) || (c.state == "done" && store::today_in(&r.row.time_zone, c.made_at) == r.today)
 }
 
+struct Undo {
+    record: Record,
+    names: Names,
+    undone: store::Stored,
+    before: Built,
+    after: Built,
+}
+
+/// A membership as it is without one of its changes. Nothing is written. Without a version somebody only looks.
+async fn without(db: &mut PgConnection, caller: &Caller, id: Uuid, expected: Option<i32>) -> Result<Undo> {
+    let found: Option<(Uuid,)> =
+        sqlx::query_as("SELECT membership_id FROM memberships.membership_change WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
+    let (membership,) = found.ok_or_else(|| Error::not_found("change"))?;
+    let mut r = store::open(db, membership).await?;
+    let at = r.changes.iter().position(|c| c.id == id).ok_or_else(|| Error::not_found("change"))?;
+    let undone = r.changes[at].clone();
+    let may = if expected.is_some() { right_to_undo(&undone.details.0) } else { "memberships.read" };
+    caller.need_of(may, r.row.club_id, "change")?;
+    if expected.is_some_and(|v| v != r.row.version) {
+        return Err(Error::stale());
+    }
+    if undone.state == "undone" {
+        return Err(Error::conflict("This was undone already."));
+    }
+    if !can_undo(&r, &undone) {
+        return Err(Error::conflict(format!("This took effect on {} and is part of the record now. Make a new change instead.", undone.effective_on)));
+    }
+    let names = Names::load(db, std::slice::from_ref(&r)).await?;
+    let before = r.built()?;
+    r.changes[at].state = "undone".into();
+    let after = fold(&r, &names, &r.live_changes(), None)?;
+    Ok(Undo { record: r, names, undone, before, after })
+}
+
+/// How a membership goes on once a change is undone.
+#[derive(Serialize, ToSchema)]
+pub struct Undoing {
+    pub currency: String,
+    pub outlook: effect::Outlook,
+}
+
+/// What undoing a change would do. Nothing is saved.
+#[utoipa::path(get, path = "/v1/membership-changes/{id}/undo", operation_id = "previewUndo", tag = "Memberships", params(("id" = Uuid, Path)),
+    responses((status = 200, body = Undoing), (status = 404, body = Problem), (status = 409, body = Problem)))]
+pub async fn undoing(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Undoing>> {
+    caller.need_any(&["memberships.read"])?;
+    let mut tx = app.pool.begin().await?;
+    let Undo { record: r, after, .. } = without(&mut tx, &caller, id, None).await?;
+    let next = ahead::of(&mut tx, &r.known_as(&after.life)).await?.next;
+    Ok(Json(Undoing { currency: r.row.currency.clone(), outlook: effect::outlook(&r.current(after.life), r.today, next) }))
+}
+
 /// Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can.
 #[utoipa::path(post, path = "/v1/membership-changes/{id}/undo", operation_id = "undoMembershipChange", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = Made), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
@@ -818,26 +870,7 @@ pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let found: Option<(Uuid,)> =
-        sqlx::query_as("SELECT membership_id FROM memberships.membership_change WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
-    let (membership,) = found.ok_or_else(|| Error::not_found("change"))?;
-    let mut r = store::open(tx, membership).await?;
-    let at = r.changes.iter().position(|c| c.id == id).ok_or_else(|| Error::not_found("change"))?;
-    let undone = r.changes[at].clone();
-    caller.need_of(right_to_undo(&undone.details.0), r.row.club_id, "change")?;
-    if r.row.version != expected {
-        return Err(Error::stale());
-    }
-    if undone.state == "undone" {
-        return Err(Error::conflict("This was undone already."));
-    }
-    if !can_undo(&r, &undone) {
-        return Err(Error::conflict(format!("This took effect on {} and is part of the record now. Make a new change instead.", undone.effective_on)));
-    }
-    let names = Names::load(tx, std::slice::from_ref(&r)).await?;
-    let before = r.built()?;
-    r.changes[at].state = "undone".into();
-    let after = fold(&r, &names, &r.live_changes(), None)?;
+    let Undo { record: r, names, undone, before, after } = without(tx, &caller, id, Some(expected)).await?;
     if other_payer(&r, &after.life, undone.effective_on, &undone.details.0) {
         caller.proved_person()?;
     }

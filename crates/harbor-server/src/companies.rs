@@ -37,13 +37,15 @@ pub struct CompanyRow {
 /// Who sees what a company pays for its people: whoever changes memberships, and whoever sees the billing.
 pub(crate) const SEEN_BY: &[&str] = &["memberships.write", "billing.read"];
 
-/// `$1` holds the clubs whose people and memberships are counted. A company itself has no club.
-const ROWS: &str = "SELECT c.id, c.version, c.name, c.contact_name, c.contact_email,
+/// `$1` holds the clubs whose people and memberships are counted. A company itself has no club: what it agreed holds until
+/// the last day is over at every club, while what it pays for a membership goes by the day at that club.
+const ROWS: &str = "WITH day AS MATERIALIZED (SELECT id, platform.today(id) AS today FROM platform.club)
+  SELECT c.id, c.version, c.name, c.contact_name, c.contact_email,
     (SELECT count(*) FROM people.company_employee WHERE company_id = c.id AND left_on IS NULL AND people.at_clubs(person_id, $1)) AS employees,
     (SELECT count(*) FROM people.company_employee WHERE company_id = c.id AND left_on IS NULL AND person_id IS NOT NULL AND people.at_clubs(person_id, $1)) AS members,
-    (SELECT count(*) FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id WHERE s.company_id = c.id AND m.state <> 'ended' AND ($1::uuid[] IS NULL OR m.club_id = ANY($1))
-       AND s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)) AS shares,
-    (SELECT count(*) FROM people.company_agreement WHERE company_id = c.id AND (ends_on IS NULL OR ends_on >= current_date)) AS agreements
+    (SELECT count(*) FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id JOIN day ON day.id = m.club_id WHERE s.company_id = c.id AND m.state <> 'ended' AND ($1::uuid[] IS NULL OR m.club_id = ANY($1))
+       AND s.starts_on <= day.today AND (s.ends_on IS NULL OR s.ends_on >= day.today)) AS shares,
+    (SELECT count(*) FROM people.company_agreement WHERE company_id = c.id AND (ends_on IS NULL OR ends_on >= (SELECT platform.today(NULL)))) AS agreements
   FROM people.company c";
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -155,9 +157,10 @@ async fn show(db: &mut PgConnection, id: Uuid, clubs: &Option<Vec<Uuid>>) -> Res
         .await?
         .ok_or_else(|| Error::not_found("company"))?;
     let agreements_list = sqlx::query_as(
-        "SELECT a.id, a.version, a.name, a.who_qualifies, a.plan_id, p.name AS plan, a.basis_points, a.family_allowed, a.starts_on, a.ends_on,
-           (SELECT count(*) FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id WHERE s.agreement_id = a.id AND m.state <> 'ended' AND ($2::uuid[] IS NULL OR m.club_id = ANY($2))
-             AND s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)) AS used_by
+        "WITH day AS MATERIALIZED (SELECT id, platform.today(id) AS today FROM platform.club)
+         SELECT a.id, a.version, a.name, a.who_qualifies, a.plan_id, p.name AS plan, a.basis_points, a.family_allowed, a.starts_on, a.ends_on,
+           (SELECT count(*) FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id JOIN day ON day.id = m.club_id WHERE s.agreement_id = a.id AND m.state <> 'ended' AND ($2::uuid[] IS NULL OR m.club_id = ANY($2))
+             AND s.starts_on <= day.today AND (s.ends_on IS NULL OR s.ends_on >= day.today)) AS used_by
          FROM people.company_agreement a LEFT JOIN catalog.plan p ON p.id = a.plan_id WHERE a.company_id = $1 ORDER BY a.ends_on DESC NULLS FIRST, a.starts_on DESC, a.id",
     )
     .bind(id)
@@ -165,10 +168,11 @@ async fn show(db: &mut PgConnection, id: Uuid, clubs: &Option<Vec<Uuid>>) -> Res
     .fetch_all(&mut *db)
     .await?;
     let people = sqlx::query_as(
-        "SELECT e.id, e.version, e.person_id, coalesce(p.first_name || ' ' || p.last_name, e.name) AS name, e.email, e.number, e.added_on, m.plan
+        "WITH day AS MATERIALIZED (SELECT id, platform.today(id) AS today FROM platform.club)
+         SELECT e.id, e.version, e.person_id, coalesce(p.first_name || ' ' || p.last_name, e.name) AS name, e.email, e.number, e.added_on, m.plan
          FROM people.company_employee e LEFT JOIN people.person p ON p.id = e.person_id
-         LEFT JOIN LATERAL (SELECT pl.name AS plan FROM memberships.membership_person mp JOIN memberships.membership ms ON ms.id = mp.membership_id AND ms.state <> 'ended' AND ($2::uuid[] IS NULL OR ms.club_id = ANY($2))
-           JOIN memberships.membership_share s ON s.membership_id = ms.id AND s.company_id = e.company_id AND (s.ends_on IS NULL OR s.ends_on >= current_date)
+         LEFT JOIN LATERAL (SELECT pl.name AS plan FROM memberships.membership_person mp JOIN memberships.membership ms ON ms.id = mp.membership_id AND ms.state <> 'ended' AND ($2::uuid[] IS NULL OR ms.club_id = ANY($2)) JOIN day ON day.id = ms.club_id
+           JOIN memberships.membership_share s ON s.membership_id = ms.id AND s.company_id = e.company_id AND (s.ends_on IS NULL OR s.ends_on >= day.today)
            JOIN catalog.plan pl ON pl.id = ms.plan_id WHERE mp.person_id = e.person_id LIMIT 1) m ON true
          WHERE e.company_id = $1 AND e.left_on IS NULL AND people.at_clubs(e.person_id, $2) ORDER BY lower(coalesce(p.last_name, e.name)), e.id LIMIT 5000",
     )
