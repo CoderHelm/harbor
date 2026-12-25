@@ -145,7 +145,7 @@ A run made to compare works out a month as if Harbor had billed all along, and c
 
 Whoever presses a button has an answer within ten seconds. When the provider takes longer, it is `sent`, and Harbor goes on asking without them, about the same payment under the same key. Meanwhile the payer is held, so pressing again takes nothing, and the page shows the end when it comes. The same goes for refunds, pages to pay on, card readers and storing a card.
 
-When a Harbor server is told to stop, it asks nothing new and waits up to 50 seconds for the answers that are still open. If it is cut off before that, the hourly work asks what became of them.
+When a Harbor server is told to stop, it asks nothing new and waits up to 50 seconds for the answers that are still open. If it is cut off before that, the hourly work asks what became of them. On AWS and with many teams it starts by itself, and beside a plain `harbor serve` it is `harbor tidy`.
 
 A provider remembers a charge's key only for some days. A charge or refund older than 20 hours is therefore only ever looked up, and never sent again.
 
@@ -234,6 +234,7 @@ Every provider's code leads to one cause, and the cause to what happens. The lis
 - **Bank debits.** One that came back for lack of money is sent again at most twice, within 30 days of the first. Both count for the first debit, also when the debt looked settled in between.
 - **Cards.** One that was refused 6 times in 30 days is not charged again before some of these are older. The tries of runs, steps, installments and staff count together. Card networks fine more than 15.
 - **One account, several payers.** A bank account that is finished is finished for all of them, where the provider says enough to recognize it. Agreeing again counts for one payer.
+- **One card, several clubs.** A payer can have the same stored card at several clubs that collect through the same account at the provider. The limits count the card over all of them. After it was declined at one club, no other charges it by itself on that day. What waits for a person, what ended the card and what replaced it count at all of them, and one decision frees them all. A payment without an answer holds only its own payer. The other clubs read that a payment at another club is the reason, and not at which.
 - **Before and after.** What stops a charge is when it was asked for, and not what asked for it. When something begins to wait for a person, every charge of that card that was asked for before is stopped, also one that staff asked for, since they could not know. One that staff ask for afterwards goes through. The same news told again changes nothing, and other news about the same payment counts as new. Harbor itself and an API key never count as knowing. A payer at a card reader or on a page to pay is there and pays. `billing.overtaken` decides it.
 - The database checks all of this when a charge is saved, in `billing.why_not`. It is checked once more right before the charge is sent.
 - **New details.** When a bank says that an account has a new number, that is no failure. The payment counts, and Harbor asks for the account to be added again. When a card network replaces a card, the stored card takes over the new date and digits, and stays the same card with its history.
