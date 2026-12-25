@@ -89,8 +89,8 @@ async fn two_demos_give_the_same_people_the_same_cards(pool: PgPool) {
 
     // Nobody is told of a next try on a day that is over.
     let over: Vec<String> = sqlx::query_scalar(
-        "SELECT concat_ws(' ', s.action, s.after_days, 'days after', d.opened_on) FROM billing.debt_case d JOIN platform.club c ON c.id = d.club_id CROSS JOIN LATERAL billing.steps_left(d) s
-         WHERE d.state = 'open' AND d.promised_on IS NULL AND d.opened_on + s.after_days < (now() AT TIME ZONE c.time_zone)::date",
+        "SELECT concat_ws(' ', s.action, s.after_days, 'days after', d.opened_on) FROM billing.debt_case d CROSS JOIN LATERAL billing.steps_left(d) s
+         WHERE d.state = 'open' AND d.promised_on IS NULL AND d.opened_on + s.after_days < platform.today(d.club_id)",
     )
     .fetch_all(&first.0)
     .await
