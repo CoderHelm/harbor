@@ -283,6 +283,11 @@ impl World {
         for (name, value) in row.as_object().unwrap() {
             assert!(["id", "name", "waits"].contains(&name.as_str()) || &line[name] == value, "{name} on the page: {value}, {}", line[name]);
         }
+        // The numbers are the lists behind them.
+        let calls = self.get(&format!("/v1/billing/debts?club_id={}&filter=person", self.club)).await;
+        assert_eq!(calls["count"], line["needs_person"], "payers who need a call");
+        let look = self.get(&format!("/v1/payments?club_id={}&state=look&limit=200", self.club)).await["payments"].as_array().unwrap().len();
+        assert_eq!(Some(look as i64), line["look"].as_i64(), "payments to look at");
         let named = row["left_out"].as_array().is_some_and(|l| !l.is_empty());
         assert!(!named || row["waits"].as_i64() > Some(0), "a payer is named and not counted: {row}");
         assert_eq!(self.number("SELECT billing.mend_banked($1)").await, 0, "the list of payments that are not in the bank is what the payouts say");
@@ -343,6 +348,28 @@ impl World {
     }
 }
 
+/// Holds a payer, as whoever records an answer does, and then what `next` takes. `other` has to wait for the payer, and
+/// hold nothing of theirs until then.
+pub async fn payer_first<T>(pool: &PgPool, payer: Uuid, next: &'static str, id: Uuid, other: impl Future<Output = T>) -> T {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(payer).execute(&mut *tx).await.unwrap();
+    let answer = async {
+        let waits = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')";
+        for n in 0.. {
+            if sqlx::query_scalar(waits).fetch_one(pool).await.unwrap() {
+                break;
+            }
+            assert!(n < 200, "nobody waited for the payer");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        sqlx::query(next).bind(id).execute(&mut *tx).await.expect("the payer is taken first");
+        tx.commit().await.unwrap();
+    };
+    tokio::join!(other, answer).0
+}
+
+pub const THE_PAYMENT: &str = "SELECT 1 FROM billing.payment WHERE id = $1 FOR UPDATE NOWAIT";
+
 pub fn paid(id: Uuid, amount_minor: i64) -> About {
     let provider_ref = format!("demo_{}", id.simple());
     About::Charge { reference: Some(id), provider_ref: provider_ref.clone(), outcome: Outcome::Paid { provider_ref, amount_minor, currency: "USD".into() } }
@@ -356,6 +383,7 @@ pub fn dispute(id: Uuid, amount_minor: i64, state: &str) -> About {
         state: state.into(),
         reason: Some("not recognized".into()),
         code: None,
+        answer_by: None,
     }
 }
 

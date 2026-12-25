@@ -6572,7 +6572,7 @@ export interface components {
             /** Format: uuid */
             person_id?: string | null;
             po_number?: string | null;
-            /** @description The provider that new ways to pay are stored with. Empty when none is switched on. */
+            /** @description The provider that new ways to pay are stored with. Empty when none is switched on, or without `billing.read` at the club. */
             provider?: string | null;
             splits: components["schemas"]["SplitRow"][];
             /** Format: int32 */
@@ -6987,6 +6987,11 @@ export interface components {
         };
         /** @description The billing of one club as the pages over many clubs show it. */
         ClubBillingRow: {
+            /**
+             * Format: int64
+             * @description Of the payments that wait for a decision, the ones the bank takes an answer for during less than three more days.
+             */
+            answer_soon: number;
             currency: string;
             /**
              * Format: int64
@@ -8161,6 +8166,8 @@ export interface components {
             id: string;
             /** @description `cash`, `check` or `wire`. */
             kind: string;
+            /** @description What whoever matched this has to know now. Only in the answer to matching it. */
+            note?: string | null;
             /** Format: int64 */
             payments: number;
             /** Format: date */
@@ -8475,6 +8482,7 @@ export interface components {
             cause: string;
             /** Format: uuid */
             club_id: string;
+            /** @description The provider's own code, or the same as `cause` without `billing.read` at the club. */
             code: string;
             /**
              * Format: date-time
@@ -8489,6 +8497,11 @@ export interface components {
             /** @description `declined`, `returned`, `inquiry`, `fraud_report`, `incoming` or `dispute`. */
             kind: string;
             method?: string | null;
+            /**
+             * Format: date-time
+             * @description Since when the provider waits for money it had paid out already.
+             */
+            missing_since?: string | null;
             /** @description `again`, `nobodys_fault`, `link`, `rest`, `person`, `another` or `stop`. */
             next: string;
             payer?: string | null;
@@ -8496,6 +8509,8 @@ export interface components {
             payment_id: string;
             /** Format: uuid */
             person_id?: string | null;
+            /** @description Whether the bank waits for an answer. Without `answer_by`, the provider has not said until when. */
+            to_answer: boolean;
             /** @description What the payer can be told. */
             to_say: string;
         };
@@ -10014,7 +10029,8 @@ export interface components {
             label?: string | null;
             /** @description The bank says that the account has new details, so the payer has to store it again. */
             new_details: boolean;
-            provider: string;
+            /** @description Only with `billing.read` at the club. */
+            provider?: string | null;
         };
         MethodAction: {
             /** @description `use` to make it the usual one, or `remove`. */
@@ -11536,6 +11552,8 @@ export interface components {
              * @description The day it reached the bank, once it is known.
              */
             in_bank_on?: string | null;
+            /** @description What whoever recorded this has to know now. Only in the answer to recording it. */
+            note?: string | null;
             paid: components["schemas"]["Paid"][];
             refunds: components["schemas"]["RefundRow"][];
             /**
@@ -11575,8 +11593,13 @@ export interface components {
             /** Format: uuid */
             id: string;
             label?: string | null;
-            /** @description Why a person should look at it. */
+            /** @description What happened that a person should look at. Without `billing.write` at its club, whether they may pay another way now. */
             look?: string | null;
+            /**
+             * Format: date-time
+             * @description Since when the provider waits for money it had paid out already. It can still come, and somebody has to decide.
+             */
+            missing_since?: string | null;
             payer?: string | null;
             /** Format: uuid */
             person_id?: string | null;
@@ -11591,6 +11614,8 @@ export interface components {
             state: string;
             /** Format: int64 */
             taken_minor?: number | null;
+            /** @description What a person has to do about a payment nobody knows the end of. Only with `billing.write` at its club. */
+            to_do?: string | null;
             /** Format: int32 */
             version: number;
         };
@@ -14486,8 +14511,9 @@ export interface components {
             received_at: string;
             /**
              * @description `not_ours` when nobody here is known to have made the payment, `several` when more than
-             *     one payer fits, `other_club` for a payment of a club with keys of its own, or `waiting`
-             *     for a payment that was never heard of. Money that left is listed at once, anything else after a day.
+             *     one payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when
+             *     Harbor does not know what it means, or `waiting` for a payment that was never heard of.
+             *     Money that left is listed at once, anything else after a day.
              */
             why: string;
         };
@@ -14588,6 +14614,11 @@ export interface components {
             usual_days?: number | null;
         };
         Waits: {
+            /**
+             * Format: int64
+             * @description Of these, the ones the bank takes an answer for during less than three more days.
+             */
+            answer_soon: number;
             /**
              * Format: int64
              * @description Taken this month, less what was given back.

@@ -215,7 +215,7 @@ pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'
     if ahead > 0 {
         left -= settle(tx, id, ahead.min(left), "balance", None).await?;
     }
-    let credit = ledger::credit(tx, payer.id).await?.min(left);
+    let credit = ledger::free_credit(tx, payer.id).await?.min(left);
     if credit > 0 {
         let source = Uuid::now_v7();
         left -= settle(tx, id, credit, "credit", Some(source)).await?;
@@ -350,7 +350,7 @@ pub async fn settle(tx: &mut PgConnection, invoice: Uuid, amount: i64, kind: &st
 
 /// Uses account credit for what is owed, before anything is charged. The payer must be held.
 pub async fn use_credit(tx: &mut PgConnection, club: &Club, payer: &Payer, actor: &Value) -> Result<i64> {
-    let amount = ledger::credit(tx, payer.id).await?.min(ledger::owes(tx, payer.id).await?);
+    let amount = ledger::free_credit(tx, payer.id).await?.min(ledger::owes(tx, payer.id).await?);
     if amount <= 0 {
         return Ok(0);
     }
@@ -395,6 +395,32 @@ pub async fn put(tx: &mut PgConnection, account: Uuid, amount: i64, kind: &str, 
             break;
         }
         left -= settle(tx, invoice, left.min(due), kind, Some(source)).await?;
+    }
+    Ok(left)
+}
+
+/// Puts money that came after less was owed only on what it was asked for: its bill, or without one what was owed then.
+pub async fn put_on_its_own(tx: &mut PgConnection, account: Uuid, amount: i64, payment: Uuid, bill: Option<Uuid>, asked_at: DateTime<Utc>) -> Result<i64> {
+    let open: Vec<(Uuid, i64, bool)> = sqlx::query_as(
+        "SELECT id, open_minor, CASE WHEN $2::uuid IS NULL THEN created_at <= $3 ELSE id = $2 END FROM billing.invoice_standing
+         WHERE account_id = $1 AND open_minor > 0 ORDER BY due_on, number",
+    )
+    .bind(account)
+    .bind(bill)
+    .bind(asked_at)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut left = amount;
+    if bill.is_none() {
+        // What came over from an old system has no bill.
+        let carried = (ledger::owes(tx, account).await? - open.iter().map(|i| i.1).sum::<i64>()).max(0);
+        left -= carried.min(left);
+    }
+    for (invoice, due, _) in open.into_iter().filter(|i| i.2) {
+        if left == 0 {
+            break;
+        }
+        left -= settle(tx, invoice, left.min(due), "payment", Some(payment)).await?;
     }
     Ok(left)
 }

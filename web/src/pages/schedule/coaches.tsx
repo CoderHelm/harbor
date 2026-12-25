@@ -27,19 +27,28 @@ function Tabs() {
 
 const lesson = { name: "Class", width: 160, sort: "name", cell: (c: Cover) => c.name };
 const when: Col<Cover> = { key: "when", name: "When", width: 180, sort: "when", cell: (c) => `${dayName(c.on_date, true)}, ${shortDay(c.on_date)}, ${clockOf(c.starts_local)}`, phone: "below" };
-const club: Col<Cover> = { key: "club", name: "Club", width: 170, sort: "club", cell: (c) => c.club };
-const needs: Col<Cover>[] = [
+/** `lead` is what the names of all clubs begin with. It says nothing here, so it only shows on hover. */
+const club = (lead: string): Col<Cover> => ({ key: "club", name: "Club", width: 170, sort: "club", cell: (c) => <span title={c.club}>{c.club.slice(lead.length)}</span> });
+const needs = (lead: string): Col<Cover>[] => [
   when,
-  { key: "asked_by", name: "Cannot teach", width: 150, sort: "asked_by", cell: (c) => c.asked_by },
+  { key: "asked_by", name: "Cannot teach", width: 150, spare: 2, sort: "asked_by", cell: (c) => c.asked_by },
   { key: "candidates", name: "Free and qualified", width: 170, sort: "candidates", cell: (c) => (c.candidates.length ? <span title={c.candidates.map((x) => x.name).join(", ")}>{c.candidates[0]!.name}{c.candidates.length > 1 && <span className="quiet"> and {c.candidates.length - 1} more</span>}</span> : <Problem>Nobody</Problem>) },
-  club,
-  { key: "space", name: "Room", width: 100, held: (c) => c.space, cell: (c) => c.space },
+  club(lead),
+  { key: "space", name: "Room", width: 100, spare: 1, held: (c) => c.space, cell: (c) => c.space },
 ];
-const settled: Col<Cover>[] = [
-  when, club,
+const settled = (lead: string): Col<Cover>[] => [
+  when, club(lead),
   { key: "teaches", name: "Teaches it", width: 180, cell: (c) => (c.state === "taken" ? c.taken_by : c.asked_by), phone: "right" },
   { key: "instead", name: "In place of", width: 180, held: (c) => c.state === "taken", cell: (c) => (c.state === "taken" ? c.asked_by : null) },
 ];
+/** The words that all of these names begin with. None when there is only one name. */
+function leadOf(names: string[]) {
+  const all = [...new Set(names)].map((n) => n.split(" ")), one = all[0] ?? [];
+  if (all.length < 2) return "";
+  let n = 0;
+  while (all.every((words) => words.length > n + 1 && words[n] === one[n])) n++;
+  return one.slice(0, n).map((w) => `${w} `).join("");
+}
 const by = { name: (c: Cover) => c.name, when: (c: Cover) => c.starts_local, club: (c: Cover) => c.club, asked_by: (c: Cover) => c.asked_by, candidates: (c: Cover) => c.candidates.length };
 const wordsOf = (c: Cover) => `${c.name} ${c.club} ${c.asked_by} ${c.taken_by ?? ""}`;
 const toClass = (c: Cover) => `/schedule?day=${c.on_date}&class=${c.session_id}`;
@@ -51,7 +60,7 @@ export function CoverBoard() {
   const writes = useMay("schedule.write");
   const back = useChange((c: Cover, key) => ask(api.POST("/v1/cover/{id}/withdraw", { params: { path: { id: c.id } }, headers: key })), (c) => `${c.asked_by} teaches ${c.name} after all.`);
   const act: Col<Cover> = { key: "do", name: "What to do", width: 236, right: true, phone: "right", cell: (c) => <span className="row-actions"><Button small onClick={() => back.mutate(c)}>Not needed</Button><Button small onClick={() => setGiving(c)}>Choose coach</Button></span>, small: (c) => <Button small onClick={() => setGiving(c)}>Choose</Button> };
-  const open = q.data?.filter((c) => c.state === "open") ?? [], done = q.data?.filter((c) => c.state !== "open") ?? [];
+  const open = q.data?.filter((c) => c.state === "open") ?? [], done = q.data?.filter((c) => c.state !== "open") ?? [], lead = leadOf(q.data?.map((c) => c.club) ?? []);
   return (
     <Page title="Cover" about={q.data && (open.length ? `${many(open.length, "class needs", "classes need")} someone else.` : "Every class has its coach.")}>
       <Tabs />
@@ -60,12 +69,12 @@ export function CoverBoard() {
         <>
           {open.length > 0 && (
             <Section title="Needs cover">
-              <Rows<Cover> name="cover-open" label="Needs cover" rows={open} first={lesson} columns={writes ? [...needs, act] : needs} by={by} sort="when" to={toClass} hint="Class, coach or club" words={wordsOf} />
+              <Rows<Cover> name="cover-open" label="Needs cover" rows={open} first={lesson} columns={writes ? [...needs(lead), act] : needs(lead)} by={by} sort="when" to={toClass} hint="Class, coach or club" words={wordsOf} />
             </Section>
           )}
           {done.length > 0 && (
             <Section title="Settled in the last two weeks">
-              <Rows<Cover> name="cover-settled" label="Settled" rows={done} first={lesson} columns={settled} by={by} sort="-when" to={toClass} hint="Class, coach or club" words={wordsOf} />
+              <Rows<Cover> name="cover-settled" label="Settled" rows={done} first={lesson} columns={settled(lead)} by={by} sort="-when" to={toClass} hint="Class, coach or club" words={wordsOf} />
             </Section>
           )}
           {!q.data.length && <Empty title="No cover needed">When a coach cannot teach, open the class in the timetable and ask for cover.</Empty>}

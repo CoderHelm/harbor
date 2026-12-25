@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { count, date, many, money, month } from "../../format";
+import { count, date, many, money, month, monthName } from "../../format";
 import { Button, type Col, Failed, LinkButton, List, Loading, Now, Page, Problem, Section } from "../../ui";
 import { NobodyCharges } from "./nobody";
 import { type ClubLine, OneClub, useCan, useDo, WhoCan, Wrong } from "./shared";
@@ -71,9 +71,10 @@ type Thing = { say: string; to: string; more?: string; n: number };
 const n = (many: number, one: string, more: string) => `${count(many)} ${many === 1 ? one : more}`;
 
 /** What waits for somebody at a club. */
-function waiting(b: Pick<Schemas["Waits"], "needs_person" | "decide" | "write_offs" | "unanswered" | "look" | "unmatched"> & { left_out: Schemas["LeftOutOfRun"][] }) {
+function waiting(b: Pick<Schemas["Waits"], "needs_person" | "answer_soon" | "decide" | "write_offs" | "unanswered" | "look" | "unmatched"> & { left_out: Schemas["LeftOutOfRun"][] }) {
   const all: Thing[] = [
-    ...b.left_out.map((l) => ({ n: l.payers, say: `${n(l.payers, "payer was", "payers were")} not billed for ${month(l.month)}`, to: `/billing/${l.run_id}?state=held` })),
+    ...b.left_out.map((l) => ({ n: l.payers, say: `${n(l.payers, "payer was", "payers were")} not billed for ${monthName(l.month)}`, to: `/billing/${l.run_id}?state=held` })),
+    { n: b.answer_soon, say: `${n(b.answer_soon, "dispute", "disputes")} to answer within three days`, to: "/owed?filter=decide" },
     { n: b.needs_person, say: n(b.needs_person, "payer needs a call", "payers need a call"), to: "/owed?filter=person" },
     { n: b.decide, say: n(b.decide, "payment to decide on", "payments to decide on"), to: "/owed?filter=decide" },
     { n: b.write_offs, say: n(b.write_offs, "write off to approve", "write offs to approve"), to: "/owed?filter=write_off" },
@@ -88,5 +89,5 @@ function Waiting({ overview: b }: { overview: Schemas["BillingOverview"] }) {
   // Who owes comes first. The steps for it go on without anybody.
   const rows = [{ n: b.debts, say: n(b.debts, "payer owes money", "payers owe money"), more: money(b.debts_minor, b.currency), to: "/owed" } as Thing, ...waiting(b)].filter((r) => r.n > 0);
   if (!rows.length) return <p className="quiet">Nothing right now.</p>;
-  return <List label="Needs attention" rows={rows} id={(r) => r.to} name={(r) => r.say} to={(r) => r.to} columns={[{ name: "Amount", right: true, phone: true, cell: (r) => r.more }]} />;
+  return <List label="Needs attention" rows={rows} id={(r) => r.say} name={(r) => r.say} to={(r) => r.to} columns={[{ name: "Amount", right: true, phone: true, cell: (r) => r.more }]} />;
 }

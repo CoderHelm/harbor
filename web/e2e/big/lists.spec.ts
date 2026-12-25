@@ -515,6 +515,11 @@ test("at 1024 a class without a coach says who is free, and its buttons are in v
   const button = (await first.getByRole("button", { name: "Not needed" }).boundingBox())!, last = (await first.getByRole("button", { name: "Choose coach" }).boundingBox())!, free = (await first.locator("[data-col=candidates]").boundingBox())!;
   expect(last.x + last.width).toBeLessThanOrEqual(1024);
   expect(free.x + free.width).toBeLessThanOrEqual(button.x + 1);
+  // All clubs have the same first word. It is left out, and the whole name shows on hover.
+  const club = first.locator("[data-col=club]"), at = (await club.boundingBox())!;
+  await expect(club).not.toContainText("Tidewater");
+  await expect(club.locator("[title^='Tidewater ']")).toBeVisible();
+  expect(at.x + at.width).toBeLessThanOrEqual(button.x + 1);
 });
 
 test("four roles are compared side by side at 1024", async ({ page }) => {
