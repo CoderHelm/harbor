@@ -164,7 +164,7 @@ impl Standing<'_> {
                 },
             );
         }
-        let year = if f.own_year { "one year of the membership" } else { "twelve months" };
+        let year = if f.own_year { "a membership year" } else { "twelve months" };
         let (used, times) = self.in_a_year(f, on, until.unwrap_or(year_from(on)));
         if let Some(most) = f.days_a_year {
             match until {

@@ -26,7 +26,7 @@ export function Increases() {
   return (
     <Page title="Price changes" about="A new price for everyone on a plan. You see who it is for before anything changes." actions={writes && <Button kind="main" onClick={() => setAdding(true)}>New price increase</Button>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : !q.data.length ? <Empty title="No price increases yet" /> : (
-        <List label="Price changes" first="Plan" rows={q.data} id={(r) => r.id} to={(r) => `/price-increases/${r.id}`} name={(r) => r.plan} sub={(r) => r.club ?? "Every club"} columns={[
+        <List label="Price changes" first="Plan" rows={q.data} id={(r) => r.id} to={(r) => `/price-increases/${r.id}`} name={(r) => r.plan} sub={(r) => r.club ?? "All clubs"} columns={[
           { name: "Increase", cell: how }, { name: "From", phone: true, cell: (r) => <>{date(r.effective_on)}<small className="only-small">{standing(r)}</small></> }, { name: "Status", cell: standing }, { name: "Members", right: true, cell: (r) => count(r.waiting + r.done) },
         ]} />
       )}
@@ -60,7 +60,7 @@ function New({ onClose }: { onClose: () => void }) {
     <Ask title="New price increase" button="See who it is for" ready={planId !== "" && from !== null && amount !== null} save={save} onClose={onClose} fields={["club_id", "plan_id", "amount", "effective_on", "reason"]}>
       <div className="two">
         <Choose label="Plan" value={planId} onChange={(e) => setPlan(e.target.value)} error={wrong("plan_id")}><option value="">Choose</option>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}{p.usual_minor != null && p.currency ? `, ${price(p.usual_minor, p.currency, p.billing_cadence)}` : ""}</option>)}</Choose>
-        {clubs.length > 1 && <Choose label="Club" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}>{all && <option value="">Every club</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
+        {clubs.length > 1 && <Choose label="Club" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}>{all && <option value="">All clubs</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
       </div>
       <div className="two">
         <Choose label="How" value={kind} onChange={(e) => setKind(e.target.value)}><option value="to">A new price</option><option value="by">A sum more</option><option value="percent">A percentage more</option></Choose>
@@ -108,7 +108,7 @@ export function Increase() {
           ["Together", `${money(r.more_minor, currency)} more ${every[r.cadence] ?? ""}`],
           ["Left out", r.left_out > 0 && r.left_out_because.map((l) => <div key={l.why}>{count(l.count)}: {l.why}</div>)],
           ["Could not be planned", r.refused > 0 && count(r.refused)],
-          ["Club", r.club ?? "Every club"], ["Reason", r.reason], ["By", `${r.by}, ${date(r.created_at.slice(0, 10))}`],
+          ["Club", r.club ?? "All clubs"], ["Reason", r.reason], ["By", `${r.by}, ${date(r.created_at.slice(0, 10))}`],
         ]} />
       </Section>
       <Section title="Members">

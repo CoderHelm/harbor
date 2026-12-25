@@ -18,7 +18,7 @@ const startDays = (m: Held) => [{ name: "Today", day: m.today }, ...(nextTurn(m)
 type Way = Schemas["FreezeWay"];
 /** What is left of a kind of freeze in the year, and what it costs, in one line. */
 const leftOf = (w: Way, currency: string) => [
-  w.days_left != null && `${many(w.days_left, "day")} left ${w.own_year ? "in this year of the membership" : "in twelve months"}`,
+  w.days_left != null && `${many(w.days_left, "day")} left ${w.own_year ? "in this membership year" : "in twelve months"}`,
   w.times_left != null && `${many(w.times_left, "freeze")} left`,
   w.max_days != null && `${many(w.max_days, "day")} at most at a time`,
   w.fee_minor > 0 ? `${money(w.fee_minor, currency)} ${w.fee_once ? "once" : "a month"}` : "no cost",

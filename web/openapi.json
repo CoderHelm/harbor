@@ -43546,6 +43546,13 @@
           "name": {
             "type": "string"
           },
+          "plans": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The plan it is for, or how many there are. Null for a kind that is not about plans."
+          },
           "says": {
             "type": "object",
             "description": "What it says in each of its fields, in words, by the name of the field. `early` is what leaving early costs.",

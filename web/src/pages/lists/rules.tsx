@@ -19,17 +19,17 @@ type Code = "freeze_policy" | "cancel_policy" | "plan_change" | "exception_rule"
 
 const states: Record<string, string> = { live: "Live", later: "Starts later", draft: "Not published", not_applied: "Not applied yet", gone: "Not offered any more" };
 const said = (field: string, none?: string) => (r: Rule) => local(r.says[field] ?? none ?? "");
-const plans: Col<Rule> = { key: "plans", name: "Plans", width: 150, sort: "plans", cell: said("products", "Every plan") };
-const clubs: Col<Rule> = { key: "club", name: "Clubs", width: 150, sort: "club", cell: (r) => r.where, phone: "below" };
+const plans: Col<Rule> = { key: "plans", name: "Plans", width: 140, sort: "plans", cell: (r) => r.plans };
+const clubs: Col<Rule> = { key: "club", name: "Clubs", width: 140, sort: "club", cell: (r) => r.where, phone: "below" };
 const last: Col<Rule>[] = [
   { key: "state", name: "Status", width: 90, sort: "state", cell: (r) => states[r.state], phone: "right" },
   { key: "asked_at", name: "Waiting for review", width: 140, sort: "asked_at", cell: (r) => r.asked_at && ago(r.asked_at) },
   { key: "changed_at", name: "Changed", width: 115, sort: "changed_at", cell: (r) => ago(r.changed_at) },
-  { key: "changed_by", name: "By", width: 120, sort: "changed_by", cell: (r) => r.changed_by },
+  { key: "changed_by", name: "By", width: 120, spare: 2, sort: "changed_by", cell: (r) => r.changed_by },
 ];
 const own: Record<Code, Col<Rule>[]> = {
   freeze_policy: [
-    { key: "kind", name: "Kind", width: 110, sort: "freeze_kind", cell: said("freeze_kind") }, { ...plans, spare: 2 }, clubs,
+    { key: "kind", name: "Kind", width: 110, sort: "freeze_kind", cell: said("freeze_kind") }, plans, clubs,
     { key: "limit", name: "Limit in a year", width: 120, right: true, sort: "days_a_year", cell: said("days_a_year", "No limit") },
     { key: "longest", name: "Freeze length", width: 115, right: true, spare: 1, sort: "max_days", cell: said("max_days", "Any") },
     { key: "amount", name: "Fee", width: 130, right: true, sort: "amount", cell: (r) => (r.says.monthly_fee ? `${local(r.says.monthly_fee)} ${r.says.fee_once === "Yes" ? "once" : "a month"}` : "None") },
@@ -39,7 +39,7 @@ const own: Record<Code, Col<Rule>[]> = {
     { key: "ends", name: "Last day", width: 190, off: true, cell: said("ends") }, { key: "free_for", name: "Free for", width: 170, spare: 1, cell: said("free_for") },
   ],
   plan_change: [
-    { ...plans, name: "From" }, { key: "into", name: "To", width: 150, cell: said("into", "Every plan") }, clubs, { key: "begins", name: "Begins on", width: 170, cell: said("begins") },
+    { ...plans, name: "From" }, { key: "into", name: "To", width: 150, cell: said("into", "All plans") }, clubs, { key: "begins", name: "Begins on", width: 170, cell: said("begins") },
     { key: "times", name: "Changes in a year", width: 135, right: true, sort: "times_a_year", cell: said("times_a_year", "No limit") },
   ],
   exception_rule: [
@@ -82,7 +82,7 @@ function View({ code }: { code: Code }) {
     ...(code === "freeze_policy" ? [{ key: "days_a_year", name: "Limit in a year", kind: "number" as const, unit: "days" }] : []),
   ];
   const add = writes && <Button kind="main" onClick={() => setAdding(true)}>{newOne(kind)}</Button>;
-  const facts = (r: Rule): [string, ReactNode][] => own[code].filter((c) => c.key !== "club").map((c): [string, ReactNode] => [c.name, c.cell(r)]).concat([["Clubs", named ? null : r.where], ["Status", states[r.state]], ["Draft", r.draft && draftWord(r.draft)], ["Last change", `${ago(r.changed_at)}${r.changed_by ? `, ${r.changed_by}` : ""}`]]);
+  const facts = (r: Rule): [string, ReactNode][] => own[code].filter((c) => c.key !== "club").map((c): [string, ReactNode] => [c.name, c.key === "plans" ? (r.says.products ?? r.plans) : c.cell(r)]).concat([["Clubs", named ? null : r.where], ["Status", states[r.state]], ["Draft", r.draft && draftWord(r.draft)], ["Last change", `${ago(r.changed_at)}${r.changed_by ? `, ${r.changed_by}` : ""}`]]);
   return (
     <>
       <ListPage<Rule>

@@ -27,11 +27,11 @@ type Limit = { field: string; /** What the list to add from calls it. */ add: st
 
 const ids = (value: unknown) => (value as string[] | undefined) ?? [];
 const counts = (v: Values) => v.counts === true;
-const year = (v: Values) => (v.year === "own" ? "in each year since they joined" : "in any twelve months");
+const year = (v: Values) => (v.year === "own" ? "in each membership year" : "in any twelve months");
 const freezing: Limit[] = [
   { field: "times_a_year", add: "How often", label: "Freezes in a year", fits: counts, row: ({ v, put }) => <Unit words={v.times_a_year === 1 ? `time ${year(v)}` : `times ${year(v)}`}><Whole label="Freezes in a year" value={v.times_a_year} set={(n) => put("times_a_year", n)} /></Unit> },
   { field: "min_days", add: "Shortest freeze", label: "Shortest freeze", row: ({ v, put }) => <Unit words="days"><Whole label="Shortest freeze" value={v.min_days} set={(n) => put("min_days", n)} /></Unit> },
-  { field: "year", add: "Count years from the day they joined", label: "A year", is: "own", off: "any", fits: counts, row: () => "Counts from the day they joined" },
+  { field: "year", add: "Count by membership year", label: "Membership year", is: "own", off: "any", fits: counts, row: () => "Begins on the day they joined" },
   { field: "counts", add: "Leave it out of the limit in a year", label: "Limit in a year", is: false, off: true, row: () => "This freeze does not count toward it" },
   { field: "notice_days", add: "Notice", label: "Notice", row: ({ v, put }) => <Unit words="days ahead"><Whole label="Notice" value={v.notice_days} set={(n) => put("notice_days", n)} /></Unit> },
   { field: "back_days", add: "Start in the past", label: "Start in the past", row: ({ v, put }) => <Unit words="days back at most"><Whole label="Start in the past" value={v.back_days} set={(n) => put("back_days", n)} /></Unit> },
@@ -46,7 +46,7 @@ const leaving: Limit[] = [
   { field: "offer", add: "Offer something else first", label: "Offer first", row: ({ v, put }) => <>{([["freeze", "A freeze"], ["plan", "Another plan"]] as const).map(([code, name]) => { const all = ids(v.offer); return <Tick key={code} label={name} checked={all.includes(code)} onChange={(e) => { const next = e.target.checked ? [...all, code] : all.filter((o) => o !== code); put("offer", next.length ? next : undefined); }} />; })}</> },
 ];
 const changing: Limit[] = [
-  { field: "times_a_year", add: "How often", label: "Limit in a year", row: ({ v, put }) => <Unit words={v.times_a_year === 1 ? "change in any twelve months" : "changes in any twelve months"}><Whole label="Limit in a year" value={v.times_a_year} set={(n) => put("times_a_year", n)} /></Unit> },
+  { field: "times_a_year", add: "How often", label: "Changes in a year", row: ({ v, put }) => <Unit words={v.times_a_year === 1 ? "change in any twelve months" : "changes in any twelve months"}><Whole label="Changes in a year" value={v.times_a_year} set={(n) => put("times_a_year", n)} /></Unit> },
   { field: "no_cheaper", add: "Not to a cheaper plan too early", label: "Not allowed", is: true, off: false, row: () => "To a cheaper plan before the shortest stay is over" },
 ];
 const isSet = (l: Limit, v: Values) => ("is" in l ? v[l.field] === l.is : v[l.field] != null);
@@ -77,7 +77,7 @@ const forms: Record<string, Shape> = {
           <Line label="Freeze length">
             <div className="in-a-line">
               <Unit words={counts(v) ? "days at a time," : "days at a time"}><Whole label="Freeze length" any="Any" value={v.max_days} set={(n) => put("max_days", n)} /></Unit>
-              {counts(v) && <span data-field="days_a_year"><Unit words="days a year"><Whole label="Limit in a year" any="Any" value={v.days_a_year} set={(n) => put("days_a_year", n)} /></Unit></span>}
+              {counts(v) && <span data-field="days_a_year"><Unit words={`days ${year(v)}`}><Whole label="Limit in a year" any="Any" value={v.days_a_year} set={(n) => put("days_a_year", n)} /></Unit></span>}
             </div>
             {bad(["max_days", "days_a_year"])}
           </Line>

@@ -42,7 +42,7 @@ UPDATE catalog.kind SET definition = $j${
     { "name": "counts", "label": "Counts toward the limit in a year", "type": "yes_no", "start": true, "section": "How long" },
     { "name": "days_a_year", "label": "Limit in a year", "type": "number", "min": 1, "max": 366, "unit": "days", "help": "All freezes that count, together. Leave it empty for no limit.", "show_when": { "field": "counts", "is": ["yes"] }, "section": "How long" },
     { "name": "times_a_year", "label": "Freezes in a year", "type": "number", "min": 1, "max": 24, "help": "Leave it empty for no limit.", "show_when": { "field": "counts", "is": ["yes"] }, "section": "How long" },
-    { "name": "year", "label": "Year", "type": "choice", "options": [{ "value": "any", "label": "Any twelve months" }, { "value": "own", "label": "Counted from the day they joined" }], "start": "any", "show_when": { "field": "counts", "is": ["yes"] }, "section": "How long" },
+    { "name": "year", "label": "Year", "type": "choice", "options": [{ "value": "any", "label": "Any twelve months" }, { "value": "own", "label": "Each membership year" }], "start": "any", "show_when": { "field": "counts", "is": ["yes"] }, "section": "How long" },
     { "name": "notice_days", "label": "Notice", "type": "number", "min": 0, "max": 90, "unit": "days", "section": "When" },
     { "name": "back_days", "label": "Start in the past", "type": "number", "min": 0, "max": 365, "unit": "days", "help": "Not used when there is a notice.", "section": "When" },
     { "name": "begins", "label": "Start day", "type": "choice", "options": [{ "value": "any", "label": "Any day" }, { "value": "month", "label": "The first day of a month" }], "start": "any", "section": "When" },
@@ -76,7 +76,7 @@ UPDATE catalog.kind SET definition = $j${
   "name": "Clubs it opens", "plural": "Clubs a plan opens", "section": "sell", "public": true, "sold": false, "title_from": "name", "summary_from": ["products", "home_only", "clubs"],
   "about": "The clubs a plan lets people in at, besides the one they joined.",
   "fields": [
-    { "name": "name", "label": "In a few words", "type": "text", "required": true, "help": "Such as Every club." },
+    { "name": "name", "label": "In a few words", "type": "text", "required": true, "help": "Such as All clubs." },
     { "name": "products", "label": "Comes with", "type": "links", "to": ["plan"], "required": true },
     { "name": "home_only", "label": "Only the club they joined at", "type": "yes_no", "start": false },
     { "name": "clubs", "label": "Works at", "type": "clubs" }
@@ -117,7 +117,7 @@ INSERT INTO catalog.kind (code, sort, needs_review, definition) VALUES
     { "name": "into", "label": "To", "type": "links", "to": ["plan"], "help": "Leave it empty for every plan." },
     { "name": "clubs", "label": "At", "type": "clubs" },
     { "name": "begins", "label": "Begins on", "type": "choice", "options": [{ "value": "any", "label": "Any day" }, { "value": "month", "label": "The first day of a month" }], "start": "any" },
-    { "name": "times_a_year", "label": "Most changes in twelve months", "type": "number", "min": 1, "max": 24, "help": "Leave it empty for no limit." },
+    { "name": "times_a_year", "label": "Changes in a year", "type": "number", "min": 1, "max": 24, "help": "Leave it empty for no limit." },
     { "name": "no_cheaper", "label": "Not to a cheaper plan before the shortest stay is over", "type": "yes_no", "start": false }
   ] }$j$);
 

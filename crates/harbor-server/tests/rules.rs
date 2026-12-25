@@ -622,7 +622,11 @@ async fn the_rules_are_a_list_to_search_sort_and_filter(pool: PgPool) {
         (&all[1]["state"], &all[1]["where"], &all[1]["says"]["days_a_year"], &all[1]["says"]["monthly_fee"]),
         (&json!("live"), &json!("Tidewater North"), &json!("20 days"), &json!("5.00 USD"))
     );
-    assert_eq!((&all[0]["state"], &all[0]["draft"], &all[0]["where"]), (&json!("draft"), &json!("writing"), &json!("Every club")));
+    assert_eq!(
+        (&all[0]["state"], &all[0]["draft"], &all[0]["where"], &all[0]["plans"]),
+        (&json!("draft"), &json!("writing"), &json!("All clubs"), &json!("Family"))
+    );
+    assert_eq!(all[1]["plans"], "All plans");
     for (sort, first) in [
         ("days_a_year", "Aa north"),
         ("-days_a_year", "Aa family"),

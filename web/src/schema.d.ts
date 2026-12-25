@@ -13718,6 +13718,8 @@ export interface components {
             /** @description `freeze_policy`, `cancel_policy`, `plan_change`, `exception_rule`, `freeze_kind` or `reason`. */
             kind: string;
             name: string;
+            /** @description The plan it is for, or how many there are. Null for a kind that is not about plans. */
+            plans?: string | null;
             /** @description What it says in each of its fields, in words, by the name of the field. `early` is what leaving early costs. */
             says: {
                 [key: string]: string;

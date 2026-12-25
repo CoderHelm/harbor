@@ -40,7 +40,9 @@ const RULES_FROM: &str = "(WITH item AS MATERIALIZED (SELECT id, kind FROM catal
               CROSS JOIN LATERAL (SELECT CASE WHEN NOT l.retires THEN l.body ELSE coalesce(d.body, f.body, g.body) END AS body) b
             WHERE b.body IS NOT NULL)
         SELECT t.id, t.kind, t.body, t.name, t.clubs, t.products, t.state, t.draft, CASE WHEN t.draft = 'asked' THEN t.asked_at END AS asked_at, t.changed_at, t.changed_by,
-          CASE cardinality(t.clubs) WHEN 0 THEN 'Every club' WHEN 1 THEN coalesce(c.name, 'No club') ELSE cardinality(t.clubs) || ' clubs' END AS place,
+          CASE cardinality(t.clubs) WHEN 0 THEN 'All clubs' WHEN 1 THEN coalesce(c.name, 'No club') ELSE cardinality(t.clubs) || ' clubs' END AS place,
+          CASE WHEN t.kind IN ('freeze_policy', 'cancel_policy', 'plan_change') THEN CASE cardinality(t.products) WHEN 0 THEN 'All plans'
+            WHEN 1 THEN (SELECT p.name FROM catalog.plan p WHERE p.id = t.products[1]) ELSE cardinality(t.products) || ' plans' END END AS on_plans,
           (SELECT string_agg(lower(p.name), ', ' ORDER BY lower(p.name)) FROM catalog.plan p WHERE p.id = ANY (t.products)) AS plans,
           t.body ->> 'freeze_kind' AS freeze_kind, coalesce(k.name, '') AS freeze_kind_name,
           (t.body ->> 'days_a_year')::bigint AS days_a_year, (t.body ->> 'max_days')::bigint AS max_days, (t.body ->> 'times_a_year')::bigint AS times_a_year,
@@ -95,6 +97,7 @@ struct Found {
     #[sqlx(json)]
     body: Values,
     place: String,
+    on_plans: Option<String>,
     state: String,
     draft: Option<String>,
     asked_at: Option<DateTime<Utc>>,
@@ -113,6 +116,8 @@ pub struct RuleRow {
     /// The club it is for, or how many there are.
     #[serde(rename = "where")]
     pub place: String,
+    /// The plan it is for, or how many there are. Null for a kind that is not about plans.
+    pub plans: Option<String>,
     /// `live`, `later` when its day has not come, `draft` when it was never published, `not_applied` when it was
     /// published before rules like it were followed, or `gone`.
     pub state: String,
@@ -170,6 +175,7 @@ pub async fn page_rules(State(app): State<App>, caller: Caller, question: Ask) -
                 name: r.name,
                 says,
                 place: r.place,
+                plans: r.on_plans,
                 state: r.state,
                 draft: r.draft,
                 asked_at: r.asked_at,

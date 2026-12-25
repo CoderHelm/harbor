@@ -40,7 +40,7 @@ The sentence at the top of each form says the whole rule, and changes as you typ
 | --- | --- |
 | Freeze length, Shortest freeze | The most and the fewest days one freeze can have. |
 | Limit in a year, Freezes in a year | All kinds that count are added up. A medical freeze often does not count. |
-| Year | Any twelve months, or years counted from the day the membership began. |
+| Membership year | Without it the limits hold for any twelve months. With it they start again each year on the day the member joined. |
 | Notice | The first possible day is that many days from today. |
 | Start in the past | How far back it can begin. |
 | Start day | Any day, or only the first day of a month. |

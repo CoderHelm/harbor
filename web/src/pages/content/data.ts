@@ -77,7 +77,7 @@ export const shown = (f: Field, values: Values) => {
 };
 
 export const clubNames = (ids: string[], clubs: Schemas["Club"][] | undefined) => {
-  if (!ids.length) return "Every club";
+  if (!ids.length) return "All clubs";
   const names = ids.map((id) => short(clubs?.find((c) => c.id === id)?.name ?? "A closed club", clubs));
   return names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(" and ");
 };
@@ -102,7 +102,7 @@ export function standing(row: Pick<Row, "live" | "next_on" | "draft" | "not_appl
 export const inside = (name: string) => name.slice(0, 1).toLowerCase() + name.slice(1);
 
 /** What there is to say about a record, in one line. */
-export const listed = (parts: string[]) => parts.filter(Boolean).map((p, n) => (n && p === "Every club" ? "every club" : p)).join(", ");
+export const listed = (parts: string[]) => parts.filter(Boolean).map((p, n) => (n && p === "All clubs" ? "all clubs" : p)).join(", ");
 
 export const price = (m: Money) => money(m.amount_minor, m.currency);
 export const plain = (spans: Span[]) => spans.map((s) => s.text).join("");

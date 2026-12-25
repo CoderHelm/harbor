@@ -55,7 +55,7 @@ const PRICED: List = List {
               min(amount_minor) FILTER (WHERE {currency}::text IS NULL OR currency = {currency}) AS lowest, max(amount_minor) FILTER (WHERE {currency}::text IS NULL OR currency = {currency}) AS highest
             FROM charged GROUP BY product)
         SELECT v.item_id AS id, v.kind, v.clubs, coalesce(v.body ->> 'name', '') AS name, v.body ->> 'billing_cadence' AS every,
-          CASE cardinality(v.clubs) WHEN 0 THEN 'Every club' WHEN 1 THEN coalesce(c.name, 'No club') ELSE cardinality(v.clubs) || ' clubs' END AS place,
+          CASE cardinality(v.clubs) WHEN 0 THEN 'All clubs' WHEN 1 THEN coalesce(c.name, 'No club') ELSE cardinality(v.clubs) || ' clubs' END AS place,
           coalesce(n.prices, 0) AS prices, coalesce(h.clubs, 0) AS priced, coalesce(h.missing, 0) AS missing, coalesce({currency}, h.currency) AS currency, coalesce(h.currencies, 0) AS currencies,
           CASE WHEN h.currencies = 1 OR {currency}::text IS NOT NULL THEN h.lowest END AS lowest, CASE WHEN h.currencies = 1 OR {currency}::text IS NOT NULL THEN h.highest END AS highest, a.day AS next_on
         FROM now v LEFT JOIN platform.club c ON cardinality(v.clubs) = 1 AND c.id = v.clubs[1] LEFT JOIN held h ON h.product = v.item_id LEFT JOIN counted n ON n.product = v.item_id LEFT JOIN ahead a ON a.product = v.item_id

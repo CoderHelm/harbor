@@ -48,7 +48,7 @@ const RECORDS_FROM: &str = "(WITH version AS MATERIALIZED (SELECT * FROM catalog
           counted AS MATERIALIZED (SELECT plan_id, currency::text AS currency, sum(members)::bigint AS members, sum(month_minor)::bigint AS billed FROM catalog.plan_counts({today})
             WHERE ({at}::uuid[] IS NULL OR club_id = ANY({at})) AND ({currency}::text IS NULL OR currency = {currency}) GROUP BY plan_id, 2)
         SELECT t.id, t.kind, t.body, t.clubs, t.state, t.draft, t.changed_at, t.changed_by, coalesce(n.name, '') AS name,
-          CASE cardinality(t.clubs) WHEN 0 THEN 'Every club' WHEN 1 THEN coalesce(c.name, 'No club') ELSE cardinality(t.clubs) || ' clubs' END AS place,
+          CASE cardinality(t.clubs) WHEN 0 THEN 'All clubs' WHEN 1 THEN coalesce(c.name, 'No club') ELSE cardinality(t.clubs) || ' clubs' END AS place,
           (m.amount ->> 'amount_minor')::bigint AS amount_minor, coalesce(m.amount ->> 'currency', w.currency) AS currency, CASE WHEN 'plan' IN (t.kind, o.kind) THEN coalesce(t.body ->> 'billing_cadence', o.body ->> 'billing_cadence', 'monthly') END AS every,
           CASE WHEN t.kind IN ('price', 'offer') THEN (t.body ->> 'starts_on')::date END AS starts_on, CASE WHEN t.kind IN ('price', 'offer') THEN (t.body ->> 'ends_on')::date END AS ends_on,
           coalesce(w.members, 0) AS members, coalesce(b.billed, 0) AS billed, CASE WHEN t.kind = 'price' THEN t.comes_on ELSE z.starts_on END AS changes_on,

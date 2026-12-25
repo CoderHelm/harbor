@@ -45,7 +45,7 @@ pub(super) fn freeze(v: &Values, kind: Option<&str>, plans: &[String], clubs: &[
     let yes = |f: &str| v.get(f).and_then(Value::as_bool).unwrap_or(false);
     let text = |f: &str| v.get(f).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
     let counts = yes("counts");
-    let year = if text("year") == Some("own") { "each year since they joined" } else { "any twelve months" };
+    let year = if text("year") == Some("own") { "each membership year" } else { "any twelve months" };
 
     let who = match kind {
         Some(kind) => format!("{kind}: members"),
@@ -189,8 +189,8 @@ mod tests {
             "not_first_days": 90, "not_while_owing": true, "not_after_notice": true, "paper": "A letter.", "monthly_fee": { "amount_minor": 1500, "currency": "USD" }, "fee_once": true });
         assert_eq!(
             says(rule, Some("Travel"), &["Annual", "Family"], &["A", "B", "C", "D"]),
-            "Travel: members on Annual and Family at 4 clubs can freeze up to 30 days at a time and 60 days in each year since they joined, for 15.00 USD once. \
-             They can do it 2 times in each year since they joined. A freeze is at least 7 days. They ask for it at least 1 day ahead. It starts on the first day of a month. \
+            "Travel: members on Annual and Family at 4 clubs can freeze up to 30 days at a time and 60 days in each membership year, for 15.00 USD once. \
+             They can do it 2 times in each membership year. A freeze is at least 7 days. They ask for it at least 1 day ahead. It starts on the first day of a month. \
              They cannot freeze in the first 90 days of a membership, while a payment is late or after a cancellation. Staff have to see this first: A letter. \
              Their shortest stay does not get longer."
         );

@@ -175,7 +175,7 @@ function Clubs({ value, set, field, name }: One & { name: string }) {
     <div className="tick-list">
       {!field.required && (
         <>
-          <label className="tick"><input type="radio" name={name} checked={!some} onChange={() => { setSome(false); set(undefined); }} />Every club</label>
+          <label className="tick"><input type="radio" name={name} checked={!some} onChange={() => { setSome(false); set(undefined); }} />All clubs</label>
           <label className="tick"><input type="radio" name={name} checked={some} onChange={() => { setSome(true); if (clubs.length === 1) set([clubs[0]!.id]); }} />Only some</label>
         </>
       )}
