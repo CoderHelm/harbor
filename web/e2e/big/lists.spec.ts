@@ -418,11 +418,20 @@ test("the overview says what is overdue at each club, and each row opens that cl
   await page.goto("/");
   const table = page.getByRole("grid", { name: "Clubs" });
   await expect(table.getByRole("columnheader", { name: "Overdue" })).toContainText("USD first");
-  const amounts = await table.locator('.row [data-col="overdue"] span').evaluateAll((all) => all.map((a) => [a.textContent!, a.getAttribute("title")!]));
+  const amounts = await table.locator('.row [data-col="overdue"] span[title^="$"]').evaluateAll((all) => all.map((a) => [a.textContent!, a.getAttribute("title")!]));
   expect(amounts).toHaveLength(25);
   const minor = amounts.map(([, full]) => Number(full!.replace(/[^\d]/g, "")));
   expect(minor).toEqual([...minor].sort((a, b) => b - a));
   for (const [short, full] of amounts) { expect(short).toMatch(/^\$[\d,]+$/); expect(full).toMatch(/^\$[\d,]+\.\d\d$/); }
+  // Money that is open in Harbor is there, also where the other system bills some of the members or all of them.
+  const some = table.locator('.row [data-col="overdue"]').filter({ hasText: "Some members" });
+  await expect(some).toHaveCount(1);
+  await expect(some).toContainText("$99,200");
+  await expect(table.locator('.row [data-col="overdue"]').nth(1)).toHaveText("$98,100");
+  const [amount, words] = await some.locator(".worded > *").evaluateAll((all) => all.map((e) => e.getBoundingClientRect()));
+  expect(words!.top).toBeGreaterThanOrEqual(amount!.bottom - 2);
+  expect((await table.locator(".row").first().boundingBox())!.height).toBe(36);
+  await expect(some.locator(".worded")).toHaveAttribute("title", /^Harbor bills some members of this club\./);
   // The last page has the currency that few clubs use, and after it the clubs that Harbor does not bill.
   await page.goto("/?page=10");
   const last = table.locator(".row");

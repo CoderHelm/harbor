@@ -4,7 +4,7 @@ import type { Schemas } from "../api";
 import { count, money } from "../format";
 import { useMay } from "../session";
 import { type Col, ListPart, Section } from "../ui";
-import { billsElsewhere } from "./billing/nobody";
+import { billsElsewhere, billsSome } from "./billing/nobody";
 import { whichFirst } from "./lists/shared";
 
 type Club = Schemas["ClubRow"];
@@ -13,9 +13,11 @@ const people = (c: Club, n: number | null | undefined, standing: string, what: s
 /** To the unit in a table of many, and to the cent for whoever rests the mouse on it. */
 const whole = (minor: number | null | undefined, currency: string) => (typeof minor === "number" ? <span title={money(minor, currency)} className={minor ? undefined : "quiet"}>{money(minor, currency, true)}</span> : null);
 const elsewhere = (c: Club) => { const says = billsElsewhere[c.billed_by ?? ""]; return says && <span className="quiet">{says}</span>; };
+/** What Harbor knows is shown, wherever members are billed. The words only stand in place of nothing. */
+const overdue = (c: Club) => (c.overdue_minor == null ? elsewhere(c) : c.billed_by === "some_members" ? <span className="worded" title={billsSome.more}>{whole(c.overdue_minor, c.currency)}<small>{billsSome.says}</small></span> : whole(c.overdue_minor, c.currency));
 const waits: Col<Club>[] = [
-  { key: "overdue", name: "Overdue", width: 200, right: true, sort: "overdue", cell: (c) => elsewhere(c) ?? whole(c.overdue_minor, c.currency), phone: "right", small: (c) => (c.overdue_minor ? whole(c.overdue_minor, c.currency) : null) },
-  { key: "owing", name: "People who owe", width: 130, right: true, sort: "owing", cell: (c) => number(c.owing), phone: "below", small: (c) => elsewhere(c) ?? (c.owing ? `${count(c.owing)} owe` : null) },
+  { key: "overdue", name: "Overdue", width: 200, right: true, sort: "overdue", cell: overdue, phone: "right", small: (c) => (c.overdue_minor ? overdue(c) : null) },
+  { key: "owing", name: "People who owe", width: 130, right: true, sort: "owing", cell: (c) => number(c.owing), phone: "below", small: (c) => { const owe = c.owing ? `${count(c.owing)} owe` : null, says = c.overdue_minor == null && billsElsewhere[c.billed_by ?? ""]; return says ? (owe ? `${owe}. ${says}` : says) : owe; } },
   { key: "no_way_to_pay", name: "No payment method", width: 150, right: true, sort: "no_way_to_pay", cell: (c) => number(c.no_way_to_pay) },
 ];
 const members: Col<Club>[] = [

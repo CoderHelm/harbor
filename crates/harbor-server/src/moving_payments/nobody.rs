@@ -16,17 +16,61 @@ use crate::billing::harbor;
 use crate::change::event;
 use crate::error::{Problem, Result};
 
-/// Who bills the members of each club, as `club_id` and `billed_by`:
-/// `harbor`, `other_system` while a move is planned, or `nobody_said`.
-macro_rules! billed_by {
+/// The members Harbor bills already at a club that is otherwise still with its other system.
+macro_rules! some_here {
     () => {
-        "(SELECT c.id AS club_id, CASE WHEN p.runner IS NULL OR (p.runner = 'here' AND p.charge_from <= now()) THEN 'harbor'
-            WHEN p.runner = 'there' AND EXISTS (SELECT 1 FROM platform.move v WHERE v.club_id = c.id AND v.state IN ('preparing', 'switched')) THEN 'other_system'
-            ELSE 'nobody_said' END AS billed_by
-          FROM platform.club c LEFT JOIN platform.run_by p ON p.club_id = c.id AND p.area = 'payments')"
+        "platform.person_here WHERE ended_at IS NULL AND since IS NOT NULL AND charge_from <= now()"
     };
 }
-pub(crate) use billed_by;
+
+/// Who bills the members of each club, as `club_id` and `billed_by`: `harbor`, `some_members` where Harbor bills only some of
+/// them, `other_system` while a move is planned, or `nobody_said`.
+macro_rules! billed_by {
+    () => {
+        concat!(
+            "(SELECT c.id AS club_id, CASE WHEN p.runner IS NULL OR (p.runner = 'here' AND p.charge_from <= now()) THEN 'harbor'
+                WHEN p.runner = 'there' AND c.id IN (SELECT club_id FROM ",
+            $crate::moving_payments::nobody::some_here!(),
+            ") THEN 'some_members'
+                WHEN p.runner = 'there' AND EXISTS (SELECT 1 FROM platform.move v WHERE v.club_id = c.id AND v.state IN ('preparing', 'switched')) THEN 'other_system'
+                ELSE 'nobody_said' END AS billed_by
+              FROM platform.club c LEFT JOIN platform.run_by p ON p.club_id = c.id AND p.area = 'payments')"
+        )
+    };
+}
+
+/// What Harbor bills a month, by club and currency. Where only some members are billed by it, only theirs is counted, as
+/// `catalog.count_plans` does.
+macro_rules! billed_monthly {
+    ($today:literal) => {
+        concat!(
+            "(SELECT club_id, currency, sum(month_minor)::bigint AS month_minor FROM (
+                SELECT club_id, currency, month_minor FROM catalog.plan_counts(",
+            $today,
+            ") WHERE club_id NOT IN (SELECT club_id FROM platform.run_by WHERE area = 'payments' AND runner = 'there')
+                UNION ALL SELECT m.club_id, coalesce(w.currency, l.currency, c.currency),
+                  round(coalesce(sum(coalesce(w.amount_minor, l.amount_minor)) FILTER (WHERE m.state = 'active'), 0) / CASE p.billing_cadence WHEN 'yearly' THEN 12 ELSE 1 END * (p.billing_cadence <> 'once')::int)::bigint
+                FROM (SELECT person_id, club_id FROM ",
+            $crate::moving_payments::nobody::some_here!(),
+            ") h JOIN platform.run_by r ON r.club_id = h.club_id AND r.area = 'payments' AND r.runner = 'there'
+                  JOIN billing.account a ON a.person_id = h.person_id AND a.club_id = h.club_id
+                  JOIN memberships.membership m ON m.account_id = a.id AND m.club_id = h.club_id AND m.state IN ('active', 'frozen')
+                  JOIN catalog.plan p ON p.id = m.plan_id JOIN platform.club c ON c.id = m.club_id
+                  LEFT JOIN memberships.membership_price_line l ON l.membership_id = m.id AND NOT l.for_a_while AND l.starts_on <= ",
+            $today,
+            " AND (l.ends_on IS NULL OR l.ends_on >= ",
+            $today,
+            ")
+                  LEFT JOIN memberships.membership_price_line w ON w.membership_id = m.id AND w.for_a_while AND w.starts_on <= ",
+            $today,
+            " AND (w.ends_on IS NULL OR w.ends_on >= ",
+            $today,
+            ")
+                GROUP BY m.plan_id, m.club_id, 2, p.billing_cadence) x GROUP BY club_id, currency)"
+        )
+    };
+}
+pub(crate) use {billed_by, billed_monthly, some_here};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct NobodyCharges {

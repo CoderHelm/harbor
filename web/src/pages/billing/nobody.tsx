@@ -5,6 +5,8 @@ import { LinkButton, Now } from "../../ui";
 
 /** What stands in place of an amount at a club that Harbor does not bill. */
 export const billsElsewhere: Partial<Record<string, string>> = { other_system: "Billed in your other system", nobody_said: "Nobody has said who bills" };
+/** Said with the amounts of a club where Harbor bills only some. */
+export const billsSome = { says: "Some members", more: "Harbor bills some members of this club. The rest are billed in your other system." };
 
 /** The largest by name and the others one press away, since an organization can have hundreds of clubs. */
 export function Largest<T>({ clubs, size, most = 3, each }: { clubs: T[]; size?: (club: T) => number; most?: number; each: (club: T) => ReactNode }) {

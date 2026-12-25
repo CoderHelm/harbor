@@ -11,7 +11,7 @@ use crate::app::App;
 use crate::auth::{Caller, overlap};
 use crate::error::{Problem, Result};
 use crate::lists::{Ask, Field, Holds, List, ListMarks, ListPlace};
-use crate::moving_payments::nobody::billed_by;
+use crate::moving_payments::nobody::{billed_by, billed_monthly};
 
 /// What was to be paid before the day `$today` and is not, of people and companies, at each club.
 macro_rules! late {
@@ -29,15 +29,8 @@ macro_rules! late {
     };
 }
 
-/// What active memberships are billed a month, by club and currency.
-macro_rules! monthly {
-    ($today:literal) => {
-        concat!("(SELECT club_id, currency, sum(month_minor)::bigint AS month_minor FROM catalog.plan_counts(", $today, ") GROUP BY club_id, currency)")
-    };
-}
-
-/// What such a club owes or bills is in its other system, so Harbor has no number for it.
-const NOT_HERE: &str = "h.billed_by <> 'harbor'";
+/// Clubs whose members Harbor does not bill. Money that is still open there from before is not hidden by it.
+const NOT_BILLED: &str = "h.billed_by IN ('other_system', 'nobody_said')";
 
 const CLUBS: List = List {
     name: "clubs",
@@ -60,18 +53,18 @@ const CLUBS: List = List {
             .sort(&["coalesce(f.n, 0)"]),
         Field::new("owing", Holds::Number)
             .join("LEFT JOIN (SELECT club_id, count(DISTINCT person_id) AS n FROM billing.owing WHERE open_minor > 0 GROUP BY club_id) o ON o.club_id = r.id")
-            .is("CASE WHEN h.billed_by = 'harbor' THEN coalesce(o.n, 0) ELSE 0 END")
-            .last(NOT_HERE)
+            .is("coalesce(o.n, 0)")
+            .last("coalesce(o.n, 0) = 0 AND h.billed_by IN ('other_system', 'nobody_said')")
             .sort(&["coalesce(o.n, 0)"]),
         Field::new("overdue", Holds::Number)
             .join(concat!("LEFT JOIN ", late!("{today}"), " d ON d.club_id = r.id"))
             .of("r.currency")
-            .last(NOT_HERE)
+            .last("coalesce(d.minor, 0) = 0 AND h.billed_by IN ('other_system', 'nobody_said')")
             .sort(&["coalesce(d.minor, 0)"]),
         Field::new("monthly", Holds::Number)
-            .join(concat!("LEFT JOIN ", monthly!("{today}"), " b ON b.club_id = r.id AND b.currency = r.currency"))
+            .join(concat!("LEFT JOIN ", billed_monthly!("{today}"), " b ON b.club_id = r.id AND b.currency = r.currency"))
             .of("r.currency")
-            .last(NOT_HERE)
+            .last(NOT_BILLED)
             .sort(&["coalesce(b.month_minor, 0)"]),
         Field::new("no_way_to_pay", Holds::Number)
             .join("LEFT JOIN (SELECT home_club_id, count(*) AS n FROM people.listed WHERE lacks_way GROUP BY home_club_id) w ON w.home_club_id = r.id")
@@ -94,8 +87,9 @@ pub struct ClubRow {
     /// Memberships. Null for whoever does not see the members of the club.
     pub active: Option<i64>,
     pub frozen: Option<i64>,
-    /// `harbor`, `other_system` while a move is planned, or `nobody_said`. Null, as the four after it, for whoever does not see its
-    /// billing. What is owed and billed is only known where it is `harbor`, and null elsewhere.
+    /// `harbor`, `some_members` where Harbor bills some of them and the other system the rest, `other_system` while a move is
+    /// planned, or `nobody_said`. With the last two, what is billed each month is null, and so is what is owed unless something is
+    /// still open in Harbor. Null, as the four after it, for whoever does not see the billing of the club.
     pub billed_by: Option<String>,
     /// People who owe the club something.
     pub owing: Option<i64>,
@@ -135,10 +129,10 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
         concat!("SELECT r.id, r.name, r.state, r.country::text AS country, r.currency::text AS currency, r.time_zone,
            CASE WHEN x.members THEN coalesce(m.active, 0) END AS active, CASE WHEN x.members THEN coalesce(m.frozen, 0) END AS frozen,
            CASE WHEN x.bills THEN x.billed_by END AS billed_by,
-           CASE WHEN x.here THEN coalesce(o.n, 0) END AS owing, CASE WHEN x.here THEN coalesce(d.minor, 0) END AS overdue_minor, CASE WHEN x.bills THEN coalesce(w.n, 0) END AS no_way_to_pay,
+           CASE WHEN x.here THEN coalesce(o.n, 0) WHEN x.bills THEN nullif(o.n, 0) END AS owing, CASE WHEN x.here THEN coalesce(d.minor, 0) WHEN x.bills THEN nullif(d.minor, 0) END AS overdue_minor, CASE WHEN x.bills THEN coalesce(w.n, 0) END AS no_way_to_pay,
            CASE WHEN x.here THEN coalesce(b.month_minor, 0) END AS monthly_minor
          FROM (SELECT u.id, u.n, $2::uuid[] IS NULL OR u.id = ANY($2) AS members, $3::uuid[] IS NULL OR u.id = ANY($3) AS bills, h.billed_by,
-             ($3::uuid[] IS NULL OR u.id = ANY($3)) AND h.billed_by = 'harbor' AS here
+             ($3::uuid[] IS NULL OR u.id = ANY($3)) AND h.billed_by IN ('harbor', 'some_members') AS here
            FROM unnest($1::uuid[]) WITH ORDINALITY u (id, n) JOIN ", billed_by!(), " h ON h.club_id = u.id) x
          JOIN platform.club r ON r.id = x.id
          LEFT JOIN (SELECT club_id, count(*) FILTER (WHERE state = 'active') AS active, count(*) FILTER (WHERE state = 'frozen') AS frozen
@@ -146,7 +140,7 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
          LEFT JOIN (SELECT club_id, count(DISTINCT person_id) AS n FROM billing.owing WHERE open_minor > 0 AND club_id = ANY($1) GROUP BY club_id) o ON o.club_id = r.id
          LEFT JOIN ", late!("$4"), " d ON d.club_id = r.id
          LEFT JOIN (SELECT home_club_id, count(*) AS n FROM people.listed WHERE lacks_way AND home_club_id = ANY($1) GROUP BY home_club_id) w ON w.home_club_id = r.id
-         LEFT JOIN ", monthly!("$4"), " b ON b.club_id = r.id AND b.currency = r.currency
+         LEFT JOIN ", billed_monthly!("$4"), " b ON b.club_id = r.id AND b.currency = r.currency
          ORDER BY x.n"),
     )
     .bind(ids)
