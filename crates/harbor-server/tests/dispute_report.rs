@@ -68,7 +68,7 @@ async fn what_no_notice_said_is_found_in_the_report(pool: PgPool) {
     assert_eq!(m.notice(&[item("CHARGEBACK", "DIS2", &t[1].psp, &t[1].reference, PRICE, true, json!({}))]).await, StatusCode::OK);
     assert_eq!(m.texts(DISPUTES).await, ["DIS1 open", "DIS2 open", "DIS3 open"]);
     assert_eq!(m.texts(LEFT_OUT).await, ["CHARGEBACK:DIS4:true"]);
-    assert_eq!(m.number("SELECT count(*) FROM billing.payment_failure WHERE kind = 'fraud_report'").await, 1);
+    assert_eq!(m.number("SELECT count(*) FROM billing.provider_notice WHERE notice_id = 'NOTIFICATION_OF_FRAUD:NOF1:true' AND outcome = 'taken'").await, 1);
     let p = shown(&m).await;
     assert!(p["looked_at"].is_string());
     assert_eq!((&p["found"], &p["left_out"]), (&json!(3), &json!(1)));
@@ -81,11 +81,11 @@ async fn what_no_notice_said_is_found_in_the_report(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_dispute_left_out_counts_once_its_payment_is_known(pool: PgPool) {
     let m = charged(pool, true).await;
-    let t = m.fake.taken();
     assert_eq!(m.number("SELECT count(*) FROM billing.payment WHERE provider_ref IS NOT NULL").await, 0, "no answer came");
-    assert_eq!(reported(&m, "2030_05_06", &[(&t[0].psp, "Chargeback", "DIS1")]).await, StatusCode::OK);
+    let payment = &m.texts("SELECT id::text FROM billing.payment ORDER BY id").await[0];
+    assert_eq!(reported(&m, "2030_05_06", &[("LATE1", "Chargeback", "DIS1")]).await, StatusCode::OK);
     assert_eq!((m.texts(DISPUTES).await.len(), m.texts(LEFT_OUT).await.len()), (0, 1));
-    assert_eq!(m.notice(&[item("AUTHORISATION", &t[0].psp, "", &t[0].reference, PRICE, true, json!({}))]).await, StatusCode::OK);
+    assert_eq!(m.notice(&[item("AUTHORISATION", "LATE1", "", payment, PRICE, true, json!({}))]).await, StatusCode::OK);
     assert_eq!(m.texts(DISPUTES).await, ["DIS1 open"]);
     assert_eq!(m.texts(LEFT_OUT).await.len(), 0);
 }

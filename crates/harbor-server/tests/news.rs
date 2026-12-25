@@ -201,15 +201,10 @@ async fn news_that_never_came_is_found_once_for_every_club(pool: PgPool) {
     let failures = "SELECT f.kind FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = $1";
     assert_eq!((s.near.text(failures).await, s.far.text(failures).await), (vec!["dispute".to_string()], vec!["fraud_report".to_string()]));
 
-    // The next month is charged for neither.
-    let asked = s.books.lock().unwrap().has["payment_intents"].len();
-    for w in [&s.near, &s.far] {
-        let more = json!({ "account_id": w.accounts[0], "lines": [{ "description": "Locker", "amount_minor": 900 }] });
-        w.done("POST", "/v1/invoices", more).await;
-        let r = w.ask("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 900, "how": "stored" })).await;
-        assert_ne!(r.status, StatusCode::CREATED);
-    }
-    assert_eq!(s.books.lock().unwrap().has["payment_intents"].len(), asked);
+    // Neither card is charged by itself any more.
+    let by_itself =
+        "SELECT billing.why_not(m.account_id, m.id, 'run') FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1";
+    assert_eq!((s.near.text(by_itself).await, s.far.text(by_itself).await), (vec!["person".to_string()], vec!["person".to_string()]));
     let shown = s.provider(&s.near).await;
     assert!(shown["looked_at"].is_string() && shown["look_failed"].is_null(), "{shown}");
 }
