@@ -179,6 +179,7 @@ test("a change made there arrives in Harbor", async () => {
   expect(await frozen(theirs.id), "a freeze comes with the update, since only the other system knows its id").toEqual([]);
   arrive(files({ W1: "Marla", W3: "Nella" }, booked, [`F1,MW2,${day(5)},${day(20)}`]));
   expect(await frozen(theirs.id)).toMatchObject([{ from: day(5), to: day(20) }]);
+  expect(await get("/v1/requests?open=true"), "nothing waits for an update any more").toEqual([]);
   expect((await get<{ first_name: string }>(`/v1/people/${ids.W3}`)).first_name).toBe("Nella");
   expect((await get<{ upcoming: unknown[] }>(`/v1/people/${ids.W3}/bookings`)).upcoming).toHaveLength(1);
 });

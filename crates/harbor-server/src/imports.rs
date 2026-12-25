@@ -1852,6 +1852,8 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         "kept": sum(|c| c.kept), "refused": sum(|c| c.refused), "held": sum(|c| c.held), "reconciled": proof.agrees, "prices_to_look_at": prices,
     });
     moves::loaded(&mut tx, batch, source).await?;
+    let brought: Vec<&str> = checked.files.iter().map(|f| f.spec.name).collect();
+    crate::connected::apply::arrived(&mut tx, source, &brought, around.taken).await?;
     let mut said = told.clone();
     said["part_of"] = json!(batch);
     said["count"] = json!(prices);

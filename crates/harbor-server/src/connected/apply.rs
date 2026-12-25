@@ -1,5 +1,6 @@
 //! What a finished action changes here: the copy, when the other system did it, or everything, when Harbor does it now.
 
+use chrono::{DateTime, Utc};
 use harbor_core::acting::Made;
 use sqlx::PgConnection;
 
@@ -24,6 +25,30 @@ pub async fn done(db: &mut PgConnection, command: &Command, made: &Made) -> Resu
     };
     sqlx::query("SELECT set_config('harbor.follows', 'off', true)").execute(db).await?;
     written
+}
+
+/// The file of an update that brings what became of an action.
+const BROUGHT_BY: [(&str, &[&str]); 5] = [
+    ("class_bookings", &["book", "cancel_booking", "show_up"]),
+    ("people", &["add_person", "change_person"]),
+    ("memberships", &["join", "cancel_membership"]),
+    ("freezes", &["freeze", "end_freeze"]),
+    ("old_ids", &["give_card"]),
+];
+
+/// An update has brought these files. What was done there before they were taken and could not be written here is here now.
+pub async fn arrived(db: &mut PgConnection, source: &str, files: &[&str], taken: DateTime<Utc>) -> Result<()> {
+    let kinds: Vec<&str> = BROUGHT_BY.iter().filter(|(file, _)| files.contains(file)).flat_map(|(_, kinds)| kinds.iter().copied()).collect();
+    sqlx::query(
+        "UPDATE platform.command c SET arrived_at = now() FROM platform.connected o JOIN platform.app_connection a ON a.id = o.connection_id JOIN platform.feed f ON f.id = a.feed_id
+         WHERE o.club_id = c.club_id AND f.source = $1 AND c.kind = ANY($2) AND c.copy_problem IS NOT NULL AND c.arrived_at IS NULL AND c.decided_at < $3",
+    )
+    .bind(source)
+    .bind(kinds)
+    .bind(taken)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Does in Harbor what was held while the club switched.

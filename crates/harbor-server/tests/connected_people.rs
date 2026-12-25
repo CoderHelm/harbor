@@ -153,6 +153,21 @@ async fn a_freeze_and_a_last_day_are_asked_for_there(pool: PgPool) {
     assert_eq!(frozen.body["detail"], "It is done in the other system, and shows here after the next update.");
     assert_eq!(c.f.system().await.other.memberships["M1"].frozen, Some((from, until)));
     assert_eq!(c.count("memberships.membership_freeze").await, 0, "the update brings it, so there is never a second one");
+    // Staff see that it waits for an update, until one that was taken afterwards brings the freezes.
+    let waits = async || c.staff.get("/v1/requests?open=true").await.body.as_array().unwrap().len();
+    let update = async |files: &[(&str, &str)]| {
+        let done = run_folder(&c.f.app, &folder(files), "export", false, &actor()).await.unwrap();
+        assert_eq!(done.state, "done", "{:?}", done.failure);
+    };
+    let freezes = format!("id,membership_id,starts_on,ends_on\nF1,M1,{from},{until}\n");
+    update(&[("people", PEOPLE)]).await;
+    assert_eq!(waits().await, 1, "an update without the freezes says nothing about one");
+    sqlx::query("UPDATE platform.command SET decided_at = decided_at + interval '1 hour'").execute(&c.f.pool).await.unwrap();
+    update(&[("freezes", &freezes)]).await;
+    assert_eq!(waits().await, 1, "these were taken before it was done");
+    sqlx::query("UPDATE platform.command SET decided_at = decided_at - interval '1 hour'").execute(&c.f.pool).await.unwrap();
+    update(&[("freezes", &freezes)]).await;
+    assert_eq!((waits().await, c.count("memberships.membership_freeze").await), (0, 1));
 
     let last = common::day() + chrono::Days::new(40);
     let left = c.change(json!({ "kind": "cancel", "last_day": last })).await;

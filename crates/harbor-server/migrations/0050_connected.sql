@@ -98,6 +98,8 @@ CREATE TABLE platform.command (
   seen_at      timestamptz,
   -- it is done there, and could not be written here
   copy_problem text,
+  -- when an update brought what could not be written here at once
+  arrived_at   timestamptz,
   -- what Harbor would have said itself, and who looked at it when the other system said something else
   would        text CHECK (would IN ('booked', 'waiting', 'refused', 'free', 'fee', 'lose_session')),
   would_minor  bigint,
@@ -116,6 +118,7 @@ CREATE TABLE platform.command (
 CREATE UNIQUE INDEX command_one_open ON platform.command (about) WHERE state IN ('held', 'saved', 'sent', 'not_known');
 CREATE UNIQUE INDEX command_one_for_a_payer ON platform.command (club_id, payer_id) WHERE state IN ('saved', 'sent', 'not_known');
 CREATE INDEX command_open ON platform.command (club_id, asked_at) WHERE state IN ('held', 'saved', 'sent', 'not_known');
+CREATE INDEX command_to_arrive ON platform.command (club_id) WHERE copy_problem IS NOT NULL AND arrived_at IS NULL;
 CREATE INDEX command_club ON platform.command (club_id, asked_at DESC);
 CREATE INDEX command_member ON platform.command (member_id, asked_at DESC) WHERE member_id IS NOT NULL;
 

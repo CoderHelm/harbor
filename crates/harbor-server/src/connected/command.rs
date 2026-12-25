@@ -777,9 +777,9 @@ const SENT: &str = "SELECT c.id, c.club_id, c.kind AS what, CASE WHEN c.state IN
     p.first_name || ' ' || p.last_name AS person, c.subject_id AS about_id, c.asked_at, c.decided_at, c.actor ->> 'name' AS asked_by, c.reason,
     CASE c.state WHEN 'held' THEN 'Waiting to be processed. No action is needed.' WHEN 'saved' THEN 'Waiting to be processed. No action is needed.'
       WHEN 'sent' THEN 'We are checking whether this went through. Please do not do it again yet.'
-      WHEN 'done' THEN CASE WHEN c.copy_problem IS NULL THEN 'It is done in the other system.' ELSE 'It is done in the other system, and shows here after the next update.' END
+      WHEN 'done' THEN CASE WHEN c.copy_problem IS NULL OR c.arrived_at IS NOT NULL THEN 'It is done in the other system.' ELSE 'It is done in the other system, and shows here after the next update.' END
       WHEN 'not_known' THEN 'We are checking whether this went through. Please do not do it again yet.' ELSE c.words END AS detail, c.by_hand,
-    c.copy_problem, c.decided_at IS NOT NULL AND c.seen_at IS NULL AS not_told
+    CASE WHEN c.arrived_at IS NULL THEN c.copy_problem END AS copy_problem, c.decided_at IS NOT NULL AND c.seen_at IS NULL AS not_told
   FROM platform.command c LEFT JOIN people.person p ON p.id = c.person_id";
 
 pub async fn shown(db: &mut PgConnection, id: Uuid) -> Result<SentRequest> {
@@ -804,7 +804,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SentFi
     let rows = sqlx::query_as(fixed(format!(
         "{SENT} WHERE ($1::uuid IS NULL OR c.club_id = $1) AND ($2::uuid[] IS NULL OR c.club_id = ANY($2))
            AND (c.kind <> 'pay' OR $4::uuid[] IS NULL OR c.club_id = ANY($4) OR c.actor ->> 'id' = $5)
-           AND (NOT $3 OR c.state IN ('held', 'saved', 'sent', 'not_known') OR (c.state = 'refused' AND c.seen_at IS NULL) OR c.copy_problem IS NOT NULL)
+           AND (NOT $3 OR c.state IN ('held', 'saved', 'sent', 'not_known') OR (c.state = 'refused' AND c.seen_at IS NULL) OR (c.copy_problem IS NOT NULL AND c.arrived_at IS NULL))
          ORDER BY c.asked_at DESC LIMIT 200"
     )))
     .bind(q.club_id)
