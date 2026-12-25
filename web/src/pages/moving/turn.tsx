@@ -211,7 +211,7 @@ function Parts({ move: m, here }: { move: Move; here: boolean }) {
 function became(b: Schemas["BilledHere"]) {
   const parts = b.state === "paid" || b.state === "credited" ? [] : [b.paid_minor > 0 && `${money(b.paid_minor, b.currency)} paid`, b.written_off_minor > 0 && `${money(b.written_off_minor, b.currency)} written off`].filter(Boolean);
   const whole = parts.length && b.bill_minor !== b.amount_minor ? ` of ${money(b.bill_minor ?? 0, b.currency)}` : "";
-  return `${b.state[0].toUpperCase()}${b.state.slice(1)}${parts.length ? `: ${parts.join(" and ")}${whole}` : ""}`;
+  return `${b.state.charAt(0).toUpperCase()}${b.state.slice(1)}${parts.length ? `: ${parts.join(" and ")}${whole}` : ""}`;
 }
 
 function Billed({ move: m, turn: t }: { move: Move; turn: Turn }) {
