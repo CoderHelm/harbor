@@ -1931,10 +1931,13 @@ async fn what_waits_for_a_person_stops_every_charge_asked_for_before(pool: PgPoo
                     sqlx::query(change).bind(payer).bind(card).bind(kind).bind(code).bind(next).bind(lifted).execute(&w.pool).await.unwrap();
                     let should = next == "person" && !lifted && (card == Some(cards[0]) || (*payer == w.accounts[0] && code == "let_go"));
                     waited += i32::from(should);
+                    // Said without the numbers of the card and the account.
+                    let (same_card, no_card, same_payer) = (card == Some(cards[0]), card.is_none(), *payer == w.accounts[0]);
                     let all: Vec<(String, bool, bool, Vec<bool>, bool, bool)> =
                         sqlx::query_as(asks).bind(w.accounts[0]).bind(cards[0]).fetch_all(&w.pool).await.unwrap();
                     for (cause, by_a_person, waits, before, now, refused) in all {
-                        let row = format!("{cause}, {kind}, {code}, {next}, lifted {lifted}, card {card:?}, payer {payer}");
+                        let row =
+                            format!("{cause}, {kind}, {code}, {next}, lifted {lifted}, same card {same_card}, no card {no_card}, same payer {same_payer}");
                         assert_eq!((waits, before), (should, vec![should; 3]), "{row}");
                         assert_eq!((now, refused), (should && !by_a_person, should && !by_a_person), "{row}");
                     }
