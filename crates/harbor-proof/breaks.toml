@@ -288,9 +288,10 @@ on = "server"
 stories = ["no_step_charges_a_card_after_a_wrong_let_go", "no_run_charges_a_card_after_a_wrong_let_go", "a_silent_reader_is_no_proof_that_nobody_paid"]
 says = "charged the card|the card was charged"
 [[break.change]]
-file = "crates/harbor-server/migrations/0013_moving_payments.sql"
-line = "(f.method_id = method OR (f.account_id = payer AND f.code = 'let_go'))"
-instead = "f.method_id = method"
+file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+line = """
+    OR EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.account_id = payer AND f.code = 'let_go' AND f.next = 'person' AND f.lifted_at IS NULL);"""
+instead = ";"
 
 [[break]]
 name = "a reader that gives no answer is taken for one that knows nothing"
@@ -397,7 +398,7 @@ on = "server"
 stories = ["a_card_in_another_account_of_the_club_is_never_asked_for"]
 says = "the desk was let charge a card|nobody is told why this card is not charged"
 [[break.change]]
-file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
 line = "WHEN m.merchant_account <> o.settings ->> 'merchant_account' THEN 'elsewhere'"
 instead = "WHEN false THEN 'elsewhere'"
 
@@ -481,7 +482,7 @@ on = "server"
 stories = ["an_update_that_was_taken_back_comes_again"]
 says = "the run did not finish|did not go on for the others|the run failed"
 [[break.change]]
-file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+file = "crates/harbor-server/migrations/0070_what_is_stopped.sql"
 line = """
     OR billing.tried_today(NEW.account_id, NEW.method_id, NEW.club_id, NEW.cause, NEW.run_item_id) THEN
     RETURN NULL;"""
@@ -515,7 +516,7 @@ on = "server"
 stories = ["a_bill_waits_until_an_earlier_refusal_is_read_and_is_then_charged_once", "a_refusal_that_cannot_be_read_holds_up_nobody_else"]
 says = "the card was charged"
 [[break.change]]
-file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
 line = "RETURN 'unread';"
 instead = "NULL;"
 
@@ -561,7 +562,7 @@ on = "server"
 stories = ["a_server_of_the_older_release_writes_one_more_refusal_beside_the_new_one"]
 says = "one card was tried 2 times"
 [[break.change]]
-file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+file = "crates/harbor-server/migrations/0070_what_is_stopped.sql"
 line = "NEW.tried_on := billing.today(NEW.club_id);"
 instead = "NULL;"
 
@@ -780,11 +781,11 @@ stories = [
 says = "both notices are through. the provider has not got the 129.00"
 [[break.change]]
 file = "crates/harbor-server/src/billing/payments.rs"
-line = "            look_again(app, account, Again::Paid { provider_ref, payment: *reference }).await;"
+line = "            look_again(app, account, Again::Paid { provider_ref, payment: *reference }, until).await;"
 instead = "            let _ = Again::Paid { provider_ref, payment: *reference };"
 [[break.change]]
 file = "crates/harbor-server/src/billing/payments.rs"
-line = '            look_again(app, account, Again::Waits(&id)).await;'
+line = '            look_again(app, account, Again::Waits(&id), until).await;'
 instead = '            let _ = Again::Waits(&id);'
 
 [[break]]
@@ -940,3 +941,165 @@ says = "NOBODY IS TOLD that the bank took the first month back"
 file = "crates/harbor-server/src/billing/provider/adyen.rs"
 line = '"CHARGEBACK" => dispute(item, false, if debit || matches!('
 instead = '"CHARGEBACK" => dispute(item, false, if (debit && item.is_null()) || matches!('
+
+# One payer has one card at several clubs. Each of these takes one rule about that away.
+[[break]]
+name = "one card: Harbor tries it twice on one day at the same club"
+on = "server"
+stories = ["a_step_and_a_run_on_one_day_try_a_refused_card_once"]
+also = "places"
+says = "TWICE IN A DAY"
+[[break.change]]
+file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+line = '''AND p.method_id = method AND p.tried_on = billing.today(club)'''
+instead = '''AND p.method_id = method AND false'''
+
+[[break]]
+name = "one card: a refusal at one club ends the day only there"
+on = "server"
+stories = ["a_card_refused_at_one_club_is_left_alone_at_the_other_that_day"]
+also = "places"
+says = "REFUSED TODAY"
+[[break.change]]
+file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+line = '''WHERE a.id <> payer AND p.method_id = ANY (billing.same_card(method)) AND p.state = 'declined''''
+instead = '''WHERE false AND a.id <> payer AND p.method_id = ANY (billing.same_card(method)) AND p.state = 'declined''''
+
+[[break]]
+name = "one card: six refusals count for each club by itself"
+on = "server"
+stories = ["six_refusals_of_a_card_count_over_all_clubs"]
+also = "places"
+says = "SIX IN 30 DAYS|refused six times could be charged once more"
+[[break.change]]
+file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+line = '''WHERE f.method_id = ANY (same) AND f.kind = 'declined''''
+instead = '''WHERE f.method_id = method AND f.kind = 'declined''''
+
+[[break]]
+name = "one card: a dispute stops the card only where it was charged"
+on = "server"
+stories = ["a_dispute_at_one_club_stops_the_card_at_both"]
+also = "places"
+says = "has to be taken 1 times"
+[[break.change]]
+file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+line = '''WHERE f.method_id = ANY (billing.same_card(method)) AND f.next = 'person' AND f.code <> 'let_go' AND f.lifted_at IS NULL);'''
+instead = '''WHERE f.method_id = ANY (billing.same_card(method)) AND f.next = 'person' AND f.code <> 'let_go' AND f.kind <> 'dispute' AND f.lifted_at IS NULL);'''
+
+[[break]]
+name = "one card: a fraud report stops the card only where it was charged"
+on = "server"
+stories = ["a_fraud_report_at_one_club_stops_the_card_at_both"]
+also = "places"
+says = "has to be taken 1 times"
+[[break.change]]
+file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+line = '''WHERE f.method_id = ANY (billing.same_card(method)) AND f.next = 'person' AND f.code <> 'let_go' AND f.lifted_at IS NULL);'''
+instead = '''WHERE f.method_id = ANY (billing.same_card(method)) AND f.next = 'person' AND f.code <> 'let_go' AND f.kind <> 'fraud_report' AND f.lifted_at IS NULL);'''
+
+[[break]]
+name = "one card: a card that is gone ends only at the club that was told"
+on = "server"
+stories = ["a_card_that_is_gone_ends_at_both_clubs"]
+also = "places"
+says = "asked for a card that is gone"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = '''    .bind(same_place(tx, account).await?)
+    .bind(token)'''
+instead = '''    .bind(vec![account])
+    .bind(token)'''
+
+[[break]]
+name = "one card: an old charge that may mean two clubs holds neither"
+on = "server"
+stories = ["an_old_charge_that_may_mean_two_clubs_holds_both_until_a_person_says", "an_old_charge_to_the_card_of_two_clubs_holds_both_until_a_person_says"]
+also = "places"
+says = "PAID TWICE"
+[[break.change]]
+file = "crates/harbor-server/migrations/0086_fits_several.sql"
+line = '''WHERE f.account_id = payer AND p.account_id IS NULL AND p.heard_by = 'notice''''
+instead = '''WHERE false AND f.account_id = payer AND p.account_id IS NULL AND p.heard_by = 'notice''''
+
+[[break]]
+name = "one card: a card shown nowhere is charged all the same"
+on = "server"
+stories = ["a_card_shown_nowhere_is_held_at_clubs_that_collect_in_different_accounts"]
+also = "places"
+says = "does not know it|has no card there, and this was taken"
+[[break.change]]
+file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+line = '''RETURN here IS NOT NULL AND m.works_at'''
+instead = '''RETURN false AND here IS NOT NULL AND m.works_at'''
+
+# Both the check of the files and the database refuse the card of somebody else. Only without both is one let in.
+[[break]]
+name = "one card: it is taken for somebody else as well"
+on = "server"
+stories = ["a_card_pays_for_nobody_but_its_payer"]
+also = "places"
+says = "and for nobody else"
+[[break.change]]
+file = "crates/harbor-core/src/check.rs"
+line = '''if any != own || here != line {'''
+instead = '''if here != line {'''
+[[break.change]]
+file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+line = '''OR a.club_id = b.club_id OR (a.person_id, a.company_id) IS DISTINCT FROM (b.person_id, b.company_id))) THEN'''
+instead = '''OR a.club_id = b.club_id)) THEN'''
+
+[[break]]
+name = "one card: only the check of the files lets in the card of somebody else"
+on = "server"
+stories = ["a_card_pays_for_nobody_but_its_payer"]
+still_green = true
+[[break.change]]
+file = "crates/harbor-core/src/check.rs"
+line = '''if any != own || here != line {'''
+instead = '''if here != line {'''
+
+[[break]]
+name = "one card: only the database lets in the card of somebody else"
+on = "server"
+stories = ["a_card_pays_for_nobody_but_its_payer"]
+still_green = true
+[[break.change]]
+file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+line = '''OR a.club_id = b.club_id OR (a.person_id, a.company_id) IS DISTINCT FROM (b.person_id, b.company_id))) THEN'''
+instead = '''OR a.club_id = b.club_id)) THEN'''
+
+[[break]]
+name = "one card: a club that collects in another account takes it"
+on = "server"
+stories = ["a_card_is_no_good_where_another_account_collects"]
+also = "places"
+says = "a card is good for its payer"
+[[break.change]]
+file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+line = '''AND m.ended_at IS NULL AND (o.merchant_account <> m.merchant_account OR'''
+instead = '''AND m.ended_at IS NULL AND false AND (o.merchant_account <> m.merchant_account OR'''
+
+[[break]]
+name = "one card: a person may not charge it once another club was refused"
+on = "server"
+stories = ["a_person_may_charge_a_card_that_another_club_was_refused_today"]
+also = "places"
+says = "Harbor did not let them"
+[[break.change]]
+file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+line = '''SELECT NOT billing.by_a_person(asked_for) AND EXISTS ('''
+instead = '''SELECT EXISTS ('''
+
+# Harbor writes a notice again that the database ended, so nothing is lost then. The order is still what keeps it from
+# happening to everybody all the time.
+[[break]]
+name = "one card: the accounts are held in the order of the notice"
+on = "server"
+stories = ["two_disputes_about_one_card_never_wait_for_each_other"]
+also = "places"
+says = "TWO CLUBS WAITED FOR EACH OTHER"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "(billing.same_card($2))) ORDER BY id FOR UPDATE"
+instead = "(billing.same_card($2))) ORDER BY id <> $1, id FOR UPDATE"
