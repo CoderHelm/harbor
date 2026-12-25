@@ -81,9 +81,16 @@ fn clubs(change: &[(&str, &str, &str)]) -> Folder {
     f
 }
 
+/// What the lists take as open on a bill is what its settlements leave, whatever came from elsewhere or went back there.
+async fn open_is_kept(pool: &PgPool) {
+    let off = "SELECT count(*) FROM platform.club c, billing.mend_open(c.id)";
+    assert_eq!(sqlx::query_scalar::<_, i64>(off).fetch_one(pool).await.unwrap(), 0);
+}
+
 async fn load(app: &App, files: &Folder) -> Import {
     let done = run_folder(app, files, "export", false, &actor()).await.unwrap();
     assert_eq!(done.state, "done", "{:?}", done.failure);
+    open_is_kept(&app.pool).await;
     done
 }
 
@@ -1707,6 +1714,7 @@ fn export(payer: &str, next: chrono::NaiveDate, amount: &str) -> Folder {
 
 /// Every bill and credit note in the order they were made, with what is still open on it.
 async fn bills(pool: &PgPool) -> Vec<(String, String, i64, i64)> {
+    open_is_kept(pool).await;
     sqlx::query_as(
         "SELECT coalesce(p.first_name, co.name), i.kind, i.total_minor, coalesce(s.open_minor, 0)::bigint FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id
          LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id LEFT JOIN billing.invoice_standing s ON s.id = i.id
