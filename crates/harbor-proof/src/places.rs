@@ -240,6 +240,9 @@ impl Places {
                 refused.is_some() == matches!(m.card, Card::UnknownThere | Card::Of(_)),
                 "a card is good for its payer at every club of this account, and for nobody else: {line} of {m:?} in {problems}"
             );
+            if let Some(p) = refused {
+                println!("refused: line {line} of payment_methods.csv, {}", string(p, "/message"));
+            }
             if m.card == Card::UnknownThere {
                 let why = refused.map(|p| string(p, "/message").to_lowercase()).unwrap_or_default();
                 ensure!(why.contains("card") && why.contains("club"), "the reason does not say that a card is needed at that club: {why:?}");
