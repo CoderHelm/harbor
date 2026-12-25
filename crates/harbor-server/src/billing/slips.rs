@@ -79,13 +79,17 @@ pub(super) async fn raised(db: &mut PgConnection, club: &Club, now: &[Owed], las
     }
     #[allow(clippy::type_complexity)]
     let about: Vec<(Uuid, Option<String>, Option<String>, Option<DateTime<Utc>>, bool, bool, Option<i64>)> = sqlx::query_as(
-        "SELECT m.id, c.kind, c.made_by ->> 'name', c.made_at, coalesce(c.increase_id IS NOT NULL, false),
-           (c.id IS NULL AND m.billed_through IS NOT NULL)
-             OR EXISTS (SELECT 1 FROM billing.billed_days b WHERE b.membership_id = m.id AND b.addon_id IS NULL AND (c.id IS NULL OR b.created_at > c.made_at)),
+        "SELECT m.id, CASE WHEN c.id IS NULL AND f.starts_on IS NOT NULL THEN 'price' ELSE c.kind END, c.made_by ->> 'name', c.made_at, coalesce(c.increase_id IS NOT NULL, false),
+           (c.id IS NULL AND f.starts_on IS NULL AND m.billed_through IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM billing.billed_days b WHERE b.membership_id = m.id AND b.addon_id IS NULL
+               AND CASE WHEN c.id IS NOT NULL THEN b.created_at > c.made_at ELSE f.starts_on IS NULL OR b.last_day >= f.starts_on END),
            k.amount_minor
          FROM memberships.membership m
          LEFT JOIN LATERAL (SELECT id, kind, made_by, made_at, increase_id FROM memberships.membership_change
            WHERE membership_id = m.id AND kind IN ('price', 'change_plan', 'transfer_club') AND state IN ('scheduled', 'done') AND effective_on <= $2 ORDER BY number DESC LIMIT 1) c ON true
+         -- a price that came with the files of the system before, and was not billed there
+         LEFT JOIN LATERAL (SELECT starts_on FROM memberships.brought_price
+           WHERE membership_id = m.id AND starts_on <= $2 AND (ends_on IS NULL OR ends_on >= $2) AND (m.billed_through IS NULL OR starts_on > m.billed_through) ORDER BY starts_on DESC LIMIT 1) f ON true
          LEFT JOIN billing.confirmed k ON k.about = m.id
          WHERE m.id = ANY($1)",
     )

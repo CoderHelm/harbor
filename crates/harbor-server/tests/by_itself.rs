@@ -481,6 +481,29 @@ async fn far_above_last_month_it_waits_and_within_the_limit_it_goes(pool: PgPool
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_zero_too_many_in_the_price_of_a_whole_plan_stops_the_month(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good", "good"]).await;
+    on_and_due(&w).await;
+    for n in 0..4 {
+        new_price_of(&w, n, PRICE * 10).await;
+    }
+    let rise = Uuid::now_v7();
+    sqlx::query("INSERT INTO memberships.price_increase (id, plan_id, club_id, effective_on, how, amount, own_prices, reason, state, made_by) SELECT $1, plan_id, club_id, $3, 'to', $4, true, 'list_price', 'done', '{}' FROM memberships.membership WHERE id = $2")
+        .bind(rise)
+        .bind(membership(&w, 0).await)
+        .bind(month().0)
+        .bind(PRICE * 10)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE memberships.membership_change SET increase_id = $1 WHERE kind = 'price'").bind(rise).execute(&w.pool).await.unwrap();
+    work(&w).await;
+    let run = all(&w).await[0].clone();
+    assert!(run["state"] == "ready" && run["stopped"].as_str().unwrap().contains("900 percent"), "{run}");
+    nobody_billed(&w).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn far_below_last_month_it_bills_and_says_so_once(pool: PgPool) {
     let tokens = ["good"; 14];
     let w = world(app(pool), &tokens).await;
@@ -872,6 +895,25 @@ async fn a_new_member_far_above_the_plan_waits_whether_they_pay_by_the_month_or_
         let item = aside(&w, &run).await;
         assert_eq!((item["raised"][0]["plan_minor"].as_i64(), &item["raised"][0]["was_minor"]), (Some(PRICE), &Value::Null), "{cadence}: {item}");
     }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_price_that_came_with_the_files_is_looked_at_as_well(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good", "good"]).await;
+    on_and_due(&w).await;
+    sqlx::query("INSERT INTO memberships.brought_price (id, membership_id, starts_on, amount_minor) VALUES ($1, $2, $3, $4)")
+        .bind(Uuid::now_v7())
+        .bind(membership(&w, 0).await)
+        .bind(month().0)
+        .bind(PRICE * 10)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    work(&w).await;
+    let run = all(&w).await[0].clone();
+    assert_eq!((run["state"].as_str(), w.provider_took().await), (Some("done"), PRICE * 3), "{run}");
+    let item = aside(&w, &run).await;
+    assert_eq!((item["raised"][0]["was_minor"].as_i64(), &item["raised"][0]["changed_by"]), (Some(PRICE), &Value::Null), "{item}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
