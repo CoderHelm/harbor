@@ -183,14 +183,15 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
 /// also deals with the dispute, and here it is only shown.
 pub(crate) async fn disputed(tx: &mut PgConnection, account: Uuid, payment_ref: &str, back: payments::TakenBack<'_>) -> Result<bool> {
     let provider = payments::provider_account(tx, account).await?;
-    let old: Option<(Uuid, Option<Uuid>)> = sqlx::query_as("SELECT id, account_id FROM billing.old_payment WHERE provider = $1 AND payment_ref = $2")
-        .bind(&provider.provider)
-        .bind(payment_ref)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let old: Option<(Uuid, Option<Uuid>, Option<Uuid>)> =
+        sqlx::query_as("SELECT id, account_id, method_id FROM billing.old_payment WHERE provider = $1 AND payment_ref = $2")
+            .bind(&provider.provider)
+            .bind(payment_ref)
+            .fetch_optional(&mut *tx)
+            .await?;
     // While nobody has said whose payment it was, a person has to look at this too.
-    let Some((old, Some(payer))) = old else { return Ok(false) };
-    hold(tx, payer).await?;
+    let Some((old, Some(payer), method)) = old else { return Ok(false) };
+    payments::hold_card(tx, payer, method).await?;
     let state = back.outcome();
     sqlx::query("UPDATE billing.old_payment SET dispute = $2, updated_at = now() WHERE id = $1 AND (dispute IS NULL OR dispute = 'open')")
         .bind(old)
