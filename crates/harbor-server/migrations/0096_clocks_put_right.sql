@@ -138,6 +138,8 @@ BEGIN
     row_number() OVER (ORDER BY at::date, CASE WHEN now_at > at THEN -extract(epoch FROM at) ELSE extract(epoch FROM at) END, id)
   FROM moves;
   GET DIAGNOSTICS listed = ROW_COUNT;
+  -- Without it the first few hundred turns take ten times as long.
+  IF listed > 1000 THEN ANALYZE platform.clock_mended; END IF;
   RETURN listed;
 END $$;
 
@@ -195,7 +197,8 @@ BEGIN
 END $$;
 
 -- Does the next ones on the list. `picked` is how many it looked at, and `done` how many of them are off the list.
-CREATE FUNCTION platform.mend_clocks(most int, OUT picked int, OUT done int) LANGUAGE plpgsql AS $$
+-- Without the two ways to join, classes are moved in the order of the list, so that one makes room for the next.
+CREATE FUNCTION platform.mend_clocks(most int, OUT picked int, OUT done int) LANGUAGE plpgsql SET enable_hashjoin = off SET enable_mergejoin = off AS $$
 DECLARE ids uuid[]; held uuid[]; r platform.clock_mended; its_space uuid; its_time tstzrange; with_turnover tstzrange; blocked int := 0; off uuid[]; coach uuid; other uuid; waits boolean;
 BEGIN
   ids := ARRAY(SELECT id FROM platform.clock_mended WHERE state = 'due' ORDER BY tries, place LIMIT most FOR UPDATE SKIP LOCKED);
