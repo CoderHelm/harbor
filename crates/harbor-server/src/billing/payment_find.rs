@@ -23,6 +23,23 @@ use crate::people::like;
 const WAYS: &[&str] = &["card", "bank", "cash", "check", "wire"];
 const STATES: &[&str] = &["paid", "refunded", "taken_back", "declined", "open", "look"];
 
+macro_rules! refunds {
+    () => {
+        "(SELECT 1 FROM billing.refund f WHERE f.payment_id = r.id AND f.state <> 'failed')"
+    };
+}
+macro_rules! taken_back {
+    () => {
+        "(SELECT 1 FROM billing.dispute d WHERE d.payment_id = r.id AND (d.state = 'open' OR d.state = 'lost' AND d.counted_minor > 0))"
+    };
+}
+
+/// What `standing` calls paid and refunded, for one of them alone.
+const ALONE: &[(&str, &str)] = &[
+    ("paid", concat!("r.state = 'paid' AND NOT EXISTS ", refunds!(), " AND NOT EXISTS ", taken_back!())),
+    ("refunded", concat!("r.state = 'paid' AND EXISTS ", refunds!(), " AND NOT EXISTS ", taken_back!())),
+];
+
 /// Written once, because how long an answer may take is part of what has to be looked at.
 static PAYMENTS: LazyLock<List> = LazyLock::new(|| {
     // Each is looked for from the side with the fewest rows, and then it is what the row says of it.
@@ -30,7 +47,8 @@ static PAYMENTS: LazyLock<List> = LazyLock::new(|| {
     let of = |status: &str, these: &str, words: &str| format!("('{status}' = ANY({{}}) AND {these} AND {now} IN ({words}))");
     let among = |ids: &str| format!("r.id = ANY(ARRAY(SELECT payment_id FROM {ids}))");
     let states = [
-        of("paid", "r.state = 'paid'", "'paid'"),
+        // Asked the other way round, because the database guesses that few rows are what a word says and most rows are not.
+        format!("('paid' = ANY({{}}) AND r.state = 'paid' AND NOT ({now} IN ('not_collected', 'disputed', 'taken_back', 'refunded', 'partly_refunded')))"),
         of("refunded", &among("billing.refund WHERE state <> 'failed'"), "'refunded', 'partly_refunded'"),
         of("taken_back", &among("billing.dispute WHERE state <> 'won'"), "'disputed', 'taken_back'"),
         "('declined' = ANY({}) AND r.state IN ('declined', 'missed'))".into(),
@@ -51,7 +69,7 @@ static PAYMENTS: LazyLock<List> = LazyLock::new(|| {
         short: "",
         fields: Vec::leak(vec![
             Field::new("on", Holds::Moment).is("r.created_at").zone("(SELECT time_zone FROM platform.club WHERE id = r.club_id)").sort(&["r.created_at"]),
-            Field::new("status", Holds::OneOf(STATES)).is(String::leak(states)),
+            Field::new("status", Holds::OneOf(STATES)).is(String::leak(states)).alone(ALONE),
             Field::new("club_id", Holds::Id).is("r.club_id = ANY({})"),
             Field::new("how", Holds::OneOf(WAYS)).is("r.how = ANY({})"),
             Field::new("amount", Holds::Money).is("coalesce(r.taken_minor, r.amount_minor)").within("r.currency = {currency}"),

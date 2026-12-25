@@ -23,11 +23,19 @@ use crate::people::like;
 pub(crate) const GUESS: &str = "EXPLAIN (FORMAT JSON) SELECT 1";
 /// So many rows are quickly sorted.
 pub(crate) const FEW: i64 = 150_000;
+/// In a very long list they can lie far apart, and then only so many are found first. The work is in the units of the database,
+/// about two for a row that lies by itself, and a twentieth for one among others of its club.
+const FEW_APART: i64 = 2_000;
+const LITTLE_WORK: f64 = 40_000.0;
+/// More work than this is never finished in the time there is for counting.
+const COUNTABLE_WORK: f64 = 100_000.0;
 /// Up to here a list is counted. Above it the number is the database's estimate.
 const COUNTED: i64 = 10_000;
+/// So many are never counted while somebody waits for the rows.
+const TOO_MANY: i64 = 1_000_000;
 /// How long counting may take, in milliseconds. What somebody searched or filtered for is counted to its end within the longer time.
 const COUNTS_FOR: i32 = 150;
-const COUNTS_FOUND_FOR: i32 = 300;
+const COUNTS_FOUND_FOR: i32 = 200;
 /// The same for adding up money, which has no estimate to take its place.
 const SUMS_FOR: i32 = 2_000;
 const MARKS: i64 = 100;
@@ -143,11 +151,14 @@ pub struct Field {
     within: &'static str,
     /// The time zone of the row itself. With it a day is the one on the clock of its club.
     zone: &'static str,
+    /// Values with a condition of their own for when only that one is asked for, which the database can join by and guess better.
+    /// A list that has them is so long that finding all rows of a question counts as work, however few they are.
+    alone: &'static [(&'static str, &'static str)],
 }
 
 impl Field {
     pub const fn new(name: &'static str, holds: Holds) -> Self {
-        Self { name, holds, is: "", empty: "", sort: &[], join: "", some: "", of: "", within: "", zone: "" }
+        Self { name, holds, is: "", empty: "", sort: &[], join: "", some: "", of: "", within: "", zone: "", alone: &[] }
     }
     pub const fn is(mut self, sql: &'static str) -> Self {
         self.is = sql;
@@ -179,6 +190,11 @@ impl Field {
     }
     pub const fn zone(mut self, sql: &'static str) -> Self {
         self.zone = sql;
+        self
+    }
+
+    pub const fn alone(mut self, sql: &'static [(&'static str, &'static str)]) -> Self {
+        self.alone = sql;
         self
     }
 
@@ -275,6 +291,8 @@ pub struct Asked {
     own: Vec<Own>,
     mine: Option<Vec<Uuid>>,
     at: Option<Vec<Uuid>>,
+    /// What was searched or filtered for.
+    guess: Option<Guess>,
     /// Whether its rows are found first and sorted then. Going through the whole list in its order until a page is full is
     /// quicker when many fit, and very slow when those that fit all lie at its end.
     few: bool,
@@ -409,7 +427,10 @@ impl List {
                 if let Some(bad) = words.iter().find(|w| !known.contains(&w.as_str())) {
                     return Err(Error::invalid("where", format!("{name} is never {bad}. Use one of {}.", known.join(", "))));
                 }
-                Test::Words(field.is, words, how == "any")
+                match field.alone.iter().find(|(word, _)| how == "any" && words == [*word]) {
+                    Some((_, sql)) => Test::Some(sql),
+                    None => Test::Words(field.is, words, how == "any"),
+                }
             }
             (Holds::Word, "any" | "none") => Test::Words(field.is, values(value), how == "any"),
             (Holds::Number | Holds::Money, "over" | "under") => {
@@ -447,6 +468,10 @@ impl List {
     /// Whether it lies in a table that can be read in the order of the list. Otherwise all its rows are worked out first.
     fn walks(&self) -> bool {
         self.from.contains("{sample}")
+    }
+
+    fn is_long(&self) -> bool {
+        self.fields.iter().any(|f| !f.alone.is_empty())
     }
 
     fn has_amounts(&self) -> bool {
@@ -587,12 +612,16 @@ impl List {
             starts,
             limit,
             print,
+            guess: None,
             few: false,
         };
-        if asked.narrows() || !self.walks() {
+        // The rows of a few clubs can all lie at the end of the list too.
+        if asked.narrows() || !self.walks() || asked.clubs().is_some_and(|clubs| clubs.len() > 1) {
             let mut q = QueryBuilder::new(GUESS);
             asked.rows(&mut q);
-            asked.few = about(&mut *db, q).await? < FEW;
+            let guess = guess(&mut *db, q).await?;
+            asked.guess = Some(guess);
+            asked.few = guess.rows < FEW && (guess.rows < FEW_APART || !self.is_long() || guess.work < LITTLE_WORK);
         }
         Ok(asked)
     }
@@ -644,10 +673,22 @@ fn start(by: &By, value: &str, today: NaiveDate) -> Result<String> {
     }
 }
 
-/// About how many rows a question finds, as the database guesses it. It begins with `GUESS`.
-pub(crate) async fn about(db: &mut PgConnection, mut q: QueryBuilder<Postgres>) -> Result<i64> {
+/// About how many rows a question finds and how much work that is, as the database guesses it.
+#[derive(Clone, Copy)]
+struct Guess {
+    rows: i64,
+    work: f64,
+}
+
+/// The question begins with `GUESS`.
+async fn guess(db: &mut PgConnection, mut q: QueryBuilder<Postgres>) -> Result<Guess> {
     let plan: serde_json::Value = q.build_query_scalar().persistent(false).fetch_one(db).await?;
-    Ok(plan[0]["Plan"]["Plan Rows"].as_f64().unwrap_or_default() as i64)
+    let says = |what: &str| plan[0]["Plan"][what].as_f64().unwrap_or_default();
+    Ok(Guess { rows: says("Plan Rows") as i64, work: says("Total Cost") })
+}
+
+pub(crate) async fn about(db: &mut PgConnection, q: QueryBuilder<Postgres>) -> Result<i64> {
+    Ok(guess(db, q).await?.rows)
 }
 
 fn took_too_long(e: &sqlx::Error) -> bool {
@@ -729,6 +770,15 @@ impl Asked {
         q.push(rest);
     }
 
+    /// One id is asked for by itself. Only then does the database read an index of club and time in its order: asked for any of
+    /// one, it goes through the payments of all clubs until it has found a page of this one.
+    fn ids(&self, q: &mut QueryBuilder<Postgres>, sql: &str, ids: &[Uuid]) {
+        match (sql.strip_suffix(" = ANY({})").filter(|column| !column.contains(' ')), ids) {
+            (Some(column), [id]) => drop(q.push(column).push(" = ").push_bind(*id)),
+            _ => self.part(q, sql, Some(&ids.to_vec())),
+        }
+    }
+
     /// The tables, and what a row has to be.
     fn rows(&self, q: &mut QueryBuilder<Postgres>) {
         self.some_rows(q, "");
@@ -745,7 +795,7 @@ impl Asked {
         for (sql, clubs) in [(self.list.mine, &self.mine), (self.list.at, &self.at)] {
             if let Some(clubs) = clubs {
                 q.push(" AND (");
-                self.part(q, sql, Some(clubs));
+                self.ids(q, sql, clubs);
                 q.push(")");
             }
         }
@@ -763,7 +813,7 @@ impl Asked {
             q.push(" AND (");
             match test {
                 Test::Ids(sql, ids, any) => {
-                    self.part(q, sql, Some(ids));
+                    self.ids(q, sql, ids);
                     q.push(if *any { "" } else { ") IS NOT TRUE AND (true" });
                 }
                 Test::Words(sql, words, any) => {
@@ -779,17 +829,11 @@ impl Asked {
                 Test::Moment(sql, how, d) => {
                     q.push(sql).push(") ").push(how).push(" (").push_bind(*d).push("::timestamp AT TIME ZONE ").push_bind(self.zone.clone());
                 }
-                // No clock is further than a day away, and only the first half has an index.
+                // No clock is further than a day away. So the zone only matters for the rows next to that day, and an index finds the others.
                 Test::Local(sql, zone, how, d) => {
-                    let (near, by) = if *how == ">=" { (" >= ", "::date - 1") } else { (" < ", "::date + 2") };
-                    q.push(sql)
-                        .push(")")
-                        .push(near)
-                        .push("(")
-                        .push_bind(*d)
-                        .push(by)
-                        .push(format!(") AND (({sql}) AT TIME ZONE {zone})::date {how} ("))
-                        .push_bind(*d);
+                    let (near, by, far, sure) = if *how == ">=" { (">=", "- 1", ">=", "+ 2") } else { ("<", "+ 2", "<", "- 1") };
+                    q.push(format!("{sql}) {near} (")).push_bind(*d).push(format!("::date {by}) AND (({sql}) {far} ("));
+                    q.push_bind(*d).push(format!("::date {sure}) OR (({sql}) AT TIME ZONE {zone})::date {how} (")).push_bind(*d).push(")");
                 }
                 Test::Some(sql) => self.part(q, sql, None::<&i64>),
                 Test::Yes(sql, yes) => {
@@ -1007,6 +1051,9 @@ impl Asked {
 
     async fn total(&self, pool: &PgPool) -> Result<ListTotal> {
         let found = self.narrows();
+        if let Some(guess) = self.guess.filter(|g| found && (g.rows > TOO_MANY || self.list.is_long() && g.work > COUNTABLE_WORK)) {
+            return Ok(ListTotal { count: guess.rows, exact: false });
+        }
         let mut tx = pool.begin().await?;
         sqlx::query(crate::db::fixed(format!("SET LOCAL statement_timeout = {}", if found { COUNTS_FOUND_FOR } else { COUNTS_FOR }))).execute(&mut *tx).await?;
         let mut q = QueryBuilder::new("SELECT count(*) FROM (SELECT 1");
@@ -1061,7 +1108,9 @@ impl Asked {
             "SELECT n, keys, id, below, many FROM (SELECT row_number() OVER w AS n, count(*) OVER () AS many, r.id, {} AS keys, lead({top}) OVER w AS below",
             self.keys_sql()
         ));
-        let sample = about.map(|count| format!("TABLESAMPLE SYSTEM ({:.3}) REPEATABLE (1)", (100.0 * SAMPLED as f64 / count as f64).clamp(0.1, 100.0)));
+        // Where few of the rows fit, a part of the table is enough: a few thousand of them tell as much.
+        let most = if self.narrows() { 3.0 } else { 100.0 };
+        let sample = about.map(|count| format!("TABLESAMPLE SYSTEM ({:.3}) REPEATABLE (1)", (100.0 * SAMPLED as f64 / count as f64).clamp(0.1, most)));
         self.some_rows(&mut q, sample.as_deref().unwrap_or_default());
         part(&mut q);
         q.push(" WINDOW w AS (ORDER BY ").push(self.order_by(false)).push(")) x WHERE n = 1 OR n % greatest(many / ").push_bind(MARKS);
