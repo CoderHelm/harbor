@@ -16,6 +16,7 @@ pub mod invoice_find;
 pub mod invoices;
 pub mod ledger;
 pub mod matching;
+pub mod missed;
 pub mod news;
 pub mod overview;
 pub mod owed;

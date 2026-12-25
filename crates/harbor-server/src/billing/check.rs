@@ -31,8 +31,8 @@ pub struct RunCheck {
     pub memberships: i64,
     /// Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later.
     pub billed: Vec<Tally>,
-    /// Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`, or
-    /// `billed_before` by another system.
+    /// Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`,
+    /// `billed_before` by another system, `by_hand` when somebody billed the month afterwards, or `let_go` when somebody decided not to.
     pub excused: Vec<Tally>,
     /// The names behind a freeze that nothing ends, also when a fee was billed for it. They are in one of the other lists too.
     pub endless_freezes: Vec<LeftOver>,
@@ -359,6 +359,9 @@ async fn stretches(db: &mut PgConnection, memberships: &[Uuid]) -> Result<Vec<St
          UNION ALL
          SELECT l.membership_id, l.once_key, NULL, i.issued_on, i.issued_on, 'harbor', false, NULL, 0, ARRAY[i.id]
          FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.membership_id = ANY($1) AND l.once_key LIKE 'once:%'
+         UNION ALL
+         SELECT membership_id, NULL, addon_id, first_day, last_day, CASE how WHEN 'billed' THEN 'by_hand' ELSE 'let_go' END, false, NULL, 0, '{}'::uuid[]
+         FROM billing.missed_days WHERE membership_id = ANY($1) AND settled_at IS NOT NULL AND change_id IS NULL
          ORDER BY 1, 4",
     )
     .bind(memberships)
@@ -589,7 +592,12 @@ fn place(m: &Member, known: &[Stretch], standings: &HashMap<Uuid, Standing>, (fi
             _ => Place::Listed("not_paid", 0, open),
         });
     }
-    Some(Place::Excused(if here.iter().any(|s| s.billed_by != "harbor") {
+    let settled = |how: &str| here.iter().any(|s| s.billed_by == how);
+    Some(Place::Excused(if settled("by_hand") {
+        "by_hand"
+    } else if settled("let_go") {
+        "let_go"
+    } else if here.iter().any(|s| s.billed_by != "harbor") {
         "billed_before"
     } else if here.is_empty() {
         "paid_ahead"
