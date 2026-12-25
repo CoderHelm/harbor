@@ -4,9 +4,10 @@
 mod billing_help;
 mod common;
 
-use billing_help::{club, paid, send, world};
+use billing_help::{club, dispute, paid, send, world};
 use common::desk::{Place, member, person, place};
 use common::{Client, app, with_key, with_person};
+use harbor::billing::provider::{About, Outcome};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -207,7 +208,7 @@ async fn a_card_that_was_declined_says_so_at_the_desk(pool: PgPool) {
 /// The keys of a club were changed, so the news that a declined payment was paid arrives where nobody can act on it.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_desk_takes_nothing_for_a_debt_while_news_about_its_payment_waits(pool: PgPool) {
-    let w = world(app(pool), &["declined", "declined"]).await;
+    let w = world(app(pool), &["declined", "declined", "pending"]).await;
     let other = club(w.app.clone(), "b", &["good"]).await;
     let manager = with_person(&w.app, &["desk.use", "access.manage"]).await;
     let ways = send(&manager, "PUT", "/v1/desk/pay-methods", json!({ "club_id": w.club, "methods": ["cash"] }), None).await;
@@ -216,7 +217,7 @@ async fn the_desk_takes_nothing_for_a_debt_while_news_about_its_payment_waits(po
     let towel = asks(&manager, "/v1/stock", towel).await.body["id"].clone();
     let desk = with_person(&w.app, &["desk.use"]).await;
     let mut owners = vec![];
-    for n in 0..2 {
+    for n in 0..3 {
         let owner: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap();
         w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[n], "lines": [{ "description": "Locker", "amount_minor": 4_500 }] })).await;
         w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[n], "amount_minor": 4_500, "how": "stored" })).await;
@@ -228,6 +229,13 @@ async fn the_desk_takes_nothing_for_a_debt_while_news_about_its_payment_waits(po
     for n in 0..2 {
         assert_eq!(other.notice(paid(w.last(n).await.0, 4_500), &format!("news {n}")).await, 200);
     }
+    // The news of the third comes while the payment is on its way, and the bank turns it down after that.
+    let late = w.last(2).await.0;
+    assert_eq!(other.notice(dispute(late, 4_500, "open"), "news 2").await, 200);
+    let provider_ref = format!("demo_{}", late.simple());
+    let outcome = Outcome::Declined { provider_ref: Some(provider_ref.clone()), code: "R01".into(), text: "Not enough money".into() };
+    assert_eq!(w.notice(About::Charge { reference: Some(late), provider_ref, outcome }, "no").await, 200);
+    assert_eq!((w.last(2).await.1.as_str(), w.owes(2).await), ("declined", 4_500));
 
     let held = card(0).await;
     let why = held["payers"][0]["hold"].as_str().unwrap().to_string();
@@ -236,7 +244,7 @@ async fn the_desk_takes_nothing_for_a_debt_while_news_about_its_payment_waits(po
     let cash = |amount: i64| json!([{ "method": "cash", "amount_minor": amount }]);
     let pays = |n: usize| json!({ "club_id": w.club, "person_id": owners[n], "payments": cash(4_500), "owed_minor": 4_500 });
     let charge = json!({ "club_id": w.club, "person_id": owners[0], "method_id": held["payers"][0]["method_id"], "amount_minor": 4_500, "owed_minor": 4_500 });
-    for (path, body) in [("/v1/desk/payments", pays(0)), ("/v1/desk/charges", charge)] {
+    for (path, body) in [("/v1/desk/payments", pays(0)), ("/v1/desk/charges", charge), ("/v1/desk/payments", pays(2))] {
         let no = asks(&desk, path, body).await;
         assert_eq!((no.status.as_u16(), no.body["detail"].as_str().unwrap()), (409, why.as_str()), "{path}");
     }
@@ -249,13 +257,17 @@ async fn the_desk_takes_nothing_for_a_debt_while_news_about_its_payment_waits(po
     // Billing can still take it, for whoever has looked at the provider first.
     w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[1], "amount_minor": 4_500, "how": "cash" })).await;
 
-    // Somebody has looked, so the desk goes on.
-    let payment = w.last(0).await.0;
-    w.done("POST", &format!("/v1/billing/failures/{payment}"), json!({ "action": "allow", "reason": "Looked at it at the provider" })).await;
-    assert_eq!(card(0).await["payers"][0]["hold"], Value::Null);
-    let taken = asks(&desk, "/v1/desk/payments", pays(0)).await;
-    assert_eq!(taken.status, 201, "{}", taken.body);
-    assert_eq!((w.owes(0).await, w.owes(1).await), (0, 0));
+    // Somebody has looked and decided, so the desk goes on. Clearing the mark on the payment decides nothing.
+    for n in [0, 2] {
+        let payment = w.last(n).await.0;
+        w.done("POST", &format!("/v1/payments/{payment}/looked"), json!({})).await;
+        assert_eq!(card(n).await["payers"][0]["hold"], json!(why));
+        w.done("POST", &format!("/v1/billing/failures/{payment}"), json!({ "action": "allow", "reason": "Looked at it at the provider" })).await;
+        assert_eq!(card(n).await["payers"][0]["hold"], Value::Null);
+        let taken = asks(&desk, "/v1/desk/payments", pays(n)).await;
+        assert_eq!(taken.status, 201, "{}", taken.body);
+    }
+    assert_eq!((w.owes(0).await, w.owes(1).await, w.owes(2).await), (0, 0, 0));
     w.sound().await;
 }
 

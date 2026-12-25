@@ -1932,6 +1932,9 @@ async fn read_after_all(tx: &mut PgConnection, account: Uuid, notice: &str) -> R
     Ok(())
 }
 
+/// Whether news about payment `p` that Harbor could not act on still waits for somebody. The text on the payment can be replaced meanwhile, this cannot.
+const NEWS_WAITS: &str = "EXISTS (SELECT 1 FROM billing.provider_notice n JOIN billing.payment_failure f ON f.payment_id = n.payment_id WHERE n.payment_id = p.id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop'))";
+
 /// Sets off the alarm while a notice about a payment could not be acted on and nobody has looked.
 pub async fn left_unread(app: &App) -> Result<()> {
     let left: i64 = sqlx::query_scalar(
@@ -3228,14 +3231,11 @@ pub(crate) async fn close_page_for_desk(app: &App, account: Uuid) -> Result<()> 
 /// Which of these accounts have a payment that is owed again although the provider has said something else about it since. It
 /// may have been paid after all, so whoever does not work on bills takes nothing for it. It is over once somebody has looked.
 pub(crate) async fn news_waits(db: &mut PgConnection, accounts: &[Uuid]) -> Result<Vec<Uuid>> {
-    Ok(sqlx::query_scalar(
-        "SELECT DISTINCT p.account_id FROM billing.payment p WHERE p.account_id = ANY($1) AND strpos(p.look, $2) > 0
-           AND (p.state IN ('declined', 'missed') OR EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.counted_minor > 0))",
-    )
-    .bind(accounts)
-    .bind(NOT_READ)
-    .fetch_all(db)
-    .await?)
+    let sql = format!(
+        "SELECT DISTINCT p.account_id FROM billing.payment p WHERE p.account_id = ANY($1) AND {NEWS_WAITS}
+           AND (p.state IN ('declined', 'missed') OR EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.counted_minor > 0))"
+    );
+    Ok(sqlx::query_scalar(fixed(sql)).bind(accounts).fetch_all(db).await?)
 }
 
 /// Refuses money at the desk while `news_waits` for this payer. The payer must be held.
