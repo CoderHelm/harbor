@@ -14,9 +14,17 @@ also: add user staff employee account invite remove offboarding leave
 4. Press **Add a role**, and choose for which clubs it counts.
 5. Press **Send the invitation**.
 
+![Inviting a colleague: the name, the work email, how they sign in, and the role](../images/invite-wide-light.webp)
+
 With a password, Harbor sends a first password by email and asks for an authenticator app. With your company's directory, tell your colleague to open Harbor and sign in as usual.
 
 Without a role a person can sign in and see nothing.
+
+## See who has access
+
+**Staff** lists everybody with their role, their clubs and when they were last here. Above the list are the views for who is invited, who has no role yet and who is turned off.
+
+![The list of staff with status, role and clubs](../images/staff-wide-light.webp)
 
 ## Remove access when a colleague leaves
 

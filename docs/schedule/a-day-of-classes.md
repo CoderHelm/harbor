@@ -9,17 +9,21 @@ also: timetable calendar class session move cancel drag week
 
 **Calendar** opens on today. Each line is a class, with its coach, its room and how many places are taken.
 
-![One day of classes: time, class, coach, room and places booked](../images/schedule-light.webp)
+![One day of classes: time, class, coach, room and places booked](../images/schedule-wide-light.webp)
 
-- Press a day at the top for another one. **Week** shows seven days side by side.
+- Press a day at the top for another one.
 - Use the two menus to see one coach or one room.
 - A class without a coach says **Needs cover** in red. [Find cover](find-cover.md).
+
+**Week** shows seven days side by side.
+
+![A week of classes, each with its time, its coach and the places booked](../images/week-wide-light.webp)
 
 ## Open a class
 
 Press the name of a class. The panel says who teaches, where, until when it is free to cancel, and who is booked and waiting.
 
-![A class: coach, room, status, and the people who are booked with a button to check each one in](../images/class-light.webp)
+![A class: coach, room, status, and the people who are booked with a button to check each one in](../images/class-wide-light.webp)
 
 ## Change a class
 

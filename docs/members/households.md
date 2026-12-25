@@ -10,7 +10,7 @@ also: parent child guardian custody pick up partner spouse kids relationship con
 
 Harbor keeps two things apart. A **household** says who belongs together. **Who may do what** says what one person may do for another.
 
-![A household of three with the role of each](../images/household-light.webp)
+![A household of three with the role of each](../images/household-wide-light.webp)
 
 ## Set up a household
 
