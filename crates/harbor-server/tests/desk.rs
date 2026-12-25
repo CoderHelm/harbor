@@ -595,7 +595,9 @@ async fn a_sale_posts_to_the_ledger_and_comes_back_once(pool: PgPool) {
     p.made("/v1/desk/sales", sale(500, cash(1080))).await;
     let path = format!("/v1/desk/drawers/{drawer}/count");
     let count = |n: i64, note: Value| p.post(&path, json!({ "counted_minor": n, "note": note }));
-    assert_eq!(count(11_070, json!(null)).await.status, 422);
+    let short = count(11_070, json!(null)).await;
+    let why = short.body["detail"].as_str().unwrap();
+    assert!(short.status == 422 && !why.contains(|c: char| c.is_ascii_digit()) && !why.contains("short"), "it says only that it does not agree: {why}");
     let counted = count(11_070, json!("A coin fell behind the counter")).await;
     assert_eq!((counted.status.as_u16(), &counted.body["expected_minor"]), (200, &json!(11_080)));
     assert_eq!(on(&p, "drawer_difference").await, 10);
@@ -623,7 +625,10 @@ async fn money_toward_a_balance_is_a_payment_like_any_other(pool: PgPool) {
     assert_eq!(taken, [("check".into(), 300, "paid".into(), Some("1042".into())), ("cash".into(), 500, "paid".into(), None)]);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM desk.balance_payment").await, 2);
     let drawers = p.staff.get(&format!("/v1/desk/drawers?club_id={}", p.club)).await.body;
-    assert_eq!(drawers[0]["taken_minor"], 500);
+    assert_eq!((&drawers[0]["taken_minor"], &drawers[0]["expected_minor"]), (&json!(null), &json!(null)), "nothing is said before the count");
+    let counted = p.post(&format!("/v1/desk/drawers/{}/count", id(&drawers[0])), json!({ "counted_minor": 500 })).await;
+    assert_eq!((counted.status.as_u16(), &counted.body["taken_minor"], &counted.body["expected_minor"]), (200, &json!(500), &json!(500)));
+    p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 0 })).await;
 
     // The rest, from two desks at once: only what is owed is taken.
     let mut codes: Vec<u16> = futures(vec![pays(cash(700)), pays(cash(700))]).await.iter().map(|r| r.status.as_u16()).collect();
