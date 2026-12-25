@@ -23,6 +23,26 @@ const KEY_LASTS: Duration = Duration::hours(23);
 /// How old a signed notice may be.
 const TOLERANCE: i64 = 300;
 
+/// What Harbor reads, by Stripe's names. An address at Stripe is told only what was chosen for it.
+pub const EVENTS: &[&str] = &[
+    "payment_intent.succeeded",
+    "payment_intent.payment_failed",
+    "payment_intent.processing",
+    "payment_intent.canceled",
+    "refund.created",
+    "refund.updated",
+    "refund.failed",
+    "charge.dispute.created",
+    "charge.dispute.updated",
+    "charge.dispute.closed",
+    "radar.early_fraud_warning.created",
+    "checkout.session.completed",
+    "payment_method.automatically_updated",
+    "payment_method.updated",
+    "payment_method.detached",
+    "payout.paid",
+];
+
 pub struct Stripe<'a> {
     pub keys: Keys,
     pub http: reqwest::Client,
@@ -734,6 +754,21 @@ mod tests {
                 assert!(matches!(&heard, About::Dispute { state, answer_by, .. } if state == "open" && *answer_by == day), "{kind} {due_by}: {heard:?}");
                 let asked = stripe.about(kind, &object("warning_needs_response", due_by.clone())).await.unwrap();
                 assert!(matches!(&asked, About::Warned { answer_by, .. } if *answer_by == day), "{kind} {due_by}: {asked:?}");
+            }
+        }
+    }
+
+    /// The guide names the same events as the settings page, and Harbor reads each of them.
+    #[tokio::test]
+    async fn the_guide_names_every_event_that_is_read() {
+        let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/payments/stripe.md")).unwrap();
+        let files = Files::Folder(std::env::temp_dir());
+        let stripe = Stripe { keys: Keys::default(), http: reqwest::Client::new(), host: HOST.into(), files: &files };
+        for kind in EVENTS {
+            assert!(guide.contains(&format!("`{kind}`")), "{kind}");
+            let setup = json!({ "mode": "setup" });
+            if *kind != "checkout.session.completed" {
+                assert_ne!(stripe.about(kind, &setup).await.unwrap(), About::Other, "{kind}");
             }
         }
     }

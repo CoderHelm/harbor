@@ -11751,6 +11751,8 @@ export interface components {
         };
         ProviderKind: {
             code: string;
+            /** @description What to choose for the address that takes the notices, by the provider's own names. Empty when its guide says more. */
+            events: string[];
             name: string;
             settings: components["schemas"]["ProviderField"][];
         };
