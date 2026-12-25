@@ -44849,7 +44849,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,\n`leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed."
+            "description": "`started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,\n`leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `desk` for what was bought at the desk on account, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed."
           },
           "membership_id": {
             "type": [
@@ -44857,7 +44857,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "None for a fee, which belongs to a booking."
+            "description": "None for a fee, which belongs to a booking, and for what was bought at the desk."
           },
           "person": {
             "type": [
@@ -64351,7 +64351,8 @@
           "person_id",
           "name",
           "owes_minor",
-          "overdue_minor"
+          "overdue_minor",
+          "on_account"
         ],
         "properties": {
           "declined_on": {
@@ -64384,6 +64385,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "on_account": {
+            "type": "boolean",
+            "description": "Harbor bills them, so what they take on account comes on their next bill. Otherwise nothing is sold to them on account."
           },
           "overdue_minor": {
             "type": "integer",
@@ -70017,6 +70022,14 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "sale_payment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The payment on account that this was bought with at the desk."
           },
           "tax_minor": {
             "type": "integer",

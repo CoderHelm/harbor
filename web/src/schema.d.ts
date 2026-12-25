@@ -8864,12 +8864,12 @@ export interface components {
             amount_minor: number;
             /**
              * @description `started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,
-             *     `leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed.
+             *     `leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `desk` for what was bought at the desk on account, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed.
              */
             kind: string;
             /**
              * Format: uuid
-             * @description None for a fee, which belongs to a booking.
+             * @description None for a fee, which belongs to a booking, and for what was bought at the desk.
              */
             membership_id?: string | null;
             person?: string | null;
@@ -15512,6 +15512,8 @@ export interface components {
              */
             method_id?: string | null;
             name: string;
+            /** @description Harbor bills them, so what they take on account comes on their next bill. Otherwise nothing is sold to them on account. */
+            on_account: boolean;
             /**
              * Format: int64
              * @description The part of it that should have been paid by yesterday. What is on its way or has a later day is not in it.
@@ -17488,6 +17490,11 @@ export interface components {
             net_minor: number;
             /** Format: uuid */
             person_id?: string | null;
+            /**
+             * Format: uuid
+             * @description The payment on account that this was bought with at the desk.
+             */
+            sale_payment_id?: string | null;
             /** Format: int64 */
             tax_minor: number;
             /** Format: date */
