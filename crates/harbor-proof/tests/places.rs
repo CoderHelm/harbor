@@ -1,6 +1,7 @@
 //! Several clubs at one Harbor, and more than one currency.
 
 use anyhow::{Context, Result, ensure};
+use harbor_proof::bank::Event;
 use harbor_proof::places::{Club, FIRST, Month, Places};
 
 /// Three clubs bill in the same moment. Two people pay at two or three of them, with a card for each.
@@ -153,6 +154,43 @@ async fn a_dispute_at_one_club_stops_the_card_at_both() -> Result<()> {
 #[tokio::test]
 async fn a_fraud_report_at_one_club_stops_the_card_at_both() -> Result<()> {
     news_at_one_club_stops_the_card_at_both(true).await
+}
+
+/// Somebody pays at two clubs with one card and disputes all six months so far, while both clubs are charging the card
+/// for the next one. The six notices and the answers to the charges arrive in the same moment. None is lost: each payment
+/// shows its dispute, what was taken counts as paid, and from then on neither club charges that card by itself.
+#[tokio::test]
+async fn many_disputes_and_answers_about_one_card_at_once_are_all_kept() -> Result<()> {
+    let (mut p, theirs, of_another) = one_card_for_two_clubs().await?;
+    for _ in 0..3 {
+        club_bills(&p, 0).await?;
+        club_bills(&p, 1).await?;
+        p.w.days(31).await?;
+    }
+    let june = [p.preview(0).await?, p.preview(1).await?];
+    p.w.bank(Event::AnswersWait { on: true }).await?;
+    p.all_start(&june).await?;
+    p.is_being_asked(&theirs, 8).await?;
+    let disputed = p.all_is_disputed_while_answers_come(&theirs).await?;
+    ensure!(disputed.len() == 6, "six payments were to be disputed, and there were {disputed:?}");
+    p.finish(&june).await?;
+    p.each_shows_its_dispute(&disputed).await?;
+    for month in theirs.iter().chain(&of_another) {
+        p.has_paid(*month, 4).await?;
+        ensure!(p.payment_states(*month).await? == vec!["paid"; 4], "AN ANSWER IS LOST: {:?}", p.payment_states(*month).await?);
+    }
+
+    p.w.days(31).await?;
+    let july = [p.preview(0).await?, p.preview(1).await?];
+    p.all_start(&july).await?;
+    p.finish(&july).await?;
+    p.w.days(8).await?;
+    for club in [0, 1] {
+        p.has_paid(theirs[club], 4).await?;
+        p.is_left_over(theirs[club], &july[club]).await?;
+        p.has_paid(of_another[club], 5).await?;
+    }
+    p.each_shows_its_dispute(&disputed).await
 }
 
 /// The files name the card of one person for another. That line is refused and named, the other one is billed and

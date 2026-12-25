@@ -269,6 +269,25 @@ async fn happen(State(s): State<Shared>, Json(event): Json<Event>) -> Response {
     }
 }
 
+/// Sends one notice as often as Harbor is to get it, and says what the last answer was.
+async fn send(s: Shared, http: reqwest::Client, to: Arc<Deliver>, key: Arc<Vec<u8>>, notice: Notice) -> (Notice, u16) {
+    let mut status = 0;
+    for _ in 0..to.times {
+        let ask = http.post(&to.url).header("content-type", "application/json");
+        let said = if to.stripe {
+            let body = s.bank().stripe_letter(&notice).to_string();
+            ask.header("stripe-signature", stripe::sign(&body, &to.key, Utc::now())).body(body)
+        } else if let Some((body, signature)) = token_letter(&notice, &key) {
+            ask.header("hmacsignature", signature).body(body)
+        } else {
+            ask.body(letter(&notice, &key).to_string())
+        };
+        let said = said.send().await;
+        status = said.map(|r| r.status().as_u16()).unwrap_or(0);
+    }
+    (notice, status)
+}
+
 /// Sends the notices that wait. One that is not taken stays, as it would at the provider.
 async fn deliver(State(s): State<Shared>, Json(to): Json<Deliver>) -> Response {
     let key = if to.stripe { Vec::new() } else { hex::decode(&to.key).unwrap_or_default() };
@@ -289,21 +308,22 @@ async fn deliver(State(s): State<Shared>, Json(to): Json<Deliver>) -> Response {
     }
     let http = reqwest::Client::new();
     let (mut out, mut left) = (Vec::new(), Vec::new());
-    for notice in waiting {
-        let mut status = 0;
-        for _ in 0..to.times {
-            let ask = http.post(&to.url).header("content-type", "application/json");
-            let said = if to.stripe {
-                let body = s.bank().stripe_letter(&notice).to_string();
-                ask.header("stripe-signature", stripe::sign(&body, &to.key, Utc::now())).body(body)
-            } else if let Some((body, signature)) = token_letter(&notice, &key) {
-                ask.header("hmacsignature", signature).body(body)
-            } else {
-                ask.body(letter(&notice, &key).to_string())
-            };
-            let said = said.send().await;
-            status = said.map(|r| r.status().as_u16()).unwrap_or(0);
+    let (together, to, key) = (to.together, Arc::new(to), Arc::new(key));
+    let sending = waiting.into_iter().map(|notice| send(s.clone(), http.clone(), to.clone(), key.clone(), notice));
+    let mut sent = Vec::new();
+    if together {
+        for one in sending.map(tokio::spawn).collect::<Vec<_>>() {
+            match one.await {
+                Ok(one) => sent.push(one),
+                Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("a notice was not sent: {e}")).into_response(),
+            }
         }
+    } else {
+        for one in sending {
+            sent.push(one.await);
+        }
+    }
+    for (notice, status) in sent {
         out.push(Delivered { event: notice.event.clone(), status });
         if !(200..300).contains(&status) {
             left.push(notice);

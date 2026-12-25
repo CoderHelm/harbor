@@ -184,6 +184,14 @@ pub(crate) struct Told {
 pub const FINANCE: usize = 2;
 pub const MANAGER: usize = 3;
 
+/// How the notices that wait are sent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Order {
+    OldestFirst,
+    NewestFirst,
+    Together,
+}
+
 pub struct World {
     pub(crate) clock: Clock,
     pub pool: PgPool,
@@ -1489,6 +1497,13 @@ impl World {
         self.deliver_in_order(false).await
     }
 
+    /// All of them in the same moment.
+    pub async fn deliver_together(&self) -> Result<Vec<Delivered>> {
+        let sent = self.send_as(Order::Together, None).await?;
+        self.quiet().await?;
+        Ok(sent)
+    }
+
     /// The same, the newest first.
     pub async fn deliver_backwards(&self) -> Result<Vec<Delivered>> {
         self.deliver_in_order(true).await
@@ -1501,9 +1516,14 @@ impl World {
     }
 
     async fn sends(&self, backwards: bool, only: Option<&str>) -> Result<Vec<Delivered>> {
+        self.send_as(if backwards { Order::NewestFirst } else { Order::OldestFirst }, only).await
+    }
+
+    async fn send_as(&self, order: Order, only: Option<&str>) -> Result<Vec<Delivered>> {
         let to = |account: &str, of: Option<String>, not_of: Vec<String>| Deliver {
             times: self.notice_times,
-            backwards,
+            backwards: order == Order::NewestFirst,
+            together: order == Order::Together,
             url: format!("{}/v1/payments/notices/{account}", self.doors[0]),
             key: NOTICE_KEY.into(),
             stripe: self.is_at_stripe(),

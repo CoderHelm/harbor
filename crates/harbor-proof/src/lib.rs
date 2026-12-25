@@ -38,6 +38,9 @@ pub struct Deliver {
     pub times: u32,
     /// The newest first.
     pub backwards: bool,
+    /// All in the same moment, so that none waits for the answer to another.
+    #[serde(default)]
+    pub together: bool,
     pub url: String,
     pub key: String,
     /// In the shape of Stripe. The key is taken as it is written then, and not as hex.

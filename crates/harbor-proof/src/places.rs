@@ -533,6 +533,56 @@ impl Places {
         Ok(())
     }
 
+    /// Both clubs of these months have asked for the card, and the provider keeps its answers back.
+    pub async fn is_being_asked(&self, months: &[usize], times: usize) -> Result<()> {
+        for _ in 0..600 {
+            if self.asked_and_refused(months).await?.0 == times {
+                let (open,): (i64,) = sqlx::query_as("SELECT count(*) FROM billing.payment WHERE state = 'sent'").fetch_one(&self.w.pool).await?;
+                ensure!(open >= i64::try_from(months.len())?, "the answers were not kept back, so this story shows nothing");
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!("the provider was not asked {times} times for {months:?}")
+    }
+
+    /// The payer disputes everything that these months have ever paid and that Harbor knows of. At the same moment the
+    /// provider gives the answers it had kept back. Says which of Harbor's payments are disputed.
+    pub async fn all_is_disputed_while_answers_come(&self, months: &[usize]) -> Result<Vec<String>> {
+        let mut disputed = Vec::new();
+        for c in self.w.book().await?.charges {
+            let payment = self.w.get(&format!("/v1/payments/{}", c.reference)).await?;
+            if payment["state"] == "paid" && months.iter().any(|m| payment["account_id"] == self.months[*m].account) {
+                self.w.bank(Event::Chargeback { payment: c.psp, reason: "10.4 Other fraud".into() }).await?;
+                disputed.push(c.reference);
+            }
+        }
+        let answers = async {
+            self.w.bank(Event::AnswersWait { on: false }).await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        let (sent, ()) = tokio::try_join!(self.w.deliver_together(), answers)?;
+        ensure!(sent.len() >= disputed.len(), "fewer notices were sent than payments are disputed: {sent:?}");
+        ensure!(sent.iter().all(|s| (200..300).contains(&s.status)), "Harbor did not take every notice: {sent:?}");
+        Ok(disputed)
+    }
+
+    /// What Harbor says about each payment of a month's account.
+    pub async fn payment_states(&self, month: usize) -> Result<Vec<String>> {
+        let page = self.w.get(&format!("/v1/payments?account_id={}&limit=200", self.months[month].account)).await?;
+        Ok(list(&page["payments"]).iter().map(|p| string(p, "/state")).collect())
+    }
+
+    /// Harbor shows an open dispute at each of these payments, and only one.
+    pub async fn each_shows_its_dispute(&self, payments: &[String]) -> Result<()> {
+        for payment in payments {
+            let shown = self.w.get(&format!("/v1/payments/{payment}")).await?;
+            let disputes = list(&shown["disputes"]);
+            ensure!(disputes.len() == 1 && disputes[0]["state"] == "open", "A DISPUTE IS LOST: this payment is disputed, and Harbor shows {disputes:?}");
+        }
+        Ok(())
+    }
+
     async fn only_payment(&self, month: usize) -> Result<String> {
         let asked = self.asked_for(&self.months[month]).await?;
         let [paid] = asked.as_slice() else { bail!("there was to be one payment, and there are {asked:?}") };
