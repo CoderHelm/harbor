@@ -30,6 +30,7 @@
 .home-page .members { grid-template-columns: minmax(0, 400px) minmax(0, 1fr); } .home-page .members .words { padding-top: 40px; }
 .home-page .over { padding-bottom: 180px; position: relative; }
 .home-page .over .screen + .screen { position: absolute; right: 32px; bottom: 0; width: 520px; padding: 6px 10px 0; box-shadow: 0 0 0 1px rgb(12 13 16 / .16), 0 6px 20px -6px rgb(12 13 16 / .22); }
+.home-page .all { max-width: 640px; } .home-page .all, .home-page .all + .screen { grid-column: 1 / -1; } .home-page .all + .screen { margin-top: -20px; }
 .home-page .billing { grid-template-columns: minmax(0, 820px) minmax(0, 1fr); align-items: center; }
 .home-page .across { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 20px 80px; align-items: first baseline; } .home-page .across + .screen { margin-top: 56px; }
 .home-page .across h2 { max-width: 15em; } .home-page .across .more { margin-top: 20px; }
@@ -63,6 +64,7 @@
   .home-page .members, .home-page .billing, .home-page .moving, .home-page .own { gap: 32px; } .home-page .across { grid-template-columns: minmax(0, 1fr); } .home-page .across + .screen { margin-top: 32px; }
   .home-page .over { padding: 0; } .home-page .over .screen + .screen { position: static; width: auto; margin-top: 16px; padding: 4px 0 0; }
   .home-page .moving .screen { padding: 0; } .home-page .part.line .wrap::before { inset-inline: 20px; }
+  .home-page .all + .screen { margin-top: 0; }
   .home-page .calls { grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 32px; }
   .home-page .own .facts-of > div { grid-template-columns: minmax(0, 1fr); gap: 4px; padding-block: 18px; }
   .home-page .calls pre { font-size: 13px; }

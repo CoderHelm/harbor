@@ -28,16 +28,16 @@ const unmatched = (clubs: ClubLine[]) => {
 };
 
 /** What the bank got, held against what Harbor recorded. */
-export const Matching = () => <OneClub title="Matching" every={unmatched}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
+export const Matching = () => <OneClub title="Payouts" every={unmatched}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
 
 function Those({ club }: { club: Schemas["Club"] }) {
   const [line, setLine] = useState<Line>(), [wire, setWire] = useState<Deposit>(), [adding, setAdding] = useState(false), writes = useCan(club.id)("billing.write");
   const q = useQuery({ queryKey: ["billing", "matching", club.id], queryFn: () => ask(api.GET("/v1/billing/matching", { params: { query: { club_id: club.id } } })) });
-  if (q.error) return <Page title="Matching"><Failed error={q.error} again={() => q.refetch()} /></Page>;
-  if (!q.data) return <Page title="Matching"><Loading rows={8} /></Page>;
+  if (q.error) return <Page title="Payouts"><Failed error={q.error} again={() => q.refetch()} /></Page>;
+  if (!q.data) return <Page title="Payouts"><Loading rows={8} /></Page>;
   const m = q.data, waiting = m.deposits.filter((d) => d.state === "waiting"), open = m.problems.length + m.late.length + waiting.length;
   return (
-    <Page title="Matching" about={open ? `${many(open, "thing")} to look at.` : "Everything the bank got is accounted for."} actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Record a deposit</Button>}>
+    <Page title="Payouts" about={open ? `${many(open, "thing")} to look at.` : "Everything the bank got is accounted for."} actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Record a deposit</Button>}>
       <WhoCan to={open ? "settle these or record a deposit" : "record a deposit"} needs={["billing.write"]} club={club.id} />
       {m.problems.length > 0 && (
         <Section title="Does not match">

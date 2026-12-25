@@ -18,7 +18,7 @@ export type Sum = Schemas["Sum"];
 export function useDo<A, R>(act: (what: A, key: Key) => Promise<R>, done?: (result: R) => void) {
   const client = useQueryClient();
   return useKept(act, async (result: R) => {
-    await Promise.all(["billing", "person", "people", "audit"].map((k) => client.invalidateQueries({ queryKey: [k] })));
+    await Promise.all(["billing", "person", "people", "list", "audit"].map((k) => client.invalidateQueries({ queryKey: [k] })));
     done?.(result);
   });
 }
@@ -30,11 +30,14 @@ export function useCan(club: string | null) {
 }
 export type Can = ReturnType<typeof useCan>;
 
-/** Says who may do something, where somebody would look for the button. Nothing for whoever has the button. */
+/** The words of the roles page for some rights. */
+export const rightsOf = (needs: string[]) => needs.map((n) => `"${right(n)}"`).join(" and ");
+
+/** Says who may do something, where somebody would look for the button. Nothing for whoever has the button, or whose work is not the billing. */
 export function WhoCan({ to, needs, club }: { to: string; needs: string[]; club: string | null }) {
   const known = useSession().data !== undefined, can = useCan(club);
-  if (!known || needs.every(can)) return null;
-  return <p className="quiet">To {to}, ask somebody whose role has {needs.map((n) => `"${right(n)}"`).join(" and ")}{club === null && " at every club"}.</p>;
+  if (!known || needs.every(can) || (needs.some((n) => n.startsWith("billing.")) && !can("billing.read"))) return null;
+  return <p className="quiet">To {to}, ask somebody whose role has {rightsOf(needs)}{club === null && " at every club"}.</p>;
 }
 
 /** What is wrong with one field, and whatever is wrong with the whole. */

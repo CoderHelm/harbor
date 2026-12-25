@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::Asks::{AnyRole, Both, May, Nothing, SignedIn};
+use super::Asks::{Any, AnyRole, Both, May, Nothing, Report, SignedIn};
 use super::Where::{Every, Its, Named};
 use super::{NOBODY, Route, none, person};
 
@@ -19,13 +19,26 @@ pub fn routes() -> Vec<Route> {
         ("lockSession", SignedIn, none()),
         ("endSession", SignedIn, none()),
         ("listClubs", AnyRole, none()),
+        ("findClub", AnyRole, none()),
         ("addClub", May("settings.manage", Every), json!({ "name": "X", "time_zone": "Europe/Amsterdam", "currency": "EUR", "country": "NL" })),
         ("readHelp", May("settings.manage", Every), none()),
         ("allowHelp", person(May("settings.manage", Every)), json!({ "hours": 1 })),
         ("endHelp", person(May("settings.manage", Every)), none()),
         ("readOverview", May("people.read", Its), none()),
+        ("listReportNumbers", May("reports.read", Its), none()),
+        ("readReportOverview", May("reports.read", Its), none()),
+        ("listReportUnusual", May("reports.read", Its), none()),
+        ("readReportAttendance", Report("schedule.read"), none()),
+        ("readReportMembers", Report("memberships.read"), none()),
+        ("readReportStaying", Report("memberships.read"), none()),
+        ("readReportCoaches", Any(&["reports.read", "schedule.write"]), none()),
+        ("listReportRows", Report("memberships.read"), json!("number=joined&day=2030-01-07")),
         ("listPlans", May("people.read", Its), none()),
         ("findPeople", May("people.read", Its), none()),
+        ("pagePeople", May("people.read", Its), none()),
+        ("markPeople", May("people.read", Its), none()),
+        ("findPerson", May("people.read", Its), none()),
+        ("findPlan", May("people.read", Its), none()),
         ("readPerson", May("people.read", Its), none()),
         ("addPerson", May("people.write", Named), json!({ "first_name": "A", "last_name": "B", "home_club_id": NOBODY })),
         ("changePerson", May("people.write", Its), none()),
@@ -64,6 +77,9 @@ pub fn routes() -> Vec<Route> {
         ("addGroupRule", person(Both("settings.manage", "staff.manage")), json!({ "group_value": "x", "role_id": NOBODY })),
         ("removeGroupRule", person(Both("settings.manage", "staff.manage")), none()),
         ("listStaff", May("staff.manage", Its), none()),
+        ("pageStaff", May("staff.manage", Its), none()),
+        ("markStaff", May("staff.manage", Its), none()),
+        ("findStaff", May("staff.manage", Its), none()),
         ("inviteStaff", person(May("staff.manage", Its)), json!({ "name": "X", "email": "x@example.com", "way": "nowhere" })),
         ("changeStaff", person(May("staff.manage", Its)), none()),
         ("endStaffSessions", person(May("staff.manage", Its)), none()),

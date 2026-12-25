@@ -483,6 +483,7 @@ impl World {
     pub(crate) async fn settle_in(&mut self) -> Result<()> {
         self.move_in().await.context("bringing the club in")?;
         self.start().await.context("starting Harbor")?;
+        self.database_follows().await?;
         self.same_time().await.context("comparing the clocks")?;
         self.invite().await.context("letting the two at the desk in")?;
         // A server of several teams lets none of them use a provider yet.
@@ -808,6 +809,21 @@ impl World {
     }
 
     /// Everything that reads the time has to read the same one, or no result means anything.
+    /// Waits until the database has the story's time. On a Mac it reads the clock file through another system, which
+    /// may see a change late, and whatever is judged before that is judged on the wrong day.
+    pub(crate) async fn database_follows(&self) -> Result<()> {
+        let mut off = 0;
+        for _ in 0..600 {
+            let (at,): (DateTime<Utc>,) = sqlx::query_as("SELECT clock_timestamp()").fetch_one(&self.pool).await.context("asking the database for the time")?;
+            off = (at - self.clock.now()?).num_seconds().abs();
+            if off < 60 {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!("the database is still {off} seconds away from the story's clock after a minute, so nothing here can be believed")
+    }
+
     async fn same_time(&self) -> Result<()> {
         let expected = self.clock.now()?;
         ensure!(expected - Utc::now() > TimeDelta::days(300), "the clock was not moved");
@@ -1565,6 +1581,7 @@ impl World {
     pub async fn nights_without_word(&mut self, nights: u32) -> Result<()> {
         for _ in 0..nights {
             self.clock.set(self.clock.shift()? + 86_400)?;
+            self.database_follows().await?;
             self.nightly().await?;
         }
         Ok(())

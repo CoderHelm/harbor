@@ -9,7 +9,7 @@ also: attendance roll call present here arrived no show missed
 
 Checking in records who came to a class and who did not.
 
-1. Open the class from **Schedule**. A coach finds it under **Today**, **My day**.
+1. Open the class from **Calendar**. A coach finds it under **Overview**, **My day**.
 2. Press **Check in** beside each person who comes.
 3. When the class has started and everybody is there, press **Check in the other** people at the end of the list.
 

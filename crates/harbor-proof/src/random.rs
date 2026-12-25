@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
@@ -237,7 +237,11 @@ impl World {
         let book = self.book().await?;
         for (payment, account, since) in open {
             let listed = list(&page["payments"]).iter().find(|p| p["id"] == *payment);
-            let listed = listed.with_context(|| format!("Harbor cannot find out how the charge {payment} ended, and no list tells a person to look"))?;
+            let Some(listed) = listed else {
+                let (row, at): (Value, DateTime<Utc>) =
+                    sqlx::query_as("SELECT to_jsonb(p), now() FROM billing.payment p WHERE id = $1::uuid").bind(payment).fetch_one(&self.pool).await?;
+                bail!("Harbor cannot find out how the charge {payment} ended, and no list tells a person to look. It is {at} for the database: {row}");
+            };
             ensure!(
                 matches!(string(listed, "/state").as_str(), "sent" | "unknown"),
                 "nobody said how the charge {payment} ended, and it is {}",

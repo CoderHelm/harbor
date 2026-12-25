@@ -25,7 +25,7 @@ One install serves one organization. It can hold many clubs and many legal entit
 | --- | --- |
 | People | Profiles, contacts, households, relationships and the rights that come with them, company accounts, notes, consents |
 | Catalog | Plans, packs, services, fees, prices, offers, policies, document templates |
-| Content | One place to write, preview, approve, publish and bring back everything in the catalog, together with club details, pages, news and images |
+| Content | One place to write, preview, approve, publish and bring back everything in the catalog, together with club hours and images |
 | Memberships | Who is covered, who pays, price lines with reasons, freezes, changes with an effective date |
 | Billing | Accounts, stored payment methods, invoices, payments, refunds, a ledger, monthly runs, follow up on unpaid balances |
 | Bookings | Timetables, classes, appointments, courts, courses, camps, teams, instructors, waitlists |

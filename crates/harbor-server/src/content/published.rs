@@ -48,12 +48,10 @@ pub struct PublishedPage {
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct FindPublished {
-    /// Such as `plan`, `page` or `news`.
+    /// Such as `plan` or `club_details`.
     pub kind: Option<String>,
     /// Ask about one club to get its prices.
     pub club_id: Option<Uuid>,
-    /// The web address of a page.
-    pub path: Option<String>,
     pub after: Option<Uuid>,
     pub limit: Option<i64>,
 }
@@ -137,14 +135,14 @@ pub async fn list_published(State(app): State<App>, caller: Caller, headers: Hea
     now.versions.retain(|v| overlaps(&mine, &v.clubs));
     let known = names(&mut db, &now.versions.iter().flat_map(|v| ids_in(&v.values)).collect::<Vec<_>>()).await?;
     // The name of an image is not in a version, and changes the HTML.
-    let mut asked = format!("{:?}{:?}{:?}{:?}{:?}", q.kind, q.club_id, q.path, q.after, q.limit);
+    let mut asked = format!("{:?}{:?}{:?}{:?}", q.kind, q.club_id, q.after, q.limit);
     known.iter().collect::<BTreeMap<_, _>>().into_iter().for_each(|(_, n)| asked.push_str(n));
     answer(&headers, &now, &asked, || {
         let shelf = q.club_id.map(|c| Shelf::from(&now.versions, c, now.on));
         let public = |v: &&Version| now.kinds.get(&v.kind).is_some_and(|k| k.public) && v.runs(now.on);
-        let wanted = |v: &&Version| q.kind.as_ref().is_none_or(|k| *k == v.kind) && q.path.as_deref().is_none_or(|p| v.text("path") == Some(p));
+        let wanted = |v: &&Version| q.kind.as_ref().is_none_or(|k| *k == v.kind);
         let mut found: Vec<&Version> = now.versions.iter().filter(public).filter(wanted).collect();
-        found.sort_by(|a, b| (!a.yes("pinned"), &a.title, a.item_id).cmp(&(!b.yes("pinned"), &b.title, b.item_id)));
+        found.sort_by(|a, b| (&a.title, a.item_id).cmp(&(&b.title, b.item_id)));
         if let Some(after) = q.after {
             let at = found.iter().position(|v| v.item_id == after).ok_or_else(|| Error::invalid("after", "Start from the first page again."))?;
             found.drain(..=at);

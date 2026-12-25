@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 import type { components } from "../src/schema";
+import { problems } from "./readable";
 import { test } from "./sign-in";
 
 type Schemas = components["schemas"];
@@ -86,8 +86,7 @@ async function sound(page: Page, name: string) {
     await page.screenshot({ path: `shots/moving-payments-${name.replaceAll(" ", "-")}-${width}.png`, fullPage: true });
     expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
     if (width === 1024) continue;
-    const { violations } = await new AxeBuilder({ page }).analyze();
-    expect.soft(violations.map((v) => `${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+    expect.soft((await problems(page)).map((v) => `${width}: ${v}`)).toEqual([]);
   }
 }
 

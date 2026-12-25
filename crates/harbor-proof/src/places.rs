@@ -89,7 +89,20 @@ impl Places {
                 }
             }
         }
-        w.bring(files).await.context("bringing the other clubs in")?;
+        // The first club is charged by Harbor already, so a person has to agree to each new membership there.
+        let path = w.sends_files(FINANCE, files).await.context("bringing the other clubs in")?;
+        w.answers(FINANCE, &path, false).await?;
+        ensure!(w.presses_load(FINANCE, &path).await?, "the files of the other clubs were not loaded");
+        w.is_loaded(FINANCE, &path).await?;
+        for n in 0..more.len() {
+            let (there,): (bool,) = sqlx::query_as(
+                "SELECT EXISTS (SELECT 1 FROM platform.import_record r JOIN memberships.membership m ON m.id = r.target_id WHERE r.file = 'memberships' AND r.source_key = $1)",
+            )
+            .bind(format!("X{n}"))
+            .fetch_one(&w.pool)
+            .await?;
+            ensure!(there, "{:?} did not come in, so this story shows nothing: {}", more[n], w.get(&format!("{path}/problems")).await?);
+        }
         sqlx::query("DELETE FROM platform.run_by").execute(&w.pool).await.context("making the clubs Harbor's own")?;
 
         let mut p = Self { clubs: vec![w.club.clone()], accounts_there: vec![w.provider_account.clone()], months: Vec::new(), w };
