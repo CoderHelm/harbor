@@ -9,7 +9,7 @@ form:has(.outcome) > footer > .link { flex: 0 1 auto; align-self: center; margin
 .log s { color: var(--mute); } .log.headed tbody th { overflow-wrap: break-word; } .log.headed tbody th small { overflow-wrap: anywhere; }
 .pick { max-width: 480px; } .why { margin-top: 24px; }
 .join { display: grid; gap: 28px; max-width: 640px; }
-.plans label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); cursor: pointer; } .plans legend + label { border-top: 1px solid var(--ink); }
+.plans label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); cursor: pointer; } .plans legend + label { border-top: 1px solid var(--ink); }
 .quote { position: sticky; top: 24px; display: grid; gap: 16px; } .quote .facts > div { grid-template-columns: minmax(0, 1fr); } .quote dt { padding: 12px 0 0; } .quote dd { padding: 0 0 12px; }
 .columns:has(> aside > .quote) { grid-template-columns: minmax(0, 1fr) 340px; }
 .compare th[scope="row"] { width: 180px; font-size: .9375rem; font-weight: 400; color: var(--mute); } .compare td { width: 40%; } .compare .tick { min-height: 0; }
@@ -27,4 +27,6 @@ form:has(.outcome) > footer > .link { flex: 0 1 auto; align-self: center; margin
   .compare tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); } .compare thead tr { border-color: var(--ink); }
   .compare :is(th, td) { width: auto; min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; } .compare tr > :first-child { grid-column: 1 / -1; width: auto; } .compare thead tr > :first-child { display: none; }
 }
-.answers { display: inline-flex; flex-wrap: wrap; justify-content: end; gap: 4px 16px; }
+.top .standing { --dot: 22px; display: flex; flex-wrap: wrap; margin: 4px 0 0 calc(-1 * var(--dot)); clip-path: inset(0 0 0 var(--dot)); color: var(--mute); font-size: .9375rem; line-height: 1.375rem; } .standing > span::before { content: "\00b7"; display: inline-block; width: var(--dot); text-align: center; } .standing b { color: var(--ink); font-weight: 600; }
+.section > header:has(> .acts) { align-items: center; } .acts { flex: none; display: flex; flex-wrap: wrap; gap: 8px; }
+.facts.paired { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 0 48px; } .facts.paired > div { grid-template-columns: 128px minmax(0, 1fr); } .facts.paired > .whole-row { grid-column: 1 / -1; }

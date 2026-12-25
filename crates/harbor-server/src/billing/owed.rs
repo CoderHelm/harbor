@@ -51,10 +51,6 @@ pub struct Owed {
     pub gap: bool,
     /// Another club has not billed its days before these yet.
     waits: bool,
-    /// The tax category of a fee, when it is not taxed like the plan.
-    pub(super) tax_category: Option<String>,
-    /// The days of the membership that the fee on joining is kept with. Whoever takes the purchase back gets both.
-    pub(super) with: Option<Uuid>,
 }
 
 impl Owed {
@@ -117,20 +113,26 @@ pub(super) async fn billed_once(db: &mut PgConnection, all: &[Known]) -> Result<
     Ok(found.into_iter().collect())
 }
 
+/// A membership `m` that may owe something at a club for the days from `first` to `last`.
+fn may_owe(club: &str, first: &str, last: &str) -> String {
+    format!(
+        "{at} AND m.starts_on <= {last} AND NOT (m.state = 'ended' AND m.ends_on IS NULL)
+           AND (m.ends_on IS NULL OR m.ends_on >= {first} OR EXISTS (SELECT 1 FROM memberships.membership_change c WHERE c.membership_id = m.id AND c.state <> 'undone' AND c.details ->> 'what' = 'buy_out'
+             AND NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = 'once:' || c.id)))",
+        at = AT_CLUB.replace("$1", club)
+    )
+}
+
+/// The first day of the month before. A bill looks one month back at most, and somebody has to look at anything older.
+fn floor_of(first: NaiveDate) -> NaiveDate {
+    first - Months::new(1)
+}
+
 /// What each membership of a club owes for the month that `month` is in. `only` narrows it to some memberships.
 pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Since, only: Option<&[Uuid]>) -> Result<Vec<Owed>> {
     let (first, last) = month_of(month);
-    // One month back at most. Somebody has to look at anything older.
-    let floor = if since == Since::Never { first } else { first - Months::new(1) };
-    let sql = format!(
-        "SELECT m.id FROM memberships.membership m WHERE {AT_CLUB} AND m.starts_on <= $3 AND ($4::uuid[] IS NULL OR m.id = ANY($4)) AND NOT (m.state = 'ended' AND m.ends_on IS NULL)
-           AND (m.ends_on IS NULL OR m.ends_on >= $2 OR EXISTS (SELECT 1 FROM memberships.membership_change c WHERE c.membership_id = m.id AND c.state <> 'undone' AND (c.details ->> 'what' = 'buy_out' OR c.details ? 'once_on')
-             AND NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = 'once:' || c.id))
-           -- Somebody may have left before the first run, and owes the fee on joining all the same.
-           OR EXISTS (SELECT 1 FROM memberships.membership_start s WHERE s.membership_id = m.id AND s.life -> 'charges' <> '[]'
-             AND NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = 'once:' || m.id)))
-         ORDER BY m.id"
-    );
+    let floor = if since == Since::Never { first } else { floor_of(first) };
+    let sql = format!("SELECT m.id FROM memberships.membership m WHERE {} AND ($4::uuid[] IS NULL OR m.id = ANY($4)) ORDER BY m.id", may_owe("$1", "$2", "$3"));
     let ids: Vec<Uuid> = sqlx::query_scalar(crate::db::fixed(sql)).bind(club).bind(floor).bind(last).bind(only).fetch_all(&mut *db).await?;
     let mut out = Vec::new();
     for some in ids.chunks(500) {
@@ -143,14 +145,40 @@ pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Si
             of(k, club, (floor, last), since, billed, from_day.get(&k.membership_id).copied(), &done, &names, &mut out);
         }
     }
-    let alone = |o: &Owed| o.what == For::Once(o.membership_id) && o.with.is_none();
-    let ids: Vec<Uuid> = out.iter().filter(|o| alone(o)).map(|o| o.membership_id).collect();
-    if !ids.is_empty() {
-        // Its days are on a bill already, so it is kept with the first of those.
-        let first = "SELECT DISTINCT ON (membership_id) membership_id, id FROM billing.days_to_settle WHERE membership_id = ANY($1) AND club_id = $2 AND addon_id IS NULL ORDER BY membership_id, first_day, id";
-        let first: HashMap<Uuid, Uuid> = sqlx::query_as(first).bind(ids).bind(club).fetch_all(db).await?.into_iter().collect();
-        for o in out.iter_mut().filter(|o| alone(o)) {
-            o.with = first.get(&o.membership_id).copied();
+    Ok(out)
+}
+
+/// For each club, month and membership that is asked about, whether [`owed`] finds something there. All of them in one go.
+pub(super) async fn owe(db: &mut PgConnection, asked: &[(Uuid, NaiveDate, Uuid)]) -> Result<Vec<bool>> {
+    let mut out = vec![false; asked.len()];
+    let sql = format!(
+        "SELECT x.n - 1 FROM unnest($1::uuid[], $2::uuid[], $3::date[], $4::date[]) WITH ORDINALITY x(id, club_id, first, last, n) JOIN memberships.membership m ON m.id = x.id
+         WHERE {} ORDER BY x.n",
+        may_owe("x.club_id", "x.first", "x.last")
+    );
+    for (at, some) in asked.chunks(500).enumerate() {
+        let days = |month| (floor_of(month_of(month).0), month_of(month).1);
+        let may: Vec<i64> = sqlx::query_scalar(crate::db::fixed(sql.clone()))
+            .bind(some.iter().map(|a| a.2).collect::<Vec<_>>())
+            .bind(some.iter().map(|a| a.0).collect::<Vec<_>>())
+            .bind(some.iter().map(|a| days(a.1).0).collect::<Vec<_>>())
+            .bind(some.iter().map(|a| days(a.1).1).collect::<Vec<_>>())
+            .fetch_all(&mut *db)
+            .await?;
+        let mut ids: Vec<Uuid> = may.iter().map(|n| some[*n as usize].2).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let all = known(db, &ids).await?;
+        let (billed, done) = behind(db, &all).await?;
+        let all: HashMap<Uuid, &Known> = all.iter().map(|k| (k.membership_id, k)).collect();
+        let from_day = harbor_from(db, &ids).await?;
+        for n in may {
+            let (club, month, id) = some[n as usize];
+            let Some(k) = all.get(&id) else { continue };
+            let billed = billed.get(&id).map(Vec::as_slice).unwrap_or_default();
+            let mut found = Vec::new();
+            of(k, club, days(month), Since::LastBilled, billed, from_day.get(&id).copied(), &done, &HashMap::new(), &mut found);
+            out[at * 500 + n as usize] = found.iter().any(|o| o.amount() != 0);
         }
     }
     Ok(out)
@@ -235,8 +263,6 @@ fn blank(k: &Known, names: &HashMap<Uuid, String>, what: For, cadence: Cadence, 
         plans: life.terms.iter().map(|t| (t.plan_id, t.plan.clone())).collect(),
         gap: false,
         waits: false,
-        tax_category: None,
-        with: None,
     }
 }
 
@@ -311,13 +337,7 @@ fn of(
     for l in once(life, from, last) {
         let Item::Once { change_id, .. } = l.item else { continue };
         if l.club_id == club && l.amount_minor != 0 && !done.contains(&once_key(change_id)) {
-            let begun = |o: &&Owed| o.membership_id == k.membership_id && o.what == For::Plan;
-            out.push(Owed {
-                lines: vec![l.clone()],
-                tax_category: life.charges.iter().find(|c| c.change_id == change_id).and_then(|c| c.tax_category.clone()),
-                with: out.iter().find(begun).filter(|_| change_id == k.membership_id).map(|o| o.id),
-                ..blank(k, names, For::Once(change_id), Cadence::Once, l.from, l.to)
-            });
+            out.push(Owed { lines: vec![l.clone()], ..blank(k, names, For::Once(change_id), Cadence::Once, l.from, l.to) });
         }
     }
 }
