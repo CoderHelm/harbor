@@ -43,6 +43,8 @@ pub struct Method {
     pub new_details: bool,
     /// Nothing is charged to it any more, for this reason.
     pub finished: Option<String>,
+    /// The payer has the same one at another club as well.
+    pub also_elsewhere: bool,
 }
 
 /// A part of a membership that one account pays for another, or has paid for it.
@@ -137,7 +139,8 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     );
     let b: Base = sqlx::query_as(fixed(sql)).bind(id).fetch_optional(&mut *db).await?.ok_or_else(|| Error::not_found("account"))?;
     let methods: Vec<Method> = sqlx::query_as(
-        "SELECT m.id, m.kind, m.label, m.expires_on, coalesce(m.expires_on < platform.local(now(), c.zone_moments, c.zone_offsets)::date, false) AS expired, m.is_default, m.provider, m.new_details IS NOT NULL AS new_details, m.finished_cause AS finished
+        "SELECT m.id, m.kind, m.label, m.expires_on, coalesce(m.expires_on < platform.local(now(), c.zone_moments, c.zone_offsets)::date, false) AS expired, m.is_default, m.provider, m.new_details IS NOT NULL AS new_details, m.finished_cause AS finished,
+           EXISTS (SELECT 1 FROM billing.payment_method o WHERE o.provider = m.provider AND o.token_ref = m.token_ref AND o.id <> m.id AND o.ended_at IS NULL) AS also_elsewhere
          FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id JOIN platform.club c ON c.id = a.club_id WHERE m.account_id = $1 AND m.ended_at IS NULL ORDER BY m.is_default DESC, m.created_at DESC",
     )
     .bind(id)
@@ -624,6 +627,9 @@ pub struct MethodAction {
     /// With `remove`, the one to use from now on. When the usual one is removed without this, none is chosen and nothing is charged by itself.
     #[serde(default)]
     pub instead: Option<Uuid>,
+    /// With `remove`, also at the payer's other clubs that have it and where you may change it. Without this it stays there and is charged there.
+    #[serde(default)]
+    pub everywhere: bool,
 }
 
 /// Makes one the usual way to pay. The payer must be held.
@@ -649,6 +655,23 @@ pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let tx = &mut change.tx;
     let account: Option<Uuid> = sqlx::query_scalar("SELECT account_id FROM billing.payment_method WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
     let account = account.ok_or_else(|| Error::not_found("way to pay"))?;
+    let mut others: Vec<(Uuid, Uuid)> = Vec::new();
+    if body.action == "remove" && body.everywhere {
+        let clubs = caller.clubs("billing.write")?;
+        others = sqlx::query_as(
+            "SELECT m.id, m.account_id FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id
+             WHERE m.id = ANY (billing.same_card($1)) AND m.id <> $1 AND m.ended_at IS NULL AND ($2::uuid[] IS NULL OR a.club_id = ANY($2)) ORDER BY m.account_id",
+        )
+        .bind(id)
+        .bind(clubs)
+        .fetch_all(&mut **tx)
+        .await?;
+        let mut payers: Vec<Uuid> = others.iter().map(|o| o.1).chain([account]).collect();
+        payers.sort_unstable();
+        for payer in payers {
+            hold(tx, payer).await?;
+        }
+    }
     let payer = hold(tx, account).await?;
     caller.need_of("billing.write", payer.club_id, "way to pay")?;
     // Read once the payer is held, because somebody else may just have removed it.
@@ -659,20 +682,24 @@ pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     match body.action.as_str() {
         "use" => choose(tx, &payer, id, label.as_deref(), &actor).await?,
         "remove" => {
+            let gone: Vec<Uuid> = others.iter().map(|o| o.0).chain([id]).collect();
             let busy: Option<i32> =
-                sqlx::query_scalar("SELECT 1 FROM billing.payment WHERE method_id = $1 AND state IN ('sent', 'unknown', 'pending') LIMIT 1")
-                    .bind(id)
+                sqlx::query_scalar("SELECT 1 FROM billing.payment WHERE method_id = ANY($1) AND state IN ('sent', 'unknown', 'pending') LIMIT 1")
+                    .bind(&gone)
                     .fetch_optional(&mut **tx)
                     .await?;
             if busy.is_some() {
                 return Err(Error::conflict("A payment with this is still on its way. Wait for it to finish."));
             }
-            sqlx::query("UPDATE billing.payment_method SET is_default = false, ended_at = now(), version = version + 1, updated_at = now() WHERE id = $1")
-                .bind(id)
+            sqlx::query("UPDATE billing.payment_method SET is_default = false, ended_at = now(), version = version + 1, updated_at = now() WHERE id = ANY($1) AND ended_at IS NULL")
+                .bind(&gone)
                 .execute(&mut **tx)
                 .await?;
-            audit(tx, &actor, "payment_method.removed", ("account", account), payer.person_id, None, Some(json!({ "label": label }))).await?;
-            event(tx, &actor, "payment_method.removed", ("account", account), 1, json!({ "payment_method_id": id })).await?;
+            for (method, account) in others.iter().copied().chain([(id, account)]) {
+                audit(tx, &actor, "payment_method.removed", ("account", account), payer.person_id, None, Some(json!({ "label": label, "with_id": method })))
+                    .await?;
+                event(tx, &actor, "payment_method.removed", ("account", account), 1, json!({ "payment_method_id": method })).await?;
+            }
             if let Some(other) = body.instead {
                 let found: Option<Option<String>> =
                     sqlx::query_scalar("SELECT label FROM billing.payment_method WHERE id = $1 AND account_id = $2 AND ended_at IS NULL")

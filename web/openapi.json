@@ -14295,7 +14295,7 @@
         "tags": [
           "Moving payments"
         ],
-        "summary": "Say what a payment was for that the old system took beside Harbor. Days that Harbor has billed\nalready are refused: then one of the two has to be given back.",
+        "summary": "Say what a payment was for that the old system took beside Harbor. Days that Harbor has billed\nalready are refused: then one of the two has to be given back. A payment that fits several payers\nbelongs to the one you name, and Harbor goes on charging the others.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "sayWhatOldPaymentWasFor",
         "parameters": [
@@ -28987,6 +28987,56 @@
           }
         }
       },
+      "Fits": {
+        "type": "object",
+        "description": "A payer that a payment of the old system may be from.",
+        "required": [
+          "club_id",
+          "club",
+          "account_id"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "harbor_amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "harbor_payment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "What Harbor took, or is about to take, from this payer within a month of it."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Fix": {
         "type": "object",
         "required": [
@@ -33149,9 +33199,14 @@
           "kind",
           "expired",
           "is_default",
-          "new_details"
+          "new_details",
+          "also_elsewhere"
         ],
         "properties": {
+          "also_elsewhere": {
+            "type": "boolean",
+            "description": "The payer has the same one at another club as well."
+          },
           "expired": {
             "type": "boolean"
           },
@@ -33208,6 +33263,10 @@
           "action": {
             "type": "string",
             "description": "`use` to make it the usual one, or `remove`."
+          },
+          "everywhere": {
+            "type": "boolean",
+            "description": "With `remove`, also at the payer's other clubs that have it and where you may change it. Without this it stays there and is charged there."
           },
           "instead": {
             "type": [
@@ -36959,8 +37018,8 @@
         "description": "A payment the old system took although Harbor charges its payer. Until somebody says what it\nwas for, or it is given back, Harbor charges this payer nothing by itself.",
         "required": [
           "id",
-          "club_id",
-          "account_id",
+          "fits",
+          "fits_elsewhere",
           "taken_at",
           "amount_minor",
           "refunded_minor",
@@ -36968,7 +37027,10 @@
         ],
         "properties": {
           "account_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "amount_minor": {
@@ -36976,11 +37038,26 @@
             "format": "int64"
           },
           "club_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The club and the payer it is from. Empty while `fits` says whom it may be from."
           },
           "currency": {
             "type": "string"
+          },
+          "fits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Fits"
+            },
+            "description": "Whom it may be from, when it fits several. Harbor charges none of them by itself until somebody says to whom it belongs."
+          },
+          "fits_elsewhere": {
+            "type": "boolean",
+            "description": "It may also be from somebody at a club you do not see."
           },
           "harbor_amount_minor": {
             "type": [
@@ -47510,6 +47587,14 @@
           "reason"
         ],
         "properties": {
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Whose it was, when it fits several and `days` names no membership."
+          },
           "days": {
             "type": "array",
             "items": {

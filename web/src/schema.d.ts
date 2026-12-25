@@ -4173,7 +4173,8 @@ export interface paths {
         put?: never;
         /**
          * Say what a payment was for that the old system took beside Harbor. Days that Harbor has billed
-         *     already are refused: then one of the two has to be given back.
+         *     already are refused: then one of the two has to be given back. A payment that fits several payers
+         *     belongs to the one you name, and Harbor goes on charging the others.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sayWhatOldPaymentWasFor"];
@@ -8761,6 +8762,24 @@ export interface components {
             /** @description `matched`, `expired`, `expiring`, `other_last_four`, `other_reference`, `several`, `wrong_account`, `not_for_subscriptions`, `not_found`, `no_payer`, or `new` when it was not looked up yet. */
             finding: string;
         };
+        /** @description A payer that a payment of the old system may be from. */
+        Fits: {
+            /** Format: uuid */
+            account_id: string;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: int64 */
+            harbor_amount_minor?: number | null;
+            /**
+             * Format: uuid
+             * @description What Harbor took, or is about to take, from this payer within a month of it.
+             */
+            harbor_payment_id?: string | null;
+            payer?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+        };
         Fix: {
             /** Format: uuid */
             method_id: string;
@@ -10122,6 +10141,8 @@ export interface components {
             reason: string;
         };
         Method: {
+            /** @description The payer has the same one at another club as well. */
+            also_elsewhere: boolean;
             expired: boolean;
             /** Format: date */
             expires_on?: string | null;
@@ -10141,6 +10162,8 @@ export interface components {
         MethodAction: {
             /** @description `use` to make it the usual one, or `remove`. */
             action: string;
+            /** @description With `remove`, also at the payer's other clubs that have it and where you may change it. Without this it stays there and is charged there. */
+            everywhere?: boolean;
             /**
              * Format: uuid
              * @description With `remove`, the one to use from now on. When the usual one is removed without this, none is chosen and nothing is charged by itself.
@@ -11440,12 +11463,19 @@ export interface components {
          */
         PaidThere: {
             /** Format: uuid */
-            account_id: string;
+            account_id?: string | null;
             /** Format: int64 */
             amount_minor: number;
-            /** Format: uuid */
-            club_id: string;
+            /**
+             * Format: uuid
+             * @description The club and the payer it is from. Empty while `fits` says whom it may be from.
+             */
+            club_id?: string | null;
             currency: string;
+            /** @description Whom it may be from, when it fits several. Harbor charges none of them by itself until somebody says to whom it belongs. */
+            fits: components["schemas"]["Fits"][];
+            /** @description It may also be from somebody at a club you do not see. */
+            fits_elsewhere: boolean;
             /** Format: int64 */
             harbor_amount_minor?: number | null;
             /**
@@ -14988,6 +15018,11 @@ export interface components {
             days: string[];
         };
         WhatFor: {
+            /**
+             * Format: uuid
+             * @description Whose it was, when it fits several and `days` names no membership.
+             */
+            account_id?: string | null;
             /**
              * @description The days it paid for, which Harbor then never bills. Empty when it was for something else,
              *     and Harbor goes on as usual.
