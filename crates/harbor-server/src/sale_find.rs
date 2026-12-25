@@ -11,7 +11,8 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Problem, Result};
-use crate::lists::{Ask, Field, Holds, List, ListMarks, ListPlace};
+use crate::lists::{Ask, Asked, Field, Holds, List, ListMarks, ListPlace};
+use crate::sales::SEES;
 
 const KINDS: &[&str] = &["sale", "return", "payment"];
 const METHODS: &[&str] = &["card_terminal", "cash", "on_account", "credit", "gift_card", "check", "wire"];
@@ -80,12 +81,28 @@ pub struct ListedSales {
     pub place: ListPlace,
 }
 
-/// A page of the sales, returns and payments at the desks.
+/// Whoever may not read the billing of these clubs sees what was sold and given back. What members paid toward their
+/// balance is with each member.
+async fn asked(app: &App, caller: &Caller, mut ask: Ask) -> Result<Asked> {
+    let clubs = caller.clubs_of(SEES)?;
+    let one = ask.scope.as_deref().and_then(|s| s.strip_prefix("club:")).and_then(|id| id.parse::<Uuid>().ok());
+    let bills = match (one, caller.clubs_or_none("billing.read"), &clubs) {
+        (_, None, _) => true,
+        (Some(club), Some(at), _) => at.contains(&club),
+        (None, Some(at), Some(all)) => all.iter().all(|c| at.contains(c)),
+        (None, Some(_), None) => false,
+    };
+    if !bills {
+        ask.filters.push("kind:none:payment".into());
+    }
+    SALES.read(&mut *app.pool.acquire().await?, &ask, clubs).await
+}
+
+/// A page of the sales and returns at the desks, and with the right to read billing the payments too.
 #[utoipa::path(get, path = "/v1/desk/sales/page", operation_id = "pageSales", tag = "Desk sales", params(Ask),
     responses((status = 200, body = ListedSales), (status = 422, body = Problem)))]
 pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListedSales>> {
-    let asked = SALES.read(&mut *app.pool.acquire().await?, &ask, caller.clubs("desk.use")?).await?;
-    let (ids, place) = asked.page(&app.pool).await?;
+    let (ids, place) = asked(&app, &caller, ask).await?.page(&app.pool).await?;
     let rows = sqlx::query_as(
         "SELECT s.id, s.number, s.created_at, s.club_id, c.name AS club, c.time_zone, s.kind, s.person_id, p.first_name || ' ' || p.last_name AS person,
            ARRAY(SELECT l.name FROM desk.sale_line l WHERE l.sale_id = s.id ORDER BY l.id LIMIT 3) AS items,
@@ -105,6 +122,5 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
 #[utoipa::path(get, path = "/v1/desk/sales/marks", operation_id = "markSales", tag = "Desk sales", params(Ask),
     responses((status = 200, body = ListMarks), (status = 422, body = Problem)))]
 pub async fn marks(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListMarks>> {
-    let asked = SALES.read(&mut *app.pool.acquire().await?, &ask, caller.clubs("desk.use")?).await?;
-    Ok(Json(asked.marks(&app.pool).await?))
+    Ok(Json(asked(&app, &caller, ask).await?.marks(&app.pool).await?))
 }

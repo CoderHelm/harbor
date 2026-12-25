@@ -29,7 +29,7 @@ export function WayFields({ its, club, due, back, wrong }: { its: ReturnType<typ
   const left = way.given === null ? null : way.given - due;
   return (
     <>
-      <fieldset className="ways"><legend>{back ? "Given back as" : "Paid with"}</legend>{ways.map((m) => <label key={m.code}><input type="radio" name="method" checked={m === method} onChange={() => setWay({ ...way, method: m.code, reference: "" })} />{m.name}</label>)}</fieldset>
+      {ways.length === 1 ? <h3 className="one-way">{back ? `Given back as ${ways[0]!.name.toLowerCase()}` : ways[0]!.name}</h3> : <fieldset className="ways"><legend>{back ? "Given back as" : "Paid with"}</legend>{ways.map((m) => <label key={m.code}><input type="radio" name="method" checked={m === method} onChange={() => setWay({ ...way, method: m.code, reference: "" })} />{m.name}</label>)}</fieldset>}
       {method?.asks && <Field label={method.asks} value={way.reference} error={wrong("reference")} onChange={(e) => setWay({ ...way, reference: e.target.value })} autoComplete="off" />}
       {method?.code === "on_account" && (payers.length > 1
         ? <Choose label="Whose account" value={way.payer || payers[0]!.person_id} onChange={(e) => setWay({ ...way, payer: e.target.value })}>{payers.map((p) => <option key={p.person_id} value={p.person_id}>{p.name}</option>)}</Choose>

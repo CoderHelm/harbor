@@ -1,4 +1,5 @@
 import type { Schemas } from "../../api";
+import { money } from "../../format";
 import { right } from "./rights";
 
 type Entry = Schemas["AuditEntry"];
@@ -41,6 +42,8 @@ export function done(e: Entry): string | undefined {
     case "team.emptied": return "Took the invented people out";
     case "team.restored": return "Put this organization back to an earlier day";
     case "key.made": return `Added the API key ${name}`;
+    case "drawer.opened": return "Opened a cash drawer";
+    case "drawer.closed": return "Counted a cash drawer";
     case "key.revoked": return `Turned off the API key ${name}`;
   }
   return undefined;
@@ -55,6 +58,10 @@ export function detail(e: Entry): string[] {
     const [was, now] = [(before.permissions ?? []) as string[], (after.permissions ?? []) as string[]];
     const [more, less] = [now.filter((p) => !was.includes(p)), was.filter((p) => !now.includes(p))];
     return [...(more.length ? [`Can now: ${more.map(right).join(", ")}`] : []), ...(less.length ? [`Can no longer: ${less.map(right).join(", ")}`] : [])];
+  }
+  if (e.action === "drawer.closed") {
+    const off = Number(after.amount_minor) - Number(before.amount_minor);
+    return off ? [`${money(Math.abs(off), String(after.currency))} ${off < 0 ? "short" : "over"}`, ...(typeof after.reason === "string" ? [after.reason] : [])] : ["It matched"];
   }
   return [];
 }

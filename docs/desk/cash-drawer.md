@@ -21,8 +21,17 @@ Cash can be taken only while a drawer is open.
 ## Count it
 
 1. Open **More**, **Cash drawer** again. Or press **Count and close** under **Sales**, **Cash drawers**.
-2. Count everything in the drawer, and write the sum. What it should be is shown after that, so that the count is a real one.
-3. If it is not right, write what happened.
-4. Press **Close drawer**.
+2. Count everything in the drawer, write the sum and press **Close drawer**.
+3. If Harbor says it is not what should be there, count once more. If it stays the same, write what happened and press **Close drawer** again.
+
+Harbor then shows what was in the drawer to begin with, what was taken, and what is short or over. It does not say so before the count, so that the count is a real one.
 
 A difference goes in the books with your note and your name.
+
+## Who sees which drawer
+
+**Sales**, **Cash drawers** lists the drawers you opened yourself, the open one and the earlier ones. Whoever may see the club's billing, such as Club manager or Finance, sees the drawers of everybody.
+
+**Sales**, **Did not add up** lists every drawer that was short or over, with the reason somebody wrote. It is for whoever may see the club's billing. **Activity** has the same, beside everything else that person did.
+
+A drawer is counted by whoever opened it, or by a manager. Everybody at that desk can take cash while it is open.
