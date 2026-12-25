@@ -123,6 +123,7 @@ Harbor looks for work that should be done once an hour and writes down what is n
 | --- | --- | --- |
 | `billing_stopped` | A billing run has not moved for two hours | Open the run under **Billing**. If it stands still, look at the log of `worker` |
 | `memberships_late` | Memberships whose day has come were not changed | Search the log of `worker` for `could not be brought up to date` |
+| `zone_rules` | The program and its database do not agree on the clock of a club | [The clock of a club is not certain](updating.md#time-zones) |
 | `events_late` | Your other software has not heard of changes for two hours | Look at the log of `worker` |
 | `who_owes` | The list of who owes was not what the ledger says, and was put right. Nobody was charged by it | The line says which club and how many payers. [Open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
 | `not_held` | A payment had failed, and its card or bank account was not kept from being charged. That is put right | The line says which payment. Open it, look whether the same way to pay was charged since, and [open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |

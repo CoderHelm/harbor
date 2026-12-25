@@ -18,6 +18,7 @@ use crate::app::App;
 use crate::change::event;
 use crate::db::{fixed, lock_key};
 use crate::error::{BUSY, Error, Result};
+use crate::zones::UNSURE;
 
 /// So often Harbor tries by itself.
 pub(super) const MOST: i32 = 5;
@@ -51,6 +52,7 @@ pub(super) fn words(e: &Error) -> &'static str {
     }
     match e {
         Error::Told(p) if p.detail == BUSY => "Somebody else was changing the same thing for too long.",
+        Error::Told(p) if p.kind == UNSURE => "Harbor and its database do not agree on the clock of this club, so nothing is billed until they do.",
         _ => "Something went wrong in Harbor, and its log says what.",
     }
 }

@@ -101,7 +101,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let (club, name, payer) = row.ok_or_else(|| Error::not_found("account"))?;
     caller.need_of(super::accounts::shown_by(&mut *app.pool.acquire().await?, id).await?, club, "account")?;
     let agreements = sqlx::query_as(
-        "SELECT g.method_id, g.kind, m.label, g.how, (g.agreed_at AT TIME ZONE c.time_zone)::date AS agreed_on, g.agreed_at, g.words, g.words_version, g.came_from, g.browser, g.recorded_by ->> 'name' AS recorded_by
+        "SELECT g.method_id, g.kind, m.label, g.how, platform.local(g.agreed_at, c.zone_moments, c.zone_offsets)::date AS agreed_on, g.agreed_at, g.words, g.words_version, g.came_from, g.browser, g.recorded_by ->> 'name' AS recorded_by
          FROM billing.agreement g JOIN billing.account a ON a.id = g.account_id JOIN platform.club c ON c.id = a.club_id LEFT JOIN billing.payment_method m ON m.id = g.method_id WHERE g.account_id = $1
          UNION ALL SELECT m.id, m.kind, m.label, 'brought', m.agreed_on, NULL, NULL, NULL, NULL, NULL, NULL FROM billing.payment_method m WHERE m.account_id = $1 AND m.agreed_on IS NOT NULL
          ORDER BY agreed_on DESC, agreed_at DESC NULLS LAST LIMIT 200",
