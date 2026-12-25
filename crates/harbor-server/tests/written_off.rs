@@ -340,6 +340,28 @@ async fn no_other_amount_can_stand_on_a_bill_as_written_off(pool: PgPool) {
     assert!(sqlx::query("UPDATE billing.invoice SET total_minor = 1, net_minor = 1 WHERE id = $1").bind(bill).execute(&w.pool).await.is_err());
 }
 
+/// A server from before the sum stood on the bill saves a write off straight into the table.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_write_off_saved_without_the_sum_is_counted(pool: PgPool) {
+    let (w, bill) = unpaid(pool).await;
+    let put = "INSERT INTO billing.settlement (id, invoice_id, amount_minor, kind, source_id) VALUES (gen_random_uuid(), $1, $2, 'write_off', $1)";
+    for (minor, sum) in [(4_000, 4_000), (1_500, 5_500), (-2_000, 3_500)] {
+        sqlx::query(put).bind(bill).bind(minor).execute(&w.pool).await.unwrap();
+        assert_eq!(w.number("SELECT written_off_minor FROM billing.invoice WHERE club_id = $1").await, sum);
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_credit_notes_at_once_both_lower_what_was_written_off(pool: PgPool) {
+    let (w, bill) = unpaid(pool).await;
+    write_off(&w, None).await;
+    let (path, body) = (format!("/v1/invoices/{bill}/credit"), |minor: i64| json!({ "amount_minor": minor, "reason": "Billed by mistake" }));
+    let (one, two) = tokio::join!(w.ask("POST", &path, body(3_000)), w.ask("POST", &path, body(2_000)));
+    assert_eq!((one.status, two.status), (StatusCode::CREATED, StatusCode::CREATED), "{} {}", one.body, two.body);
+    assert_eq!(books(&w).await, [0, 0, PRICE - 5_000, PRICE - 5_000]);
+    assert_eq!(stands(&w, bill).await, ("written_off".into(), 0));
+}
+
 /// What the check of the billing run says of the only membership in it.
 async fn in_the_check(w: &World) -> String {
     let run = w.text("SELECT id::text FROM billing.run WHERE club_id = $1").await.remove(0);
