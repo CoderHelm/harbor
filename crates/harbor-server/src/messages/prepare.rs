@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use harbor_core::zone::Zone;
 use serde_json::Value;
 use sqlx::types::Json;
