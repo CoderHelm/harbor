@@ -122,6 +122,8 @@ async fn sales_say_what_kind_they_are_and_money_that_went_back_is_below_zero(poo
     assert_eq!(kinds("where=person_id:empty:yes").await, ["sale"]);
     assert_eq!(each(&p.staff, list, "sort=amount", "amount_minor").await, ["-500", "300", "800"]);
     assert_eq!(kinds("where=amount:under:0").await, ["return"]);
+    assert_eq!(kinds("where=amount:over:0&where=currency:any:USD").await.len(), 2);
+    assert_eq!(kinds("where=amount:over:0&where=currency:any:GBP").await.len(), 0, "an amount is compared in one currency only");
     // By the whole number on the receipt, by the member, and by what was sold.
     assert_eq!(each(&p.staff, list, &format!("search={}", sold["number"]), "id").await, [sold["id"].as_str().unwrap()]);
     assert_eq!(kinds("search=ada%20moss").await.len(), 2);
@@ -146,6 +148,8 @@ async fn the_shelf_says_what_runs_low_and_each_club_has_its_own(pool: PgPool) {
     assert_eq!(names("sort=-on_hand").await, ["Water", "Balls", "Grip"]);
     assert_eq!(names("sort=-missing").await, ["Balls", "Grip", "Water"]);
     assert_eq!(names("where=low:is:yes").await, ["Balls"]);
+    assert_eq!(names("where=price:over:0&where=currency:any:USD").await.len(), 3);
+    assert_eq!(names("where=price:over:0&where=currency:any:GBP").await.len(), 0);
     assert_eq!(names("search=drinks").await, ["Water"]);
     assert_eq!(names("search=bc-ba").await, ["Balls"]);
     assert_eq!(names(&format!("scope=club:{}", p.other_club)).await, ["Grip"]);

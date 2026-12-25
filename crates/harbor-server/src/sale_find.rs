@@ -36,6 +36,7 @@ const SALES: List = List {
         Field::new("amount", Holds::Money)
             .is("CASE WHEN r.kind = 'return' THEN -r.total_minor ELSE r.total_minor END")
             .of("r.currency")
+            .within("r.currency = {currency}")
             .sort(&["CASE WHEN r.kind = 'return' THEN -r.total_minor ELSE r.total_minor END"]),
         Field::new("by_id", Holds::Id).is("r.actor ->> 'id' = ANY({}::text[])"),
         Field::new("person_id", Holds::Id).is("r.person_id = ANY({})").empty("r.person_id IS NULL"),

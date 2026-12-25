@@ -23,7 +23,7 @@ const STOCK: List = List {
     fields: &[
         Field::new("name", Holds::Text).sort(&["lower(i.name)"]),
         Field::new("category", Holds::Text).empty("i.category IS NULL").sort(&["coalesce(lower(i.category), '')"]),
-        Field::new("price", Holds::Money).is("r.price_minor").of("r.currency").sort(&["r.price_minor"]),
+        Field::new("price", Holds::Money).is("r.price_minor").of("r.currency").within("r.currency = {currency}").sort(&["r.price_minor"]),
         // What is not counted has no number, and stands after what has one.
         Field::new("on_hand", Holds::Number)
             .is("CASE WHEN i.counted THEN r.on_hand END")
