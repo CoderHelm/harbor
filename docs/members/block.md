@@ -16,6 +16,6 @@ A blocked person cannot buy a membership until the block ends or is lifted, and 
 5. If it should end by itself, tick **Ends by itself** and choose the last day.
 6. Press **Block**.
 
-![The box for a block, with what to stop, a reason and where](../images/block-light.webp)
+![The box for a block, with what to stop, a reason and where](../images/block-wide-light.webp)
 
 The block stands in red at the top of the person's page. To end it, press **Lift the block** there.
