@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
 
-use crate::bank::{Back, Event, Next, State, Stored};
+use crate::bank::{Back, Charge, Event, Next, State, Stored};
 use crate::old::KEY as OLD_KEY;
 use crate::world::{Account, ELSEWHERE, FINANCE, MERCHANT, Member, OTHER_KEY, OTHERS, World, list, number, shopper, string, token};
 
@@ -681,16 +681,23 @@ impl Places {
         self.w.deliver().await.map(drop)
     }
 
-    /// The provider was never asked to charge what it does not have any more.
-    pub async fn nobody_asks_for_what_is_gone(&self) -> Result<()> {
-        let asked = self.w.book().await?.not_held;
-        ensure!(asked.is_empty(), "the provider was asked for a card that is gone: {asked:?}");
+    /// The provider says that it deleted this card, and Harbor hears of it. Gives how often it was asked for until then.
+    pub async fn card_is_gone(&self, month: usize) -> Result<usize> {
+        self.w.bank(Event::StoredIsGone { token: self.months[month].token() }).await?;
+        self.w.deliver().await?;
+        Ok(self.charges_to_the_card(month).await?.len())
+    }
+
+    /// No club asked for this card again. The stand-in provider would still take it, so that such a charge is seen.
+    pub async fn nobody_asks_for_what_is_gone(&self, month: usize, before: usize) -> Result<()> {
+        let asked = self.charges_to_the_card(month).await?;
+        ensure!(asked.len() == before, "the provider was asked for a card that is gone: {:?}", &asked[before..]);
         Ok(())
     }
 
-    pub async fn card_is_gone(&self, month: usize) -> Result<()> {
-        self.w.bank(Event::StoredIsGone { token: self.months[month].token() }).await?;
-        self.w.deliver().await.map(drop)
+    async fn charges_to_the_card(&self, month: usize) -> Result<Vec<Charge>> {
+        let token = self.months[month].token();
+        Ok(self.w.book().await?.charges.into_iter().filter(|c| c.token == token).collect())
     }
 
     /// A debit that had arrived is taken back, because the payer says that they never allowed it.
