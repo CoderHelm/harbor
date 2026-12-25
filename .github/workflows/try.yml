@@ -1,0 +1,60 @@
+name: One card
+
+on:
+  push:
+    branches: [try-stories]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  itself:
+    name: itself
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt -p harbor-proof --check
+      - run: cargo clippy --locked -p harbor-proof --all-targets --features stories,beside,people,links,teams,updated -- -D warnings
+        if: ${{ !cancelled() }}
+      - run: python3 crates/harbor-proof/breaks.py --look
+        if: ${{ !cancelled() }}
+      - run: cargo test --locked -p harbor-proof --lib
+        if: ${{ !cancelled() }}
+
+  stories:
+    name: ${{ matrix.story }}
+    needs: itself
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - {story: server, path: server, parts: places, filter: "an_old_charge_that_may_mean_two_clubs", skip: ""}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: stories-${{ matrix.path }}
+          save-if: false
+      - shell: bash
+        env:
+          PROOF_PATH: ${{ matrix.path }}
+          PROOF_PARTS: ${{ matrix.parts }}
+          PROOF_PLACES: "12"
+          PROOF_LIMIT: "3300"
+          FILTER: ${{ matrix.filter }}
+          PROOF_SKIP: ${{ matrix.skip }}
+        run: crates/harbor-proof/run.sh "$FILTER"

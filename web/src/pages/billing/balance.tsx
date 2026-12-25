@@ -6,7 +6,7 @@ import { date, dayOf, many, money } from "../../format";
 import { useSession } from "../../session";
 import { Area, Bone, Button, DateField, Dialog, Failed, Field, Menu, MoneyField, Problem, toast } from "../../ui";
 import { TakePayment } from "./payment";
-import { followed, useAccounts, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
 type Debt = Schemas["Debt"];
@@ -31,7 +31,7 @@ type Off = { id: string; amount_minor: number; reason: string; by?: string | nul
 
 /** What a person owes at each club, inside a panel. With `full` also what was done about it and what comes next. */
 export function Balances({ person, full }: { person: string; full?: boolean }) {
-  const q = useAccounts(person);
+  const q = useQuery({ queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })) });
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Waiting />;
   const owing = q.data.filter((a) => a.owes_minor > 0);
@@ -39,14 +39,14 @@ export function Balances({ person, full }: { person: string; full?: boolean }) {
 }
 /** The same for one payer at one club, who can be a company. */
 export function BalanceOf({ debt }: { debt: Debt }) {
-  const q = useQuery({ queryKey: ["billing", "account", debt.account_id], queryFn: () => ask(api.GET("/v1/billing/accounts/{id}", { params: { path: { id: debt.account_id } } })), refetchInterval: (it) => followed([it.state.data]) });
+  const q = useQuery({ queryKey: ["billing", "account", debt.account_id], queryFn: () => ask(api.GET("/v1/billing/accounts/{id}", { params: { path: { id: debt.account_id } } })) });
   return q.error ? <Failed error={q.error} again={() => q.refetch()} /> : q.data ? <Balance account={q.data} debt={debt} full /> : <Waiting />;
 }
 const Waiting = () => <div className="owing"><b><Bone width="12ch" /></b><p><Bone width="30ch" /></p></div>;
 
 function Balance({ account: a, debt = a.debt ?? undefined, at, full }: { account: Account; debt?: Debt; at?: boolean; full?: boolean }) {
   const [asking, setAsking] = useState<"pay" | "promise" | "off">(), writes = useCan(a.club_id)("billing.write"), d = debt, close = () => setAsking(undefined);
-  const charge = useDo((_: void, key) => ask(api.POST("/v1/billing/debts/{id}/charge", { params: { path: { id: d!.id! } }, headers: key })), ({ debt }) => toast(debt?.in_flight ? "A payment is on its way. The answer comes up here by itself." : debt?.last_state === "declined" ? happened(debt) : "Charged again."));
+  const charge = useDo((_: void, key) => ask(api.POST("/v1/billing/debts/{id}/charge", { params: { path: { id: d!.id! } }, headers: key })), () => toast("Charged again."));
   const drop = useDo((_: void, key) => ask(api.POST("/v1/billing/debts/{id}/promise", { params: { path: { id: d!.id! } }, headers: key, body: { on: null, amount_minor: null, note: null } })), () => toast("The promise is taken away."));
   const off = d?.write_off as Off | null | undefined, [then, on] = d ? after(d) : [];
   const facts: [string, ReactNode][] = !d || !full ? [] : [
