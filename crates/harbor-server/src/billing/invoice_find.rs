@@ -99,10 +99,11 @@ const INVOICES: List = List {
 };
 
 /// The same list where only what is paid is wanted. Each invoice is looked up among what is open, and no day is worked out for that.
+/// The invoice is named in WHERE and not in ON, or the database guesses badly how many are found.
 const PAID: List = List {
     fields: fields!(Field::new("status", Holds::OneOf(STATES)).is(
         "r.kind = 'invoice' AND r.written_off_minor = 0 AND r.total_minor <> (SELECT coalesce(sum(total_minor), 0) FROM billing.invoice WHERE credits_id = r.id)
-          AND NOT EXISTS (SELECT 1 FROM billing.open_invoice k JOIN billing.owing w ON w.account_id = r.account_id AND w.open_minor > 0 WHERE k.invoice_id = r.id)",
+          AND NOT EXISTS (SELECT 1 FROM billing.open_invoice k, billing.owing w WHERE k.invoice_id = r.id AND w.account_id = r.account_id AND w.open_minor > 0)",
     )),
     ..INVOICES
 };
@@ -111,7 +112,7 @@ const PAID: List = List {
 const WRITTEN_OFF: List = List {
     fields: fields!(Field::new("status", Holds::OneOf(STATES)).is(
         "r.written_off_minor > 0 AND r.total_minor <> (SELECT coalesce(sum(total_minor), 0) FROM billing.invoice WHERE credits_id = r.id)
-          AND NOT EXISTS (SELECT 1 FROM billing.open_invoice k JOIN billing.owing w ON w.account_id = r.account_id AND w.open_minor > 0 WHERE k.invoice_id = r.id)",
+          AND NOT EXISTS (SELECT 1 FROM billing.open_invoice k, billing.owing w WHERE k.invoice_id = r.id AND w.account_id = r.account_id AND w.open_minor > 0)",
     )),
     ..INVOICES
 };

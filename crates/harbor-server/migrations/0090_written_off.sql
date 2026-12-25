@@ -87,3 +87,7 @@ BEGIN
     END IF;
   END LOOP;
 END $$;
+
+-- A new column is not measured by itself, and until then the database takes nearly every invoice for written off.
+ANALYZE billing.invoice (written_off_minor);
+ANALYZE billing.open_invoice;
