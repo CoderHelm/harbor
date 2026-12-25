@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { problems } from "./readable";
-import { test } from "./sign-in";
+import { choosePlan, test } from "./sign-in";
 
 type Row = { id: string; first_name: string; last_name: string };
 const read = async <T>(page: Page, path: string) => (await page.request.get(path)).json() as Promise<T>;
@@ -34,7 +34,7 @@ async function ownClass(page: Page) {
 }
 async function sell(page: Page, person: Row) {
   await page.goto(`/members/join?person=${person.id}`);
-  await page.locator(".plans").getByText("One Club", { exact: true }).click();
+  await choosePlan(page, "One Club");
   await page.getByLabel("Why they join").fill("Walked in");
   await expect(page.getByText("First payment")).toBeVisible();
   await page.getByRole("button", { name: "Start the membership" }).click();
