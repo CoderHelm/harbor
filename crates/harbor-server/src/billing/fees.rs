@@ -282,7 +282,7 @@ pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     if fee.reason == "not_billed" {
         return Err(Error::conflict("This fee comes with the next bill by itself."));
     }
-    let club = settings::club(tx, fee.club_id).await?;
+    let club = settings::to_bill(tx, fee.club_id).await?;
     let (line, why) = (fee.line(&club), fee.reason.clone());
     let (account, _) = with_payers(tx, &club, vec![fee]).await?.remove(0);
     let payer = hold(tx, account).await?;
