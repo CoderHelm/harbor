@@ -10,6 +10,7 @@ const said: Record<string, string> = {
   "gift_card.sold": "Sold a gift card to", "gift_card.used": "Used a gift card for", "deposit.recorded": "Recorded a deposit", "deposit.matched": "Said whose a deposit was", "payout_line.settled": "Settled a line of a payout",
   "write_off.asked": "Asked to write off a debt of", "write_off.approved": "Wrote off a debt of", "write_off.refused": "Refused to write off a debt of", "debt.promised": "Wrote down a promise to pay by",
   "account.updated": "Changed how bills are paid by", "account.blocked": "Blocked for not paying:", "bill.split": "Shared the bill of", "bill.split_changed": "Changed who shares the bill of", "bill.split_ended": "Ended a shared bill of", "bill.split_removed": "Took back a shared bill of",
+  "membership.month_billed": "Billed a month that was left out for", "membership.month_not_billed": "Decided not to bill a month for",
   "booking.fee_billed": "Billed a booking fee to", "booking.fee_waived": "Let a booking fee go for",
   "billing_run.previewed": "Worked out a billing run", "billing_run.compared": "Compared a billing run with another system", "billing_run.approved": "Approved a billing run", "billing_run.started": "Started a billing run",
   "billing_run.paused": "Paused a billing run", "billing_run.resumed": "Went on with a billing run", "billing_run.dropped": "Dropped a billing run", "billing_settings.updated": "Changed the billing setup", "company.billing_changed": "Changed the bills to a company",

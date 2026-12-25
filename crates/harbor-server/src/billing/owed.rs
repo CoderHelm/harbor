@@ -51,6 +51,18 @@ pub struct Owed {
     pub gap: bool,
     /// Another club has not billed its days before these yet.
     waits: bool,
+    /// Older days that cost something and that no run bills any more once these are billed.
+    missed: Vec<Missed>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Missed {
+    addon_id: Option<Uuid>,
+    club_id: Uuid,
+    from: NaiveDate,
+    to: NaiveDate,
+    /// False when nothing says whether another system billed them.
+    known: bool,
 }
 
 impl Owed {
@@ -109,7 +121,14 @@ pub(super) fn once_key(change: Uuid) -> String {
 /// The keys of what these memberships owe once and was billed already.
 pub(super) async fn billed_once(db: &mut PgConnection, all: &[Known]) -> Result<HashSet<String>> {
     let keys: Vec<String> = all.iter().flat_map(|k| &k.life.charges).map(|c| once_key(c.change_id)).collect();
-    let found: Vec<String> = sqlx::query_scalar("SELECT once_key FROM billing.invoice_line WHERE once_key = ANY($1)").bind(keys).fetch_all(db).await?;
+    let found: Vec<String> = sqlx::query_scalar(
+        "SELECT once_key FROM billing.invoice_line WHERE once_key = ANY($1)
+         UNION ALL SELECT 'once:' || change_id FROM billing.missed_days WHERE membership_id = ANY($2) AND change_id IS NOT NULL AND settled_at IS NOT NULL",
+    )
+    .bind(keys)
+    .bind(all.iter().map(|k| k.membership_id).collect::<Vec<_>>())
+    .fetch_all(db)
+    .await?;
     Ok(found.into_iter().collect())
 }
 
@@ -150,7 +169,13 @@ pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Si
 
 /// For each club, month and membership that is asked about, whether [`owed`] finds something there. All of them in one go.
 pub(super) async fn owe(db: &mut PgConnection, asked: &[(Uuid, NaiveDate, Uuid)]) -> Result<Vec<bool>> {
-    let mut out = vec![false; asked.len()];
+    Ok(each(db, asked).await?.iter().map(|found| found.iter().any(|o| o.amount() != 0)).collect())
+}
+
+/// The same, with everything that is owed there.
+pub(super) async fn each(db: &mut PgConnection, asked: &[(Uuid, NaiveDate, Uuid)]) -> Result<Vec<Vec<Owed>>> {
+    let mut out: Vec<Vec<Owed>> = Vec::new();
+    out.resize_with(asked.len(), Vec::new);
     let sql = format!(
         "SELECT x.n - 1 FROM unnest($1::uuid[], $2::uuid[], $3::date[], $4::date[]) WITH ORDINALITY x(id, club_id, first, last, n) JOIN memberships.membership m ON m.id = x.id
          WHERE {} ORDER BY x.n",
@@ -170,15 +195,14 @@ pub(super) async fn owe(db: &mut PgConnection, asked: &[(Uuid, NaiveDate, Uuid)]
         ids.dedup();
         let all = known(db, &ids).await?;
         let (billed, done) = behind(db, &all).await?;
+        let names = names(db, &all).await?;
         let all: HashMap<Uuid, &Known> = all.iter().map(|k| (k.membership_id, k)).collect();
         let from_day = harbor_from(db, &ids).await?;
         for n in may {
             let (club, month, id) = some[n as usize];
             let Some(k) = all.get(&id) else { continue };
             let billed = billed.get(&id).map(Vec::as_slice).unwrap_or_default();
-            let mut found = Vec::new();
-            of(k, club, days(month), Since::LastBilled, billed, from_day.get(&id).copied(), &done, &HashMap::new(), &mut found);
-            out[at * 500 + n as usize] = found.iter().any(|o| o.amount() != 0);
+            of(k, club, days(month), Since::LastBilled, billed, from_day.get(&id).copied(), &done, &names, &mut out[at * 500 + n as usize]);
         }
     }
     Ok(out)
@@ -263,6 +287,7 @@ fn blank(k: &Known, names: &HashMap<Uuid, String>, what: For, cadence: Cadence, 
         plans: life.terms.iter().map(|t| (t.plan_id, t.plan.clone())).collect(),
         gap: false,
         waits: false,
+        missed: Vec::new(),
     }
 }
 
@@ -271,7 +296,8 @@ async fn behind(db: &mut PgConnection, all: &[Known]) -> Result<(HashMap<Uuid, V
     let ids: Vec<Uuid> = all.iter().map(|k| k.membership_id).collect();
     let mut days: HashMap<Uuid, Vec<Billed>> = HashMap::new();
     let rows: Vec<(Uuid, Option<Uuid>, NaiveDate, NaiveDate)> =
-        sqlx::query_as("SELECT membership_id, addon_id, first_day, last_day FROM billing.billed_days WHERE membership_id = ANY($1)")
+        sqlx::query_as("SELECT membership_id, addon_id, first_day, last_day FROM billing.billed_days WHERE membership_id = ANY($1)
+           UNION ALL SELECT membership_id, addon_id, first_day, last_day FROM billing.missed_days WHERE membership_id = ANY($1) AND settled_at IS NOT NULL AND change_id IS NULL")
             .bind(ids)
             .fetch_all(&mut *db)
             .await?;
@@ -324,11 +350,29 @@ fn of(
         let begins = p.addon_id.and_then(|id| life.addons.iter().find(|a| a.id == id)).map_or(life.starts_on, |a| a.from.max(life.starts_on));
         let before = billed.iter().filter(|b| b.addon_id == p.addon_id && b.from < floor).map(|b| b.to).max();
         let open_since = before.map_or(begins, |b| begins.max(b.succ_opt().unwrap_or(b)));
+        let older = open_since.max(ours);
+        let missed = if since == Since::LastBilled && older < floor && !out.iter().any(|o| (o.membership_id, o.what) == (k.membership_id, what)) {
+            let known = harbor_from.is_some() || billed.iter().any(|b| b.addon_id.is_none());
+            unbilled(life, older, floor - Days::new(1), 1, &closed)
+                .into_iter()
+                .filter(|m| m.addon_id == p.addon_id && m.lines.iter().any(|l| l.amount_minor + l.company_minor != 0))
+                .map(|m| Missed {
+                    addon_id: m.addon_id,
+                    club_id: life.term_on(m.from).club_id,
+                    from: m.from,
+                    to: if m.cadence == Cadence::Once { m.from } else { m.to },
+                    known,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         // One that is paid once is billed on its first day, however long it runs.
         let to = if p.cadence == Cadence::Once { p.from } else { p.to };
         out.push(Owed {
             gap: since != Since::Never && p.cadence == Cadence::Monthly && (open_since < floor || what == For::Plan && open_since < ours),
             waits: elsewhere.is_some(),
+            missed,
             lines: p.lines,
             ..blank(k, names, what, p.cadence, p.from, to)
         });
@@ -340,6 +384,62 @@ fn of(
             out.push(Owed { lines: vec![l.clone()], ..blank(k, names, For::Once(change_id), Cadence::Once, l.from, l.to) });
         }
     }
+}
+
+/// Days that no run bills any more, and that nobody has decided about.
+#[derive(FromRow)]
+pub(super) struct Kept {
+    pub id: Uuid,
+    pub club_id: Uuid,
+    pub membership_id: Uuid,
+    addon_id: Option<Uuid>,
+    first_day: NaiveDate,
+    last_day: NaiveDate,
+}
+
+/// What is still owed for each of these, by what is known now. Nothing is, for days somebody billed since, or that cost nothing.
+pub(super) async fn kept(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<Uuid>) -> Result<Vec<(Kept, Vec<Owed>)>> {
+    let rows: Vec<Kept> = sqlx::query_as(
+        "SELECT id, club_id, membership_id, addon_id, first_day, last_day FROM billing.missed_days
+         WHERE settled_at IS NULL AND ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR membership_id = $2) ORDER BY membership_id, first_day, id",
+    )
+    .bind(clubs)
+    .bind(only)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut ids: Vec<Uuid> = rows.iter().map(|r| r.membership_id).collect();
+    ids.dedup();
+    let (mut all, mut billed, mut people): (HashMap<Uuid, Known>, HashMap<Uuid, Vec<Billed>>, HashMap<Uuid, String>) = Default::default();
+    for some in ids.chunks(500) {
+        let found = known(db, some).await?;
+        people.extend(names(db, &found).await?);
+        let days: Vec<(Uuid, Option<Uuid>, NaiveDate, NaiveDate)> =
+            sqlx::query_as("SELECT membership_id, addon_id, first_day, last_day FROM billing.billed_days WHERE membership_id = ANY($1)")
+                .bind(some)
+                .fetch_all(&mut *db)
+                .await?;
+        for (id, addon_id, from, to) in days {
+            billed.entry(id).or_default().push(Billed { addon_id, from, to });
+        }
+        all.extend(found.into_iter().map(|k| (k.membership_id, k)));
+    }
+    let mut out = Vec::new();
+    for r in rows {
+        let Some(k) = all.get(&r.membership_id) else { continue };
+        let mut closed = billed.get(&r.membership_id).cloned().unwrap_or_default();
+        closed.extend(r.first_day.pred_opt().map(|to| Billed { addon_id: r.addon_id, from: NaiveDate::MIN, to }));
+        let what = r.addon_id.map_or(For::Plan, For::Extra);
+        let found = unbilled(&k.life, r.first_day, r.last_day, 1, &closed).into_iter().filter(|p| p.addon_id == r.addon_id);
+        let owed = found.map(|p| {
+            let to = if p.cadence == Cadence::Once { p.from } else { p.to };
+            Owed { lines: p.lines, ..blank(k, &people, what, p.cadence, p.from, to) }
+        });
+        let owed: Vec<Owed> = owed.filter(|o| o.amount() != 0).collect();
+        if !owed.is_empty() {
+            out.push((r, owed));
+        }
+    }
+    Ok(out)
 }
 
 /// Says that Harbor bills a membership for these days. The database refuses a day it has already.
@@ -367,6 +467,22 @@ pub async fn billed(tx: &mut PgConnection, o: &Owed, club: &Club, rates: &Rates)
     .bind(serde_json::to_value(made_of(o))?)
     .execute(&mut *tx)
     .await?;
+    for m in &o.missed {
+        // Whether the days of a membership that was brought over were billed before is only known when something says so.
+        sqlx::query(
+            "INSERT INTO billing.missed_days (id, membership_id, addon_id, club_id, first_day, last_day) SELECT $1, $2, $3, $4, $5, $6
+             WHERE $7 OR NOT EXISTS (SELECT 1 FROM platform.import_record WHERE target_id = $2 AND file = 'memberships') ON CONFLICT DO NOTHING",
+        )
+        .bind(Uuid::now_v7())
+        .bind(o.membership_id)
+        .bind(m.addon_id)
+        .bind(m.club_id)
+        .bind(m.from)
+        .bind(m.to)
+        .bind(m.known)
+        .execute(&mut *tx)
+        .await?;
+    }
     // While another club still has to bill the days before these, the membership is not billed up to here.
     if o.what == For::Plan && !o.waits {
         let last: Option<NaiveDate> = sqlx::query_scalar("SELECT max(last_day) FROM billing.billed_days WHERE membership_id = $1 AND addon_id IS NULL")

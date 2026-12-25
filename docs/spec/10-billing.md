@@ -74,7 +74,7 @@ What a membership costs is worked out in one place, `harbor_core::membership`, f
 - A fee for a late cancel or a no show is on the next bill of whoever pays for the membership the person came with, whatever month the class was in. Somebody without a membership gets a bill of their own, and a company never pays the fee of its staff. Its record is the invoice line too, with `booking:` and the id of the booking. The club chooses the income account and the tax.
 - Staff can let such a fee go with a reason, `POST /v1/bookings/{id}/waive-fee`. When it was billed already, a credit note takes exactly that line and its tax off, once. While the payment for that bill is disputed or on its way back, the fee is let go and stays listed with the reason until somebody gives it back.
 - A fee from before Harbor began to charge for a club or a person is never billed by itself, nor one of a payer whom another system charges again. This goes by the moment it happened, also on the day itself, while dues go by the day. `platform.may_charge_for` says so and `platform.why_not_charged` says why. These stay listed with the reason until somebody bills them once, `POST /v1/bookings/{id}/bill-fee` with a yes that the other system did not charge them, or lets them go.
-- A run looks one month back for days nobody was billed for. Anything older is shown to a person and not billed.
+- A run looks one month back for days nobody was billed for. Older ones wait under **Months not billed**, as the section after the billing run says.
 - Days that were billed stay billed. If a change makes them cost something else afterwards, the next run bills the difference, as the next section says.
 
 ### Corrections to billed days
@@ -119,7 +119,17 @@ A payer's invoice, its ledger lines and how far the membership is billed are sav
 
 Days that nobody was billed for are listed with what they cost, before any tax that is added.
 
-Payers who share a membership are billed in one step, so there is never one half of a shared bill. While another system still charges one of them, or took a payment beside Harbor that nobody has explained, nobody is billed for that membership. The check then names who is in the way and what to do (`in_the_way`), and not only the member's own payer. Once Harbor charges everyone who pays, the next run bills the days it missed. A run looks one month back, so older ones are billed by hand.
+Payers who share a membership are billed in one step, so there is never one half of a shared bill. While another system still charges one of them, or took a payment beside Harbor that nobody has explained, nobody is billed for that membership. The check then names who is in the way and what to do (`in_the_way`), and not only the member's own payer. Once Harbor charges everyone who pays, the next run bills the days it missed.
+
+### Months nobody was billed for
+
+A run that leaves a payer out does not lose the month. `GET /v1/billing/unbilled` lists every month of a club that no bill has, with the member, the days and what they come to, also when later months were billed since. The overview names them for each club under **Waiting for somebody**. A month leaves the list in one of three ways:
+
+- **It is billed.** The next run bills it when it is at most one month back. Later, a person does it with `POST /v1/billing/unbilled/{membership_id}/{month}/bill`. That makes an invoice for each payer, taxed as on that month, and charges nobody. The amount somebody saw is sent along, and another one is refused.
+- **Somebody decides not to bill it**, with `POST /v1/billing/unbilled/{membership_id}/{month}/let-go` and a reason. Activity keeps the name and the reason. It cannot be taken back.
+- **It costs nothing any more**, for example because a freeze was entered afterwards.
+
+Both take a person, never a key, and more than the club's limit is let go only with `billing.refund`. The table `billing.missed_days` keeps each day once, and the database refuses a bill of a run for days that were settled there. A later change of the membership does not correct these days. Days that another system billed are never listed, and neither is a gap that may be one of its bills. Whoever another system charges now stays on the list and cannot be billed.
 
 ### Days billed by the old system
 
@@ -306,7 +316,7 @@ Each counts at the clubs a person has it for. A record of another club answers a
 
 ## Events
 
-`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived`, `billing.nobody_charges`, `billing.returns_high`, `billing_run.trouble`, `payment.pending_long`, `payment.needs_a_person`, `old_payment.needs_a_person`, `notice.needs_a_person`, `payment_method.renewed`, `payment_method.new_details` and others by the same pattern. They carry ids, and the cause where there is one, and no names or amounts.
+`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived`, `billing.nobody_charges`, `billing.returns_high`, `billing_run.trouble`, `membership.month_billed`, `membership.month_not_billed`, `payment.pending_long`, `payment.needs_a_person`, `old_payment.needs_a_person`, `notice.needs_a_person`, `payment_method.renewed`, `payment_method.new_details` and others by the same pattern. They carry ids, and the cause where there is one, and no names or amounts.
 
 Several payers can use one bank account. When a permission is taken back or an account turns out to be closed, Harbor stops it for all of them. It knows that accounts are the same from what the provider said when they were stored, or when they were last looked up with **Look them all up** on the page that moves payments. For an account that was stored before Harbor kept this and never looked up since, only the payer whose debit came back is stopped. A look at the provider counts from the next debit that comes back.
 

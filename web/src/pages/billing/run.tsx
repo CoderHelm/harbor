@@ -29,7 +29,7 @@ const oddWords = (all: string[]) => all.map((o, n) => { const text = odd[o] ?? o
 const itemWord: Record<string, string> = { new: "Waiting", invoiced: "Billed, not charged yet", charging: "Being charged", paid: "Paid", pending: "On its way", declined: "Refused", unknown: "No answer yet", billed: "Invoice sent", nothing: "Nothing to pay", held: "Held back", gone: "Nothing owed any more" };
 const bad = ["declined", "unknown", "held"];
 const leftOver: Record<string, string> = { not_billed: "Not billed", no_price: "Nothing says what it costs", not_paid: "Not paid", unknown: "No answer from the provider", paid_too_much: "Paid more than the bill", cost_changed: "Costs something else now", credit_unclear: "A credit to explain", payment_open: "The payment for those days is still open", other_club: "Has moved to another club", other_system: "Still charged by the other system" };
-const excuse: Record<string, string> = { endless_freeze: "Frozen, and nothing ends it", frozen: "Frozen", free: "Free of charge", paid_ahead: "Paid ahead", billed_before: "Billed by the system before" };
+const excuse: Record<string, string> = { endless_freeze: "Frozen, and nothing ends it", frozen: "Frozen", free: "Free of charge", paid_ahead: "Paid ahead", billed_before: "Billed by the system before", by_hand: "Billed by hand afterwards", let_go: "Somebody decided not to bill it" };
 const settled: Record<string, string> = { paid: "Paid", on_its_way: "On its way", invoiced: "Sent an invoice" };
 
 export function RunPage() {

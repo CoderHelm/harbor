@@ -25,6 +25,7 @@ fn spec() -> Vec<(String, String, String)> {
         for (method, about) in methods.as_object().unwrap() {
             let filled = path.split('/').map(|part| match part {
                 "{day}" => "2030-01-07",
+                "{month}" => "2030-01-01",
                 "{width}" => "320",
                 part if part.starts_with('{') && part.ends_with('}') => NOBODY,
                 part => part,

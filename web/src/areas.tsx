@@ -14,6 +14,7 @@ import { Payments } from "./pages/billing/payments";
 import { RunPage } from "./pages/billing/run";
 import { SharePage } from "./pages/billing/share";
 import { Runs } from "./pages/billing/runs";
+import { Unbilled } from "./pages/billing/unbilled";
 import { Setup } from "./pages/billing/setup";
 import { Member } from "./pages/member";
 import { Members } from "./pages/lists/members";
@@ -91,6 +92,7 @@ export const places: Place[] = [
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["memberships.write", "billing.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
   { area: "Members", name: "Scheduled changes", to: "/coming", page: Coming, needs: ["memberships.write", "billing.read"], also: "planned freezes leaving upcoming" },
   { area: "Billing", name: "Billing runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage, "pretend-pay/:id": PretendToPay }, below: { "share/:id": oneMember, "stored/:id": oneMember, "pretend/:id": oneMember, "pretend-pay/:id": oneMember }, also: "bill month charge" },
+  { area: "Billing", name: "Months not billed", to: "/unbilled", page: Unbilled, needs: ["billing.read"], linked: true, also: "missed left out unbilled" },
   { area: "Billing", name: "Unpaid", to: "/owed", page: Unpaid, needs: ["billing.read"], also: "debt late failed payments declined" },
   { area: "Billing", name: "Invoices", to: "/invoices", page: Invoices, needs: ["billing.read"], inner: { ":id": InvoicePage }, below: { ":id": oneMember }, also: "bills credit notes" },
   { area: "Billing", name: "Payments", to: "/payments", page: Payments, needs: ["billing.read"], also: "charges refunds money" },

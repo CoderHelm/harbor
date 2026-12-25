@@ -73,7 +73,7 @@ const n = (many: number, one: string, more: string) => `${count(many)} ${many ==
 /** What waits for somebody at a club. */
 function waiting(b: Pick<Schemas["Waits"], "needs_person" | "answer_soon" | "decide" | "write_offs" | "unanswered" | "look" | "unmatched"> & { left_out: Schemas["LeftOutOfRun"][] }) {
   const all: Thing[] = [
-    ...b.left_out.map((l) => ({ n: l.payers, say: `${n(l.payers, "payer was", "payers were")} not billed for ${monthName(l.month)}`, to: `/billing/${l.run_id}?state=held` })),
+    ...b.left_out.map((l) => ({ n: l.payers, say: `${n(l.payers, "payer was", "payers were")} not billed for ${monthName(l.month)}`, to: `/unbilled#${l.month}` })),
     { n: b.answer_soon, say: `${n(b.answer_soon, "dispute", "disputes")} to answer within three days`, to: "/owed?filter=decide" },
     { n: b.needs_person, say: n(b.needs_person, "payer needs a call", "payers need a call"), to: "/owed?filter=person" },
     { n: b.decide, say: n(b.decide, "payment to decide on", "payments to decide on"), to: "/owed?filter=decide" },
