@@ -2,14 +2,15 @@
 //! in some other zone must not move it to the day before or after.
 
 use chrono::{DateTime, Days, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
-use chrono_tz::Tz;
+
+use crate::zone::Zone;
 
 /// A time that no rule turns into one day.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotADay;
 
 /// The first moment of a day in a place. Where clocks go forward at midnight it is later.
-fn begins(day: NaiveDate, zone: Tz) -> Option<DateTime<Utc>> {
+fn begins(day: NaiveDate, zone: Zone) -> Option<DateTime<Utc>> {
     (0..4).find_map(|n| {
         let at = day.and_hms_opt(n / 2, n % 2 * 30, 0)?;
         zone.from_local_datetime(&at).earliest().map(|t| t.with_timezone(&Utc))
@@ -19,7 +20,7 @@ fn begins(day: NaiveDate, zone: Tz) -> Option<DateTime<Utc>> {
 /// Reads `2030-01-31`, or a time that stands for a day: the first or last moment of it, by the
 /// clock it is written in or by the club's. Any other time is refused, since it names no day.
 /// None when the text is not in this form at all.
-pub fn day(text: &str, zone: Tz) -> Option<Result<NaiveDate, NotADay>> {
+pub fn day(text: &str, zone: Zone) -> Option<Result<NaiveDate, NotADay>> {
     let text = text.trim();
     let head = text.get(..10)?;
     let written = NaiveDate::parse_from_str(head, "%Y-%m-%d").ok()?;

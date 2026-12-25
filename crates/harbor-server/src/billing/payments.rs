@@ -14,6 +14,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::paying::{Next, cause};
+use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Connection, FromRow, PgConnection};
@@ -2996,7 +2997,7 @@ impl PaymentRow {
     /// Says what goes for a payment that was not collected on the day it is read.
     fn told_at(mut self, now: DateTime<Utc>) -> Self {
         if let Some(since) = self.missing_since {
-            let day = since.with_timezone(&self.time_zone.parse().unwrap_or(chrono_tz::UTC)).format("%-d %B %Y");
+            let day = since.with_timezone(&Zone::of_club(&self.time_zone)).format("%-d %B %Y");
             self.look = Some(format!(
                 "The provider paid this out and took it back, because the money never reached it. It has been missing since {day} and can still arrive. If this is charged again now, the payer can pay twice. Until somebody decides, Harbor charges nothing by itself."
             ));
@@ -3023,7 +3024,7 @@ impl PaymentRow {
                 failures::NOT_COLLECTED
             ));
         } else if let Some(look) = self.look.as_deref().filter(|l| l.contains(failures::NOT_COLLECTED)) {
-            let day = until.with_timezone(&self.time_zone.parse().unwrap_or(chrono_tz::UTC)).format("%-d %B");
+            let day = until.with_timezone(&Zone::of_club(&self.time_zone)).format("%-d %B");
             let until = format!("{} It can still manage by itself until {day}, so do not charge it again.", failures::NOT_COLLECTED);
             self.look = Some(look.replace(failures::NOT_COLLECTED, &until));
         }
@@ -3250,7 +3251,7 @@ const JUST_NOW: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 /// With a bill, one that was taken for another bill does not count.
 async fn just_taken(tx: &mut PgConnection, payer: &Payer, bill: Option<Uuid>, amount: Option<i64>) -> Result<Option<String>> {
     let last: Option<(i64, String, String)> = sqlx::query_as(
-        "SELECT p.taken_minor, trim(to_char(coalesce(p.settled_at, p.created_at) AT TIME ZONE c.time_zone, 'FMHH12:MI AM')),
+        "SELECT p.taken_minor, trim(to_char(platform.local(coalesce(p.settled_at, p.created_at), c.zone_moments, c.zone_offsets), 'FMHH12:MI AM')),
            CASE WHEN p.cause = 'link' THEN 'the payer, on a page' ELSE coalesce(p.actor ->> 'name', 'Harbor') END
          FROM billing.payment p JOIN platform.club c ON c.id = p.club_id
          WHERE p.account_id = $1 AND p.state = 'paid' AND ($2::bigint IS NULL OR p.taken_minor = $2) AND coalesce(p.settled_at, p.created_at) > $3

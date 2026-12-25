@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::membership::{Built, Cadence, Change, Cover, Freeze, Life, Price, State, Term, What, build, within};
+use harbor_core::zone::Zone;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::types::Json;
@@ -73,8 +74,9 @@ pub struct Record {
     now_known_as: Arc<HashMap<Uuid, Uuid>>,
 }
 
+/// The day it is at a club with this zone.
 pub fn today_in(zone: &str, now: DateTime<Utc>) -> NaiveDate {
-    zone.parse::<chrono_tz::Tz>().map_or(now.date_naive(), |z| now.with_timezone(&z).date_naive())
+    now.with_timezone(&Zone::of_club(zone)).date_naive()
 }
 
 pub async fn club_today(db: &mut PgConnection, club: Uuid) -> Result<NaiveDate> {
