@@ -1,12 +1,12 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { date, dayOf, moment, money } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Problem, SidePanel, Sum, Tick, toast } from "../../ui";
 import { Decision } from "./decide";
-import { how, lately, paymentWord, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { how, paymentWord, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
 type Payment = Schemas["Payment"];
@@ -71,25 +71,10 @@ export function TakePayment({ account: a, invoice, amount, onClose }: { account:
   );
 }
 
-/** Whether the provider has yet to say something about a payment, or about a refund that was just asked for. */
-const waits = (p?: Payment) => p?.state === "sent" || Boolean(p?.refunds.some((r) => r.state === "sent" && lately(r.created_at)));
-
-/** Reads a payment again until there is an answer. Then the lists behind it are read again too. */
-function usePayment(id: string, first?: Payment) {
-  const client = useQueryClient(), waited = useRef(false);
-  const q = useQuery({ queryKey: ["billing", "payment", id], initialData: first, queryFn: () => ask(api.GET("/v1/payments/{id}", { params: { path: { id } } })), refetchInterval: (it) => (waits(it.state.data) ? 1500 : false) });
-  const open = waits(q.data);
-  useEffect(() => {
-    if (waited.current && !open) for (const k of ["billing", "person", "people", "list"]) client.invalidateQueries({ queryKey: [k] });
-    waited.current = open;
-  }, [client, open]);
-  return q;
-}
-
-/** What became of a charge, as soon as it is known. */
+/** A charge that is still open is read again until there is an answer. */
 function Answer({ id, first }: { id: string; first: Payment }) {
-  const p = usePayment(id, first).data ?? first;
-  return <p role="status" className={p.state === "declined" ? "problem" : undefined}>{tell(p)}</p>;
+  const q = useQuery({ queryKey: ["billing", "payment", id], initialData: first, queryFn: () => ask(api.GET("/v1/payments/{id}", { params: { path: { id } } })), refetchInterval: (it) => (it.state.data?.state === "sent" ? 1500 : false) });
+  return <p role="status" className={q.data.state === "declined" ? "problem" : undefined}>{tell(q.data)}</p>;
 }
 
 /** The provider took something else than it was asked for, such as another currency. */
@@ -98,7 +83,7 @@ const tookOther = (p: Payment) => p.state === "unknown" && Boolean(p.provider_re
 /** One payment beside its list: what it paid, what was given back, and what can be done with it. */
 export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for a refund of this much at once. */ refund?: number; onClose: () => void }) {
   const [refunding, setRefunding] = useState(Boolean(refund));
-  const q = usePayment(id);
+  const q = useQuery({ queryKey: ["billing", "payment", id], queryFn: () => ask(api.GET("/v1/payments/{id}", { params: { path: { id } } })), refetchInterval: (it) => (it.state.data?.state === "sent" ? 1500 : false) });
   const again = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/ask", { params: { path: { id } }, headers: key })), (p) => toast(tell(p)));
   const looked = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/looked", { params: { path: { id } }, headers: key })), () => toast("Marked as looked at."));
   const [lettingGo, setLettingGo] = useState(false);
