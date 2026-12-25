@@ -327,3 +327,24 @@ async fn a_dispute_does_not_hide_that_money_came_twice(pool: PgPool) {
         w.sound().await;
     }
 }
+
+/// Money the member never agreed to pay is theirs, so it waits for somebody in the same way.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn more_than_was_asked_for_is_listed_until_somebody_decides(pool: PgPool) {
+    let w = billing_help::club(app(pool.clone()), "more", &["silent"]).await;
+    w.billed().await;
+    let payment = w.last(0).await.0;
+    told(&w, paid(payment, PRICE + 500)).await;
+    assert_eq!((stand(&w).await, still_twice(&w).await), ((0, 500), Some(500)));
+    assert!(look(&w, payment).await.starts_with("More was taken than was asked for: 5.00 USD is still on this account."));
+    let looked = w.ask("POST", &format!("/v1/payments/{payment}/looked"), json!({})).await;
+    assert_eq!((looked.status, looked.body["type"].as_str()), (StatusCode::CONFLICT, Some("paid_twice")));
+    let towels = json!({ "account_id": w.accounts[0], "lines": [{ "description": "Towels", "amount_minor": 2_000 }] });
+    w.done("POST", "/v1/invoices", towels.clone()).await;
+    assert_eq!(stand(&w).await, (2_000, 500), "it pays no other bill by itself");
+    w.done("POST", &format!("/v1/payments/{payment}/keep-credit"), json!({ "reason": "They said so" })).await;
+    assert_eq!(still_twice(&w).await, None);
+    w.done("POST", "/v1/invoices", towels).await;
+    assert_eq!(stand(&w).await, (3_500, 0));
+    w.sound().await;
+}

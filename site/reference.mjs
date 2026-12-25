@@ -256,8 +256,8 @@ export const REFERENCE = [
       ["letGoOfPayment", "Stop waiting for a payment", "Ends the wait for a payment, after a person has looked in the provider's own records. How long to wait first depends on how it was paid: `409` until then. Nothing is charged from the payer automatically until someone allows it."],
       ["pretendToPay", "Finish a payment in the demo", "Finishes the page of the demo provider. It sends the same signed notice a real provider would."],
       ["makePayLink", "Create a payment link", "Creates a link with which a payer pays what is due. It replaces the link made before, and works for 30 days."],
-      ["markPaymentLookedAt", "Mark a payment as reviewed", "Clears the mark on a payment that a person has looked at. Refused with `paid_twice` while money that came twice is still on the account."],
-      ["keepPaymentAsCredit", "Keep a double payment as credit", "Keeps what came twice as account credit, with a reason. It pays the next bills from then on. Only a person who signed in can do this."],
+      ["markPaymentLookedAt", "Mark a payment as reviewed", "Clears the mark on a payment that a person has looked at. Refused with `paid_twice` while money that came twice, or was never asked for, is still on the account."],
+      ["keepPaymentAsCredit", "Keep a double payment as credit", "Keeps what came twice, or was never asked for, as account credit, with a reason. It pays the next bills from then on. Only a person who signed in can do this."],
     ] },
     { slug: "failed-payments", name: "Failed payments", object: "Failure", about: "Payments that did not work or came back, and what a person decides about them.", routes: [
       ["listPaymentFailures", "List failed payments", "Lists the latest 500 payments that did not work or came back, and what follows from each, the soonest deadline first."],

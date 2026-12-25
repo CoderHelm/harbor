@@ -1213,7 +1213,11 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
                 return item_said(tx, &pay, "unknown", None).await;
             }
             let surplus = pay.cause != "link" && !still_owed(tx, id, payer.id, pay.amount_minor).await?;
-            let look = if *amount_minor != pay.amount_minor {
+            let more = *amount_minor > pay.amount_minor;
+            let look = if more {
+                let less_owed = pay.cause == "link" && ledger::owes(tx, payer.id).await? < pay.amount_minor;
+                Some(if less_owed { format!("{TOOK_MORE} {LINK_SURPLUS}") } else { TOOK_MORE.into() })
+            } else if *amount_minor != pay.amount_minor {
                 Some(format!(
                     "The provider took {} and was asked for {}.",
                     harbor_core::money::format(*amount_minor, currency),
@@ -1243,7 +1247,7 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
                 works_here(tx, method).await?;
             }
             stops::here().await;
-            if surplus {
+            if surplus || more {
                 took_too_much(tx, &club, &payer, &pay, *amount_minor, &actor).await?;
             } else {
                 took(tx, &club, &payer, &pay, *amount_minor, &actor).await?;
@@ -1427,20 +1431,28 @@ pub(super) const SURPLUS: &str = "Less was owed when the provider took this. Wha
 const LINK_SURPLUS: &str = "They paid with a link, and less was owed by then. The rest is their credit. See whether it has to be given back.";
 pub(super) const TWICE_ON_PAGE: &str = "They paid twice on the same page. What is not owed is their credit. Give one of the two back.";
 const CAME_BACK: &str = "A refund came back and is kept as account credit.";
+const TOOK_MORE: &str = "The provider took more than it was asked for. What is left over pays no other bill by itself.";
 /// What is said for as long as the credit it speaks of is there.
-const LEFT_OVER: [&str; 4] = [SURPLUS, LINK_SURPLUS, TWICE_ON_PAGE, CAME_BACK];
+const LEFT_OVER: [&str; 5] = [SURPLUS, LINK_SURPLUS, TWICE_ON_PAGE, CAME_BACK, TOOK_MORE];
 /// Begins what is said when a payment came after all and the credit is from the other one.
 const CAME_TWICE: &str = "The money came twice";
 
-/// The part of a payment `p` that came twice, or that a refund brought back, and that is still account credit. None once it
-/// was given back, used or kept, and for a payment that has no such note.
-fn twice() -> String {
+/// What Harbor puts on no other bill by itself, as SQL about a payment `p`.
+pub(super) fn held_apart() -> String {
+    format!("(strpos(p.look, '{SURPLUS}') > 0 OR strpos(p.look, '{TOOK_MORE}') > 0)")
+}
+
+/// The part of a payment `p` that came twice, was never asked for or came back from a refund, and is still account credit.
+/// None once it was given back, used or kept, and for a payment that has no such note.
+pub(super) fn twice() -> String {
     let says = |what: &str| format!("strpos(p.look, '{what}') > 0");
     let (any, came) = (LEFT_OVER.map(says).join(" OR "), says(CAME_TWICE));
+    let only_more = format!("{} AND NOT ({})", says(TOOK_MORE), LEFT_OVER.into_iter().filter(|m| *m != TOOK_MORE).map(says).collect::<Vec<_>>().join(" OR "));
     format!(
         "CASE WHEN p.state = 'paid' AND ({any} OR {came}) AND NOT EXISTS (SELECT 1 FROM billing.dispute WHERE payment_id = p.id AND state = 'lost') THEN nullif(greatest(least(
            p.taken_minor - (SELECT coalesce(sum(amount_minor), 0) FROM billing.refund WHERE payment_id = p.id AND state = 'done'),
            (SELECT coalesce(-sum(amount_minor), 0) FROM billing.ledger_entry WHERE account_id = p.account_id AND ledger_code = 'credit'),
+           CASE WHEN {only_more} THEN p.taken_minor - p.amount_minor ELSE p.taken_minor END,
            CASE WHEN {came} THEN p.taken_minor ELSE (SELECT coalesce(-sum(e.amount_minor), 0)
              FROM (SELECT 'payment' AS kind, p.id AS source_id UNION ALL SELECT k.kind, r.id FROM billing.refund r CROSS JOIN (VALUES ('refund'), ('refund_returned')) k (kind) WHERE r.payment_id = p.id) s
              JOIN billing.ledger_txn t ON t.kind = s.kind AND t.source_id = s.source_id JOIN billing.ledger_entry e ON e.txn_id = t.id AND e.ledger_code = 'credit') END
@@ -1450,7 +1462,13 @@ fn twice() -> String {
 
 /// Says how much of it is left.
 fn still_there(look: &str, minor: i64, currency: &str) -> String {
-    let what = if look.contains(CAME_BACK) { "Not given back" } else { "Paid twice" };
+    let what = if look.contains(CAME_BACK) {
+        "Not given back"
+    } else if LEFT_OVER.iter().any(|mark| *mark != TOOK_MORE && look.contains(mark)) || look.contains(CAME_TWICE) {
+        "Paid twice"
+    } else {
+        "More was taken than was asked for"
+    };
     format!("{what}: {} {currency} is still on this account. Give it back, or keep it as credit.", harbor_core::money::format(minor, currency))
 }
 
@@ -1486,7 +1504,7 @@ pub(super) async fn note(tx: &mut PgConnection, id: Uuid, look: Option<&str>) ->
     Ok(())
 }
 
-/// Posts money that was taken although less was owed. It pays only what it was asked for.
+/// Posts money that was taken although less was owed or asked for. It pays only what it was asked for.
 async fn took_too_much(tx: &mut PgConnection, club: &Club, payer: &Payer, pay: &Pay, amount: i64, actor: &Value) -> Result<()> {
     let left = invoices::put_on_its_own(tx, payer.id, amount, pay.id, pay.invoice_id, pay.created_at).await?;
     posted(tx, club, payer, pay, (amount, left), actor).await
@@ -2682,7 +2700,7 @@ pub struct PaymentRow {
     pub reference: Option<String>,
     /// What happened that a person should look at. Without `billing.write` at its club, whether they may pay another way now.
     pub look: Option<String>,
-    /// What came twice, or came back from a refund, and is still account credit, neither given back nor used. Until somebody gives it back or keeps it as credit with a reason, the payment stays among those to look at. Only with `billing.write` at its club.
+    /// What came twice, was never asked for or came back from a refund, and is still account credit, neither given back nor used. Until somebody gives it back or keeps it as credit with a reason, the payment stays among those to look at. Only with `billing.write` at its club.
     pub twice_minor: Option<i64>,
     /// What a person has to do about a payment nobody knows the end of. Only with `billing.write` at its club.
     #[sqlx(skip)]
@@ -3578,7 +3596,8 @@ pub struct KeepCredit {
     pub reason: String,
 }
 
-/// Keep what came twice, or came back from a refund, as account credit, with a reason. It pays the next bills from then on, and the payment is no longer
+/// Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays the next
+/// bills from then on, and the payment is no longer
 /// among those to look at. Only a person who signed in can do this.
 #[utoipa::path(post, path = "/v1/payments/{id}/keep-credit", operation_id = "keepPaymentAsCredit", tag = "Billing", params(("id" = Uuid, Path)), request_body = KeepCredit,
     responses((status = 200, body = Payment), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
