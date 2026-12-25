@@ -17,3 +17,5 @@ GRANT DELETE ON people.listed, people.touched, people.touching, people.list_late
 GRANT DELETE ON platform.report_day, platform.report_day_split, platform.report_day_changed TO harbor_app;
 -- The front door of a server with many teams. Empty everywhere else.
 GRANT DELETE ON platform.front_link, platform.front_session, platform.team_person, platform.team_job TO harbor_app;
+-- The rules of the clocks come with an update and with nothing else.
+REVOKE INSERT, UPDATE ON platform.zone FROM harbor_app;

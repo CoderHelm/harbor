@@ -19,8 +19,9 @@ export function Updates() {
           {start.error && <Failed error={start.error} />}
           {u.state === "updating" ? <Now title={`Updating to ${u.target}`}><p role="status">You can keep working. It takes about fifteen minutes, and is taken back if anything goes wrong.</p></Now>
             : u.detail ? <Now problem title="The last update did not go through"><p role="status">{u.detail}</p></Now> : null}
+          {!!u.time_zones?.unsure.length && <Now problem title="The clock is not certain everywhere"><p role="status">Harbor and its database do not agree on the time at {u.time_zones.unsure.join(", ")}. Nothing is billed there until they do. Install the newest update. If this stays, <a href="https://github.com/CoderHelm/harbor/issues">open an issue</a>.</p></Now>}
           <Section title="Version">
-            <Facts rows={[["Running", u.running], ["Last checked", u.checked_at && ago(u.checked_at)], ["How", u.can_update ? "Harbor looks for a new release every hour." : "It runs outside AWS. Get a newer release and start it again. Your data stays where it is."]]} />
+            <Facts rows={[["Running", u.running], ["Last checked", u.checked_at && ago(u.checked_at)], ["Time zones", u.time_zones && `Rules of ${u.time_zones.release}`], ["How", u.can_update ? "Harbor looks for a new release every hour." : "It runs outside AWS. Get a newer release and start it again. Your data stays where it is."]]} />
           </Section>
           {newer && u.state !== "updating" && (
             <Section title={`New in ${newer.version}`}>
