@@ -171,8 +171,8 @@ async fn staff_charge_and_are_answered_late_or_never() -> Result<()> {
 /// The provider answers the first after five seconds and the second after half a minute, and never in time for the others.
 /// Where the servers have the time, they write down what they still hear, and otherwise they are cut off. Harbor finds
 /// what is open again, takes each once, and says of none that nothing was taken before it knows.
-async fn stopped_while_asking(by_staff: bool, within: Duration) -> Result<()> {
-    let mut w = a_slow_provider(false).await?;
+async fn stopped_while_asking(stripe: bool, by_staff: bool, within: Duration) -> Result<()> {
+    let mut w = a_slow_provider(stripe).await?;
     if by_staff {
         let mut bills = Vec::new();
         for n in 0..=LOST {
@@ -221,7 +221,7 @@ async fn stopped_while_asking(by_staff: bool, within: Duration) -> Result<()> {
     for n in [3, LOST] {
         says_that_it_does_not_know(&w, n).await?;
     }
-    what_is_open_ends_well(w, false).await
+    what_is_open_ends_well(w, stripe).await
 }
 
 const TIME_TO_END: Duration = Duration::from_secs(70);
@@ -229,20 +229,31 @@ const CUT_OFF: Duration = Duration::from_secs(10);
 
 #[tokio::test]
 async fn staff_charged_and_the_server_is_stopped_with_time() -> Result<()> {
-    stopped_while_asking(true, TIME_TO_END).await
+    stopped_while_asking(false, true, TIME_TO_END).await
 }
 
 #[tokio::test]
 async fn staff_charged_and_the_server_is_stopped_and_cut_off() -> Result<()> {
-    stopped_while_asking(true, CUT_OFF).await
+    stopped_while_asking(false, true, CUT_OFF).await
 }
 
 #[tokio::test]
 async fn a_run_charges_and_the_server_is_stopped_with_time() -> Result<()> {
-    stopped_while_asking(false, TIME_TO_END).await
+    stopped_while_asking(false, false, TIME_TO_END).await
 }
 
 #[tokio::test]
 async fn a_run_charges_and_the_server_is_stopped_and_cut_off() -> Result<()> {
-    stopped_while_asking(false, CUT_OFF).await
+    stopped_while_asking(false, false, CUT_OFF).await
+}
+
+/// Stripe gives the first answer again under the same key for a day, and can be asked for the payment by its number later.
+#[tokio::test]
+async fn staff_charged_and_the_server_is_stopped_and_cut_off_at_stripe() -> Result<()> {
+    stopped_while_asking(true, true, CUT_OFF).await
+}
+
+#[tokio::test]
+async fn a_run_charges_and_the_server_is_stopped_and_cut_off_at_stripe() -> Result<()> {
+    stopped_while_asking(true, false, CUT_OFF).await
 }
