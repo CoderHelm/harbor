@@ -607,9 +607,12 @@ async fn newcomer(app: &App, db: &mut PgConnection, way: &str, who: &Who) -> Res
 }
 
 async fn keep_identity(db: &mut PgConnection, staff: Uuid, provider: Option<Uuid>, who: &Who, sealed: Option<String>) -> Result<Uuid> {
+    // A password account always has a second step. A directory may say so, or insist on it for Harbor.
+    let two_step = provider.is_none() || who.amr.iter().any(|a| a == "mfa");
     let (id,): (Uuid,) = sqlx::query_as(
-        "INSERT INTO platform.staff_identity (id, staff_user_id, provider_id, issuer, subject, email, groups, sealed) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         ON CONFLICT (issuer, subject) DO UPDATE SET provider_id = excluded.provider_id, email = excluded.email, groups = excluded.groups,
+        "INSERT INTO platform.staff_identity (id, staff_user_id, provider_id, issuer, subject, email, groups, sealed, two_step)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9 OR EXISTS (SELECT 1 FROM platform.sign_in_provider WHERE id = $3 AND proof_claim IS NOT NULL) OR NULL)
+         ON CONFLICT (issuer, subject) DO UPDATE SET provider_id = excluded.provider_id, email = excluded.email, groups = excluded.groups, two_step = excluded.two_step,
            -- some providers give a pass only the first time
            sealed = COALESCE(excluded.sealed, platform.staff_identity.sealed), checked_at = now(), asked = NULL, last_sign_in_at = now()
          RETURNING id",
@@ -622,6 +625,7 @@ async fn keep_identity(db: &mut PgConnection, staff: Uuid, provider: Option<Uuid
     .bind(&who.email)
     .bind(&who.groups)
     .bind(sealed)
+    .bind(two_step)
     .fetch_one(db)
     .await?;
     Ok(id)
@@ -772,7 +776,7 @@ fn locked() -> Error {
 
 /// The open session behind a token. Asks the directory again when its last answer is getting old.
 pub async fn live(app: &App, token: &str) -> Result<Live> {
-    let mut r = row(&mut *app.pool.acquire().await?, token).await?;
+    let mut r = row(&mut *app.pool.acquire().await.map_err(Error::no_connection)?, token).await?;
     let lock = async || {
         sqlx::query("UPDATE platform.staff_session SET locked_at = COALESCE(locked_at, now()) WHERE id = $1")
             .bind(r.id)
@@ -887,6 +891,8 @@ pub struct Session {
     pub way: Option<Way>,
     /// The name of the team, on a server that holds many.
     pub team: Option<String>,
+    /// Whether this person teaches, so that they have a day of their own.
+    pub coach: bool,
 }
 
 /// Who is signed in, and what they may do.
@@ -906,11 +912,13 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
             expires_at: None,
             way: None,
             team,
+            coach: false,
         })),
         Caller::Staff { id, name, email, session, proved_at, .. } => {
-            type More = (i32, DateTime<Utc>, bool, Option<Uuid>, Option<String>, Option<String>);
-            let (idle, expires_at, by_link, way, way_name, kind): More = sqlx::query_as(
-                "SELECT c.idle_minutes, s.expires_at, s.identity_id IS NULL, p.id, p.name, p.kind FROM platform.staff_session s CROSS JOIN platform.sign_in_setting c
+            type More = (i32, DateTime<Utc>, bool, Option<Uuid>, Option<String>, Option<String>, bool);
+            let (idle, expires_at, by_link, way, way_name, kind, coach): More = sqlx::query_as(
+                "SELECT c.idle_minutes, s.expires_at, s.identity_id IS NULL, p.id, p.name, p.kind, EXISTS (SELECT 1 FROM bookings.instructor WHERE staff_user_id = s.staff_user_id AND state = 'active')
+                 FROM platform.staff_session s CROSS JOIN platform.sign_in_setting c
                  LEFT JOIN platform.staff_identity i ON i.id = s.identity_id LEFT JOIN platform.sign_in_provider p ON p.id = i.provider_id WHERE s.id = $1",
             )
             .bind(session)
@@ -932,6 +940,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 expires_at: Some(expires_at),
                 way,
                 team,
+                coach,
             }))
         }
     }

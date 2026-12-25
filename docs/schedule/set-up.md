@@ -8,7 +8,7 @@ also: settings activity room booking rule cancellation policy late fee qualifica
 
 # Set up classes, rooms and rules
 
-Do this once before you plan the first week. It is all under **Schedule**, **Set up**.
+Do this once before you plan the first week. It is all under **Settings**, **Schedule and booking**.
 
 ## Rooms
 

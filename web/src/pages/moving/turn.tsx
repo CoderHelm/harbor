@@ -6,11 +6,11 @@ import { useClub } from "../../club";
 import { ago, count, date, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
-import { failure, match, type Move, other, type Turn, turnWords, useDo } from "./use";
+import { failure, match, type Move, other, type Turn, underWay, useDo, wait } from "./use";
 import { Why } from "./why";
 
 /** One switch, of the club, some people or some classes: what is left to do about it, and the way back. */
-export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
+export function TurnView({ move: m, turn: id, lost }: { move: Move; turn: string; lost?: boolean }) {
   const t = m.turns.find((o) => o.id === id);
   const [back, setBack] = useState(false);
   const go = useNavigate();
@@ -21,11 +21,11 @@ export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
   return (
     <>
       <Now
-        label="Where it stands" title={`${t.rehearsal ? "Rehearsal" : what}: ${(turnWords[t.state] ?? "").replace(/^./, (c) => c.toLowerCase())}`} problem={bills && !t.confirmed_at}
+        label="Where it stands" title={`${t.rehearsal ? "Rehearsal" : what}: ${(underWay(t.state, lost) ?? "").replace(/^./, (c) => c.toLowerCase())}`} problem={bills && !t.confirmed_at}
         action={live && <Button onClick={() => setBack(true)}>Go back</Button>}
       >
         <p role={busy ? "status" : undefined}>
-          {busy ? "This takes a few seconds. You can leave this page." : [t.switched_at && `Switched ${ago(t.switched_at)} by ${t.started_by}.`, t.returned_at && `Went back ${ago(t.returned_at)}: ${t.why_back}`, t.state === "stopped" && `${t.failure} Nothing changed.`].filter(Boolean).join(" ")}
+          {busy ? wait(lost) : [t.switched_at && `Switched ${ago(t.switched_at)} by ${t.started_by}.`, t.returned_at && `Went back ${ago(t.returned_at)}: ${t.why_back}`, t.state === "stopped" && `${t.failure} Nothing changed.`].filter(Boolean).join(" ")}
         </p>
         {t.state === "returning" && t.failure && <p><Problem>{t.failure}</Problem></p>}
         {bills && !t.confirmed_at && <p><Problem>Harbor charges none of them until you confirm that your current system has stopped.</Problem></p>}

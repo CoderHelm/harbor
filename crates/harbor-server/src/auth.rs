@@ -25,6 +25,7 @@ pub const PERMISSIONS: &[&str] = &[
     "imports.run",
     "export.read",
     "audit.read",
+    "reports.read",
     "staff.manage",
     "settings.manage",
     "content.read",
@@ -34,6 +35,7 @@ pub const PERMISSIONS: &[&str] = &[
     "memberships.sell",
     "memberships.write",
     "memberships.except",
+    "accounts.read",
     "billing.read",
     "billing.books",
     "billing.write",
@@ -79,6 +81,10 @@ impl Access {
             (Some(Reach::At(at)), Some(clubs)) => at.extend(clubs),
             (_, None) => drop(self.held.insert(permission.into(), Reach::Everywhere)),
             (None, Some(clubs)) => drop(self.held.insert(permission.into(), Reach::At(clubs.iter().copied().collect()))),
+        }
+        // Whoever sees the billing of a whole club sees it of each member there.
+        if permission == "billing.read" {
+            self.add("accounts.read", clubs);
         }
     }
 
@@ -181,6 +187,25 @@ impl Caller {
         }
     }
 
+    /// The clubs this caller may do any of these in. None is every club.
+    pub fn clubs_of(&self, permissions: &[&str]) -> Result<Option<Vec<Uuid>>> {
+        self.need_any(permissions)?;
+        let mut all = BTreeSet::new();
+        for reach in permissions.iter().filter_map(|p| self.access().held.get(*p)) {
+            match reach {
+                Reach::Everywhere => return Ok(None),
+                Reach::At(at) => all.extend(at),
+            }
+        }
+        Ok(Some(all.into_iter().collect()))
+    }
+
+    /// The clubs this caller may do something in, and none at all when they may not do it anywhere. For a part of an answer
+    /// that is left out without refusing the rest.
+    pub fn clubs_or_none(&self, permission: &str) -> Option<Vec<Uuid>> {
+        self.clubs(permission).unwrap_or_else(|_| Some(vec![]))
+    }
+
     /// The clubs this caller may do anything at all in. None is every club.
     pub fn any_clubs(&self) -> Option<Vec<Uuid>> {
         let mut all = BTreeSet::new();
@@ -222,6 +247,12 @@ impl Caller {
         if matches!(self, Caller::Key { .. }) { "billing.refund" } else { "billing.write" }
     }
 
+    /// What billing a whole club takes, such as a run, a payout or a deposit: a person sees all of it too. A key was given
+    /// each of its permissions by hand.
+    pub fn bills_a_club(&self) -> &'static [&'static str] {
+        if matches!(self, Caller::Key { .. }) { &["billing.write"] } else { &["billing.write", "billing.read"] }
+    }
+
     /// For going against the rules of the club, which a person decides each time.
     pub fn may_except(&self, club: Uuid) -> Result<()> {
         self.person()?;
@@ -254,6 +285,14 @@ impl Caller {
         match self {
             Caller::Staff { id, .. } | Caller::Key { id, .. } => *id,
         }
+    }
+}
+
+/// The clubs in both. None is every club.
+pub fn overlap(a: Option<Vec<Uuid>>, b: Option<Vec<Uuid>>) -> Option<Vec<Uuid>> {
+    match (a, b) {
+        (None, one) | (one, None) => one,
+        (Some(a), Some(b)) => Some(a.into_iter().filter(|c| b.contains(c)).collect()),
     }
 }
 
@@ -328,16 +367,17 @@ struct KeyRow {
 
 pub async fn identify(app: &App, method: &Method, headers: &HeaderMap) -> Result<Caller> {
     if let Some(key) = headers.get("x-api-key").and_then(|v| v.to_str().ok()) {
+        let mut db = app.pool.acquire().await.map_err(Error::no_connection)?;
         let row: Option<KeyRow> = sqlx::query_as(
             "SELECT id, name, permissions, clubs, made_by, last_used_at IS NULL OR last_used_at < now() - interval '1 minute' AS note FROM platform.api_key
              WHERE key_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())",
         )
         .bind(hash(key))
-        .fetch_optional(&app.pool)
+        .fetch_optional(&mut *db)
         .await?;
         let KeyRow { id, name, permissions, clubs, made_by, note } = row.ok_or_else(Error::signed_out)?;
         if note {
-            sqlx::query("UPDATE platform.api_key SET last_used_at = now() WHERE id = $1").bind(id).execute(&app.pool).await?;
+            sqlx::query("UPDATE platform.api_key SET last_used_at = now() WHERE id = $1").bind(id).execute(&mut *db).await?;
         }
         let mut access = Access::default();
         access.role(false, &permissions, clubs.as_deref());

@@ -19,8 +19,8 @@ const useKindName = () => { const kinds = useKinds().data; return (code: string)
 function Frame({ actions, children }: { actions?: ReactNode; children: ReactNode }) {
   const waiting = useQuery({ queryKey: ["content", "reviews"], queryFn: () => ask(api.GET("/v1/content/reviews")) });
   return (
-    <Page title="Changes" about="What waits for a second person, and what goes out when." actions={actions}>
-      <Views label="Changes" items={[{ to: "/changes", name: "Waiting for review", count: waiting.data?.length || undefined, end: true }, { to: "/changes/releases", name: "Releases", end: true }, { to: "/changes/calendar", name: "Calendar", end: true }]} />
+    <Page title="Approvals" about="What waits for a second person, and what goes out when." actions={actions}>
+      <Views label="Approvals" items={[{ to: "/changes", name: "Waiting for review", waits: { count: waiting.data?.length ?? 0, words: "to approve" }, end: true }, { to: "/changes/releases", name: "Releases", end: true }, { to: "/changes/calendar", name: "Calendar", end: true }]} />
       {children}
     </Page>
   );

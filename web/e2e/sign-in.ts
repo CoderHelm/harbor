@@ -13,6 +13,14 @@ export async function signIn(page: Page, email?: string, name?: string) {
   await expect(page).not.toHaveURL((url) => url.pathname === "/sign-in");
 }
 
+/** Goes to a page as somebody does with the mouse: opens its part of the menu, and presses its name. */
+export async function goTo(page: Page, area: string, name: string) {
+  const menu = page.getByRole("navigation", { name: "Menu" }), its = menu.getByRole("link", { name, exact: true });
+  await expect(menu.getByRole("link").first()).toBeVisible();
+  if (!(await its.isVisible())) await menu.getByRole("button", { name: area, exact: true }).click();
+  await its.click();
+}
+
 /** Each worker signs in once and keeps the session for its tests. */
 export const test = plain.extend<object, { session: Awaited<ReturnType<BrowserContext["storageState"]>> }>({
   session: [async ({ browser }, use) => {

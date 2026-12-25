@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import api, { ask, Failure, provesWith } from "../../api";
-import type { Session } from "../../session";
+import { keepSession, type Session } from "../../session";
 import { unused } from "../../use";
 import { Button, Dialog, Failed } from "../../ui";
 
@@ -108,7 +108,7 @@ function Shut({ why, session }: { why: "locked" | "checking"; session?: Session 
   const box = useRef<HTMLDialogElement>(null);
   const [error, setError] = useState<unknown>();
   useEffect(() => { box.current?.showModal(); }, []);
-  const leave = () => ask(api.DELETE("/v1/session")).then((r) => window.location.assign(r.go_to ?? "/sign-in"), setError);
+  const leave = () => ask(api.DELETE("/v1/session")).then((r) => { keepSession(); window.location.assign(r.go_to ?? "/sign-in"); }, setError);
   return (
     <dialog ref={box} className="shut" aria-labelledby="shut" onCancel={(e) => e.preventDefault()}>
       <div>

@@ -22,13 +22,18 @@ END $$;
 CREATE TRIGGER begins_to_wait BEFORE INSERT OR UPDATE ON billing.payment_failure FOR EACH ROW WHEN (NEW.next = 'person' AND NEW.lifted_at IS NULL)
   EXECUTE FUNCTION billing.begins_to_wait();
 
--- Whether something waits for a person that whoever asked for a charge could not know of. It asks the same failures as
--- billing.waits_for_person. A key and Harbor itself never know. A payer at a card reader or on a page is there and pays.
-CREATE FUNCTION billing.overtaken(payer uuid, method uuid, asked_for text, actor jsonb, asked_at timestamptz) RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT method IS NOT NULL AND EXISTS (SELECT 1 FROM billing.payment_failure f
-    WHERE f.next = 'person' AND f.lifted_at IS NULL AND (f.method_id = method OR (f.account_id = payer AND f.code = 'let_go'))
-      AND NOT coalesce(billing.by_a_person(asked_for) AND actor ->> 'kind' = 'staff' AND asked_at > f.waits_since, false))
-$$;
+-- Whether something waits for a person that whoever asked for a charge could not know of. What waits is only ever said by
+-- billing.waits_for_person, and without a time for it nobody knew. A key and Harbor itself never know. A payer at a card
+-- reader or on a page is there and pays.
+CREATE FUNCTION billing.overtaken(payer uuid, method uuid, asked_for text, actor jsonb, asked_at timestamptz) RETURNS boolean LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  IF method IS NULL OR NOT billing.waits_for_person(payer, method) THEN
+    RETURN false;
+  END IF;
+  RETURN NOT coalesce(billing.by_a_person(asked_for) AND actor ->> 'kind' = 'staff' AND asked_at > (
+    SELECT max(coalesce(f.waits_since, 'infinity')) FROM billing.payment_failure f
+    WHERE f.next = 'person' AND f.lifted_at IS NULL AND (f.method_id = method OR (f.account_id = payer AND f.code = 'let_go'))), false);
+END $$;
 
 -- The same as before, with billing.by_a_person in place of a list of what Harbor does by itself.
 CREATE OR REPLACE FUNCTION billing.why_not(payer uuid, method uuid, asked_for text) RETURNS text LANGUAGE plpgsql STABLE AS $$

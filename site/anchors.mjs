@@ -4,7 +4,7 @@ export const OLD_ANCHORS = {
   "1-start-the-demo": ["1-start-a-copy"],
   "2-check-the-permission-first": ["2-ask-for-the-permission-first"],
   "2-list-the-clubs": ["2-ask-for-the-clubs"],
-  "2-open-the-today-page": ["2-read-the-first-page"],
+  "2-see-what-needs-attention": ["2-open-the-today-page", "2-read-the-first-page"],
   "3-add-the-route-to-testsroutes": ["3-give-it-a-line-in-testsroutes"],
   "3-run-the-page": ["3-try-it"],
   "4-add-a-member": ["4-add-somebody"],

@@ -18,15 +18,23 @@ export type Block =
   | { type: "image"; image: string; caption?: string }
   | { type: "line" };
 
-export const useKinds = () => useQuery({ queryKey: ["content-kinds"], queryFn: () => ask(api.GET("/v1/content/kinds")), staleTime: Infinity });
+/** What the menu calls a kind, where the server's words are longer. */
+const called: Record<string, Partial<Kind>> = {
+  offer: { name: "Discount", plural: "Discounts" }, account_map: { name: "Tax and account code", plural: "Tax and account codes" }, message: { name: "Automatic message", plural: "Automatic messages" },
+  requirement: { plural: "Signature rules" }, entitlement: { plural: "Includes" }, club_details: { name: "Club hours", plural: "Club hours" },
+};
+const inMenuWords = (kinds: Kind[]) => kinds.map((k) => ({ ...k, ...called[k.code] }));
+export const useKinds = () => useQuery({ queryKey: ["content-kinds"], queryFn: () => ask(api.GET("/v1/content/kinds")), staleTime: Infinity, select: inMenuWords });
 export const useItems = (kind: string | undefined, on = true) =>
   useQuery({ queryKey: ["content", "all", kind], queryFn: () => ask(api.GET("/v1/content", { params: { query: { kind, limit: 500 } } })), enabled: on, staleTime: 30_000 });
 
-/** Prices stand apart from what they are the price of. */
-const prices = ["price", "offer", "account_map"];
-const pages: Record<string, string> = { sell: "/plans", rules: "/rules", paperwork: "/paperwork", say: "/website" };
+/** The kinds with a page of their own. The others share the page of their section. */
+const own: Record<string, string> = { price: "/prices", offer: "/discounts", account_map: "/settings/tax-codes", message: "/settings/messages", club_details: "/settings/club-hours" };
+const pages: Record<string, string> = { sell: "/plans", rules: "/rules", paperwork: "/paperwork" };
+/** New plan, and Add what it lets you do. */
+export const newOne = (kind: Kind) => (kind.code === "account_map" ? "New code" : `${kind.name.startsWith("What") ? "Add" : "New"} ${kind.name.toLowerCase()}`);
 /** The page a kind is listed on. A new kind finds its place by its section. */
-export const pageOf = (kind: Kind) => (prices.includes(kind.code) ? "/prices" : pages[kind.section] ?? "/website");
+export const pageOf = (kind: Kind) => own[kind.code] ?? pages[kind.section] ?? "/plans";
 
 /** Where a record is opened. */
 export function useAddress() {

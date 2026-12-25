@@ -1846,6 +1846,56 @@ async fn a_cause_nobody_has_named_is_held_like_the_regular_work(pool: PgPool) {
     assert_eq!(overtaken, (false, true, true, false));
 }
 
+/// What waits for a person and what stops a charge that was asked for before are one question, whatever happened and
+/// whatever the charge is for.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_waits_for_a_person_stops_every_charge_asked_for_before(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    for payer in &w.accounts {
+        w.done("POST", "/v1/invoices", json!({ "account_id": payer, "lines": [{ "description": "Locker", "amount_minor": OWED }] })).await;
+    }
+    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": OWED, "how": "stored" })).await;
+    let cards: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM billing.payment_method ORDER BY account_id = $1 DESC").bind(w.accounts[0]).fetch_all(&w.pool).await.unwrap();
+    sqlx::query("INSERT INTO billing.payment_failure (id, payment_id, account_id, method_id, kind, code, cause, next) SELECT $1, id, account_id, method_id, 'declined', 'x', 'x', 'again' FROM billing.payment")
+        .bind(Uuid::now_v7())
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let change = "UPDATE billing.payment_failure SET account_id = $1, method_id = $2, kind = $3, code = $4, next = $5,
+        lifted_at = CASE WHEN $6 THEN now() END, lifted_by = CASE WHEN $6 THEN '{\"kind\": \"staff\"}'::jsonb END";
+    // For a cause that exists and one that does not: whether it waits, whether what a person, a key and Harbor asked for
+    // before is stopped, whether what a person asks for now is, and whether that is refused to begin with.
+    let asks = "SELECT c.cause, billing.by_a_person(c.cause), billing.waits_for_person($1, $2),
+          (SELECT array_agg(billing.overtaken($1, $2, c.cause, jsonb_build_object('kind', k), '-infinity')) FROM unnest(ARRAY['staff', 'key', 'harbor']) k),
+          billing.overtaken($1, $2, c.cause, '{\"kind\": \"staff\"}', clock_timestamp()), billing.why_not($1, $2, c.cause) IS NOT DISTINCT FROM 'person'
+        FROM unnest(ARRAY['run', 'retry', 'staff', 'installment', 'deposit', 'desk', 'link', 'history', 'something_new']) c (cause)";
+    let mut waited = 0;
+    for payer in &w.accounts {
+        for card in [Some(cards[0]), Some(cards[1]), None] {
+            for kind in ["declined", "returned", "inquiry", "fraud_report", "incoming", "dispute"] {
+                for (code, next, lifted) in ["let_go", "other"].iter().flat_map(|code| {
+                    ["again", "nobodys_fault", "link", "rest", "person", "another", "stop"]
+                        .iter()
+                        .flat_map(move |next| [false, true].map(|lifted| (*code, *next, lifted)))
+                }) {
+                    sqlx::query(change).bind(payer).bind(card).bind(kind).bind(code).bind(next).bind(lifted).execute(&w.pool).await.unwrap();
+                    let should = next == "person" && !lifted && (card == Some(cards[0]) || (*payer == w.accounts[0] && code == "let_go"));
+                    waited += i32::from(should);
+                    let all: Vec<(String, bool, bool, Vec<bool>, bool, bool)> =
+                        sqlx::query_as(asks).bind(w.accounts[0]).bind(cards[0]).fetch_all(&w.pool).await.unwrap();
+                    for (cause, by_a_person, waits, before, now, refused) in all {
+                        let row = format!("{cause}, {kind}, {code}, {next}, lifted {lifted}, card {card:?}, payer {payer}");
+                        assert_eq!((waits, before), (should, vec![should; 3]), "{row}");
+                        assert_eq!((now, refused), (should && !by_a_person, should && !by_a_person), "{row}");
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(waited, 6 * (2 + 1 + 1 + 2), "both codes on the card, and letting go on any other card or none");
+}
+
 /// From the day a move begins the current system charges the club, so what Harbor had asked for before is stopped.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_charge_that_waits_is_not_sent_once_a_move_begins(pool: PgPool) {

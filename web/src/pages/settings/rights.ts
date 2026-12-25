@@ -5,16 +5,16 @@ import type { Session } from "../../session";
 export const rights: { group: string; items: [string, string][] }[] = [
   { group: "Members", items: [["people.read", "See members and contact details"], ["people.write", "Edit members"]] },
   { group: "Memberships", items: [["memberships.read", "See memberships"], ["memberships.sell", "Sell and freeze memberships"], ["memberships.write", "Change terms, prices and end memberships"], ["memberships.except", "Allow exceptions to the rules"]] },
-  { group: "Money", items: [["billing.read", "See bills and balances"], ["billing.books", "See the books"], ["billing.write", "Take payments, send bills and refund up to the club's limit"], ["billing.refund", "Give back more than the limit, and approve"]] },
+  { group: "Money", items: [["accounts.read", "See one member's balance, bills and payments"], ["billing.read", "See billing for the whole club"], ["billing.books", "See the books"], ["billing.write", "Take payments, send bills and refund up to the club's limit"], ["billing.refund", "Give back more than the limit, and approve"]] },
   { group: "Schedule", items: [["schedule.own", "See their own classes and check people in"], ["schedule.read", "See the schedule"], ["schedule.write", "Change the schedule"], ["bookings.write", "Book and cancel for members"]] },
   { group: "Front desk", items: [["desk.use", "Check members in"], ["access.manage", "Manage doors and entry"]] },
   { group: "Documents and messages", items: [["documents.read", "See signed documents"], ["documents.write", "Collect signatures"], ["health.read", "See answers about health and private files"], ["messages.send", "Send messages to members"]] },
-  { group: "Website and plans", items: [["content.read", "See drafts of plans and pages"], ["content.write", "Write plans, prices and pages"], ["content.publish", "Approve and publish"]] },
-  { group: "Data", items: [["imports.run", "Move data in"], ["export.read", "Take a copy of everything"], ["audit.read", "See activity"]] },
+  { group: "Plans and club hours", items: [["content.read", "See drafts of plans and club hours"], ["content.write", "Write plans, prices and club hours"], ["content.publish", "Approve and publish"]] },
+  { group: "Data", items: [["imports.run", "Move data in"], ["export.read", "Take a copy of everything"], ["reports.read", "See reports about whole clubs"], ["audit.read", "See activity"]] },
   { group: "Settings", items: [["staff.manage", "Invite people and change roles"], ["settings.manage", "Change sign-in, API keys and updates"], ["webhooks.manage", "Send events to other systems"]] },
 ];
 /** Off unless somebody chooses them for a key, and marked wherever they show. */
-export const sensitive = ["health.read", "billing.write", "billing.refund"];
+export const sensitive = ["health.read", "accounts.read", "billing.read", "billing.write", "billing.refund", "reports.read"];
 /** Only someone who may do everything can give these to a key. */
 export const guarded = ["health.read"];
 /** What some mean for a key, which can do less with them than a person. */

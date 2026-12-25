@@ -7,8 +7,7 @@ import { HOSTED } from "../hosting";
 import { may, useSession } from "../session";
 import { Empty, Failed, LinkButton, List, Loading, Page, Section } from "../ui";
 import { Entries } from "./activity";
-import { NobodyCharges } from "./billing/nobody";
-import { WhoCharges } from "./who-charges";
+import { Largest, NobodyCharges } from "./billing/nobody";
 import { FirstSteps } from "./team";
 import { known, problemOf, useOverview } from "./people";
 
@@ -37,8 +36,7 @@ export function Today() {
   const now = one ?? totals;
   return (
     <Page title={title()} about={`${count(now.active)} active and ${count(now.frozen)} frozen memberships ${one ? `at ${one.name}` : `in ${many(clubs.length, "club")}`}.`}>
-      {q.data.nobody_charges.filter((n) => !id || n.club_id === id).map((n) => <NobodyCharges key={n.club_id} of={n} />)}
-      <WhoCharges alarms />
+      <Largest clubs={q.data.nobody_charges.filter((n) => !id || n.club_id === id)} size={(n) => n.memberships} most={1} each={(n) => <NobodyCharges key={n.club_id} of={n} />} />
       <Attention needs={q.data.attention} />
       {!one && <Section title="Clubs"><Clubs clubs={clubs} /></Section>}
       {!one && <Section title="Memberships started and ended"><Months months={months} /></Section>}
@@ -59,17 +57,21 @@ function Attention({ needs }: { needs: Schemas["Attention"][] }) {
 }
 
 function Clubs({ clubs }: { clubs: Schemas["ClubStanding"][] }) {
+  const billed = clubs.some((c) => typeof c.monthly_minor === "number");
   return (
-    <table className="headed">
-      <thead><tr><th scope="col">Club</th><th scope="col" className="right">Active</th><th scope="col" className="right">Frozen</th><th scope="col" className="right">Billed monthly</th></tr></thead>
-      <tbody>{clubs.map((c) => <tr key={c.id}><th scope="row"><Link to={`/members?club=${c.id}`} className="plain">{c.name}</Link></th><td className="right">{count(c.active)}</td><td className="right">{count(c.frozen)}</td><td className="right">{money(c.monthly_minor, c.currency)}</td></tr>)}</tbody>
-    </table>
+    <>
+      <table className="headed few">
+        <thead><tr><th scope="col">Club</th><th scope="col" className="right">Active</th><th scope="col" className="right">Frozen</th>{billed && <th scope="col" className="right">Memberships a month</th>}</tr></thead>
+        <tbody>{clubs.map((c) => <tr key={c.id}><th scope="row"><Link to={`/members?club=${c.id}`} className="plain">{c.name}</Link></th><td className="right">{count(c.active)}</td><td className="right">{count(c.frozen)}</td>{billed && <td className="right">{typeof c.monthly_minor === "number" && money(c.monthly_minor, c.currency)}</td>}</tr>)}</tbody>
+      </table>
+      {billed && <p className="hint">Yearly prices count as a twelfth. Frozen memberships are included.</p>}
+    </>
   );
 }
 
 function Months({ months }: { months: Schemas["Month"][] }) {
   return (
-    <table className="headed">
+    <table className="headed few">
       <thead><tr><th scope="col">Month</th><th scope="col" className="right">Started</th><th scope="col" className="right">Ended</th></tr></thead>
       <tbody>{months.slice(-6).toReversed().map((m) => <tr key={m.month}><th scope="row">{month(m.month, true)}</th><td className="right">{count(m.started)}</td><td className="right">{count(m.ended)}</td></tr>)}</tbody>
     </table>

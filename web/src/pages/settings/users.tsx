@@ -1,54 +1,16 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import api, { Failure, sure } from "../../api";
 import { useKept } from "../../kept";
-import { useClub } from "../../club";
-import { many, moment } from "../../format";
+import { many } from "../../format";
 import { useSession } from "../../session";
-import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
+import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, Loading, Page, Problem, Section, TextButton, toast } from "../../ui";
 import { Email } from "./email";
 import { Beside, Changes, changes, type Club, complete, type Grant, GrantEditor, type Role, type Staff, useClubs, useOptions, useRoles, useStaff, when } from "./parts";
 import { shortClubs } from "./rights";
 
-const views = [["active", "Active"], ["waiting", "No role yet"], ["invited", "Invited"], ["off", "Turned off"]] as const;
-const held = (s: Staff) => [...s.roles, ...s.group_roles.filter((g) => !s.roles.some((r) => r.role_id === g.role_id))];
-const roleNames = (s: Staff, roles: Role[]) => held(s).map((g) => roles.find((r) => r.id === g.role_id)?.name).join(", ") || "None";
-const signsInWith = (s: Staff) => [...new Set(s.ways.map((w) => (w.provider_id ? w.name : "Password and app")))].join(", ");
 const first = (s: Staff) => s.name.split(" ")[0];
-
-export function Users() {
-  const [query] = useSearchParams();
-  const { club } = useClub();
-  const [staff, roles, clubs, options] = [useStaff(), useRoles(), useClubs(), useOptions()];
-  const here = staff.data?.filter((s) => !club || !held(s).length || held(s).some((g) => !g.clubs || g.clubs.includes(club.id)));
-  const count = (state: string) => here?.filter((s) => s.state === state).length ?? 0;
-  const show = query.get("show") ?? "active";
-  const rows = here?.filter((s) => s.state === show) ?? [];
-  const error = staff.error ?? roles.error ?? clubs.error;
-  const at = (s: Staff) => (held(s).some((g) => !g.clubs) ? null : [...new Set(held(s).flatMap((g) => g.clubs ?? []))]);
-  return (
-    <Page title="Users" about={here && `${many(here.length - count("off"), "person", "people")} can sign in to Harbor${club ? ` at ${club.name}` : ""}.`} actions={<LinkButton to="/settings/staff/invite" kind="main">Invite someone</LinkButton>}>
-      {error ? <Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} /> : !here || !roles.data || !clubs.data ? <Loading rows={8} /> : (
-        <>
-          <Views label="Users by state" items={views.filter(([state]) => state === "active" || state === show || count(state)).map(([state, name]) => ({ to: state === "active" ? "?" : `?show=${state}`, name, count: count(state), on: state === show }))} />
-          {!rows.length ? <Empty title="Nobody here" /> : (
-            <div className="tidy people"><List
-              label="Users" rows={rows} id={(s) => s.id} to={(s) => `/settings/staff/${s.id}`} name={(s) => s.name} sub={(s) => <><Email at={s.email} />{s.problem && <span className="problem own-line">{s.problem}</span>}</>}
-              columns={[
-                { name: "Role", phone: true, cell: (s) => roleNames(s, roles.data.roles) },
-                { name: "Clubs", cell: (s) => held(s).length > 0 && shortClubs(at(s), clubs.data) },
-                { name: "Signs in with", cell: (s) => (s.state === "invited" ? <span className="quiet">Invited {when(s.added_at)}</span> : signsInWith(s) || <span className="quiet">{options.data?.links ? "One time link" : "Nothing yet"}</span>) },
-                { name: "Last seen", cell: (s) => <time dateTime={s.last_seen_at ?? undefined} title={s.last_seen_at ? moment(s.last_seen_at) : undefined}>{when(s.last_seen_at)}</time> },
-                { name: "Edit", quiet: true, right: true, cell: () => <span className="link">Edit</span> },
-              ]}
-            /></div>
-          )}
-        </>
-      )}
-    </Page>
-  );
-}
 
 const blank: Staff = { id: "", name: "", email: "", state: "invited", roles: [], group_roles: [], ways: [], added_at: "", open_sessions: 0, version: 1 };
 
@@ -63,11 +25,11 @@ export function Invite() {
   const way = form.way || ways[0]?.id || "";
   const send = useKept(
     (_: void, key) => sure(() => api.POST("/v1/staff", { headers: key, body: { ...form, way, roles: grants } })),
-    (made) => { client.invalidateQueries({ queryKey: ["staff"] }); toast(`${made.name} is invited.`); go(`/settings/staff/${made.id}`); },
+    (made) => { for (const key of ["staff", "list"]) client.invalidateQueries({ queryKey: [key] }); toast(`${made.name} is invited.`); go(`/settings/staff/${made.id}`); },
   );
   const wrong = (field: string) => (send.error instanceof Failure && send.error.field === field ? send.error.message : undefined);
   const error = roles.error ?? clubs.error ?? options.error;
-  if (error) return <Page title="Invite someone"><Failed error={error} /></Page>;
+  if (error) return <Page title="Invite someone"><Failed error={error} again={() => { roles.refetch(); clubs.refetch(); options.refetch(); }} /></Page>;
   if (!roles.data || !clubs.data || !options.data) return <Page title="Invite someone"><Loading /></Page>;
   const effect = changes(blank, { ...blank, roles: grants }, roles.data.roles, roles.data.permissions, clubs.data);
   const submit = (e: FormEvent) => { e.preventDefault(); setChecked(true); if (complete(grants) && !send.isPending) send.mutate(); };
@@ -96,9 +58,9 @@ export function User() {
   const [staff, roles, clubs] = [useStaff(), useRoles(), useClubs()];
   const who = staff.data?.find((s) => s.id === id);
   const error = staff.error ?? roles.error ?? clubs.error;
-  if (error) return <Page title="User"><Failed error={error} /></Page>;
-  if (!staff.data || !roles.data || !clubs.data) return <Page title="User"><Loading /></Page>;
-  if (!who) return <Page title="User"><Empty title="Nobody here has this address" action={<LinkButton to="/settings/staff">See all users</LinkButton>} /></Page>;
+  if (error) return <Page title="Staff"><Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} /></Page>;
+  if (!staff.data || !roles.data || !clubs.data) return <Page title="Staff"><Loading /></Page>;
+  if (!who) return <Page title="Staff"><Empty title="Nobody here has this address" action={<LinkButton to="/settings/staff">See all staff</LinkButton>} /></Page>;
   return <One key={`${who.id}-${who.version}`} who={who} roles={roles.data.roles} every={roles.data.permissions} clubs={clubs.data} />;
 }
 
@@ -110,7 +72,7 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
   const [grants, setGrants] = useState<Grant[]>(who.roles);
   const [checked, setChecked] = useState(false);
   const [asking, setAsking] = useState<"off" | "step">();
-  const settle = () => { for (const key of ["staff", "roles", "audit"]) client.invalidateQueries({ queryKey: [key] }); };
+  const settle = () => { for (const key of ["staff", "list", "roles", "audit"]) client.invalidateQueries({ queryKey: [key] }); };
   const path = { path: { id: who.id } };
   const change = useKept(
     (body: { roles?: Grant[]; off?: boolean }, key) => sure(() => api.PATCH("/v1/staff/{id}", { params: { ...path, header: { "If-Match": `"${who.version}"` } }, headers: key, body })),
