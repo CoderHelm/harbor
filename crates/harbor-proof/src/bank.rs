@@ -291,6 +291,12 @@ pub enum Event {
         token: String,
         lost: bool,
     },
+    /// Requests to charge this method stand at the door and nothing is taken yet, until this is taken back. One that is to get
+    /// lost is lost all the same.
+    ChargesWait {
+        token: String,
+        on: bool,
+    },
     /// Nobody hears anything about charges of this method, neither from asking for one nor from a list. The next request
     /// `arrives` and is done all the same, or it does not. No later one arrives.
     Silent {
@@ -362,6 +368,8 @@ pub struct Bank {
     pub(crate) pay_pages: Pages,
     pub(crate) next: HashMap<String, VecDeque<Next>>,
     lost: HashSet<String>,
+    /// The methods whose requests stand at the door, and how many came to stand there.
+    door: HashMap<String, u32>,
     /// The methods nobody hears anything about, and whether the next request still arrives.
     silent: HashMap<String, bool>,
     pub answers_wait: bool,
@@ -404,6 +412,7 @@ impl Default for Bank {
             pay_pages: Pages::default(),
             next: HashMap::new(),
             lost: HashSet::new(),
+            door: HashMap::new(),
             silent: HashMap::new(),
             answers_wait: false,
             slow: HashMap::new(),
@@ -647,6 +656,23 @@ impl Bank {
     /// Whether nobody hears what became of the charges of this payer, or of anybody when none is named.
     pub(crate) fn silent_about(&self, shopper: Option<&String>) -> bool {
         self.stored.iter().any(|s| self.silent.contains_key(&s.token) && shopper.is_none_or(|x| *x == s.shopper))
+    }
+
+    /// Whether a request to charge this has to stand at the door.
+    pub fn stands_at_the_door(&self, token: &str) -> bool {
+        let gets_lost = self.lost.contains(token) || self.next.get(token).and_then(VecDeque::front) == Some(&Next::LoseRequest);
+        self.door.contains_key(token) && !gets_lost
+    }
+
+    pub fn comes_to_the_door(&mut self, token: &str) {
+        if let Some(came) = self.door.get_mut(token) {
+            *came += 1;
+        }
+    }
+
+    /// How many requests came to stand at the door for each method.
+    pub fn at_the_door(&self) -> HashMap<String, u32> {
+        self.door.clone()
     }
 
     /// How long the answer to this request takes. None is one that nobody ever hears.
@@ -991,6 +1017,12 @@ impl Bank {
             }
             Event::ChargesLost { token, lost: false } => {
                 self.lost.remove(&token);
+            }
+            Event::ChargesWait { token, on: true } => {
+                self.door.insert(token, 0);
+            }
+            Event::ChargesWait { token, on: false } => {
+                self.door.remove(&token);
             }
             Event::Silent { token, arrives } => {
                 self.silent.insert(token, arrives);
@@ -1341,6 +1373,20 @@ mod tests {
         b.happen(Event::ChargesLost { token: "CARD".into(), lost: false }, now).unwrap();
         assert!(b.pay("k", "a", &ask("CARD", "R1"), now).is_some());
         assert_eq!(b.book.charges.len(), 1);
+    }
+
+    #[test]
+    fn a_request_stands_at_the_door_unless_it_gets_lost() {
+        let (mut b, now) = (bank(), Utc::now());
+        b.happen(Event::ChargesWait { token: "CARD".into(), on: true }, now).unwrap();
+        b.happen(Event::Next { token: "CARD".into(), what: vec![Next::LoseRequest] }, now).unwrap();
+        assert!(!b.stands_at_the_door("CARD"));
+        assert_eq!(b.pay("k", "a", &ask("CARD", "R1"), now), None);
+        assert!(b.stands_at_the_door("CARD") && !b.stands_at_the_door("OTHER"));
+        b.comes_to_the_door("CARD");
+        assert_eq!((b.at_the_door()["CARD"], b.book.charges.len()), (1, 0));
+        b.happen(Event::ChargesWait { token: "CARD".into(), on: false }, now).unwrap();
+        assert!(!b.stands_at_the_door("CARD"));
     }
 
     #[test]

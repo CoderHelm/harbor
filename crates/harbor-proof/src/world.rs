@@ -1413,6 +1413,21 @@ impl World {
         self.quiet().await
     }
 
+    /// Waits until Harbor is through with asking for a payment by itself. Whoever pressed on a server has an answer after some
+    /// seconds, and its last try can come after that.
+    pub async fn until_asked_to_the_end(&self, payment: &str) -> Result<()> {
+        for _ in 0..1200 {
+            let sql = "SELECT count(*), count(*) FILTER (WHERE answered_at IS NULL) FROM billing.provider_ask WHERE subject_id = $1::uuid";
+            let (all, open): (i64, i64) = sqlx::query_as(sql).bind(payment).fetch_one(&self.pool).await?;
+            ensure!(all > 0, "Harbor never asked for this payment, so this story shows nothing");
+            if open == 0 {
+                return self.quiet().await;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!("after two minutes Harbor is still asking for a payment")
+    }
+
     /// Whether Harbor still does not know how a payment ended.
     pub async fn is_open(&self, payment: &str) -> Result<bool> {
         Ok(matches!(string(&self.get(&format!("/v1/payments/{payment}")).await?, "/state").as_str(), "sent" | "unknown"))
@@ -1466,6 +1481,25 @@ impl World {
     /// No request to charge a member arrives at the provider, however often Harbor sends it, or they do again.
     pub async fn charges_are_lost(&self, n: usize, lost: bool) -> Result<()> {
         self.bank(Event::ChargesLost { token: token(n), lost }).await
+    }
+
+    /// Requests to charge a member have left Harbor and stand at the provider's door, where nothing is taken yet. Or they are
+    /// let in again.
+    pub async fn charges_wait(&self, n: usize, on: bool) -> Result<()> {
+        self.answers_wait.store(on, Ordering::Relaxed);
+        self.bank(Event::ChargesWait { token: token(n), on }).await
+    }
+
+    /// Waits until one stands there.
+    pub async fn until_one_stands_at_the_door(&self, n: usize) -> Result<()> {
+        for _ in 0..600 {
+            let there: HashMap<String, u32> = self.http.get(format!("{}/bank/door", self.provider.url)).send().await?.json().await?;
+            if there.get(&token(n)).is_some_and(|came| *came > 0) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!("no request to charge came to the provider's door, so this story shows nothing")
     }
 
     /// From now on nobody hears from the provider about charges of a member, however often and in whatever way Harbor asks.

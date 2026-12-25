@@ -81,9 +81,21 @@ async fn once_ready(takes: Option<u64>) {
     }
 }
 
+/// Lets a request stand at the door for as long as a story wants it to. Nothing is taken until then.
+async fn once_let_in(s: &Shared, token: &str) {
+    if !s.bank().stands_at_the_door(token) {
+        return;
+    }
+    s.bank().comes_to_the_door(token);
+    while s.bank().stands_at_the_door(token) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 async fn pay(State(s): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let who = head(&headers, "x-api-key");
     let token = body.pointer("/paymentMethod/storedPaymentMethodId").and_then(Value::as_str).unwrap_or_default();
+    once_let_in(&s, token).await;
     let said = s.bank_for(&who).map(|mut b| (b.takes(token), b.pay(&who, &head(&headers, "idempotency-key"), &body, Utc::now())));
     let Some((takes, said)) = said else { return signed_out() };
     once_ready(takes).await;
@@ -182,6 +194,7 @@ fn or_lost(said: bank::Said) -> Response {
 async fn stripe_charge(State(s): State<Shared>, headers: HeaderMap, Form(form): Form<stripe::Form>) -> Response {
     let Some(who) = bearer(&headers) else { return signed_out() };
     let token = form.get("payment_method").cloned().unwrap_or_default();
+    once_let_in(&s, &token).await;
     let said = s.bank_for(&who).map(|mut b| (b.takes(&token), b.stripe_charge(&who, &head(&headers, "idempotency-key"), &form, Utc::now())));
     let Some((takes, said)) = said else { return signed_out() };
     once_ready(takes).await;
@@ -243,6 +256,10 @@ async fn answers_ready(State(s): State<Shared>) -> Response {
 }
 
 /// How many requests to charge each method came.
+async fn at_the_door(State(s): State<Shared>) -> Response {
+    Json(s.bank().at_the_door()).into_response()
+}
+
 async fn asked(State(s): State<Shared>) -> Response {
     Json(s.bank().asked.clone()).into_response()
 }
@@ -425,6 +442,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/bank/proxy", get(move || async move { Json(proxy) }))
         .route("/bank/book", get(book))
         .route("/bank/asked", get(asked))
+        .route("/bank/door", get(at_the_door))
         .route("/bank/questions/{device}", get(questions))
         .route("/bank/answers", get(answers_ready))
         .route("/bank/happen", post(happen))
