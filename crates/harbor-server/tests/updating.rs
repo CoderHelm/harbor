@@ -153,6 +153,46 @@ async fn a_switch_that_was_confirmed_stays_confirmed(pool: PgPool) {
     assert_eq!(same, (true, true, true));
 }
 
+/// While an update runs, and after it was taken back, the release before works on the new database.
+#[sqlx::test]
+async fn the_release_before_still_confirms_a_switch_and_shares_a_bill(pool: PgPool) {
+    let w = world(app(pool.clone()), &["good", "good"]).await;
+    let who = json!({ "kind": "staff", "name": "Ada Moss" });
+    let (moving, turn) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query(
+        "WITH m AS (INSERT INTO platform.move (id, name, club_id, size, switch_on, billing_day, state, switched_at) VALUES ($1, 'Tidewater North', $2, 'small', current_date, 1, 'switched', now()))
+         INSERT INTO platform.move_turn (id, move_id, what, name, state, snapshot_key, started_by, switched_at) VALUES ($3, $1, 'club', 'The club', 'switched', 'x', $4, now())",
+    )
+    .bind(moving)
+    .bind(w.club)
+    .bind(turn)
+    .bind(&who)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE platform.move_turn SET confirmed_by = $2, confirmed_at = now() WHERE id = $1").bind(turn).bind(&who).execute(&pool).await.unwrap();
+    let read = w.desk.get(&format!("/v1/moves/{moving}")).await;
+    assert_eq!((read.status.as_u16(), &read.body["turns"][0]["off_by"]), (200, &json!("Ada Moss")), "{}", read.body);
+    assert_eq!(read.body["turns"][0]["off_at"], read.body["turns"][0]["confirmed_at"]);
+
+    let part = Uuid::now_v7();
+    let rest = "SELECT rest FROM billing.split WHERE id = $1";
+    sqlx::query(
+        "INSERT INTO billing.split (id, membership_id, account_id, share_ppm, starts_on)
+         SELECT $1, m.id, (SELECT a.id FROM billing.account a WHERE a.club_id = m.club_id AND a.id <> m.account_id AND a.person_id IS NOT NULL ORDER BY a.id LIMIT 1), 1000000, current_date
+         FROM memberships.membership m ORDER BY m.id LIMIT 1",
+    )
+    .bind(part)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(sqlx::query_scalar::<_, bool>(rest).bind(part).fetch_one(&pool).await.unwrap());
+    for (share, whole) in [(250_000, false), (1_000_000, true)] {
+        sqlx::query("UPDATE billing.split SET share_ppm = $2 WHERE id = $1").bind(part).bind(share).execute(&pool).await.unwrap();
+        assert_eq!(sqlx::query_scalar::<_, bool>(rest).bind(part).fetch_one(&pool).await.unwrap(), whole);
+    }
+}
+
 #[sqlx::test(migrations = false)]
 async fn why_a_payment_failed_is_there_after_an_update(pool: PgPool) {
     let beside = Beside::two(pool).await;

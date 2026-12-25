@@ -1,11 +1,11 @@
 -- Who said that the current system no longer bills them, and which payers were on the list then. The confirmation
--- comes after it, with an export made since. One from before this change said both at once.
+-- comes after it, with an export made since. One from before this change said both at once. The release before still does
+-- while an update runs, so the program asks for the first one and no rule here.
 ALTER TABLE platform.move_turn
   ADD COLUMN off_by     jsonb,
   ADD COLUMN off_at     timestamptz,
   ADD COLUMN off_payers uuid[] NOT NULL DEFAULT '{}';
 UPDATE platform.move_turn SET off_by = confirmed_by, off_at = confirmed_at WHERE confirmed_at IS NOT NULL;
-ALTER TABLE platform.move_turn ADD CONSTRAINT move_turn_off_first CHECK (confirmed_at IS NULL OR off_at IS NOT NULL);
 
 -- Somebody said that nobody was ever billed for a membership that began long ago. With another first day it is
 -- another question.
