@@ -465,6 +465,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "sums",
+            "in": "query",
+            "description": "True for `sums` as well, which take longer the more the club has in its books.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -22908,6 +22917,16 @@
                 "items": {
                   "$ref": "#/components/schemas/RunRow"
                 }
+              },
+              "sums": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/BookSums"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
@@ -23191,6 +23210,26 @@
           },
           "problem": {
             "type": "string"
+          }
+        }
+      },
+      "BookSums": {
+        "type": "object",
+        "description": "What the books say of the money. They are read for it, so it is only there for whoever asks with `sums=true`.",
+        "required": [
+          "collected_minor",
+          "on_the_way_minor"
+        ],
+        "properties": {
+          "collected_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Taken this month, less what was given back."
+          },
+          "on_the_way_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Taken and not in the bank yet."
           }
         }
       },
@@ -46997,20 +47036,13 @@
           "look",
           "decide",
           "answer_soon",
-          "unmatched",
-          "collected_minor",
-          "on_the_way_minor"
+          "unmatched"
         ],
         "properties": {
           "answer_soon": {
             "type": "integer",
             "format": "int64",
             "description": "Of these, the ones the bank takes an answer for during less than three more days."
-          },
-          "collected_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Taken this month, less what was given back."
           },
           "debts": {
             "type": "integer",
@@ -47035,11 +47067,6 @@
             "type": "integer",
             "format": "int64",
             "description": "Debts whose steps have come to one that needs a person. After a change of the rules it takes some minutes until this is true again."
-          },
-          "on_the_way_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Taken and not in the bank yet."
           },
           "unanswered": {
             "type": "integer",
