@@ -3,7 +3,7 @@
 use anyhow::{Result, ensure};
 use harbor_proof::places::{Club, FIRST, Month, Places};
 
-/// Three clubs bill in the same moment. Two people pay at two or three of them, with one card for all.
+/// Three clubs bill in the same moment. Two people pay at two or three of them, with a card for each.
 #[tokio::test]
 async fn clubs_that_bill_at_once_take_each_month_once() -> Result<()> {
     let more = vec![Month::new(0, 1, "USD", 4_900), Month::new(0, 2, "USD", 5_900), Month::new(1, 1, "USD", 4_900), Month::new(2, 2, "USD", 5_900)];
@@ -37,7 +37,7 @@ async fn a_club_that_cannot_charge_stops_no_other() -> Result<()> {
     p.proven(&[0, 1, 2]).await
 }
 
-/// Clubs in three currencies, one of which has no cents, and somebody who pays in all of them with one card.
+/// Clubs in three currencies, one of which has no cents, and somebody who pays in all of them.
 #[tokio::test]
 async fn each_club_takes_and_gives_back_in_its_currency() -> Result<()> {
     let more = vec![Month::new(0, 1, "CAD", 12_900), Month::new(0, 2, "JPY", 12_900), Month::new(1, 2, "JPY", 9_800)];
@@ -63,7 +63,7 @@ async fn each_club_takes_and_gives_back_in_its_currency() -> Result<()> {
 /// One club has a member who pays in another currency than the others, besides a membership in the usual one.
 #[tokio::test]
 async fn one_run_with_two_currencies_adds_neither_to_the_other() -> Result<()> {
-    let mut p = Places::open(2, &[], vec![Month::new(0, FIRST, "CAD", 7_700)]).await?;
+    let mut p = Places::open(2, &[], vec![Month::new(0, FIRST, "CAD", 7_700).with_no_card()]).await?;
     p.card_for(2).await?;
     let run = p.preview(FIRST).await?;
     let runs = [run];
@@ -74,4 +74,18 @@ async fn one_run_with_two_currencies_adds_neither_to_the_other() -> Result<()> {
     p.payouts_are_right().await?;
     p.no_sum_is_mixed(&runs[0], FIRST).await?;
     p.proven(&[FIRST]).await
+}
+
+/// Three people pay at a second club as well. One has a card there, one has none, and for one the files name the card
+/// of the first club again, which Harbor keeps for one club only. The two are billed, charged nothing on any night, and
+/// a person sees both with what they owe. Nobody takes their month from the card of the other club.
+#[tokio::test]
+async fn whoever_has_no_card_at_a_club_is_billed_there_and_listed() -> Result<()> {
+    let more =
+        vec![Month::new(0, 1, "USD", 4_900), Month::new(1, 1, "USD", 4_900).with_no_card(), Month::new(2, 1, "USD", 5_900).with_the_card_of_the_first_club()];
+    let p = Places::open(3, &[Club::new("Tidewater South", "USD")], more).await?;
+    let runs = [p.preview(0).await?, p.preview(1).await?];
+    p.all_start(&runs).await?;
+    p.finish(&runs).await?;
+    p.proven(&[0, 1]).await
 }
