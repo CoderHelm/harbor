@@ -331,7 +331,6 @@ INSERT INTO people.email_decision (person_id, email, decided_by, decided_at)
 
 -- A right over a child is looked at in every request, so losing one ends nothing else. The adult may have another child.
 DROP TRIGGER right_ends ON people.relationship;
-DROP FUNCTION members.right_ends();
 
 -- Rights that nobody at the club gave open nothing for whoever holds them until a person confirms them. Whatever writes a tie
 -- has to say that a person did, so one that says nothing leaves it unconfirmed.
