@@ -1,6 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, useEffect, useRef, useState } from "react";
 import api, { ask, Failure, type Schemas } from "../../api";
+import { fetch } from "../../release";
 import { ago, many } from "../../format";
 import { everywhere, useMay, useSession } from "../../session";
 import { Area, Button, Dialog, Empty, Facts, Failed, Loading, More, Page, Search, SidePanel, toast } from "../../ui";

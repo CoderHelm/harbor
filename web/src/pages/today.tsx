@@ -56,7 +56,9 @@ function Attention({ needs }: { needs: Schemas["Attention"][] }) {
   return (
     <Section title="Needs attention">
       {!rows.length ? <p className="quiet">Nothing right now.</p> : (
-        <ul className="needs" aria-label="Needs attention">{rows.map((r) => { const { count: n, what } = problemOf(r.code, r.count); return <li key={r.code}><Link to={`/members?own=1&where=${r.filter}`}><b>{n}</b> <span>{what}</span></Link></li>; })}</ul>
+        <ul className="needs" aria-label="Needs attention">{rows.map((r) => { const { count: n, what } = problemOf(r.code, r.count); const says = <><b>{n}</b> <span>{what}</span></>;
+          // The server of before an update does not say how these people are found.
+          return <li key={r.code}>{r.filter ? <Link to={`/members?own=1&where=${r.filter}`}>{says}</Link> : says}</li>; })}</ul>
       )}
     </Section>
   );
