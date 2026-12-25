@@ -105,6 +105,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
       </>
     }>
       {p.look && <p className="problem">{p.look}</p>}
+      {p.to_do && <p><b>What to do.</b> {p.to_do}</p>}
       <Facts rows={[
         ["Status", p.state === "declined" || p.state === "unknown" ? <Problem>{paymentWord[p.state]}</Problem> : paymentWord[p.state] ?? p.state],
         ["Why", (["declined", "unknown", "missed"].includes(p.state) || (p.cause === "link" && p.state === "sent")) && tell(p)],

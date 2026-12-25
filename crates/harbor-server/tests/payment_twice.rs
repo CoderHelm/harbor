@@ -12,7 +12,7 @@ use adyen_help::{ACCOUNT, files, item, moved};
 use axum::http::StatusCode;
 use billing_help::{World, away_after_the_answer, back_again, paid, world};
 use common::app;
-use harbor::billing::provider::{About, Answer, Ask, Charge, Outcome, RefundOutcome, What, answer};
+use harbor::billing::provider::{About, Answer, Ask, Charge, Gate, Outcome, RefundOutcome, What, answer};
 use harbor::billing::{debts, payments, runs};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
@@ -159,7 +159,7 @@ async fn a_question_that_is_refused_never_says_that_nothing_was_taken() {
         for (what, unknown) in [(What::ChargeState(new.clone()), true), (What::Charge(old.clone()), true), (What::Charge(new.clone()), false)] {
             let ask =
                 Ask { id: Uuid::now_v7(), provider_account: Uuid::now_v7(), provider: provider.into(), key_name: "missing".into(), settings: json!({}), what };
-            let said = answer(&files, &HashMap::new(), &ask).await;
+            let said = answer(&files, &HashMap::new(), &ask, &Gate::open()).await.unwrap();
             assert_eq!(matches!(said, Answer::Unknown { .. }), unknown, "{provider}");
             assert_eq!(matches!(said, Answer::Refused { .. }), !unknown, "{provider}");
         }

@@ -314,3 +314,151 @@ async fn moving_the_payments_of_a_club_is_refused_to_whoever_sees_one_member(poo
         assert_eq!(status(&them, "/v1/billing/nobody-charges").await, 403, "{role}");
     }
 }
+
+/// What only those who work on bills or see a club's billing are told, in one answer about a payment.
+fn kept_back(p: &Value) -> Vec<&str> {
+    ["provider", "provider_ref", "found_ref", "to_do", "look", "decline_text"].iter().filter_map(|k| p[k].as_str()).collect()
+}
+
+/// The payment as one asks for it, and as it stands in the list of its account.
+async fn both(who: &Browser, account: Uuid, id: Uuid) -> [Value; 2] {
+    let one = who.get(&format!("/v1/payments/{id}")).await;
+    assert_eq!(one.status, 200);
+    let list = who.get(&format!("/v1/payments?account_id={account}")).await.body;
+    let row = list["payments"].as_array().unwrap().iter().find(|p| p["id"] == json!(id)).unwrap().clone();
+    [one.body, row]
+}
+
+/// Whoever may not work on the bills of a club is never told less than that something is wrong, and whether the member may pay
+/// another way.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_desk_is_told_what_happened_to_a_payment_and_not_how_billing_ends_it(pool: PgPool) {
+    let w = billed(pool).await;
+    let there = club(w.app.clone(), "b", &["good"]).await;
+    let (taken, refused) = (w.last(0).await.0, w.last(1).await.0);
+    let desks = [
+        ("front desk", as_role(&w, "Front desk").await),
+        ("read only", as_role(&w, "Read only").await),
+        (
+            "billing at another club",
+            Browser::staff(&w.app, "omar@example.com", &[("Front desk", Some(vec![w.club])), ("Finance", Some(vec![there.club]))]).await,
+        ),
+    ];
+    let finance = as_role(&w, "Finance").await;
+    let not_again = "Do not take this payment again. Billing is looking at it.";
+    let another_way = "they can pay it another way.";
+    let dispute = |state: &str, reason: &str, reference: &str| {
+        format!(
+            "INSERT INTO billing.dispute (id, payment_id, provider_ref, amount_minor, reason, state) SELECT gen_random_uuid(), id, '{reference}', taken_minor, '{reason}', '{state}' FROM billing.payment WHERE id = $1"
+        )
+    };
+    let open = |state: &str, more: &str| {
+        format!("UPDATE billing.payment SET state = '{state}', decline_code = NULL, decline_text = NULL, settled_at = NULL, {more} WHERE id = $1")
+    };
+    let late = "created_at = now() - interval '30 days', provider_ref = NULL, look = NULL";
+    for (case, (n, id, sql, says)) in [
+        (0, taken, "UPDATE billing.payment SET look = 'Raw words of the provider.' WHERE id = $1".into(), "Do not take it again. Billing is looking at it."),
+        (0, taken, dispute("open", "fraudulent 10.4", "dp_1"), "Do not take it again. Billing is looking at it."),
+        (0, taken, dispute("lost", "fraudulent 10.4", "dp_2"), another_way),
+        (0, taken, dispute("open", "The money has not reached the provider.", "capture:1"), "Do not take it again. Billing is looking at it."),
+        (1, refused, open("unknown", late), not_again),
+        (1, refused, open("pending", late), not_again),
+        (1, refused, open("unknown", "provider_ref = 'ch_other', look = 'The provider took 5 instead of 4.'"), not_again),
+        (
+            1,
+            refused,
+            "UPDATE billing.payment SET state = 'missed', look = 'Raw words of the provider.', decline_text = 'Raw words of the provider.' WHERE id = $1"
+                .into(),
+            another_way,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sqlx::query("DELETE FROM billing.dispute WHERE payment_id = $1").bind(id).execute(&w.pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).execute(&w.pool).await.unwrap();
+        let account = w.accounts[n];
+        let full = both(&finance, account, id).await;
+        assert!(full.iter().all(|p| p["look"].is_string() && p["provider"].is_string()), "billing is told less than all, case {case}");
+        for (name, desk) in &desks {
+            for (seen, whole) in both(desk, account, id).await.iter().zip(&full) {
+                let look = seen["look"].as_str().unwrap_or_else(|| panic!("{name} is warned of nothing, case {case}"));
+                assert!(look.ends_with(says), "{name} is told something else case {case}");
+                for k in ["provider", "provider_ref", "found_ref", "to_do"] {
+                    assert_eq!(seen[k], Value::Null, "{name}: {k} case {case}");
+                }
+                let answer = seen.to_string();
+                for words in kept_back(whole).into_iter().filter(|w| w.len() > 5) {
+                    assert!(!answer.contains(words), "{name} reads what is kept back, case {case}");
+                }
+                assert!(!answer.contains("10.4") && !answer.contains("Raw words"), "{name} reads the words of the provider case {case}");
+                for k in ["amount_minor", "created_at", "label", "state", "how", "taken_minor"] {
+                    assert_eq!(seen[k], whole[k], "{name}: {k} case {case}");
+                }
+            }
+        }
+    }
+    // The same person is told everything at the club where they work on the bills.
+    there.billed().await;
+    let omar = &desks[2].1;
+    assert!(omar.get(&format!("/v1/payments/{}", there.last(0).await.0)).await.body["provider"].is_string());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_desk_reads_a_plain_reason_and_no_name_or_number_of_the_provider(pool: PgPool) {
+    let w = billed(pool).await;
+    let (taken, refused) = (w.last(0).await.0, w.last(1).await.0);
+    sqlx::query("UPDATE billing.payment SET decline_code = 'insufficient_funds', decline_text = 'Do not honor 51' WHERE id = $1")
+        .bind(refused)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    for (state, failure) in [("failed", "Refund error re_1"), ("unknown", "In the merchant account Tidewater_1, look for the refund")] {
+        sqlx::query("INSERT INTO billing.refund (id, payment_id, account_id, amount_minor, currency, reason, owes_less, state, failure, actor) SELECT $4::uuid, id, account_id, 1, currency, 'Too much', false, $2, $3, '{}' FROM billing.payment WHERE id = $1")
+            .bind(taken)
+            .bind(state)
+            .bind(failure)
+            .bind(Uuid::now_v7())
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+    let invoice: Uuid = sqlx::query_scalar("SELECT id FROM billing.invoice WHERE account_id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
+    let finance = as_role(&w, "Finance").await;
+    let whole = finance.get(&format!("/v1/payments/{taken}")).await.body;
+    assert!(whole["refunds"][0]["failure"].as_str().unwrap().contains("re_1"), "billing reads the provider's words");
+    let number = whole["provider_ref"].as_str().unwrap().to_string();
+    assert_eq!(finance.get(&format!("/v1/payments/{refused}")).await.body["decline_text"], json!("Do not honor 51"));
+    for role in ["Front desk", "Read only"] {
+        let desk = as_role(&w, role).await;
+        let seen = desk.get(&format!("/v1/payments/{refused}")).await.body;
+        assert_eq!(seen["decline_text"], json!("There was not enough money."), "{role}");
+        let refunds = desk.get(&format!("/v1/payments/{taken}")).await.body["refunds"].clone();
+        assert_eq!(refunds[0]["failure"], json!("It did not reach the payer. Billing is looking at it."), "{role}");
+        assert!(refunds[1]["failure"].as_str().unwrap().contains("Do not give it back again."), "{role}");
+        assert_eq!((&refunds[0]["amount_minor"], &refunds[0]["reason"]), (&json!(1), &json!("Too much")), "{role}");
+        let account = desk.get(&format!("/v1/billing/accounts/{}", w.accounts[1])).await.body;
+        assert_eq!((&account["provider"], &account["methods"][0]["provider"]), (&Value::Null, &Value::Null), "{role}");
+        assert!(account["methods"][0]["label"].is_string(), "{role}");
+        for (n, path) in [
+            format!("/v1/payments/{taken}"),
+            format!("/v1/invoices/{invoice}"),
+            format!("/v1/billing/accounts/{}", w.accounts[0]),
+            format!("/v1/billing/accounts/{}", w.accounts[1]),
+            format!("/v1/billing/failures?account_id={}", w.accounts[1]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = desk.get(&path).await;
+            assert_eq!(r.status, 200, "{role}, question {n}");
+            let answer = r.body.to_string();
+            for words in [number.as_str(), "Do not honor", "insufficient_funds", "re_1", "Tidewater_1"] {
+                assert!(!answer.contains(words), "{role} reads what is kept back, question {n}");
+            }
+        }
+    }
+    // Seeing the billing of a club is enough for the numbers, and what to do is for whoever may do it.
+    let reader = with_key(&w.app, &["billing.read"]).await.get(&format!("/v1/payments/{taken}")).await.body;
+    assert_eq!((&reader["provider_ref"], &reader["to_do"]), (&json!(number), &Value::Null), "a key that sees the billing");
+}

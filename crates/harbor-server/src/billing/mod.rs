@@ -8,6 +8,7 @@ pub mod compare;
 pub mod corrections;
 pub mod debts;
 pub mod demo;
+pub(crate) mod desk;
 pub mod elsewhere;
 pub mod failures;
 pub mod fees;
@@ -26,9 +27,13 @@ pub mod stops;
 pub mod terminals;
 mod tries;
 
-use serde_json::{Value, json};
+use std::time::Duration;
 
-use crate::app::App;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::app::{App, Work};
+use crate::error::Result;
 
 /// Who did it when nobody pressed a button.
 pub fn harbor() -> Value {
@@ -42,33 +47,47 @@ pub(crate) async fn provider_said(db: &mut sqlx::PgConnection, provider_account:
     Ok(id.map_or_else(harbor, |id| json!({ "kind": "provider", "name": provider::name(&id) })))
 }
 
-/// What is done every day: loose ends, debts, installments and payouts. One club's trouble does not hold up another's.
-pub async fn daily(app: &App) {
-    let clubs: Vec<uuid::Uuid> = match sqlx::query_scalar("SELECT id FROM platform.club WHERE state <> 'closed' ORDER BY id").fetch_all(&app.pool).await {
-        Ok(clubs) => clubs,
-        Err(e) => return tracing::error!(error = %e, "the daily billing work could not start"),
-    };
-    if let Err(e) = crate::moving_payments::nobody::daily(app).await {
-        tracing::error!(error = %e, "could not look for clubs that nobody charges");
-    }
-    // The version before this one may still have been at work while the database was changed.
-    if let Err(e) = failures::read_earlier(&app.pool).await {
-        tracing::error!(error = %e, "the earlier payments that failed could not be read");
-    }
-    if let Err(e) = payments::left_waiting(app).await {
-        tracing::error!(error = %e, "the payment notices that wait could not be read");
-    }
-    for club in clubs {
-        for (what, done) in [
-            ("asking again about payments", payments::loose_ends(app, club, None).await),
-            ("installments", debts::installments(app, club).await),
-            ("debts", debts::daily(app, club).await),
-            ("payments that hang", failures::daily(app, club).await),
-            ("payouts", matching::ask_payouts(app, club).await),
-        ] {
-            if let Err(e) = done {
-                tracing::error!(%club, what, error = %e, "part of the daily billing work failed");
-            }
+/// How often a part of the regular work is tried before somebody is told, and how long it waits in between.
+const WAITS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(10)];
+
+/// Does one part of the regular work, and again when it fails. What still fails after that sets off an alarm. The line of
+/// the alarm says only which part and which club. The reasons stand in the lines before it.
+async fn part<F: Future<Output = Result<()>>>(app: &App, what: &'static str, club: Option<Uuid>, does: impl Fn() -> F) -> Option<&'static str> {
+    let mut waits = WAITS.into_iter();
+    loop {
+        let Err(e) = Box::pin(does()).await else { return None };
+        tracing::warn!(?club, what, error = %e, "part of the regular billing work failed");
+        let Some(wait) = waits.next() else { break };
+        if app.work != Work::Caller {
+            tokio::time::sleep(wait).await;
         }
     }
+    tracing::error!(alarm = "billing_work", ?club, what, "part of the regular billing work could not be done");
+    Some(what)
+}
+
+/// The regular work: loose ends, debts, installments and payouts. One club's trouble does not hold up another's.
+/// Gives back what could not be done.
+pub async fn daily(app: &App) -> Vec<&'static str> {
+    let mut left = Vec::new();
+    left.extend(part(app, "clubs that nobody charges", None, || crate::moving_payments::nobody::daily(app)).await);
+    // The version before this one may still have been at work while the database was changed.
+    left.extend(part(app, "earlier payments that failed", None, || failures::read_earlier(&app.pool)).await);
+    left.extend(part(app, "payment notices that wait", None, || payments::left_waiting(app)).await);
+    let sql = "SELECT id FROM platform.club WHERE state <> 'closed' ORDER BY id";
+    let clubs: Vec<Uuid> = match sqlx::query_scalar(sql).fetch_all(&app.pool).await {
+        Ok(clubs) => clubs,
+        Err(_) => {
+            left.extend(part(app, "the list of clubs", None, || async { Ok(sqlx::query(sql).execute(&app.pool).await.map(drop)?) }).await);
+            Vec::new()
+        }
+    };
+    for club in clubs {
+        left.extend(part(app, "asking again about payments", Some(club), || payments::loose_ends(app, club, None)).await);
+        left.extend(part(app, "installments", Some(club), || debts::installments(app, club)).await);
+        left.extend(part(app, "debts", Some(club), || debts::daily(app, club)).await);
+        left.extend(part(app, "payments that hang", Some(club), || failures::daily(app, club)).await);
+        left.extend(part(app, "payouts", Some(club), || matching::ask_payouts(app, club)).await);
+    }
+    left
 }
