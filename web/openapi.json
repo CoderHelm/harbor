@@ -26949,7 +26949,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`declined`, `returned`, `inquiry`, `fraud_report`, `incoming` or `dispute`."
+            "description": "`declined`, `returned`, `inquiry`, `fraud_report`, `incoming`, `dispute`, or `news` for something the provider said that Harbor could not act on."
           },
           "method": {
             "type": [
@@ -37503,9 +37503,17 @@
           "key_name",
           "settings",
           "state",
-          "version"
+          "version",
+          "silent",
+          "found",
+          "left_out"
         ],
         "properties": {
+          "found": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What Harbor found that way in the last 30 days, and that had never arrived."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -37527,6 +37535,26 @@
             "format": "date-time",
             "description": "When it last sent word."
           },
+          "left_out": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What it left out because it is about payments that Harbor did not take."
+          },
+          "look_failed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why that did not work the last time."
+          },
+          "looked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When Harbor last read the provider's own list, or its report of disputes, for what never arrived."
+          },
           "name": {
             "type": [
               "string",
@@ -37544,6 +37572,10 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "silent": {
+            "type": "boolean",
+            "description": "Whether nothing has arrived for three days although Harbor took payments with it. Then its notices do not reach Harbor."
           },
           "state": {
             "type": "string"
