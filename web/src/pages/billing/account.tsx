@@ -7,7 +7,7 @@ import { date, dayIn, moment, money } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
 import { howMuch } from "./share";
-import { type Can, how, Sure, useAccounts, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { type Can, how, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
 const kinds: Record<string, string> = {
@@ -16,7 +16,7 @@ const kinds: Record<string, string> = {
 
 /** The money of one person: what they owe at each club, how they pay, and everything that happened. */
 export function MemberPayments({ person }: { person: string }) {
-  const q = useAccounts(person);
+  const q = useQuery({ queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })) });
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={6} />;
   if (!q.data.length) return <Empty title="Pays for nothing">Somebody else pays for this member, or there is no membership.</Empty>;
@@ -34,7 +34,7 @@ function unpaid(a: Account) {
 /** The button that takes what is owed. `instead` stands there for whoever may not take payments at that club. */
 export function TakeOwed({ person, account, main, instead }: { person: string; account: string; main?: boolean; instead?: ReactNode }) {
   const [paying, setPaying] = useState(false);
-  const q = useAccounts(person);
+  const q = useQuery({ queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })) });
   const a = q.data?.find((x) => x.id === account), can = useCan(a?.club_id ?? "");
   if (q.error || (a && !can("billing.write"))) return instead;
   return <><Button kind={main ? "main" : "blue"} disabled={!a} onClick={() => setPaying(true)}>Take payment</Button>{paying && a && <TakePayment account={a} onClose={() => setPaying(false)} />}</>;
@@ -42,7 +42,7 @@ export function TakeOwed({ person, account, main, instead }: { person: string; a
 
 /** The box on a member's page: how much, what for and since when. The first of them is taken with the button at the top of the page. */
 export function Owes({ person, account: b, many: several, label, first, children }: { person: string; account: Schemas["Account"]; many: boolean; label: string; first?: boolean; children?: ReactNode }) {
-  const q = useAccounts(person);
+  const q = useQuery({ queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })) });
   const a = q.data?.find((x) => x.id === b.id);
   const charges = a ? unpaid(a) : [], oldest = charges.at(-1);
   // The ledger has the day something was written down. Since when it is owed only the debt knows, and of an amount brought over from another system nobody does.
@@ -69,7 +69,7 @@ const happening = (a: Account, d: NonNullable<Account["debt"]>) => [d.in_flight 
 function One({ account: a, many }: { account: Account; many: boolean }) {
   const [asking, setAsking] = useState<"pay" | "store" | "credit" | "card" | "agreed" | "link">(), [open, setOpen] = useState<string>(), [removing, setRemoving] = useState<Schemas["Method"]>(), [waiving, setWaiving] = useState<Schemas["BookingFee"]>();
   const c = a.currency, close = () => setAsking(undefined), can = useCan(a.club_id), writes = can("billing.write");
-  const change = useDo((x: { id: string; action: string; instead?: string | null; everywhere?: boolean }, key) => ask(api.POST("/v1/billing/methods/{id}", { params: { path: { id: x.id } }, headers: key, body: { action: x.action, instead: x.instead, everywhere: x.everywhere } })), () => { setRemoving(undefined); toast("Saved."); });
+  const change = useDo((x: { id: string; action: string; instead?: string | null }, key) => ask(api.POST("/v1/billing/methods/{id}", { params: { path: { id: x.id } }, headers: key, body: { action: x.action, instead: x.instead } })), () => { setRemoving(undefined); toast("Saved."); });
   const goes = (e: Schemas["AccountEntry"]) => (e.source_id && ["invoice", "credit_note", "correction"].includes(e.kind) ? `/invoices/${e.source_id}` : undefined);
   const named = (e: Schemas["AccountEntry"]) => `${kinds[e.kind] ?? e.memo ?? e.kind}${e.label ? ` ${e.kind === "payment" ? `by ${how[e.label]?.toLowerCase() ?? e.label}` : e.label}` : ""}`;
   const actions = writes && <><Menu words="More" label="More about this balance" items={[...(a.owes_minor > 0 && a.provider ? [{ name: "Make a link to pay", do: () => setAsking("link") }] : []), { name: "Give credit", do: () => setAsking("credit") }, { name: "Use a gift card", do: () => setAsking("card") }]} /><Button kind={a.owes_minor > 0 ? "blue" : "plain"} onClick={() => setAsking("pay")}>Take payment</Button></>;
@@ -117,7 +117,7 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
       {asking === "agreed" && <Agreed account={a} onClose={close} />}
       {asking === "credit" && <Credit account={a} onClose={close} />}
       {asking === "card" && <GiftCard account={a} onClose={close} />}
-      {removing && <Remove key={removing.id} method={removing} others={a.methods.filter((m) => m.id !== removing.id && !m.expired)} busy={change.isPending} error={change.error} onYes={(instead, everywhere) => change.mutate({ id: removing.id, action: "remove", instead, everywhere })} onClose={() => setRemoving(undefined)} />}
+      {removing && <Remove key={removing.id} method={removing} others={a.methods.filter((m) => m.id !== removing.id && !m.expired)} busy={change.isPending} error={change.error} onYes={(instead) => change.mutate({ id: removing.id, action: "remove", instead })} onClose={() => setRemoving(undefined)} />}
       {waiving && <SettleFee fee={waiving} club={a.club_id} currency={c} onClose={() => setWaiving(undefined)} />}
       {open && <PaymentPanel key={open} id={open} onClose={() => setOpen(undefined)} />}
     </>
@@ -174,14 +174,13 @@ function WaiveFee({ fee: f, currency, onClose }: { fee: Schemas["BookingFee"]; c
   );
 }
 
-function Remove({ method: m, others, busy, error, onYes, onClose }: { method: Schemas["Method"]; others: Schemas["Method"][]; busy: boolean; error: unknown; onYes: (instead: string | null, everywhere: boolean) => void; onClose: () => void }) {
-  const [instead, setInstead] = useState(others[0]?.id ?? ""), [everywhere, setEverywhere] = useState(false);
+function Remove({ method: m, others, busy, error, onYes, onClose }: { method: Schemas["Method"]; others: Schemas["Method"][]; busy: boolean; error: unknown; onYes: (instead: string | null) => void; onClose: () => void }) {
+  const [instead, setInstead] = useState(others[0]?.id ?? "");
   const choose = m.is_default && others.length > 0;
   return (
-    <Sure title={`Remove ${m.label ?? how[m.kind]}?`} button="Remove" busy={busy} error={error} onYes={() => onYes(choose && instead ? instead : null, everywhere)} onClose={onClose}>
+    <Sure title={`Remove ${m.label ?? how[m.kind]}?`} button="Remove" busy={busy} error={error} onYes={() => onYes(choose && instead ? instead : null)} onClose={onClose}>
       {choose && <Choose label="Use from now on" value={instead} onChange={(e) => setInstead(e.target.value)}>{others.map((o) => <option key={o.id} value={o.id}>{o.label ?? how[o.kind]}</option>)}<option value="">None</option></Choose>}
       <p>{!m.is_default ? "It is not charged any more." : choose && instead ? "The next bill is charged to it." : "The next bill cannot be charged until a way to pay is chosen."}</p>
-      {m.also_elsewhere && <><p>It is also stored at another club, and stays in use there.</p><Tick label="Remove it at the other clubs too, where I may change it" checked={everywhere} onChange={(e) => setEverywhere(e.target.checked)} /></>}
     </Sure>
   );
 }
@@ -226,7 +225,6 @@ function Store({ account: a, onClose }: { account: Account; onClose: () => void 
         <form noValidate onSubmit={(e) => { e.preventDefault(); if (!start.isPending && text && agreed) start.mutate(); }}>
           <Choose label="What" value={kind} onChange={(e) => { setKind(e.target.value); setAgreed(false); }}><option value="card">A card</option><option value="bank">A bank account</option></Choose>
           <p className="quiet">The number is typed into the page of the payment provider. Harbor never sees it.</p>
-          {a.methods.some((m) => m.also_elsewhere) && <p>The new one is used at {a.club}. Other clubs go on with what is stored there.</p>}
           {words.error ? <Wrong error={words.error} /> : <p>{text?.text}</p>}
           <Tick label="The payer has read this and agrees" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
           <Wrong error={start.error} />
