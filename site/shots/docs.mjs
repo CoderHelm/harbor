@@ -80,7 +80,7 @@ const work = async (p) => {
   helped = `/members/${second.id}/history`;
   await p.goto(`/members/${second.id}`);
   await button(p, "Freeze").click();
-  await box(p).getByLabel("Reason").fill("Away for work");
+  await box(p).getByLabel("Reason").selectOption("Not using it");
   await worked(p);
   await button(box(p), /^Freeze until/).click();
   await gone();
@@ -112,9 +112,9 @@ const SHOTS = {
   household: { at: `/members/${family.id}/household`, high: 640, phone: 700 },
   edit: { at: `/members/${single.id}`, go: (p) => button(p, "Edit details").click(), show: box },
   sell: { at: `/members/join?person=${gone.id}`, go: async (p) => { await p.getByRole("radio", { name: /^One Club/ }).check(); await p.getByLabel(/^Why they join/).fill("Came for a visit"); }, high: 740, phone: 740 },
-  freeze: { at: `/members/${single.id}`, go: async (p) => { await button(p, "Freeze").click(); await box(p).getByLabel("Reason").fill("Away for work"); await worked(p); }, show: box, tall: 1300 },
+  freeze: { at: `/members/${single.id}`, go: async (p) => { await button(p, "Freeze").click(); await box(p).getByLabel("Reason").selectOption("Not using it"); await worked(p); }, show: box, tall: 1300 },
   "change-plan": { at: `/members/${single.id}`, go: async (p) => { await button(p, "Change plan").click(); await box(p).getByRole("combobox").first().selectOption({ index: 2 }); await box(p).getByLabel("Reason").fill("Wants to swim at the Lakeside club"); await worked(p); }, show: box, tall: 1000 },
-  end: { at: `/members/${single.id}`, go: async (p) => { await button(p, /^End$/).click(); await box(p).getByLabel("Reason").fill("Moves to another town"); await worked(p); }, show: box, tall: 1000 },
+  end: { at: `/members/${single.id}`, go: async (p) => { await button(p, /^End$/).click(); await box(p).getByLabel("Reason").selectOption("Moved away"); await worked(p); }, show: box, tall: 1000 },
   share: { at: `/billing/share/${membership}`, go: async (p) => { await button(p, "Add a payer").click(); await pick(p, "Person", gone.last_name); await box(p).getByLabel("How much").selectOption({ label: "A percent of the price" }); await box(p).getByLabel("Percent").fill("25"); await box(p).getByText("Together").waitFor(); }, show: box, tall: 1100 },
   block: { at: `/members/${single.id}`, go: async (p) => { await more(p, "Block"); await box(p).getByLabel("Reason").fill("Used another member's card"); }, show: box },
   company: { at: `/companies/${firm.id}`, high: 640, phone: 640 },
