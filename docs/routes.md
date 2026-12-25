@@ -31,10 +31,6 @@ Four mistakes to look for:
 
 Something that cannot be undone, or that gives access or money away, also asks `caller.just_proved()?`, which wants a sign in from the last ten minutes. A key passes that, so where a key must never do it, ask `caller.proved_person()?` instead, or `caller.person()?` when an older sign in is good enough.
 
-Before you ask for less than that, look for another way to the same change, such as an import, a merge or a second route, and give all of them the same check. What has to hold whoever writes the row, such as telling an email that there is another one, is a trigger.
-
-A route for members, under `/v1/me`, finds only what belongs to the clubs of the app that asks: `me.site.at()` in a query, `me.site.shows(club)` for one record. Say in `no_member_route_reaches_past_the_clubs_of_the_app` in `tests/developers.rs` how it keeps to them. A route that is not in that list fails the test.
-
 Money has two rules more. Approving, starting or resuming a run, approving a write off, changing the payment provider, changing the steps for a debt and changing who shares a bill ask `proved_person`, and the refund limit of a club asks `person`. Giving money away asks for `caller.gives_back()` where another route names a permission: `billing.write` for a person and `billing.refund` for a key. Where the same person may not do both halves, compare `auth::behind`, so that a key does not stand in for whoever made it.
 
 A new permission goes in `PERMISSIONS` in `auth.rs`, in the table in [the API page](spec/04-api-and-events.md), in the roles of a migration where it belongs, and with words people understand in `web/src/pages/settings/rights.ts`.
@@ -49,7 +45,7 @@ Each area has a file in `crates/harbor-server/tests/routes`. A new area adds its
 ("addLevel", May("schedule.write", Every), json!({ "group_id": NOBODY, "name": "x" })),
 ```
 
-What only a person may do is written `person(...)`:
+`Any` takes one of several permissions, `Both` takes two, and `Bills` is for a change about the billing of a whole club, for which a person also needs to see it. What only a person may do is written `person(...)`:
 
 ```rust
 ("changeBillingRun", person(May("billing.write", Its)), json!({ "action": "start" })),
@@ -71,7 +67,7 @@ What only a person may do is written `person(...)`:
 
 A route that changes something also goes in one of two lists. `NEEDS_KEY` in `change.rs` is for what moves money or changes what somebody owes, so it is refused without an `Idempotency-Key`. `FREE` in `tests/keys.rs` is for the rest. A field that is a secret is a `change::Secret`, which is shown once and not kept. `cargo test --test keys` fails for a route in neither list.
 
-A route for members or for a club's website is `ItsOwnKey`. The test asks for it without a key and as staff who may do everything, and both have to get `401`. What a member may see there is tried in `tests/developers.rs`.
+Then place the operation in `tests/routes/who.rs`, beside the others that the same roles need for their work. The test asks for every route as every role Harbor begins with, and fails for a route that is missing there or that a role may use and should not. A route about one member's money asks for `accounts.read`, and a list, a total or anything else about a club for `billing.read`.
 
 ## 4. Test the club of a record
 
@@ -79,4 +75,4 @@ The table asks for a record that does not exist, so it cannot see whether `Its` 
 
 ## 5. Hide what a person may not use
 
-A page names what it `needs` in `web/src/areas.tsx`. A button inside a page asks `useMay("x.write")`, or `everywhere(session, "x.write")` for what every club shares.
+A page names what it `needs` in `web/src/areas.tsx`, and with `below` what a page under it needs instead. The menu shows what somebody may open: `web/e2e/roles.spec.ts` compares the two for every role Harbor begins with, and a page that is hidden while its data is open needs its reason there. A button inside a page asks `useMay("x.write")`, or `everywhere(session, "x.write")` for what every club shares.

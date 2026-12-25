@@ -3,11 +3,11 @@
 mod back_office;
 mod billing;
 mod content;
-mod developer;
 mod memberships;
 mod moves;
 mod payments;
 mod schedule;
+pub mod who;
 
 use serde_json::Value;
 
@@ -18,8 +18,6 @@ pub const NOBODY: &str = "0190a000-0000-7000-8000-000000000000";
 pub enum Asks {
     /// Works for anyone, signed in or not.
     Nothing,
-    /// A member's token or the key of a website. What staff may do opens nothing here.
-    ItsOwnKey,
     /// Anyone who is signed in, about themselves.
     SignedIn,
     /// Any role at all.
@@ -28,8 +26,10 @@ pub enum Asks {
     May(&'static str, Where),
     /// Each of these, at every club.
     Both(&'static str, &'static str),
-    /// Each of these, at the clubs it is about.
-    BothAtIts(&'static str, &'static str),
+    /// Billing a whole club: `billing.write` there, and for a person `billing.read` as well.
+    Bills(Where),
+    /// A report: `reports.read` and this, at the clubs somebody has both for.
+    Report(&'static str),
     /// One of these is enough, at the club of the record.
     Any(&'static [&'static str]),
     /// The same as the line inside, and never for a key, whatever it was given.
@@ -56,19 +56,10 @@ pub enum Where {
 pub type Route = (&'static str, Asks, Value);
 
 pub fn all() -> Vec<Route> {
-    [
-        back_office::routes(),
-        billing::routes(),
-        content::routes(),
-        developer::routes(),
-        memberships::routes(),
-        moves::routes(),
-        payments::routes(),
-        schedule::routes(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    [back_office::routes(), billing::routes(), content::routes(), memberships::routes(), moves::routes(), payments::routes(), schedule::routes()]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 fn none() -> Value {

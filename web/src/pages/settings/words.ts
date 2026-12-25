@@ -7,7 +7,7 @@ const roles = (v: unknown) => (v as Given[] | undefined)?.map((g) => `${g.role},
 
 /** What was done to staff, roles, keys and sign-in, in words. */
 export function done(e: Entry): string | undefined {
-  const after = (e.after ?? {}) as Record<string, unknown>;
+  const [before, after] = [(e.before ?? {}) as Record<string, unknown>, (e.after ?? {}) as Record<string, unknown>];
   const name = e.subject_name ?? "someone";
   switch (e.action) {
     case "staff.invited": return `Invited ${name}`;
@@ -17,6 +17,12 @@ export function done(e: Entry): string | undefined {
     case "staff.signed_out": return `Signed ${name} out everywhere`;
     case "staff.second_step_reset": return `Reset two step for ${name}`;
     case "staff.way_added": return `Started signing in as ${after.email}`;
+    case "staff.invited_to_directory": return `Invited ${name} to sign in with ${after.directory}`;
+    case "emergency.signed_in": return "Signed in as the emergency administrator";
+    case "emergency.second_step_reset": return `Reset two step for ${name}, the emergency administrator`;
+    case "emergency.rule_off": return "Let staff sign in without the company directory, as the emergency administrator";
+    case "sign_in.rule_changed": return after.directory_only === before.directory_only ? "Changed the emergency administrator" : after.directory_only ? "Let staff sign in with the company directory only" : "Let staff sign in with a password again";
+    case "role.directory_changed": return after.needs_directory ? `Made the role ${name} need the company directory` : `Let the role ${name} count without the company directory`;
     case "staff.first_administrator": return "Became the first administrator";
     case "session.ended": return "Signed out";
     case "session.proved_again": return "Signed in again to continue";
@@ -41,12 +47,6 @@ export function done(e: Entry): string | undefined {
     case "team.emptied": return "Took the invented people out";
     case "team.restored": return "Put this organization back to an earlier day";
     case "key.made": return `Added the API key ${name}`;
-    case "app.secret_made": return "Made a secret for an app";
-    case "app.own_sign_in_saved": return "Set up the club's own sign-in for an app";
-    case "app.own_sign_in_removed": return "Removed the club's own sign-in from an app";
-    case "member_sign_in.changed": return "Changed how members sign in";
-    case "member_provider.added": return `Let members sign in with ${after.name}`;
-    case "member_provider.removed": return "Removed an account members signed in with";
     case "key.revoked": return `Turned off the API key ${name}`;
   }
   return undefined;
@@ -57,7 +57,7 @@ export function detail(e: Entry): string[] {
   const [before, after] = [(e.before ?? {}) as Record<string, unknown>, (e.after ?? {}) as Record<string, unknown>];
   if (e.action === "staff.invited") return [roles(after.roles)];
   if (e.action === "staff.changed" && "roles" in after) return [`${roles(before.roles)}, now ${roles(after.roles)}`];
-  if (e.action === "person.email_changed") return [`${before.email ?? "No email"}, now ${after.email ?? "none"}`];
+  if (e.action === "sign_in.rule_changed") return [`Emergency administrator: ${after.emergency ?? "nobody"}`];
   if (e.action === "role.changed") {
     const [was, now] = [(before.permissions ?? []) as string[], (after.permissions ?? []) as string[]];
     const [more, less] = [now.filter((p) => !was.includes(p)), was.filter((p) => !now.includes(p))];
