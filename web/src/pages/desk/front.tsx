@@ -3,14 +3,14 @@ import { type KeyboardEvent as Press, useCallback, useDeferredValue, useEffect, 
 import { flushSync } from "react-dom";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { useKept, useKeptInTurn } from "../../kept";
+import { useGone, useKept, useKeptInTurn } from "../../kept";
 import { areasFor } from "../../areas";
 import { count, many } from "../../format";
 import { useMay, useSession } from "../../session";
 import { applyTheme, theme } from "../../theme";
 import { Button, Dialog, Failed, Icon, Loading, Menu, toast } from "../../ui";
 import { NextClasses } from "./classes";
-import { clockThere, useOneClub, usePoints } from "./common";
+import { clockThere, pointsOf, useOneClub, usePoints } from "./common";
 import { DrawerDialog } from "./drawer";
 import { Found, guestHit, type Hit, itemHit, personHit } from "./found";
 import { EndFreeze, FreezeNow } from "./freeze";
@@ -74,9 +74,13 @@ function WhichClub({ clubs, onChoose }: { clubs: Club[]; onChoose: (id: string) 
 
 function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const client = useQueryClient();
-  const points = (usePoints(club.id).data ?? []).filter((p) => p.kind === "desk");
   const [kept, setKept] = useState(() => localStorage.getItem(POINT));
-  const point = points.find((p) => p.id === kept) ?? points[0];
+  const desks = (all?: Schemas["Point"][]) => (all ?? []).filter((p) => p.kind === "desk");
+  const chosen = (of: Schemas["Point"][]) => of.find((p) => p.id === kept) ?? of[0];
+  const points = desks(usePoints(club.id).data), gone = useGone();
+  const point = chosen(points);
+  // A card can be read before the desks are known. The visit needs its desk, and without an answer the person still comes in.
+  const atDesk = async () => (point ?? chosen(desks(await Promise.race([client.ensureQueryData(pointsOf(club.id)).catch(() => undefined), gone]))))?.id;
   const [text, setText] = useState("");
   const [now, setNow] = useState<Answer>();
   /** Whose card is on its way. Nobody else's stands there meanwhile, so no key reaches the wrong person. */
@@ -174,7 +178,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
 
   const add = (item: Schemas["Shelf"]) => { setBasket((b) => oneMore(b, item)); setSelling(true); };
   // Things are scanned faster than they are answered. Each waits for the one before, and none is lost, also when the page is closed or loaded again.
-  const scan = useKeptInTurn(({ value, hand }: { value: string; hand?: boolean }, key) => ask(api.POST("/v1/desk/scan", { headers: key, keepalive: true, body: { club_id: club.id, point_id: point?.id, text: value, again: unread.current === value, by_hand: hand } })), (answer, { value }) => {
+  const scan = useKeptInTurn(async ({ value, hand }: { value: string; hand?: boolean }, key) => ask(api.POST("/v1/desk/scan", { headers: key, keepalive: true, body: { club_id: club.id, point_id: await atDesk(), text: value, again: unread.current === value, by_hand: hand } })), (answer, { value }) => {
     refresh();
     const cut = answer.entry?.reason === "not_read";
     unread.current = answer.kind === "unknown" ? value : undefined;
@@ -240,7 +244,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     if (panel === "join" && card) return <JoinNow club={club} card={card} onClose={close} onDone={again} />;
     if (now && now.kind !== "unknown") return (
       <PersonNow
-        answer={now} club={club} point={point?.id} stray={stray} onAssigned={() => setStray(undefined)} elsewhere={elsewhere} onTakeOver={() => person && take(person, true)} onRead={(id) => go(id)} onOpen={(p) => (p === "join" ? safely(() => { setBasket([]); setPanel(p); }) : setPanel(p))}
+        answer={now} club={club} atDesk={atDesk} stray={stray} onAssigned={() => setStray(undefined)} elsewhere={elsewhere} onTakeOver={() => person && take(person, true)} onRead={(id) => go(id)} onOpen={(p) => (p === "join" ? safely(() => { setBasket([]); setPanel(p); }) : setPanel(p))}
         selling={basket.length > 0} onNext={goNext} onDone={(answer) => { setNow(answer); refresh(); }} onClear={clear}
       />
     );
@@ -281,7 +285,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
           {Boolean(error) && <Failed error={error} />}
           {centre()}
         </div>
-        <Sell club={club} point={point?.id} card={card ?? undefined} lines={basket} onChange={setBasket} onClose={() => setSelling(false)} onDrawer={() => setPanel("drawer")} onSold={() => { if (person) read(person); }} key={person ?? "nobody"} />
+        <Sell club={club} atDesk={atDesk} card={card ?? undefined} lines={basket} onChange={setBasket} onClose={() => setSelling(false)} onDrawer={() => setPanel("drawer")} onSold={() => { if (person) read(person); }} key={person ?? "nobody"} />
       </div>
       {panel === "guest" && <GuestDialog club={club} host={card ? { id: card.person_id, name: `${card.first_name} ${card.last_name}` } : null} onClose={close} onDone={(g) => { close(); refresh(); guest(g); }} />}
       {leaving && (

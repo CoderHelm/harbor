@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
@@ -9,7 +9,7 @@ import { useMay } from "../../session";
 import { Area, Button, type Col, Dialog, Facts, Failed, type FilterField, LinkButton, List, ListPage, Loading, Page, Panel, Problem, Section, Sum, TextButton, Tick, toast, type View, ViewLine } from "../../ui";
 import { ChooseClub } from "../choose-club";
 import { club, options, useColumns, useCurrency } from "../lists/shared";
-import { useChange, useOneClub, usePoints, useTimed, useWhen, when } from "./common";
+import { pointsOf, useChange, useOneClub, usePoints, useTimed, useWhen, when } from "./common";
 import { DrawerDialog, useDrawers } from "./drawer";
 import { useMethods, useWay, WayFields } from "./pay";
 
@@ -93,7 +93,8 @@ function SalePanel({ id, club, onClose }: { id: string; club: Club; onClose: () 
 
 function Return({ sale, club, onClose }: { sale: Schemas["Sale"]; club: Club; onClose: () => void }) {
   const { currency } = sale;
-  const point = (usePoints(club.id).data ?? []).find((p) => p.kind === "desk");
+  usePoints(club.id);
+  const client = useQueryClient();
   const [back, setBack] = useState<Record<string, number>>({});
   const [broken, setBroken] = useState(false);
   const [reason, setReason] = useState("");
@@ -110,7 +111,7 @@ function Return({ sale, club, onClose }: { sale: Schemas["Sale"]; club: Club; on
   const same = sale.payments.map((p) => { const part = Math.min(still, p.left_minor); still -= part; return { p, part }; }).filter((x) => x.part > 0);
   const elsewhere = other || still > 0;
   const payments = !total ? [] : elsewhere ? its.payment(total) ?? [] : same.map(({ p, part }) => ({ method: p.method, amount_minor: part, reference: p.reference ?? undefined, payer_id: p.payer_id ?? undefined }));
-  const give = useChange((_: null, key) => ask(api.POST("/v1/desk/sales/{id}/returns", { params: { path: { id: sale.id } }, headers: key, body: { point_id: point?.id, reason: reason.trim(), lines: Object.entries(back).filter(([, n]) => n > 0).map(([line_id, quantity]) => ({ line_id, quantity, to_shelf: !broken })), payments } })), {
+  const give = useChange(async (_: null, key) => ask(api.POST("/v1/desk/sales/{id}/returns", { params: { path: { id: sale.id } }, headers: key, body: { point_id: (await client.ensureQueryData(pointsOf(club.id)).catch(() => undefined))?.find((p) => p.kind === "desk")?.id, reason: reason.trim(), lines: Object.entries(back).filter(([, n]) => n > 0).map(([line_id, quantity]) => ({ line_id, quantity, to_shelf: !broken })), payments } })), {
     fresh: ["sales", "list", "stock", "drawers", "person"], done: () => { toast(`${money(total, currency)} given back.`); onClose(); },
   });
   return (

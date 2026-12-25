@@ -246,6 +246,49 @@ test("who was scanned is in the line, also when the page is loaded again before 
   far.stop();
 });
 
+test("what is done before the desks are known names the desk all the same, and no scan is lost when the page goes", async () => {
+  const two = (await refused("ended", 14)).slice(-4, -2), codes: string[] = [];
+  const desks = (await get<{ id: string; kind: string }[]>(`/v1/access/points?club_id=${club}`)).filter((p) => p.kind === "desk").map((p) => p.id);
+  for (const { id } of two) codes.push((await get<{ code: string }>(`/v1/people/${id}/entry-code`)).code);
+  const named = (r: Request) => (r.postDataJSON() as { point_id?: string }).point_id;
+  const held: (() => void)[] = [], known = () => { for (const go of held.splice(0)) go(); };
+  await page.route("**/v1/access/points?*", async (route) => { await new Promise<void>((go) => { held.push(go); }); await route.continue().catch(() => undefined); });
+  const heard = changes();
+  await openDesk();
+  await scan(codes[0]!);
+  await page.waitForTimeout(400);
+  expect(heard.made.filter((p) => p.endsWith("/scan"))).toEqual([]);
+  const sent = page.waitForRequest("**/v1/desk/scan");
+  known();
+  expect(desks).toContain(named(await sent));
+  await expect(personAt(two[0]!.name)).toBeVisible();
+  heard.stop();
+
+  // The desks never come and the page is loaded again. Whoever was scanned is written down once.
+  const times = async () => (await get<{ entries: { person_id: string | null }[] }>(`/v1/desk/entries?club_id=${club}&limit=100`)).entries.filter((e) => e.person_id === two[1]!.id).length;
+  const before = await times();
+  await openDesk();
+  await scan(codes[1]!);
+  await page.waitForTimeout(400);
+  await page.reload();
+  await expect.poll(times).toBe(before + 1);
+
+  // What is pressed waits for its desk as well. Here it is not written down.
+  await page.route("**/v1/desk/entries", (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
+  await expect(field()).toBeFocused();
+  await field().fill(two[1]!.name);
+  await page.getByRole("option", { name: new RegExp(two[1]!.name) }).first().click();
+  await personAt(two[1]!.name).getByRole("button", { name: "Let in anyway" }).click();
+  await page.getByRole("dialog").getByRole("radio").first().check();
+  const entry = page.waitForRequest((r) => r.url().endsWith("/v1/desk/entries") && r.method() === "POST");
+  await page.getByRole("dialog").getByRole("button", { name: "Let in" }).click();
+  await page.waitForTimeout(200);
+  known();
+  expect(desks).toContain(named(await entry));
+  await page.unroute("**/v1/desk/entries");
+  await page.unroute("**/v1/access/points?*");
+});
+
 test("one person with two windows is two desks", async () => {
   const two = (await refused("ended", 14)).slice(-2), at = (p: { name: string }, on: Page) => on.getByRole("article", { name: p.name, exact: true });
   const held = async () => (await get<{ waiting: { person_id: string; taken_by: string | null }[] }>(`/v1/desk/floor?club_id=${club}`)).waiting.filter((w) => w.taken_by).map((w) => w.person_id).sort();

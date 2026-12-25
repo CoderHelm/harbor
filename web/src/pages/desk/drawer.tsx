@@ -3,7 +3,7 @@ import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
 import { money } from "../../format";
 import { Area, Button, Dialog, Failed, Loading, MoneyField, Problem, Sum, toast } from "../../ui";
-import { useChange, when } from "./common";
+import { useChange, usePoints, when } from "./common";
 
 type Club = Schemas["Club"];
 export const useDrawers = (club?: string) => useQuery({ queryKey: ["drawers", club, "all"], enabled: Boolean(club), queryFn: () => ask(api.GET("/v1/desk/drawers", { params: { query: { club_id: club! } } })) });
@@ -12,7 +12,8 @@ export const useDrawers = (club?: string) => useQuery({ queryKey: ["drawers", cl
 export function DrawerDialog({ club, point, onClose }: { club: Club; point?: { id: string; name: string }; onClose: () => void }) {
   const drawers = useDrawers(club.id);
   const open = drawers.data?.find((d) => d.point_id === point?.id && !d.closed_at), [counted, setCounted] = useState<Schemas["Drawer"]>();
-  if (!point) return <Dialog title="Cash drawer" onClose={onClose}><p>Add a desk under Settings, Access first.</p></Dialog>;
+  const points = usePoints(club.id);
+  if (!point) return <Dialog title="Cash drawer" onClose={onClose}>{points.error ? <Failed error={points.error} again={() => points.refetch()} /> : !points.data ? <Loading rows={2} /> : <p>Add a desk under Settings, Access first.</p>}</Dialog>;
   if (counted) return <Dialog key="counted" title="The drawer is closed" onClose={onClose}><Counted drawer={counted} onClose={onClose} /></Dialog>;
   return (
     <Dialog key={open?.id ?? "none"} title={open ? "Count the drawer" : "Open the drawer"} onClose={onClose}>

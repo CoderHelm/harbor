@@ -9,7 +9,7 @@ import { inWords } from "../schedule/data";
 import { clockOf } from "../schedule/plan";
 import { NextClasses } from "./classes";
 import { LastEntries } from "./last-entries";
-import { clockThere, Face, useChange } from "./common";
+import { clockThere, Face, type Here, useChange } from "./common";
 import { DeskPayment } from "./pay";
 import { Reasons } from "./reasons";
 import { isOver, isQuestion, longWhy, shortWhy } from "./why";
@@ -21,7 +21,7 @@ type Card = Schemas["DeskCard"];
 type Club = Schemas["Club"];
 /** What opens over the desk for whoever stands there. */
 export type Panel = "freeze" | "unfreeze" | "join" | "photo" | "guest";
-type Its = { answer: Answer; club: Club; point?: string; /** A card that was scanned and is nobody's yet. */ stray?: string; onAssigned: () => void; onRead: (id: string) => void; onOpen: (panel: Panel) => void; /** Something is in the basket, so Enter goes nowhere. */ selling?: boolean; onNext: () => void; onDone: (answer: Answer) => void; onClear: () => void; /** Another desk that has them. */ elsewhere?: string; onTakeOver: () => void };
+type Its = { answer: Answer; club: Club; /** The desk this is done at. */ atDesk: Here; /** A card that was scanned and is nobody's yet. */ stray?: string; onAssigned: () => void; onRead: (id: string) => void; onOpen: (panel: Panel) => void; /** Something is in the basket, so Enter goes nowhere. */ selling?: boolean; onNext: () => void; onDone: (answer: Answer) => void; onClear: () => void; /** Another desk that has them. */ elsewhere?: string; onTakeOver: () => void };
 
 const letIn: Record<string, string[]> = {
   owes: ["Will pay today", "Their bank is looking into it", "Agreed with a manager"], unsigned: ["A parent is on the way", "Signs after the class"],
@@ -49,16 +49,16 @@ function verdict(card: Card, entry: Visit | null | undefined, again: boolean, zo
   return [isQuestion(reason) ? "Check first" : "No entry", longWhy(card), "no"];
 }
 
-function MemberNow({ card, answer, club, point, stray, onAssigned, onRead, onOpen, selling, onNext, onDone, elsewhere, onTakeOver }: Its & { card: Card }) {
+function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onOpen, selling, onNext, onDone, elsewhere, onTakeOver }: Its & { card: Card }) {
   const name = `${card.first_name} ${card.last_name}`, id = card.person_id, { allowed, reason, plan } = card.decision;
   const entry = answer.entry, inside = Boolean(entry?.let_in), refused = !allowed && !inside;
   const title = useRef<HTMLHeadingElement>(null);
   const [asking, setAsking] = useState<"in" | "out" | "lend">();
-  const settle = useSettle(card, club, point, onRead);
+  const settle = useSettle(card, club, atDesk, onRead);
   const can = useCan(club.id), sells = can("memberships.sell"), overrules = can("memberships.except"), books = can("bookings.write");
   const reread = () => onRead(id);
   const undo = async (e: Visit) => { await ask(api.POST("/v1/desk/entries/{id}/undo", { params: { path: { id: e.id } }, headers: onceFor(e.id, 1) })); onDone({ ...answer, entry: undefined, again: false }); };
-  const write = useChange((body: { let_in: boolean; note?: string }, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: point, person_id: id, ...body } })), {
+  const write = useChange(async (body: { let_in: boolean; note?: string }, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: id, ...body } })), {
     done: (made) => {
       setAsking(undefined);
       onDone({ ...answer, entry: made, again: false });
@@ -154,7 +154,7 @@ function MemberNow({ card, answer, club, point, stray, onAssigned, onRead, onOpe
 }
 
 /** Signing and paying at the desk. */
-function useSettle(card: Card, club: Club, point: string | undefined, onRead: (id: string) => void) {
+function useSettle(card: Card, club: Club, atDesk: Here, onRead: (id: string) => void) {
   const [paying, setPaying] = useState<string>(), [sent, setSent] = useState<string>();
   const writes = useMay("documents.write");
   const link = useChange((body: { at_desk: boolean; send: boolean }, key) => ask(api.POST("/v1/people/{id}/sign-links", { params: { path: { id: card.person_id } }, headers: key, body: { ...body, address: window.location.origin, club_id: club.id } })), {
@@ -168,15 +168,15 @@ function useSettle(card: Card, club: Club, point: string | undefined, onRead: (i
     told: link.error && !unknown ? <Failed error={link.error} /> : sent && <p role="status">Sent to {sent}.</p>,
     dialogs: <>
       {unknown && <Say person={{ id: card.person_id, first_name: card.first_name, adult: false }} onClose={link.clear} />}
-      {payer && <DeskPayment club={club} point={point} payer={payer} onClose={() => setPaying(undefined)} onPaid={() => { setPaying(undefined); onRead(card.person_id); }} />}
+      {payer && <DeskPayment club={club} atDesk={atDesk} payer={payer} onClose={() => setPaying(undefined)} onPaid={() => { setPaying(undefined); onRead(card.person_id); }} />}
     </>,
   };
 }
 
-function GuestNow({ guest: g, answer, club, point, selling, onNext, onDone, onClear }: Its & { guest: Schemas["Guest"] }) {
+function GuestNow({ guest: g, answer, club, atDesk, selling, onNext, onDone, onClear }: Its & { guest: Schemas["Guest"] }) {
   const title = useRef<HTMLHeadingElement>(null);
   const inside = answer.entry?.let_in, over = g.cancelled_at ?? (g.used_at && !answer.entry);
-  const enter = useChange((_: null, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: point, guest_pass_id: g.id, let_in: true } })), { done: (entry) => { onDone({ ...answer, entry }); toast(`${g.name} is checked in.`); } });
+  const enter = useChange(async (_: null, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: await atDesk(), guest_pass_id: g.id, let_in: true } })), { done: (entry) => { onDone({ ...answer, entry }); toast(`${g.name} is checked in.`); } });
   const cancel = useChange((_: null, key) => ask(api.POST("/v1/desk/guests/{id}/cancel", { params: { path: { id: g.id } }, headers: key })), { fresh: ["guests"], done: onClear });
   useEffect(() => { title.current?.focus(); }, [g.id]);
   return (

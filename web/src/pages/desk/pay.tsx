@@ -3,7 +3,7 @@ import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
 import { date, money } from "../../format";
 import { Button, Choose, Dialog, Failed, Field, MoneyField, Problem, TextButton, toast } from "../../ui";
-import { useChange } from "./common";
+import { type Here, useChange } from "./common";
 
 type Club = Schemas["Club"];
 type Payer = { person_id: string; name: string };
@@ -48,13 +48,13 @@ export function WayFields({ its, club, due, back, wrong }: { its: ReturnType<typ
 const ended: Record<string, string> = { declined: "The payment was declined", pending: "The payment is on its way", missed: "Nothing was taken" };
 
 /** What somebody owes, from the card on file or another way. Enter takes nothing here: money moves by its own button only. */
-export function DeskPayment({ club, point, payer, onClose, onPaid }: { club: Club; point?: string; payer: Schemas["Payer"]; onClose: () => void; onPaid: () => void }) {
+export function DeskPayment({ club, atDesk, payer, onClose, onPaid }: { club: Club; atDesk: Here; payer: Schemas["Payer"]; onClose: () => void; onPaid: () => void }) {
   const [amount, setAmount] = useState<number | null>(payer.overdue_minor || payer.owes_minor);
   // A card that was just declined is not the first thing to try again.
   const [stored, setStored] = useState(Boolean(payer.method_id) && !payer.declined_on);
   const its = useWay(club.id, [], false);
   const fresh = ["person", "people", "sales", "list", "drawers", "floor"];
-  const pay = useChange(({ sum, again }: { sum: number; again?: boolean }, key) => ask(api.POST("/v1/desk/payments", { headers: key, body: { club_id: club.id, point_id: point, person_id: payer.person_id, payments: its.payment(sum) ?? [], owed_minor: payer.owes_minor, again } })), {
+  const pay = useChange(async ({ sum, again }: { sum: number; again?: boolean }, key) => ask(api.POST("/v1/desk/payments", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: payer.person_id, payments: its.payment(sum) ?? [], owed_minor: payer.owes_minor, again } })), {
     fresh, done: (sale) => { toast(`${money(sale.total_minor, club.currency)} taken. Receipt ${sale.number}.`); onPaid(); },
   });
   const charge = useChange(({ sum, again }: { sum: number; again?: boolean }, key) => ask(api.POST("/v1/desk/charges", { headers: key, body: { club_id: club.id, person_id: payer.person_id, method_id: payer.method_id!, amount_minor: sum, owed_minor: payer.owes_minor, again } })), {

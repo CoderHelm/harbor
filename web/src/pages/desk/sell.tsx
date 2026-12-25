@@ -4,7 +4,7 @@ import api, { ask, Failure, type Schemas } from "../../api";
 import { count, money } from "../../format";
 import { useMay } from "../../session";
 import { Button, Dialog, Failed, IconButton, LinkButton, Loading, TextButton } from "../../ui";
-import { useChange } from "./common";
+import { type Here, useChange } from "./common";
 import { useWay, WayFields } from "./pay";
 
 type Item = Schemas["Shelf"];
@@ -20,8 +20,8 @@ export const oneMore = (lines: Line[], item: Item) =>
   lines.some((l) => l.item.id === item.id) ? lines.map((l) => (l.item.id === item.id ? { ...l, quantity: l.quantity + 1 } : l)) : [...lines, { item, quantity: 1 }];
 
 /** At the right of the desk: what is sold most, and what this person takes. */
-export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, onSold }: {
-  club: Schemas["Club"]; point?: string; card?: Schemas["DeskCard"]; lines: Line[]; onChange: (lines: Line[]) => void; onClose: () => void; onDrawer: () => void; onSold: () => void;
+export function Sell({ club, atDesk, card, lines, onChange, onClose, onDrawer, onSold }: {
+  club: Schemas["Club"]; atDesk: Here; card?: Schemas["DeskCard"]; lines: Line[]; onChange: (lines: Line[]) => void; onClose: () => void; onDrawer: () => void; onSold: () => void;
 }) {
   const items = useQuery({ queryKey: ["stock", club.id], queryFn: () => ask(api.GET("/v1/stock", { params: { query: { club_id: club.id } } })) });
   const [text, setText] = useState(""), sets = useMay("access.manage");
@@ -29,7 +29,7 @@ export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, on
   const [sold, setSold] = useState<{ sale: Schemas["Sale"]; change: number }>();
   const payers = card?.payers ?? [], its = useWay(club.id, payers, false), all = useWay(club.id, payers);
   const net = lines.reduce((sum, l) => sum + l.item.price_minor * l.quantity, 0), tax = lines.reduce((sum, l) => sum + taxOf(l), 0), total = net + tax;
-  const sell = useChange((payments: Schemas["NewSale"]["payments"], key) => ask(api.POST("/v1/desk/sales", { headers: key, body: { club_id: club.id, point_id: point, person_id: card?.person_id, lines: lines.map((l) => ({ item_id: l.item.id, quantity: l.quantity, unit_minor: l.item.price_minor, off_minor: 0 })), payments } })), {
+  const sell = useChange(async (payments: Schemas["NewSale"]["payments"], key) => ask(api.POST("/v1/desk/sales", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: card?.person_id, lines: lines.map((l) => ({ item_id: l.item.id, quantity: l.quantity, unit_minor: l.item.price_minor, off_minor: 0 })), payments } })), {
     fresh: ["stock", "sales", "list", "drawers", "person"],
     done: (sale) => {
       setSold({ sale, change: asking && its.method?.code === "cash" && its.way.given ? Math.max(0, its.way.given - sale.total_minor) : 0 });
