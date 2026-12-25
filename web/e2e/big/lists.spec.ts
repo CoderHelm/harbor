@@ -389,6 +389,18 @@ test("every line of the overview leads to the list with its filter on, and to as
   }
 });
 
+test("every table of the overview has rows of one height", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.route("**/v1/audit-log*", (route) => route.fulfill({ json: { next: null, entries: ["Ada Voss", "Linus Marsh", "Ola Fenn"].map((name, n) => ({ id: `e${n}`, action: "person.created", actor: { name: "Grace Lin" }, person_id: `p${n}`, person_name: name, subject_id: `p${n}`, subject_type: "person", occurred_at: `2026-12-2${n}T10:00:00Z` })) } }));
+  for (const width of [1440, 1728, 2560]) {
+    await page.setViewportSize({ width, height: 1100 });
+    await page.goto("/");
+    await expect(page.locator(".log tbody tr")).toHaveCount(3);
+    const high = await page.locator(".with-clubs :is(.row, tbody tr)").evaluateAll((all) => [...new Set(all.map((r) => Math.round(r.getBoundingClientRect().height)))]);
+    expect(high, `at ${width}`).toEqual([36]);
+  }
+});
+
 test("the overview says what is overdue at each club, and each row opens that club", async ({ page }) => {
   await world(page, { role: "administrator" });
   await page.goto("/");
