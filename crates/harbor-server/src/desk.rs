@@ -235,7 +235,7 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     let mut todos = todos(&mut *db, person, club, today, &who.first_name, who.birth_date, &payers, &decision).await?;
     if facts.get(&person).is_some_and(|f| f.clock_unsure) {
         let text = format!(
-            "Harbor is not certain of the clock at {}, so nobody is refused because of a day, an hour or a late payment. Whoever looks after Harbor sees it under Updates.",
+            "Harbor is not certain of the clock at {}, so it refuses nobody because of a day, an hour or a late payment. Let people in as usual. If this is still here in an hour, tell whoever looks after Harbor.",
             club.name
         );
         todos.insert(0, Todo { code: "clock".into(), text, about_id: None, amount_minor: None, currency: None });
