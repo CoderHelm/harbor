@@ -109,6 +109,7 @@ CREATE INDEX payout_account ON billing.payout (provider_account_id, arrived_on);
 CREATE INDEX run_item_left_out ON billing.run_item (run_id) WHERE state = 'held' AND tries > 0;
 CREATE INDEX membership_change_owes ON memberships.membership_change (membership_id) WHERE kind IN ('buy_out', 'add_addon');
 -- Who `left_over` counts: payers, memberships and bookings. Somebody an older run left out as well is counted once by it.
+-- For runs that ended before this, only those who were left out: counting somebody twice is better than hiding them.
 ALTER TABLE billing.run ADD COLUMN left_who uuid[] NOT NULL DEFAULT '{}';
 UPDATE billing.run r SET left_who = ARRAY(SELECT DISTINCT x.id FROM billing.run_item i CROSS JOIN LATERAL unnest(i.account_id || i.memberships) x(id)
-  WHERE i.run_id = r.id AND i.state IN ('held', 'declined', 'unknown')) WHERE r.left_over > 0;
+  WHERE i.run_id = r.id AND i.state = 'held') WHERE r.left_over > 0;
