@@ -243,7 +243,7 @@ function payment(i: number): Row {
   return {
     id: `pay-${i}`, club_id: p.club_id, account_id: `acc-${i}`, person_id: p.id, payer: p.name, how, label: card ? `${of(["Visa", "Mastercard", "Amex"], h(i, 104))} ${1000 + (h(i, 106) % 9000)}` : bank ? `Bank account ${1000 + (h(i, 106) % 9000)}` : null,
     amount_minor: minor, taken_minor: paid ? minor : null, refunded_minor: back, currency: p.currency, state, standing, cause: state === "unknown" || !electronic ? "staff" : "run", decline_text: state === "declined" ? why[1] : null,
-    in_short: state === "declined" ? why[0] : state === "unknown" ? "Card reader lost it" : returned ? "Taken back by the bank" : asks ? "The bank asks for it back" : null, look, to_do: null,
+    in_short: state === "declined" ? why[0] : state === "unknown" ? "Card reader lost it" : returned ? of(card ? ["Payer did not recognize it", "Reported as fraud", "Payer had cancelled"] : ["Account closed", "Not enough money", "By the bank"], h(i, 111)) : asks ? "The bank asks for it back" : null, look, to_do: null,
     reference: how === "check" ? String(1200 + (h(i, 107) % 8000)) : null, provider: electronic ? "stripe" : null, provider_ref: electronic && state !== "unknown" ? `pi_${(h(i, 108) * 7919 + i).toString(36).toUpperCase()}` : null, created_at: new Date(at).toISOString(), version: 1,
     status: [({ paid: "paid", refunded: "refunded", partly_refunded: "refunded", taken_back: "taken_back", disputed: "taken_back", declined: "declined" } as Record<string, string>)[standing] ?? "open", ...(look ? ["look"] : [])], on: new Date(at).toISOString().slice(0, 10),
   };

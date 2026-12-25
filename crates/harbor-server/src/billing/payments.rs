@@ -2478,6 +2478,34 @@ pub struct PaymentRow {
     pub disputed: bool,
     #[serde(skip)]
     pub taken_back: bool,
+    /// What the bank or the provider gave as the reason when the money went back.
+    #[serde(skip)]
+    pub back_code: Option<String>,
+}
+
+/// Why the money went back, in a few words. The codes are Stripe's words, Visa's numbers and the ones of returned bank payments.
+pub(super) fn why_back(how: &str, code: &str) -> Option<&'static str> {
+    Some(match code {
+        "cancelled" => "Cancelled at the provider",
+        "unrecognized" => "Payer did not recognize it",
+        "fraudulent" | "10.1" | "10.2" | "10.3" | "10.4" | "10.5" => "Reported as fraud",
+        "duplicate" | "12.6.1" => "Payer says charged twice",
+        "product_not_received" | "13.1" => "Payer got nothing for it",
+        "product_unacceptable" | "13.3" => "Payer was not satisfied",
+        "subscription_canceled" | "13.2" | "13.7" => "Payer had cancelled",
+        "credit_not_processed" | "13.6" => "A refund did not arrive",
+        "customer_initiated" => "Payer asked for it back",
+        "incorrect_account_details" => "Wrong account number",
+        "account_closed" | "R02" => "Account closed",
+        _ if how != "bank" => return None,
+        _ => match cause(how, code) {
+            Cause::NoMoney => "Not enough money",
+            Cause::Closed => "Account cannot be used",
+            Cause::WrongDetails => "Wrong account number",
+            Cause::NoPermission => "Payer did not agree",
+            _ => return None,
+        },
+    })
 }
 
 impl PaymentRow {
@@ -2527,6 +2555,7 @@ impl PaymentRow {
     }
 
     fn few_words(&self) -> Option<&'static str> {
+        let back = self.back_code.iter().flat_map(|codes| codes.split_whitespace()).find_map(|code| why_back(&self.how, code));
         let says = |what: &str| self.look.as_deref().is_some_and(|l| l.contains(what));
         Some(match self.state.as_str() {
             _ if self.let_go => "Somebody let go of it",
@@ -2551,9 +2580,9 @@ impl PaymentRow {
             },
             "unknown" if self.provider_ref.is_some() => "Another amount was taken",
             "paid" if self.disputed && self.refunded_minor > 0 => "Refunded and disputed",
-            "paid" if self.disputed => "The bank asks for it back",
+            "paid" if self.disputed => back.unwrap_or("The bank asks for it back"),
             "paid" if self.taken_back && self.refunded_minor > 0 => "Refunded and taken back",
-            "paid" if self.taken_back => "Taken back by the bank",
+            "paid" if self.taken_back => back.unwrap_or("By the bank"),
             _ if self.look.is_none() => return None,
             "paid" if says(SURPLUS) => "Less was owed",
             "paid" if self.taken_minor != Some(self.amount_minor) => "Another amount was taken",
@@ -2622,7 +2651,9 @@ pub(super) fn rows() -> String {
            (SELECT time_zone FROM platform.club WHERE id = p.club_id) AS time_zone, {late} AS late, p.terminal_id, {asked_at} AS asked_at, {asked_with} AS asked_with, p.decline_code,
            EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id AND f.code = 'let_go') AND p.state <> 'paid' AS let_go,
            EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open') AS disputed,
-           EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'lost' AND d.counted_minor > 0) AS taken_back
+           EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'lost' AND d.counted_minor > 0) AS taken_back,
+           coalesce((SELECT 'cancelled' FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'lost' AND d.provider_ref LIKE 'cancelled:%' LIMIT 1),
+             (SELECT f.code FROM billing.payment_failure f WHERE f.payment_id = p.id AND f.kind IN ('dispute', 'returned'))) AS back_code
          FROM billing.payment p JOIN billing.account a ON a.id = p.account_id LEFT JOIN billing.payment_method m ON m.id = p.method_id"
     )
 }

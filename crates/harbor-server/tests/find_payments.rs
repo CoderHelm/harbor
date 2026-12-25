@@ -93,6 +93,16 @@ async fn a_status_finds_what_the_rows_say(pool: PgPool) {
     for n in 0..10 {
         of.push(w.last(n).await.0);
     }
+    let back = About::Dispute {
+        payment_ref: format!("demo_{}", of[5].simple()),
+        provider_ref: "d5".into(),
+        amount_minor: 12_900,
+        state: "lost".into(),
+        reason: None,
+        code: Some("unrecognized".into()),
+        answer_by: None,
+    };
+    assert_eq!(w.notice(back, "back").await, StatusCode::OK);
     // Only what a row says is tried here, not how it came to be so.
     let lay = format!(
         "SET session_replication_role = replica;
@@ -101,13 +111,13 @@ async fn a_status_finds_what_the_rows_say(pool: PgPool) {
            SELECT gen_random_uuid(), p.id, p.account_id, x.minor, p.currency, 'Asked', false, x.state, '{{}}'
            FROM (VALUES ('{1}'::uuid, 12900, 'done'), ('{2}'::uuid, 900, 'done'), ('{3}'::uuid, 900, 'failed')) x (id, minor, state) JOIN billing.payment p ON p.id = x.id;
          INSERT INTO billing.dispute (id, payment_id, provider_ref, amount_minor, counted_minor, state, created_at) VALUES
-           (gen_random_uuid(), '{4}', 'd4', 12900, 12900, 'open', now()), (gen_random_uuid(), '{5}', 'd5', 12900, 12900, 'lost', now()),
-           (gen_random_uuid(), '{0}', 'd0', 12900, 12900, 'won', now()), (gen_random_uuid(), '{6}', 'capture:6', 12900, 12900, 'open', now() - interval '20 days');
-         UPDATE billing.payment SET state = 'declined', taken_minor = NULL, decline_text = 'The bank did not accept it.' WHERE id = '{7}';
-         UPDATE billing.payment SET state = 'sent', taken_minor = NULL WHERE id = '{8}';
-         UPDATE billing.payment SET state = 'pending', taken_minor = NULL, created_at = now() - interval '90 days' WHERE id = '{9}';
+           (gen_random_uuid(), '{4}', 'd4', 12900, 12900, 'open', now()),
+           (gen_random_uuid(), '{0}', 'd0', 12900, 12900, 'won', now()), (gen_random_uuid(), '{5}', 'capture:6', 12900, 12900, 'open', now() - interval '20 days');
+         UPDATE billing.payment SET state = 'declined', taken_minor = NULL, decline_text = 'The bank did not accept it.' WHERE id = '{6}';
+         UPDATE billing.payment SET state = 'sent', taken_minor = NULL WHERE id = '{7}';
+         UPDATE billing.payment SET state = 'pending', taken_minor = NULL, created_at = now() - interval '90 days' WHERE id = '{8}';
          SET session_replication_role = origin;",
-        of[0], of[1], of[2], of[3], of[4], of[5], of[6], of[7], of[8], of[9]
+        of[0], of[1], of[2], of[3], of[4], of[6], of[7], of[8], of[9]
     );
     sqlx::raw_sql(sqlx::AssertSqlSafe(lay)).execute(&w.pool).await.unwrap();
     let page = w.get("/v1/payments/page?limit=200").await;
@@ -117,7 +127,7 @@ async fn a_status_finds_what_the_rows_say(pool: PgPool) {
         assert_eq!(says(n)["standing"], word, "{n}");
         assert_eq!(w.get(&format!("/v1/payments/{}", of[n])).await["standing"], word, "{n}: the payment by itself says the same");
     }
-    assert_eq!((&says(5)["in_short"], &says(3)["in_short"]), (&json!("Taken back by the bank"), &Value::Null));
+    assert_eq!((&says(5)["in_short"], &says(3)["in_short"]), (&json!("Payer did not recognize it"), &Value::Null));
     assert!(says(9)["look"].is_string() && says(9)["in_short"] == "No answer for too long");
     for (status, those) in [
         ("paid", &[0, 3][..]),
@@ -125,7 +135,7 @@ async fn a_status_finds_what_the_rows_say(pool: PgPool) {
         ("taken_back", &[4, 5]),
         ("declined", &[7]),
         ("open", &[6, 8, 9]),
-        ("look", &[0, 6, 9]),
+        ("look", &[0, 5, 6, 9]),
         ("refunded,declined", &[1, 2, 7]),
     ] {
         let (mut here, mut there) = (asked(&w, &format!("where=status:any:{status}")).await, those.iter().map(|n| of[*n].to_string()).collect::<Vec<_>>());

@@ -308,4 +308,20 @@ mod tests {
         word(vec![], None)(&mut sql);
         assert_eq!(sql.into_string(), "false");
     }
+
+    #[test]
+    fn a_payment_taken_back_says_why_when_the_bank_did() {
+        use super::super::payments::why_back;
+        for (how, code, says) in [
+            ("card", "unrecognized", Some("Payer did not recognize it")),
+            ("card", "10.4", Some("Reported as fraud")),
+            ("card", "disputed", None),
+            ("bank", "R02", Some("Account closed")),
+            ("bank", "R01", Some("Not enough money")),
+            ("bank", "R10", Some("Payer did not agree")),
+            ("bank", "R31", None),
+        ] {
+            assert_eq!(why_back(how, code), says, "{how} {code}");
+        }
+    }
 }

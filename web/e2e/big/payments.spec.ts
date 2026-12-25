@@ -27,7 +27,7 @@ test("payments stand in one line each, the newest first, under the five views", 
   await expect(page.getByRole("navigation", { name: "Views" }).getByRole("link")).toHaveText(["All", "Paid", "Declined", "Without an answer", "To look at"]);
   expect(await problems(page)).toEqual([]);
 
-  for (const [view, status, says] of [["Paid", "paid", /Paid/], ["Declined", "declined", /Declined/], ["Without an answer", "open", /Being charged|On its way|No answer yet/], ["To look at", "look", /Taken back by the bank|Card reader lost it/]] as const) {
+  for (const [view, status, says] of [["Paid", "paid", /Paid/], ["Declined", "declined", /Declined/], ["Without an answer", "open", /Being charged|On its way|No answer yet/], ["To look at", "look", /Taken back|Card reader lost it/]] as const) {
     await page.getByRole("link", { name: view, exact: true }).click();
     await expect.poll(() => asked.at(-1)!.getAll("where")).toEqual([`status:any:${status}`]);
     for (const n of [1, 5]) await expect(row(page, n)).toContainText(says);
@@ -111,7 +111,7 @@ test("whoever has one club does not read its name in every row", async ({ page }
 test("payments fit a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await world(page);
-  for (const [at, says] of [["/payments", /Paid/], ["/payments?view=look", /Taken back by the bank/], ["/payments?view=declined", /Not enough money/]] as const) {
+  for (const [at, says] of [["/payments", /Paid/], ["/payments?view=look", /Taken back(Reported as fraud|Account closed)/], ["/payments?view=declined", /Not enough money/]] as const) {
     await page.goto(at);
     await expect(page.locator(".phone-rows .row .below").filter({ hasText: says }).first()).toBeVisible();
     // The day is never cut off.
