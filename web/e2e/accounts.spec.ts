@@ -117,3 +117,54 @@ test("an item without a settled tax stays out of the basket, also when it is sca
   await expect(page.getByText("Swim cap cannot be sold yet. Choose an account.")).toBeVisible();
   await expect(page.getByRole("region", { name: "Basket" })).toHaveCount(0);
 });
+
+test("where prices include tax, three are sold and one comes back to the cent", async ({ page }) => {
+  const first = (await get<Run[]>(page, "/v1/billing/runs"))[0]!.club_id;
+  const club = (await get<{ club_id: string; kind: string }[]>(page, "/v1/access/points")).filter((p) => p.kind === "desk" && p.club_id !== first).at(-1)!.club_id;
+  // Said for real, since the page and the server each work the tax out by themselves.
+  const included = async (yes: boolean) => {
+    const { settings } = await get<{ settings: { version: number } }>(page, `/v1/clubs/${club}/billing`);
+    const said = await page.request.patch(`/v1/clubs/${club}/billing`, { headers: { "x-harbor-request": "1", "Idempotency-Key": crypto.randomUUID(), "If-Match": `"${settings.version}"` }, data: { prices_include_tax: yes } });
+    expect(said.ok(), await said.text()).toBe(true);
+  };
+  await included(true);
+  try {
+    await at(page, club);
+    const item = (await get<{ name: string; price_minor: number; tax_ppm: number; tax_included: boolean }[]>(page, `/v1/stock?club_id=${club}`)).find((i) => i.name === "Swim goggles")!;
+    expect(item).toMatchObject({ tax_included: true, price_minor: 2400 });
+    const tax = 7200 - Math.round((7200 * 1_000_000) / (1_000_000 + item.tax_ppm)), dollars = (minor: number) => `$${(minor / 100).toFixed(2)}`;
+    expect(tax).toBeGreaterThan(0);
+    await page.goto("/desk");
+    await expect(page.getByRole("combobox", { name: "Scan a card or type a name" })).toBeFocused();
+    const basket = page.getByRole("region", { name: "Basket" });
+    for (const n of [1, 2, 3]) {
+      await page.keyboard.type("0850001000061", { delay: 5 });
+      await page.keyboard.press("Enter");
+      await expect(basket.locator(".amount b")).toHaveText(String(n));
+    }
+    await expect(basket.locator("dt", { hasText: "Tax in the price" }).locator("xpath=following-sibling::dd[1]")).toHaveText(dollars(tax));
+    await expect(basket.locator(".total dd")).toHaveText("$72.00");
+    await sound(page, "accounts-tax-in-price");
+    await basket.getByRole("button", { name: "Take $72.00" }).click();
+    const paying = page.getByRole("dialog");
+    await paying.getByRole("radio", { name: "Check" }).check();
+    await paying.getByLabel("Check number").fill("1204");
+    const [made] = await Promise.all([page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/v1/desk/sales"), paying.getByRole("button", { name: "Take $72.00" }).click()]);
+    expect(made.status()).toBe(201);
+    const sale = await made.json();
+    expect(sale).toMatchObject({ total_minor: 7200, tax_minor: tax, net_minor: 7200 - tax });
+
+    await page.goto(`/sales?sale=${sale.id}`);
+    await page.getByRole("button", { name: "Return items" }).click();
+    const back = page.getByRole("dialog");
+    await back.getByLabel("How many of Swim goggles").selectOption("1");
+    await back.getByLabel("Reason").fill("Too small");
+    const [returned] = await Promise.all([page.waitForResponse((r) => r.url().endsWith("/returns")), back.getByRole("button", { name: "Give back $24.00" }).click()]);
+    expect(returned.status()).toBe(201);
+    expect(await returned.json()).toMatchObject({ total_minor: 2400, tax_minor: Math.floor(tax / 3) });
+    await expect(page.getByText("$24.00 given back.")).toBeVisible();
+    await expect(page.getByRole("complementary").getByText("Tax in the price")).toBeVisible();
+  } finally {
+    await included(false);
+  }
+});
