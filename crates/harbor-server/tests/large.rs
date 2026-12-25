@@ -2,6 +2,7 @@
 //!
 //! `HARBOR_LARGE` is the address of a database filled with `harbor demo --large`, or of an empty one, which is filled first:
 //! `cargo test --test large -- --ignored --nocapture`
+//! `HARBOR_LARGE_ONLY=payments` asks only what has that word in it.
 #![allow(clippy::unwrap_used)]
 
 mod common;
@@ -121,6 +122,29 @@ async fn questions(pool: &PgPool) -> Vec<String> {
                 format!("scope=club:{club}"),
             ],
         ),
+        (
+            "payments",
+            vec![
+                String::new(),
+                "sort=on".into(),
+                "where=status:any:paid".into(),
+                "where=status:any:refunded".into(),
+                "where=status:any:taken_back".into(),
+                "where=status:any:declined".into(),
+                "where=status:any:open".into(),
+                "where=status:any:look".into(),
+                "where=how:any:check".into(),
+                "where=amount:over:32000&where=currency:any:USD".into(),
+                format!("where=on:from:{long_ago}"),
+                "search=moss".into(),
+                "search=ada%20moss".into(),
+                "search=129.99".into(),
+                "search=4242".into(),
+                "search=moss%20129.99".into(),
+                format!("scope=club:{club}"),
+                format!("scope=club:{club}&where=status:any:paid"),
+            ],
+        ),
     ] {
         for ask in asks {
             all.push(format!("/v1/{list}/page?{ask}"));
@@ -155,6 +179,8 @@ async fn questions(pool: &PgPool) -> Vec<String> {
         all.push(format!("/v1/people?standing={standing}"));
         all.push(format!("/v1/people?standing={standing}&club_id={club}"));
     }
+    let only = std::env::var("HARBOR_LARGE_ONLY").unwrap_or_default();
+    all.retain(|ask| ask.contains(&only));
     all
 }
 
