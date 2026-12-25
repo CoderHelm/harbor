@@ -3,7 +3,7 @@ import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { useZone } from "../../club";
-import { date, dayIn, moment, money } from "../../format";
+import { date, dayIn, local, moment, money } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
 import { howMuch } from "./share";
@@ -69,7 +69,7 @@ const happening = (a: Account, d: NonNullable<Account["debt"]>) => [d.in_flight 
 function One({ account: a, many }: { account: Account; many: boolean }) {
   const [asking, setAsking] = useState<"pay" | "store" | "credit" | "card" | "agreed" | "link">(), [open, setOpen] = useState<string>(), [removing, setRemoving] = useState<Schemas["Method"]>(), [waiving, setWaiving] = useState<Schemas["BookingFee"]>();
   const c = a.currency, close = () => setAsking(undefined), can = useCan(a.club_id), writes = can("billing.write");
-  const change = useDo((x: { id: string; action: string; instead?: string | null }, key) => ask(api.POST("/v1/billing/methods/{id}", { params: { path: { id: x.id } }, headers: key, body: { action: x.action, instead: x.instead } })), () => { setRemoving(undefined); toast("Saved."); });
+  const change = useDo((x: { id: string; action: string; instead?: string | null; everywhere?: boolean }, key) => ask(api.POST("/v1/billing/methods/{id}", { params: { path: { id: x.id } }, headers: key, body: { action: x.action, instead: x.instead, everywhere: x.everywhere } })), () => { setRemoving(undefined); toast("Saved."); });
   const goes = (e: Schemas["AccountEntry"]) => (e.source_id && ["invoice", "credit_note", "correction"].includes(e.kind) ? `/invoices/${e.source_id}` : undefined);
   const named = (e: Schemas["AccountEntry"]) => `${kinds[e.kind] ?? e.memo ?? e.kind}${e.label ? ` ${e.kind === "payment" ? `by ${how[e.label]?.toLowerCase() ?? e.label}` : e.label}` : ""}`;
   const actions = writes && <><Menu words="More" label="More about this balance" items={[...(a.owes_minor > 0 && a.provider ? [{ name: "Make a link to pay", do: () => setAsking("link") }] : []), { name: "Give credit", do: () => setAsking("credit") }, { name: "Use a gift card", do: () => setAsking("card") }]} /><Button kind={a.owes_minor > 0 ? "blue" : "plain"} onClick={() => setAsking("pay")}>Take payment</Button></>;
@@ -98,8 +98,8 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
           {a.booking_fees.some((f) => f.reason === "not_billed") && <p className="quiet">Fees that are not billed yet come with the next bill.</p>}
           {!a.booking_fees.some((f) => settles(can, f.reason)) && <WhoCan to="let a fee go" needs={["bookings.write"]} club={a.club_id} />}
           <Facts rows={a.booking_fees.map((f) => [date(f.on), (
-            <span key={f.booking_id} className="method"><span>{money(f.amount_minor, c)}<small>{f.what}, {f.missed ? "did not come" : "cancelled late"}{a.person_id !== f.person_id && `, ${f.person}`}</small>{f.reason !== "not_billed" && <small><Problem>{feeWords[f.reason]}</Problem></small>}</span>
-              {settles(can, f.reason) && <span className="links"><TextButton onClick={() => setWaiving(f)}>{f.reason === "give_back" ? "Give it back" : f.reason === "not_billed" ? "Let it go" : "Settle it"}</TextButton></span>}</span>
+            <span key={f.booking_id} className="method"><span>{money(f.amount_minor, c)}<small>{f.what}, {f.missed ? "did not come" : "cancelled late"}{a.person_id !== f.person_id && `, ${f.person}`}</small>{f.waits ? <>{feeWords[f.reason]}<small>{local(f.waits)}</small></> : f.reason !== "not_billed" && <small><Problem>{feeWords[f.reason]}</Problem></small>}</span>
+              {settles(can, f.reason) && !f.waits && <span className="links"><TextButton onClick={() => setWaiving(f)}>{f.reason === "give_back" ? "Give it back" : f.reason === "not_billed" ? "Let it go" : "Settle it"}</TextButton></span>}</span>
           )])} />
         </Section>
       )}
@@ -117,7 +117,7 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
       {asking === "agreed" && <Agreed account={a} onClose={close} />}
       {asking === "credit" && <Credit account={a} onClose={close} />}
       {asking === "card" && <GiftCard account={a} onClose={close} />}
-      {removing && <Remove key={removing.id} method={removing} others={a.methods.filter((m) => m.id !== removing.id && !m.expired)} busy={change.isPending} error={change.error} onYes={(instead) => change.mutate({ id: removing.id, action: "remove", instead })} onClose={() => setRemoving(undefined)} />}
+      {removing && <Remove key={removing.id} method={removing} others={a.methods.filter((m) => m.id !== removing.id && !m.expired)} busy={change.isPending} error={change.error} onYes={(instead, everywhere) => change.mutate({ id: removing.id, action: "remove", instead, everywhere })} onClose={() => setRemoving(undefined)} />}
       {waiving && <SettleFee fee={waiving} club={a.club_id} currency={c} onClose={() => setWaiving(undefined)} />}
       {open && <PaymentPanel key={open} id={open} onClose={() => setOpen(undefined)} />}
     </>
@@ -133,7 +133,7 @@ const finishedWords: Record<string, string> = {
 /** Why a fee is listed. */
 export const feeWords: Record<string, string> = {
   not_billed: "Not billed", before_harbor: "From before Harbor charged here", went_back: "The payer went back to the other system before it was billed",
-  theirs: "Another system charges this payer", give_back: "Billed, and not owed any more",
+  theirs: "Another system charges this payer", give_back: "Not owed any more, still on the bill",
 };
 
 /** Whether somebody may do anything about a fee, which depends on whether it was billed. */
@@ -162,6 +162,7 @@ export function SettleFee({ fee: f, club, currency, onClose }: { fee: Schemas["B
 function WaiveFee({ fee: f, currency, onClose }: { fee: Schemas["BookingFee"]; currency: string; onClose: () => void }) {
   const [reason, setReason] = useState(""), billed = f.reason === "give_back";
   const waive = useDo((_: void, key) => sure(() => api.POST("/v1/bookings/{id}/waive-fee", { params: { path: { id: f.booking_id } }, headers: key, body: { reason } })), () => { toast(billed ? "Given back." : "The fee is let go."); onClose(); });
+  if (f.waits) return <Dialog title={`${money(f.amount_minor, currency)} cannot be given back yet`} onClose={onClose}><p>{f.person}, {f.what} on {date(f.on)}.</p><p>{local(f.waits)}</p><p>The fee stays in this list until somebody gives it back.</p><footer><Button onClick={onClose}>Close</Button></footer></Dialog>;
   return (
     <Dialog title={billed ? `Give back ${money(f.amount_minor, currency)}?` : `Let the fee of ${money(f.amount_minor, currency)} go?`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!waive.isPending) waive.mutate(); }}>
@@ -174,13 +175,14 @@ function WaiveFee({ fee: f, currency, onClose }: { fee: Schemas["BookingFee"]; c
   );
 }
 
-function Remove({ method: m, others, busy, error, onYes, onClose }: { method: Schemas["Method"]; others: Schemas["Method"][]; busy: boolean; error: unknown; onYes: (instead: string | null) => void; onClose: () => void }) {
-  const [instead, setInstead] = useState(others[0]?.id ?? "");
+function Remove({ method: m, others, busy, error, onYes, onClose }: { method: Schemas["Method"]; others: Schemas["Method"][]; busy: boolean; error: unknown; onYes: (instead: string | null, everywhere: boolean) => void; onClose: () => void }) {
+  const [instead, setInstead] = useState(others[0]?.id ?? ""), [everywhere, setEverywhere] = useState(false);
   const choose = m.is_default && others.length > 0;
   return (
-    <Sure title={`Remove ${m.label ?? how[m.kind]}?`} button="Remove" busy={busy} error={error} onYes={() => onYes(choose && instead ? instead : null)} onClose={onClose}>
+    <Sure title={`Remove ${m.label ?? how[m.kind]}?`} button="Remove" busy={busy} error={error} onYes={() => onYes(choose && instead ? instead : null, everywhere)} onClose={onClose}>
       {choose && <Choose label="Use from now on" value={instead} onChange={(e) => setInstead(e.target.value)}>{others.map((o) => <option key={o.id} value={o.id}>{o.label ?? how[o.kind]}</option>)}<option value="">None</option></Choose>}
       <p>{!m.is_default ? "It is not charged any more." : choose && instead ? "The next bill is charged to it." : "The next bill cannot be charged until a way to pay is chosen."}</p>
+      {m.also_elsewhere && <><p>It is also stored at another club, and stays in use there.</p><Tick label="Remove it at the other clubs too, where I may change it" checked={everywhere} onChange={(e) => setEverywhere(e.target.checked)} /></>}
     </Sure>
   );
 }
@@ -225,6 +227,7 @@ function Store({ account: a, onClose }: { account: Account; onClose: () => void 
         <form noValidate onSubmit={(e) => { e.preventDefault(); if (!start.isPending && text && agreed) start.mutate(); }}>
           <Choose label="What" value={kind} onChange={(e) => { setKind(e.target.value); setAgreed(false); }}><option value="card">A card</option><option value="bank">A bank account</option></Choose>
           <p className="quiet">The number is typed into the page of the payment provider. Harbor never sees it.</p>
+          {a.methods.some((m) => m.also_elsewhere) && <p>The new one is used at {a.club}. Other clubs go on with what is stored there.</p>}
           {words.error ? <Wrong error={words.error} /> : <p>{text?.text}</p>}
           <Tick label="The payer has read this and agrees" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
           <Wrong error={start.error} />

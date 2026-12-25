@@ -212,7 +212,11 @@ pub const FILES: &[File] = &[
             must("payer_person_id", Kind::Ref("people"), "Who pays with it"),
             must("club_id", Kind::Ref("clubs"), "The club it is used at"),
             must("provider", Kind::Text(100), "The payment provider"),
-            must("token_ref", Kind::Text(300), "The provider's reference for the stored method"),
+            must(
+                "token_ref",
+                Kind::Text(300),
+                "The provider's reference for the stored method. One payer can have the same one at several clubs that collect in the same account",
+            ),
             may("payer_ref", Kind::Text(300), "The provider's reference for the payer"),
             must("kind", Kind::OneOf(&["card", "bank"]), "What it is"),
             may("label", Kind::Text(100), "What the member sees, such as `Visa ending 4242`"),
