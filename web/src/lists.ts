@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
-import { read } from "./api";
+import { Failure, read, unknown } from "./api";
 
 export type Money = { currency: string; amount_minor: number };
 export type Total = { count: number; exact: boolean };
@@ -14,6 +14,11 @@ export type Question = { scope?: string; search?: string; where?: string[]; sort
 export const PAGE = 100;
 type Block<T> = { at: number; rows: T[]; next: string | null; prev: string | null };
 type Kept<T> = { blocks: Block<T>[]; total: Total; sums?: Record<string, Money[]> | null; marks?: Mark[] };
+
+/** Asks a list for a part. Every list has both, so a server that does not know them, or takes the word for an id, is still the one of before an update. It is asked again until the new one answers. */
+const askList = <T>(name: string, what: "page" | "marks", ask: Parameters<typeof read>[1]) => read<T>(`/v1/${name}/${what}`, ask).catch((e: unknown) => {
+  throw unknown(e) || (e instanceof Failure && (e.status === 404 || (e.status === 400 && !e.kind))) ? new Failure("Harbor is being updated. Try again in a minute.", 404, null, "older", 3) : e;
+});
 
 /** Blocks that touch become one, so a row is always at one place. */
 function join<T>(blocks: Block<T>[], more: Block<T>): Block<T>[] {
@@ -48,7 +53,7 @@ export function useList<T extends { id: string }>(name: string, question: Questi
     if (asked.has(ask)) return;
     asked.add(ask);
     try {
-      const a = await client.fetchQuery({ queryKey: ["list", name, params, id], queryFn: () => read<Answer<T>>(`/v1/${name}/page`, { ...params, ...extra, limit: PAGE }), staleTime: 15_000 });
+      const a = await client.fetchQuery({ queryKey: ["list", name, params, id], queryFn: () => askList<Answer<T>>(name, "page", { ...params, ...extra, limit: PAGE }), staleTime: 15_000 });
       const next = put(a, kept.get(key));
       if (next) kept.set(key, next);
       if (failed.current?.key === key) failed.current = undefined;
@@ -60,7 +65,7 @@ export function useList<T extends { id: string }>(name: string, question: Questi
     }
   }, [asked, client, key, kept, name, params]);
 
-  const marks = useCallback(() => client.fetchQuery({ queryKey: ["list", name, params, "marks"], queryFn: () => read<Marks>(`/v1/${name}/marks`, params), staleTime: 60_000 }).then((m) => m.marks), [client, name, params]);
+  const marks = useCallback(() => client.fetchQuery({ queryKey: ["list", name, params, "marks"], queryFn: () => askList<Marks>(name, "marks", params), staleTime: 60_000 }).then((m) => m.marks), [client, name, params]);
   const top = (a: Answer<T>): Kept<T> => ({ blocks: [{ at: 0, rows: a.rows, next: a.next, prev: null }], total: a.total ?? { count: a.rows.length, exact: a.next === null }, sums: a.sums });
   const start = useCallback(() => get("first", {}, (a, was) => {
     const fresh = top(a);
@@ -84,7 +89,7 @@ export function useList<T extends { id: string }>(name: string, question: Questi
 
   /** Marks the part between two marks once more, so that a jump lands within a page of its row. */
   const within = useCallback(async (mark: Mark, next?: Mark) => {
-    const m = await read<Marks>(`/v1/${name}/marks`, { ...params, after: mark.after ?? undefined, until: next?.after ?? undefined });
+    const m = await askList<Marks>(name, "marks", { ...params, after: mark.after ?? undefined, until: next?.after ?? undefined });
     const fine = m.marks.map((x, i) => ({ ...x, after: i ? x.after : mark.after, position: mark.position + x.position })), was = kept.get(key);
     if (was?.marks) kept.set(key, { ...was, marks: [...was.marks.filter((x) => x.after !== mark.after), ...fine].sort((x, y) => x.position - y.position) });
     return fine;
@@ -129,7 +134,7 @@ export function useList<T extends { id: string }>(name: string, question: Questi
       const before = (in_: Mark[]) => { const past = in_.findIndex((m, i) => i > 0 && m.value.localeCompare(value, undefined, { sensitivity: "base", numeric: true }) * down >= 0); return past < 0 ? in_.length - 1 : past - 1; };
       const n = before(all), next = all[n + 1], fine = (next?.position ?? was?.total.count ?? 0) - (all[n]?.position ?? 0) > PAGE ? await within(all[n]!, next).catch(() => [all[n]!]) : [all[n]!];
       const mark = fine[before(fine)] ?? all[n]!;
-      const ask = (extra: Record<string, string | undefined>, limit: number) => read<Answer<T>>(`/v1/${name}/page`, { ...params, ...extra, limit });
+      const ask = (extra: Record<string, string | undefined>, limit: number) => askList<Answer<T>>(name, "page", { ...params, ...extra, limit });
       const [first, page] = await Promise.all([ask({ starts: value }, 1), ask({ after: mark.after ?? undefined }, 200)]);
       return mark.position + Math.max(0, page.rows.findIndex((r) => r.id === first.rows[0]?.id));
     },

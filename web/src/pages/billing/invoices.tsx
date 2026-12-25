@@ -1,49 +1,17 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
-import { choose, useClub, useOnly, useToday } from "../../club";
-import { date, dayOf, many, money } from "../../format";
+import { choose, useOnly, useToday } from "../../club";
+import { date, dayOf, money } from "../../format";
 import { addMonths } from "../../ui/dates";
-import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, List, Loading, Menu, MoneyField, Page, Problem, Search, Section, Sum, TextButton, toast, Views } from "../../ui";
+import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, Loading, Menu, MoneyField, Page, Problem, Section, Sum, TextButton, toast } from "../../ui";
 import { useMay } from "../../session";
 import { PaymentPanel, TakePayment } from "./payment";
-import { how, NothingHere, sums, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { how, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Invoice = Schemas["Invoice"];
 const word: Record<string, string> = { paid: "Paid", open: "Not paid yet", overdue: "Overdue", credited: "Taken back", credit_note: "Credit note" };
-const views: [string, string][] = [["", "All"], ["open", "Not paid"], ["overdue", "Overdue"], ["paid", "Paid"], ["credit_notes", "Credit notes"]];
-const stateOf = (state: string) => (state === "overdue" ? <Problem>Overdue</Problem> : word[state] ?? state);
-
-export function Invoices() {
-  const { id: club, clubs } = useClub(), all = !club && clubs.length > 1;
-  // Every club counts its invoices from one, so with all clubs the number alone names nothing.
-  const [params] = useSearchParams();
-  const [search, setSearch] = useState("");
-  const state = params.get("state") ?? "";
-  const q = useInfiniteQuery({
-    queryKey: ["billing", "invoices", club, state, search.trim()], initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => ask(api.GET("/v1/invoices", { params: { query: { club_id: club || undefined, state: state || undefined, search: search.trim() || undefined, after: pageParam, limit: 50 } } })),
-    getNextPageParam: (last) => last.next ?? undefined,
-  });
-  const first = q.data?.pages[0], rows = q.data?.pages.flatMap((p) => p.invoices) ?? [];
-  const open = first?.open.filter((s) => s.amount_minor > 0) ?? [];
-  return (
-    <Page title="Invoices" about={first && `${many(first.count, "invoice")}${open.length ? `, ${sums(open)} not paid` : ""}.`}>
-      <Views label="Invoices" items={views.map(([key, name]) => ({ to: key ? `?state=${key}` : ".", name, on: state === key }))} />
-      <Search label="Find an invoice" hint="Number or name" value={search} onChange={setSearch} />
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? (state || search ? <NothingHere /> : <p className="quiet">None yet. A billing run makes them.</p>) : (
-        <List label="Invoices" first="Number" rows={rows} id={(i) => i.id} to={(i) => `/invoices/${i.id}`} name={(i) => i.number} sub={(i) => i.payer} short={(i) => (all || i.state !== "paid") && <>{all && i.club}{i.state !== "paid" && <>{all && ", "}{stateOf(i.state)}</>}</>} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => q.fetchNextPage() } : undefined} columns={[
-          ...(all ? [{ name: "Club", cell: (i: (typeof rows)[number]) => i.club }] : []),
-          { name: "Date", cell: (i) => date(i.issued_on) },
-          { name: "Status", cell: (i) => <>{stateOf(i.state)}{i.open_minor > 0 && i.state !== "overdue" && <small>Due {date(i.due_on)}</small>}</> },
-          { name: "Not paid", right: true, cell: (i) => (i.open_minor > 0 ? money(i.open_minor, i.currency) : null) },
-          { name: "Total", right: true, phone: true, cell: (i) => money(i.total_minor, i.currency) },
-        ]} />
-      )}
-    </Page>
-  );
-}
 
 const settledBy: Record<string, string> = { payment: "Payment", credit: "Account credit", balance: "Paid ahead", refund: "Refund", dispute: "Disputed payment", write_off: "Written off", to_credit: "Kept as credit", gift_card: "Gift card" };
 

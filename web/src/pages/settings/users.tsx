@@ -10,9 +10,13 @@ import { Email } from "./email";
 import { Beside, Changes, changes, type Club, complete, type Grant, GrantEditor, type Role, type Staff, useClubs, useOptions, useRoles, useStaff, when } from "./parts";
 import { shortClubs } from "./rights";
 
+const held = (s: Staff) => [...s.roles, ...s.group_roles.filter((g) => !s.roles.some((r) => r.role_id === g.role_id))];
+const roleNames = (s: Staff, roles: Role[]) => held(s).map((g) => roles.find((r) => r.id === g.role_id)?.name).join(", ") || "None";
+/** Roles that count only with the company directory, for someone who has not signed in with it yet. */
+const waits = (s: Staff, roles: Role[]) => (s.has_directory !== false ? [] : s.roles.flatMap((g) => roles.filter((r) => r.id === g.role_id && r.needs_directory).map((r) => r.name)));
 const first = (s: Staff) => s.name.split(" ")[0];
 
-const blank: Staff = { id: "", name: "", email: "", state: "invited", roles: [], group_roles: [], ways: [], added_at: "", open_sessions: 0, version: 1 };
+const blank: Staff = { id: "", name: "", email: "", state: "invited", roles: [], group_roles: [], ways: [], has_directory: false, added_at: "", open_sessions: 0, version: 1 };
 
 export function Invite() {
   const go = useNavigate();
@@ -54,13 +58,13 @@ export function Invite() {
 }
 
 export function User() {
-  const { id } = useParams();
-  const [staff, roles, clubs] = [useStaff(), useRoles(), useClubs()];
-  const who = staff.data?.find((s) => s.id === id);
+  const { id = "" } = useParams();
+  const [staff, roles, clubs] = [useStaff(id), useRoles(), useClubs()];
+  const who = staff.data;
+  if (staff.error instanceof Failure && [400, 404].includes(staff.error.status)) return <Page title="Staff"><Empty title="Nobody here has this address" action={<LinkButton to="/settings/staff">See all staff</LinkButton>} /></Page>;
   const error = staff.error ?? roles.error ?? clubs.error;
   if (error) return <Page title="Staff"><Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} /></Page>;
-  if (!staff.data || !roles.data || !clubs.data) return <Page title="Staff"><Loading /></Page>;
-  if (!who) return <Page title="Staff"><Empty title="Nobody here has this address" action={<LinkButton to="/settings/staff">See all staff</LinkButton>} /></Page>;
+  if (!who || !roles.data || !clubs.data) return <Page title="Staff"><Loading /></Page>;
   return <One key={`${who.id}-${who.version}`} who={who} roles={roles.data.roles} every={roles.data.permissions} clubs={clubs.data} />;
 }
 
@@ -85,6 +89,8 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
   const off = who.state === "off";
   const password = who.ways.some((w) => !w.provider_id);
   const administrator = roles.find((r) => r.everything);
+  const emergency = Boolean(session.data?.emergency);
+  const waiting = waits(who, roles);
   const only = administrator?.people === 1 && who.roles.some((g) => g.role_id === administrator.id);
   const save = () => { setChecked(true); if (complete(grants)) change.mutate({ roles: grants }); };
   return (
@@ -92,7 +98,8 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
       <div className="narrow">
         {who.problem && <p role="status"><Problem>{who.problem}</Problem></p>}
         <Section title="Role">
-          {only ? <p>{administrator.name}, all clubs. Harbor always keeps one, and {who.name} is the only one. Give someone else the role before you change this.</p> : (
+          {waiting.length > 0 && <p><Problem>{waiting.join(" and ")} {waiting.length > 1 ? "count" : "counts"} only with the company directory, and {first(who)} has not signed in with it.</Problem></p>}
+          {emergency ? <p>{roleNames(who, roles)}</p> : only ? <p>{administrator.name}, all clubs. Harbor always keeps one, and {who.name} is the only one. Give someone else the role before you change this.</p> : (
             <div className="stack">
               {!grants.length && <p className="quiet">No role yet.</p>}
               <GrantEditor grants={grants} onChange={(g) => { setGrants(g); change.reset(); }} roles={roles} clubs={clubs} session={session.data} every={every} checked={checked} />
@@ -106,12 +113,12 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
         <Section title="Access">
           <Facts rows={[
             ["State", states[who.state] ?? who.state],
-            ["Signs in with", <Beside key="with" action={password && !off && !me && <TextButton onClick={() => { step.reset(); setAsking("step"); }}>Reset two step</TextButton>}>{who.ways.length ? who.ways.map((w) => <span key={`${w.provider_id}-${w.email}`} className="own-line">{w.provider_id ? w.name : "Password and authenticator app"}<small>{w.email && <Email at={w.email} />}</small></span>) : options.data?.links ? "One time link" : "Nothing yet"}</Beside>],
+            ["Signs in with", <Beside key="with" action={password && !off && !me && !emergency && <TextButton onClick={() => { step.reset(); setAsking("step"); }}>Reset two step</TextButton>}>{who.ways.length ? who.ways.map((w) => <span key={`${w.provider_id}-${w.email}`} className="own-line">{w.provider_id ? w.name : "Password and authenticator app"}<small>{w.email && <Email at={w.email} />}</small></span>) : options.data?.links ? "One time link" : "Nothing yet"}</Beside>],
             ["Last seen", when(who.last_seen_at)],
             ["Signed in now", <Beside key="now" action={who.open_sessions > 0 && <TextButton disabled={out.isPending} onClick={() => out.mutate()}>Sign out everywhere</TextButton>}>{who.open_sessions ? `On ${many(who.open_sessions, "device")}` : "Nowhere"}</Beside>],
           ]} />
           {out.error && <Failed error={out.error} />}
-          {me ? <p className="quiet">This is you. Another administrator can turn your access off.</p> : !only && <p><Button busy={off && change.isPending} onClick={() => { change.reset(); if (off) change.mutate({ off: false }); else setAsking("off"); }}>{off ? "Turn access back on" : "Turn off access"}</Button></p>}
+          {me ? <p className="quiet">This is you. Another administrator can turn your access off.</p> : !only && !(emergency && (off || who.roles.some((g) => g.role_id === administrator?.id))) && <p><Button busy={off && change.isPending} onClick={() => { change.reset(); if (off) change.mutate({ off: false }); else setAsking("off"); }}>{off ? "Turn access back on" : "Turn off access"}</Button></p>}
         </Section>
       </div>
       {asking === "off" && (

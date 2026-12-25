@@ -408,7 +408,7 @@ async fn only_lists_read_the_kept_rows(pool: PgPool) {
         }
     }
     files.sort();
-    assert_eq!(files, ["debts.rs", "demo_large.sql", "ledger.rs", "overview.rs", "people.rs", "people_find.rs"]);
+    assert_eq!(files, ["club_find.rs", "debts.rs", "demo_large.sql", "invoice_find.rs", "ledger.rs", "overview.rs", "people.rs", "people_find.rs"]);
     let debts = include_str!("../src/billing/debts.rs");
     let inside: Vec<&str> = debts
         .split("\nasync fn ")

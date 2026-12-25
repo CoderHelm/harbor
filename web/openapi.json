@@ -975,7 +975,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "The billing of every club, each with its newest run and what waits there.",
+        "summary": "The billing of every club, each with its newest run and what waits there. With more than a few clubs ask for\n`/v1/billing/clubs/page`, which gives them a page at a time, those where something waits first.",
         "operationId": "listBillingClubs",
         "responses": {
           "200": {
@@ -986,6 +986,238 @@
                   "items": {
                     "$ref": "#/components/schemas/ClubBilling"
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/clubs/marks": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Places spread over the clubs, for moving through them quickly.",
+        "operationId": "markBillingClubs",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/clubs/page": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "The billing of many clubs, a page at a time. Those where something waits for somebody come first.",
+        "operationId": "pageBillingClubs",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubBillingPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -3905,6 +4137,238 @@
         }
       }
     },
+    "/v1/clubs/marks": {
+      "get": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Places spread over the list of clubs, for moving through it quickly.",
+        "operationId": "markClubs",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/clubs/page": {
+      "get": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "A page of the clubs.",
+        "operationId": "pageClubs",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/clubs/{id}/billing": {
       "get": {
         "tags": [
@@ -5077,6 +5541,238 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Company"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/companies/marks": {
+      "get": {
+        "tags": [
+          "Companies"
+        ],
+        "summary": "Places spread over the list of companies, for moving through it quickly.",
+        "operationId": "markCompanies",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/companies/page": {
+      "get": {
+        "tags": [
+          "Companies"
+        ],
+        "summary": "A page of the companies.",
+        "operationId": "pageCompanies",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyPage"
                 }
               }
             }
@@ -9910,6 +10606,238 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/invoices/marks": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Places spread over the list of invoices, for moving through it quickly.",
+        "operationId": "markInvoices",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/invoices/page": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "A page of the invoices and credit notes.",
+        "operationId": "pageInvoices",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListedInvoices"
                 }
               }
             }
@@ -17313,6 +18241,82 @@
         }
       }
     },
+    "/v1/roles/{id}/directory": {
+      "put": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Say whether a role needs the company directory. Someone who came in another way keeps their other roles.",
+        "operationId": "changeRoleDirectory",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleDirectory"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Role"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/run-by": {
       "get": {
         "tags": [
@@ -18591,6 +19595,46 @@
         }
       }
     },
+    "/v1/sign-in/emergency/read": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Mark what happened with the emergency account as read, up to this one. Other administrators still see it.",
+        "operationId": "readEmergencyNotices",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmergencyRead"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/sign-in/providers": {
       "get": {
         "tags": [
@@ -18847,6 +19891,65 @@
         }
       }
     },
+    "/v1/sign-in/providers/{id}/invitations": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once.",
+        "operationId": "inviteToDirectory",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryInvitations"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryInvited"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/sign-in/providers/{id}/off": {
       "post": {
         "tags": [
@@ -18916,6 +20019,91 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/rule": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Who has to sign in with the company directory, and who can still come in when it does not work.",
+        "operationId": "readSignInRule",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInRule"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago.",
+        "operationId": "saveSignInRule",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInRuleChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInRule"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "content": {
               "application/json": {
                 "schema": {
@@ -19409,6 +20597,44 @@
       }
     },
     "/v1/staff/{id}": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "One member of the staff.",
+        "operationId": "readStaff",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffMember"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "tags": [
           "Administration"
@@ -21098,6 +22324,7 @@
         "type": "object",
         "required": [
           "code",
+          "filter",
           "count"
         ],
         "properties": {
@@ -21108,7 +22335,11 @@
           "count": {
             "type": "integer",
             "format": "int64",
-            "description": "How many people it finds, counted up to 1,000."
+            "description": "How many people it finds."
+          },
+          "filter": {
+            "type": "string",
+            "description": "The `where` that finds them in `/v1/people/page`."
           }
         }
       },
@@ -22841,6 +24072,157 @@
         ],
         "description": "The billing of one club in a line."
       },
+      "ClubBillingPage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "all": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ClubsTogether",
+                    "description": "Over all clubs that were asked for, with those a search leaves out. Only on the first page."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ClubBillingRow"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ClubBillingRow": {
+        "type": "object",
+        "description": "The billing of one club as the pages over many clubs show it.",
+        "required": [
+          "id",
+          "name",
+          "currency",
+          "waits",
+          "needs_person",
+          "write_offs",
+          "unanswered",
+          "look",
+          "decide",
+          "unmatched",
+          "late",
+          "answer_soon",
+          "to_deposit",
+          "to_deposit_minor",
+          "missing",
+          "left_out"
+        ],
+        "properties": {
+          "answer_soon": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of the payments that wait for a decision, the ones the bank takes an answer for during less than three more days."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "decide": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payments that wait until a person decides what follows."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_payout_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "late": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Card and bank payments that no payout has named, though the provider usually needs less time."
+          },
+          "left_out": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LeftOutOfRun"
+            },
+            "description": "Whoever a run left out because something went wrong, until they are billed or owe nothing for these days."
+          },
+          "look": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payments somebody should look at."
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the club has not set up yet: `provider` or `address`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "needs_person": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Debts whose steps have come to one that needs a person."
+          },
+          "run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunRow",
+                "description": "The newest billing run."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to_deposit": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Cash, checks and wires that are in no deposit, and what they come to."
+          },
+          "to_deposit_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unanswered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payments and refunds the provider has not answered for."
+          },
+          "unmatched": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payout lines and deposits that do not match."
+          },
+          "waits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Everything that waits for somebody: the next seven numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days."
+          },
+          "write_offs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ClubDifference": {
         "type": "object",
         "description": "What one club does differently. An empty value is the same as everywhere.",
@@ -23022,6 +24404,27 @@
           }
         }
       },
+      "ClubPage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ClubRow"
+                }
+              }
+            }
+          }
+        ]
+      },
       "ClubPrice": {
         "type": "object",
         "required": [
@@ -23073,6 +24476,86 @@
           }
         }
       },
+      "ClubRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "state",
+          "country",
+          "currency",
+          "time_zone"
+        ],
+        "properties": {
+          "active": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Memberships. Null for whoever does not see the members of the club."
+          },
+          "country": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "frozen": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "monthly_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What active memberships are billed each month. A yearly price counts for a twelfth."
+          },
+          "name": {
+            "type": "string"
+          },
+          "no_way_to_pay": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its members who have chosen no way to pay, and need one."
+          },
+          "overdue_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What should have been paid by now and is not, by people and companies."
+          },
+          "owing": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "People who owe the club something. Null, as the three after it, for whoever does not see its billing."
+          },
+          "state": {
+            "type": "string",
+            "description": "`planned`, `open` or `closed`."
+          },
+          "time_zone": {
+            "type": "string"
+          }
+        }
+      },
       "ClubStanding": {
         "type": "object",
         "required": [
@@ -23104,10 +24587,35 @@
               "null"
             ],
             "format": "int64",
-            "description": "What live monthly memberships are worth each month. Empty for whoever does not see the billing of the club."
+            "description": "What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Empty for whoever does not see the billing of the club."
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "ClubsTogether": {
+        "type": "object",
+        "description": "All clubs of a list together.",
+        "required": [
+          "clubs",
+          "to_match",
+          "not_ready"
+        ],
+        "properties": {
+          "clubs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "not_ready": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Clubs that have something left to set up."
+          },
+          "to_match": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payout lines and deposits that do not match, and payments that no payout has named in time."
           }
         }
       },
@@ -23189,6 +24697,27 @@
             ]
           }
         }
+      },
+      "CompanyPage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ListedCompany"
+                }
+              }
+            }
+          }
+        ]
       },
       "CompanyRow": {
         "type": "object",
@@ -26256,6 +27785,39 @@
           }
         }
       },
+      "DirectoryInvitations": {
+        "type": "object",
+        "properties": {
+          "staff": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Left out for everyone who has no way in with a directory."
+          }
+        }
+      },
+      "DirectoryInvited": {
+        "type": "object",
+        "required": [
+          "invited",
+          "more"
+        ],
+        "properties": {
+          "invited": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Whether there are more. Send the same again with a new key."
+          }
+        }
+      },
       "DisputeRow": {
         "type": "object",
         "required": [
@@ -26379,6 +27941,63 @@
             "type": "integer",
             "format": "int32",
             "description": "Send this in `If-Match` to save. It no longer fits if anything changed in between."
+          }
+        }
+      },
+      "EmergencyNotice": {
+        "type": "object",
+        "description": "Something about the emergency account that every administrator should know.",
+        "required": [
+          "id",
+          "what",
+          "name",
+          "by",
+          "own",
+          "used_before",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": "string",
+            "description": "Who did it."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "The emergency administrator."
+          },
+          "own": {
+            "type": "boolean",
+            "description": "Whether it was you."
+          },
+          "used_before": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How often this account signed in for an emergency before."
+          },
+          "what": {
+            "type": "string",
+            "description": "`signed_in`, `second_step_reset` or `rule_off`."
+          }
+        }
+      },
+      "EmergencyRead": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The newest one that was on the page."
           }
         }
       },
@@ -30581,6 +32200,177 @@
           }
         }
       },
+      "ListedCompany": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "agreement",
+          "people",
+          "memberships"
+        ],
+        "properties": {
+          "agreement": {
+            "type": "string",
+            "description": "`current`, `ends_soon` when the last agreement ends in the next 60 days, `starts` when the first is still to begin, or `none`."
+          },
+          "contact_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contact_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "memberships": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships it helps to pay for today."
+          },
+          "name": {
+            "type": "string"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People on its list now."
+          },
+          "starts_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "When the first agreement begins, while none holds yet."
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "When the last agreement ends. Null when there is none, or it has no end."
+          }
+        }
+      },
+      "ListedInvoice": {
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "club_id",
+          "club",
+          "account_id",
+          "issued_on",
+          "due_on",
+          "total_minor",
+          "open_minor",
+          "currency",
+          "late_days",
+          "status"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "company_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "due_on": {
+            "type": "string",
+            "format": "date",
+            "description": "When the next unpaid part has to be paid, or all of it when it is not paid in parts."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "issued_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "late_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "For how many days it is overdue. 0 when it is not."
+          },
+          "number": {
+            "type": "string",
+            "description": "The number as it is printed."
+          },
+          "open_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What is still to be paid."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who it was made out to, as they were called that day."
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "description": "`paid`, `open`, `overdue`, `credited` or `credit_note`."
+          },
+          "total_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ListedInvoices": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ListedInvoice"
+                }
+              }
+            }
+          }
+        ]
+      },
       "LoadChoice": {
         "type": "object",
         "properties": {
@@ -30953,7 +32743,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "What they owe in `currency`, at those of the clubs you asked for whose bills you may read, and null when there are none.\nFor somebody who owes in several currencies this is the largest."
+            "description": "What they owe in `currency`, at those of the clubs you asked for whose bills you may read, and null when there are none.\nFor somebody who owes in several currencies this is the one in the currency most clubs use."
           },
           "phone": {
             "type": [
@@ -40294,6 +42084,8 @@
           "offered_away",
           "people",
           "groups",
+          "needs_directory",
+          "without_directory",
           "version"
         ],
         "properties": {
@@ -40315,6 +42107,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "needs_directory": {
+            "type": "boolean",
+            "description": "Whether it counts only for someone who signed in with the company directory."
           },
           "offered": {
             "type": "array",
@@ -40344,6 +42140,11 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          },
+          "without_directory": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of those who hold it by name have no way in with a directory."
           }
         }
       },
@@ -40358,12 +42159,25 @@
           }
         }
       },
+      "RoleDirectory": {
+        "type": "object",
+        "required": [
+          "needs_directory"
+        ],
+        "properties": {
+          "needs_directory": {
+            "type": "boolean",
+            "description": "True makes the role count only for someone who signed in with the company directory."
+          }
+        }
+      },
       "RoleHeld": {
         "type": "object",
         "required": [
           "id",
           "name",
           "by_group",
+          "waits",
           "clubs"
         ],
         "properties": {
@@ -40392,6 +42206,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "waits": {
+            "type": "boolean",
+            "description": "Whether it waits, because it needs the company directory and they have not signed in with it."
           }
         }
       },
@@ -41612,6 +43430,9 @@
           "email",
           "kind",
           "permissions",
+          "emergency",
+          "waiting_roles",
+          "notices",
           "coach"
         ],
         "properties": {
@@ -41621,6 +43442,10 @@
           },
           "email": {
             "type": "string"
+          },
+          "emergency": {
+            "type": "boolean",
+            "description": "Whether this is the emergency administrator, who can only repair how staff sign in."
           },
           "expires_at": {
             "type": [
@@ -41647,6 +43472,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmergencyNotice"
+            },
+            "description": "What happened with the emergency account since this administrator last read it."
           },
           "permissions": {
             "type": "object",
@@ -41679,6 +43511,13 @@
               "null"
             ],
             "description": "The name of the team, on a server that holds many."
+          },
+          "waiting_roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Roles this person holds that count only after a sign in with the company directory."
           },
           "way": {
             "oneOf": [
@@ -42795,12 +44634,27 @@
         "type": "object",
         "required": [
           "ways",
-          "links"
+          "links",
+          "not_answering"
         ],
         "properties": {
+          "emergency": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How the emergency administrator comes in, where staff use the company directory only: `password` or `link`."
+          },
           "links": {
             "type": "boolean",
             "description": "Whether one time links are used here."
+          },
+          "not_answering": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of directories that do not answer at the moment."
           },
           "team": {
             "type": [
@@ -42815,6 +44669,73 @@
               "$ref": "#/components/schemas/Way"
             },
             "description": "The ways that are on, in the order to show them."
+          }
+        }
+      },
+      "SignInRule": {
+        "type": "object",
+        "required": [
+          "directory_only",
+          "can_be_emergency",
+          "needs_emergency",
+          "has_directory",
+          "left_out"
+        ],
+        "properties": {
+          "can_be_emergency": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StaffName"
+            },
+            "description": "Administrators who could be that one: each has signed in with a password before."
+          },
+          "directory_only": {
+            "type": "boolean",
+            "description": "Whether staff come in with the company directory only."
+          },
+          "emergency": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StaffName",
+                "description": "The one administrator who can still come in with a password."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_directory": {
+            "type": "boolean",
+            "description": "Whether a directory is on."
+          },
+          "left_out": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many people could not sign in under the rule, the emergency administrator left out. The staff list names them with\n`where=only_password:is:yes`."
+          },
+          "needs_emergency": {
+            "type": "boolean",
+            "description": "Whether an emergency administrator has to stay named, because of this rule or because the role that can do everything needs the directory."
+          }
+        }
+      },
+      "SignInRuleChange": {
+        "type": "object",
+        "required": [
+          "directory_only"
+        ],
+        "properties": {
+          "directory_only": {
+            "type": "boolean",
+            "description": "True lets staff come in with the company directory only, and signs everybody out who came in another way."
+          },
+          "emergency_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The administrator who can still come in with a password."
           }
         }
       },
@@ -43294,6 +45215,7 @@
           "roles",
           "group_roles",
           "ways",
+          "has_directory",
           "added_at",
           "open_sessions",
           "version"
@@ -43312,6 +45234,10 @@
               "$ref": "#/components/schemas/Grant"
             },
             "description": "Roles that come from directory groups."
+          },
+          "has_directory": {
+            "type": "boolean",
+            "description": "Whether one of these is a company directory that is on. A role that needs one waits without it."
           },
           "id": {
             "type": "string",
@@ -43381,6 +45307,26 @@
             "items": {
               "$ref": "#/components/schemas/StaffWay"
             }
+          }
+        }
+      },
+      "StaffName": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -43456,6 +45402,7 @@
           "email",
           "status",
           "roles",
+          "ways",
           "version"
         ],
         "properties": {
@@ -43510,6 +45457,13 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          },
+          "ways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StaffWay"
+            },
+            "description": "The ways they have signed in, the first one first."
           }
         }
       },
