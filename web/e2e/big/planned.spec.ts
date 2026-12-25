@@ -14,7 +14,7 @@ test("scheduled changes stand in one line each, are filtered, and one is undone 
   await page.setViewportSize({ width: 1440, height: 900 });
   const undone: string[] = [], asked: string[] = [];
   page.on("request", (r) => { if (r.url().includes("/membership-changes/page")) asked.push(decodeURIComponent(r.url())); });
-  await page.route("**/v1/membership-changes/*/undo", (r) => { undone.push(`${r.request().url().split("/").at(-2)} ${r.request().headers()["if-match"]}`); return r.fulfill({ json: {} }); });
+  await page.route("**/v1/membership-changes/*/undo", (r) => { if (r.request().method() === "GET") return r.fallback(); undone.push(`${r.request().url().split("/").at(-2)} ${r.request().headers()["if-match"]}`); return r.fulfill({ json: {} }); });
   await page.goto("/coming");
   await expect(row(page, 1).locator(".lead a")).toBeVisible();
   expect(await heads(page)).toEqual(expect.arrayContaining(["Member", "Club", "Change", "Details", "On", "By", "Reason"]));
@@ -23,13 +23,19 @@ test("scheduled changes stand in one line each, are filtered, and one is undone 
   await expect(page.getByRole("button", { name: "Undo this change" })).toHaveCount(0);
 
   await page.getByRole("link", { name: "Leaving" }).click();
-  await expect(row(page, 1)).toContainText(/Cancel|Buy out/);
+  await expect(row(page, 1)).toContainText(/Leaving( early)?/);
   const one = page.locator(".row").first(), id = (await one.getAttribute("data-row"))!, before = asked.length;
   await one.getByRole("button", { name: /^More for / }).click();
   await expect(page.getByRole("menuitem", { name: "Open the member" })).toBeFocused();
   expect(await problems(page)).toEqual([]);
   await page.getByRole("menuitem", { name: "Undo this change" }).click();
-  await expect(page.getByText(/ will not happen\./)).toBeVisible();
+  // Somebody who was leaving stays and pays, so that is said first.
+  const sure = page.getByRole("dialog");
+  await expect(sure).toContainText("They stay, and the next bill comes on Jan 1, 2027: $129.00.");
+  expect(await problems(page)).toEqual([]);
+  expect(undone).toEqual([]);
+  await sure.getByRole("button", { name: "Undo this change" }).click();
+  await expect(page.getByText(/^Leaving.* will not happen\./)).toBeVisible();
   // The list is read again.
   await expect.poll(() => asked.length).toBeGreaterThan(before);
 
@@ -37,6 +43,7 @@ test("scheduled changes stand in one line each, are filtered, and one is undone 
   await expect(panel(page)).toContainText("Reason");
   expect(await problems(page)).toEqual([]);
   await panel(page).getByRole("button", { name: "Undo this change" }).click();
+  await sure.getByRole("button", { name: "Undo this change" }).click();
   await expect(panel(page)).toHaveCount(0);
   expect(undone).toEqual([`${id} "4"`, `${id} "4"`]);
 
@@ -47,6 +54,13 @@ test("scheduled changes stand in one line each, are filtered, and one is undone 
   await expect(row(page, 1)).toContainText("Will not happen");
   await page.goto("/coming?own=1&where=person_id:any:nobody");
   await expect(page.getByText("No change fits")).toBeVisible();
+
+  // A freeze is undone at once.
+  await page.goto("/coming?view=freezes");
+  await row(page, 1).getByRole("button", { name: /^More for / }).click();
+  await page.getByRole("menuitem", { name: "Undo this change" }).click();
+  await expect(page.getByText(/ will not happen\./)).toBeVisible();
+  expect(undone).toHaveLength(3);
 });
 
 test("whoever may not undo a change is not offered it", async ({ page }) => {

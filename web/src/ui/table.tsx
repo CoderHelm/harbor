@@ -63,8 +63,8 @@ function useNatural(name: string, box: RefObject<HTMLDivElement | null>, about: 
     for (const cell of el.querySelectorAll<HTMLElement>("[data-col]")) {
       const k = cell.dataset.col!;
       let own = 0;
-      // The words of a part count, also where its end is cut now. A button counts with its edges, and a status with its shape.
-      for (const part of cell.childNodes) if ((part as Element).className !== "edge") { range.selectNodeContents(part); own += Math.max(range.getBoundingClientRect().width, (part as Element).matches?.(".button, .status") ? (part as HTMLElement).offsetWidth : 0); }
+      // The words of a part count, also where its end is cut now. A button counts with its edges.
+      for (const part of cell.childNodes) if ((part as Element).className !== "edge") { range.selectNodeContents(part); own += Math.max(range.getBoundingClientRect().width, (part as Element).matches?.(".button") ? (part as HTMLElement).offsetWidth : 0); }
       next[k] = Math.max(next[k] ?? 0, Math.ceil(own));
     }
     el.classList.remove("measured");

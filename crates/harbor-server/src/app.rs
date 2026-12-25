@@ -374,7 +374,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(memberships::join::preview))
         .routes(routes!(memberships::changes::make))
         .routes(routes!(memberships::changes::preview))
-        .routes(routes!(memberships::changes::undo))
+        .routes(routes!(memberships::changes::undo, memberships::changes::undoing))
         .routes(routes!(memberships::increases::list, memberships::increases::draft))
         .routes(routes!(memberships::increases::read))
         .routes(routes!(memberships::increases::items, memberships::increases::leave_out))

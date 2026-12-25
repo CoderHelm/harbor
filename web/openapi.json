@@ -11460,6 +11460,53 @@
       }
     },
     "/v1/membership-changes/{id}/undo": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "What undoing a change would do. Nothing is saved.",
+        "operationId": "previewUndo",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Undoing"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "tags": [
           "Memberships"
@@ -46977,6 +47024,22 @@
           "to": {
             "type": "string",
             "format": "date"
+          }
+        }
+      },
+      "Undoing": {
+        "type": "object",
+        "description": "How a membership goes on once a change is undone.",
+        "required": [
+          "currency",
+          "outlook"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "outlook": {
+            "$ref": "#/components/schemas/Outlook"
           }
         }
       },

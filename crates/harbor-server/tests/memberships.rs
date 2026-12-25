@@ -659,6 +659,18 @@ async fn upcoming_and_timeline_say_what_was_and_will_be(pool: PgPool) {
     assert_eq!(ahead, ["add_person", "cancel"]);
     let past = t["past"].to_string();
     assert!(past.contains("\"undone\"") && past.contains("Walked in") && past.contains("Knee"), "{past}");
+
+    // What undoing would do is said without doing it, and holds once it is done.
+    let leaving = after["rows"][0]["id"].as_str().unwrap();
+    let path = format!("/v1/membership-changes/{leaving}/undo");
+    assert!(c.read(&id).await["outlook"]["ends_on"].is_string());
+    let said = c.desk.get(&path).await.body;
+    assert_eq!((&said["currency"], &said["outlook"]["ends_on"]), (&json!("USD"), &Value::Null));
+    assert!(said["outlook"]["next_payment"]["amount_minor"].as_i64() > Some(0));
+    assert_eq!(kinds("where=kind:any:cancel".into()).await, ["cancel"]);
+    assert_eq!(c.post(&path, after["rows"][0]["version"].as_i64(), json!({})).await.status, 200);
+    assert!(c.read(&id).await["outlook"]["next_payment"] == said["outlook"]["next_payment"], "it is as it was said");
+    assert_eq!(c.desk.get(&path).await.status, 409);
 }
 
 /// Said at the desk and owed for the month are one sum. What was billed too much is said beside it and is no part of it.

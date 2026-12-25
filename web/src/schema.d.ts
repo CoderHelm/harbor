@@ -3201,7 +3201,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** What undoing a change would do. Nothing is saved. */
+        get: operations["previewUndo"];
         put?: never;
         /**
          * Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can change who pays.
@@ -14714,6 +14715,11 @@ export interface components {
             /** Format: date */
             to: string;
         };
+        /** @description How a membership goes on once a change is undone. */
+        Undoing: {
+            currency: string;
+            outlook: components["schemas"]["Outlook"];
+        };
         /** @description One of their words that Harbor does not know. */
         Unknown: {
             field: string;
@@ -22144,6 +22150,43 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewUndo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Undoing"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

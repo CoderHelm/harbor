@@ -114,6 +114,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "previewMembership",
             "joinMembership",
             "undoMembershipChange",
+            "previewUndo",
             "startHousehold",
             "renameHousehold",
             "addToHousehold",

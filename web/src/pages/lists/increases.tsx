@@ -7,13 +7,12 @@ import { how, New, standings } from "../memberships/increases";
 import { club, options, plan, useColumns } from "./shared";
 
 type Increase = Schemas["ListedIncrease"];
-const look: Record<string, string> = { scheduling: " half", in_effect: " full" };
 
 const all: Col<Increase>[] = [
   { key: "club", name: "Club", width: 170, sort: "club", cell: (r) => r.club ?? "Every club", phone: "below" },
   { key: "how", name: "Increase", width: 150, cell: how },
   { key: "effective_on", name: "From", width: 120, sort: "effective_on", cell: (r) => date(r.effective_on), phone: "right" },
-  { key: "status", name: "Status", width: 140, cell: (r) => <span className={`status${look[r.status] ?? ""}`}>{standings[r.status] ?? r.status}</span>, phone: "below" },
+  { key: "status", name: "Status", width: 140, cell: (r) => <span className={r.status === "draft" ? "stands" : undefined}>{standings[r.status] ?? r.status}</span>, phone: "below" },
   { key: "members", name: "Members", width: 100, right: true, cell: (r) => count(r.waiting + r.done) },
   { key: "more", name: "More in all", width: 150, right: true, spare: 3, cell: (r) => r.currency && `${money(r.more_minor, r.currency)} ${every[r.cadence] ?? ""}`.trim() },
   { key: "reason", name: "Reason", width: 180, spare: 1, cell: (r) => r.reason },
