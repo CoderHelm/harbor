@@ -43,6 +43,18 @@ async function scan(text: string) {
   await page.keyboard.press("Enter");
 }
 
+/** The digits of a card, 8 ms apart by the clock of the scanner, however busy the computer is that hears them. */
+async function digits(text: string, enter = true) {
+  const scanner = await context.newCDPSession(page), from = Date.now(), keys = [...text].map((c) => ({ key: c, code: `Digit${c}`, windowsVirtualKeyCode: c.charCodeAt(0), text: c }));
+  if (enter) keys.push({ key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  await Promise.all(keys.flatMap((k, i) => [
+    scanner.send("Input.dispatchKeyEvent", { type: "keyDown", ...k, timestamp: (from + 8 * i) / 1000 }),
+    scanner.send("Input.dispatchKeyEvent", { type: "keyUp", ...k, text: undefined, timestamp: (from + 8 * i + 4) / 1000 }),
+  ]));
+  await page.waitForTimeout(Math.max(0, from + 8 * keys.length - Date.now()));
+  await scanner.detach();
+}
+
 async function start(browser: Browser) {
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
   page = await context.newPage();
@@ -478,12 +490,12 @@ test("with the length of its cards known, a scan that pauses is waited for and o
   const floor = page.waitForResponse((r) => r.url().includes("/v1/desk/floor"));
   await openDesk();
   await floor;
-  await page.keyboard.type(value.slice(0, 5));
+  await digits(value.slice(0, 5), false);
   await page.waitForTimeout(1_100);
-  await scan(value.slice(5));
+  await digits(value.slice(5));
   await expect(personAt(nameOf(member))).toBeVisible();
   await page.keyboard.press("Escape");
-  await scan(value.slice(0, 6));
+  await digits(value.slice(0, 6));
   await expect(page.getByText("This card was not read completely. This says nothing about the person.")).toBeVisible();
   await say("");
   await page.goto("/entries?view=unread");
@@ -496,14 +508,14 @@ test("with the length of its cards known, a scan that pauses is waited for and o
 
 test("a card nobody has is said, stays in the field, and can be given to somebody", async () => {
   await openDesk();
-  await scan("9990001112223");
+  await digits("9990001112223");
   await expect(page.getByText("Scan it again", { exact: true })).toBeVisible();
   await expect(page.getByText("This says nothing about the person.")).toBeVisible();
   await expect(field()).toHaveValue("");
   await expect(page.getByRole("region", { name: "Not let in" }).getByText("Card not read").first()).toBeVisible();
   await axe();
   await pictures("desk-not-read");
-  await scan("9990001112223");
+  await digits("9990001112223");
   await expect(page.getByText("Nothing matches that code.")).toBeVisible();
   await expect(field()).toHaveValue("9990001112223");
   await field().fill(nameOf(member));
@@ -594,7 +606,7 @@ test("a class is booked for whoever stands there, and the basket stays with one 
     await expect(anyway.or(page.getByText(/is booked into/)).first()).toBeVisible();
     if (await anyway.isVisible()) await anyway.getByRole("button", { name: /Close|Cancel/ }).last().click();
   }
-  await scan("0850001000061");
+  await digits("0850001000061");
   await expect(page.getByRole("region", { name: "Basket" }).getByText("Swim goggles", { exact: true })).toBeVisible();
   // Somebody else is scanned, and the sale stays. Enter does nothing to it either.
   const basket = page.getByRole("region", { name: "Basket" });
@@ -617,8 +629,8 @@ test("a class is booked for whoever stands there, and the basket stays with one 
 
 test("scanned items are sold for cash, and one comes back", async () => {
   await openDesk();
-  await scan("0850001000061");
-  await scan("0850001000061");
+  await digits("0850001000061");
+  await digits("0850001000061");
   const basket = page.getByRole("region", { name: "Basket" });
   await expect(basket.getByText("Swim goggles", { exact: true })).toBeVisible();
   await expect(basket.getByText("$52.26", { exact: true })).toBeVisible();
@@ -722,8 +734,8 @@ test("a whole morning at the desk, from the first scan to a line of ten", async 
   await expect(fresh).toBeVisible();
 
   // Two things from the shelf, for cash.
-  await scan("0850001000061");
-  await scan("0850001000061");
+  await digits("0850001000061");
+  await digits("0850001000061");
   await expect(basket.getByRole("button", { name: /^Take / })).toHaveCount(1);
   await expect(page.locator(".desk-now .button.main").first()).not.toHaveCSS("background-color", await basket.getByRole("button", { name: /^Take / }).evaluate((e) => getComputedStyle(e).backgroundColor));
   await basket.getByRole("button", { name: /^Take / }).click();
