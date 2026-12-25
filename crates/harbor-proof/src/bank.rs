@@ -1155,10 +1155,10 @@ impl Bank {
 }
 
 /// The notice about a stored method that was deleted.
-const GONE: &str = "recurring.token.disabled";
+pub(crate) const GONE: &str = "recurring.token.disabled";
 
 /// The notice that passes on what a card holder told the bank.
-const FRAUD: &str = "NOTIFICATION_OF_FRAUD";
+pub(crate) const FRAUD: &str = "NOTIFICATION_OF_FRAUD";
 
 /// Signs an item over its eight fields, as the documentation describes.
 pub fn sign(n: &Notice, key: &[u8]) -> String {

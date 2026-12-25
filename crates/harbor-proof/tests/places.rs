@@ -321,3 +321,56 @@ async fn an_old_charge_that_may_mean_two_clubs_holds_both_until_a_person_says() 
 async fn an_old_charge_to_the_card_of_two_clubs_holds_both_until_a_person_says() -> Result<()> {
     an_old_charge_may_mean_two_clubs(true).await
 }
+
+/// Three clubs share a key at Stripe, which sends all their notices to the address of the first, and a fourth has a key
+/// and an address of its own. Somebody disputes at the second club and somebody's card is gone there. At the third a
+/// payment is reported as fraud and a debit comes back. Each of them is charged no more by itself at that club, with a
+/// name on its list. What they pay at the other clubs goes on, and so does everything of the fourth.
+#[tokio::test]
+async fn what_is_told_to_one_club_counts_for_all_of_its_key_at_stripe() -> Result<()> {
+    const DISPUTES: usize = 0;
+    const GONE: usize = 1;
+    const FRAUD: usize = 2;
+    const DEBIT: usize = 3;
+    const PEOPLE: usize = 5;
+    const CLUBS: usize = 4;
+    let month = |club: usize, person: usize| club * PEOPLE + person;
+    let mut more = Vec::new();
+    for (club, amount) in [(1, 4_900), (2, 5_900), (3, 6_900)] {
+        for person in 0..PEOPLE {
+            let m = Month::new(person, club, "USD", amount);
+            more.push(if (club, person) == (2, DEBIT) { m.by_debit() } else { m });
+        }
+    }
+    let clubs = [Club::new("Tidewater South", "USD"), Club::new("Tidewater East", "USD"), Club::new("Quayside", "USD").with_its_own_key()];
+    let mut p = Places::open_with_stripe(PEOPLE, &clubs, more).await?;
+    for club in 0..CLUBS {
+        club_bills(&p, club).await?;
+    }
+    p.w.debits_arrive().await?;
+    p.each_was_taken_once(&[0, 1, 2, 3]).await?;
+
+    p.is_disputed(month(1, DISPUTES)).await?;
+    p.card_is_gone(month(1, GONE)).await?;
+    p.is_reported_as_fraud(month(2, FRAUD)).await?;
+    p.debit_comes_back(month(2, DEBIT)).await?;
+    p.w.days(30).await?;
+    let mut april = Vec::new();
+    for club in 0..CLUBS {
+        april.push(club_bills(&p, club).await?);
+    }
+    p.w.days(8).await?;
+    let stopped = [(1, DISPUTES), (1, GONE), (2, FRAUD), (2, DEBIT)];
+    for (club, run) in april.iter().enumerate() {
+        for person in 0..PEOPLE {
+            let place = || format!("person {person} at club {club}");
+            if stopped.contains(&(club, person)) {
+                p.has_paid(month(club, person), 1).await.with_context(place)?;
+                p.is_left_over(month(club, person), run).await.with_context(place)?;
+            } else {
+                p.has_paid(month(club, person), 2).await.with_context(place)?;
+            }
+        }
+    }
+    Ok(())
+}

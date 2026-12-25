@@ -277,7 +277,10 @@ async fn deliver(State(s): State<Shared>, Json(to): Json<Deliver>) -> Response {
     }
     let mut waiting: Vec<Notice> = {
         let mut bank = s.bank();
-        let (sent, others) = std::mem::take(&mut bank.outbox).into_iter().partition(|n| to.only.as_ref().is_none_or(|only| n.event == *only));
+        let goes = |n: &Notice| {
+            to.only.as_ref().is_none_or(|only| n.event == *only) && to.of.as_ref().is_none_or(|of| n.merchant == *of) && !to.not_of.contains(&n.merchant)
+        };
+        let (sent, others) = std::mem::take(&mut bank.outbox).into_iter().partition(goes);
         bank.outbox = others;
         sent
     };

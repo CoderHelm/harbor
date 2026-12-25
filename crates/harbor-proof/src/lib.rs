@@ -44,6 +44,12 @@ pub struct Deliver {
     /// Only the notices of this event. The others go on waiting.
     #[serde(default)]
     pub only: Option<String>,
+    /// Only what happened in this account at the provider.
+    #[serde(default)]
+    pub of: Option<String>,
+    /// Nothing that happened in these, whose notices go somewhere else.
+    #[serde(default)]
+    pub not_of: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

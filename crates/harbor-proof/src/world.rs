@@ -222,6 +222,9 @@ pub struct World {
     /// What each preview showed, by run and payer.
     pub(crate) previews: HashMap<(String, String), Value>,
     pub(crate) bars: Vec<Bar>,
+    /// Accounts at the provider that send their notices to an address of their own, by the name of the account and what
+    /// Harbor calls it.
+    pub(crate) own_address: Vec<(String, String)>,
     /// The system from before, when the story has one.
     pub(crate) old: Option<Before>,
     pub(crate) notice_times: u32,
@@ -493,6 +496,7 @@ impl World {
             previews: HashMap::new(),
             bars: Vec::new(),
             old: None,
+            own_address: Vec::new(),
             notice_times: 1,
             pages: false,
             rested: false,
@@ -767,6 +771,30 @@ impl World {
         }
         self.relay.on();
         Ok(())
+    }
+
+    /// Whatever looks after the servers tells them to stop, and ends the ones that still run after this time. Gives how
+    /// many those were.
+    pub async fn servers_are_stopped(&mut self, within: Duration) -> Result<usize> {
+        ensure!(!self.harbor.is_empty(), "no server runs, so this story shows nothing");
+        for h in &self.harbor {
+            let pid = h.child.id().context("a server had ended by itself")?.to_string();
+            let told = tokio::process::Command::new("kill").args(["-TERM", &pid]).status().await?;
+            ensure!(told.success(), "a server could not be told to stop");
+        }
+        let until = tokio::time::Instant::now() + within;
+        let mut cut_off = 0;
+        for mut h in self.harbor.drain(..) {
+            match tokio::time::timeout_at(until, h.child.wait()).await {
+                Ok(ended) => ensure!(ended?.success(), "a server that was told to stop ended with a fault"),
+                Err(_) => {
+                    h.child.kill().await?;
+                    cut_off += 1;
+                }
+            }
+        }
+        self.relay.on();
+        Ok(cut_off)
     }
 
     /// Nothing of Harbor runs for some days, and then it is started again.
@@ -1445,15 +1473,29 @@ impl World {
     }
 
     async fn sends(&self, backwards: bool, only: Option<&str>) -> Result<Vec<Delivered>> {
-        let url = format!("{}/v1/payments/notices/{}", self.doors[0], self.provider_account);
-        let said = self
-            .http
-            .post(format!("{}/bank/deliver", self.provider.url))
-            .json(&Deliver { times: self.notice_times, backwards, url, key: NOTICE_KEY.into(), stripe: self.proxy.is_some(), only: only.map(Into::into) })
-            .send()
-            .await?;
-        ensure!(said.status().is_success(), "the notices could not be sent: {}", said.text().await?);
-        Ok(said.json().await?)
+        let to = |account: &str, of: Option<String>, not_of: Vec<String>| Deliver {
+            times: self.notice_times,
+            backwards,
+            url: format!("{}/v1/payments/notices/{account}", self.doors[0]),
+            key: NOTICE_KEY.into(),
+            stripe: self.is_at_stripe(),
+            only: only.map(Into::into),
+            of,
+            not_of,
+        };
+        let mut all = vec![to(&self.provider_account, None, self.own_address.iter().map(|(name, _)| name.clone()).collect())];
+        all.extend(self.own_address.iter().map(|(name, account)| to(account, Some(name.clone()), Vec::new())));
+        let mut sent = Vec::new();
+        for some in all {
+            let said = self.http.post(format!("{}/bank/deliver", self.provider.url)).json(&some).send().await?;
+            ensure!(said.status().is_success(), "the notices could not be sent: {}", said.text().await?);
+            sent.extend(said.json::<Vec<Delivered>>().await?);
+        }
+        Ok(sent)
+    }
+
+    pub(crate) fn is_at_stripe(&self) -> bool {
+        self.proxy.is_some()
     }
 
     /// Two notices about one payment arrive in the same moment. Harbor has done everything for the first but save it when

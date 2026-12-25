@@ -34,7 +34,8 @@ async fn says_that_it_does_not_know(w: &World, n: usize) -> Result<()> {
     let state = p["state"].as_str().unwrap_or_default();
     ensure!(matches!(state, "sent" | "unknown"), "nobody knows how a charge ended, and Harbor says it is {state}: {p}");
     let said = says(&p).to_lowercase();
-    ensure!(!said.contains("declined") && !said.contains("refused"), "nobody refused anything: {p}");
+    let ends = ["declined", "refused", "nothing was taken", "never reached"];
+    ensure!(!ends.iter().any(|w| said.contains(w)), "nobody knows how it ended, and somebody is told: {p}");
     Ok(())
 }
 
@@ -69,7 +70,7 @@ async fn asked(w: &World, n: usize) -> Result<u32> {
 
 /// From the moment on in which Harbor gave up waiting: it finds out by itself what it can, and lists the rest.
 /// With `finds_all` the provider can be asked for a payment by its number, so after a night nothing is left open.
-async fn all_ends_well(mut w: World, amount: i64, bills: &[Value], finds_all: bool) -> Result<()> {
+async fn all_ends_well(w: World, amount: i64, bills: &[Value], finds_all: bool) -> Result<()> {
     until_these_are_paid(&w, &[0, 1]).await?;
     for n in [0, 1] {
         ensure!(asked(&w, n).await? == 1, "the charge of Ada{n} was answered in time, and asked for {} times", asked(&w, n).await?);
@@ -82,8 +83,17 @@ async fn all_ends_well(mut w: World, amount: i64, bills: &[Value], finds_all: bo
         let again = w.charge(n, amount, bill).await?;
         ensure!((400..500).contains(&again.status), "a card whose charge has no answer could be charged again: {} {}", again.status, again.body);
     }
+    what_is_open_ends_well(w, finds_all).await
+}
+
+/// Nights go by, and Harbor asks again or hears of it.
+async fn what_is_open_ends_well(mut w: World, finds_all: bool) -> Result<()> {
     w.nights_without_word(1).await?;
-    ensure!(is_paid(&w, 2).await?, "the provider answers again, and Harbor did not find out by itself what became of it: {:?}", w.payments(2).await?);
+    ensure!(
+        is_paid(&w, 1).await? && is_paid(&w, 2).await?,
+        "the provider answers again, and Harbor did not find out by itself what became of it: {:?}",
+        (w.payments(1).await?, w.payments(2).await?)
+    );
     if finds_all {
         ensure!(is_paid(&w, 3).await?, "the provider can say that it took the money, and Harbor did not find out: {:?}", w.payments(3).await?);
         let lost = w.payments(LOST).await?;
@@ -155,4 +165,72 @@ async fn staff_charge_and_are_answered_late_or_never() -> Result<()> {
         ensure!(matches!(said["state"].as_str(), Some("sent" | "unknown" | "paid")), "whoever pressed the button was told {said}");
     }
     all_ends_well(w, LOCKER, &bills, false).await
+}
+
+/// Both servers are told to stop while the provider is being asked for five people, for whom a run or staff did ask.
+/// The provider answers the first after five seconds and the second after half a minute, and never in time for the others.
+/// Where the servers have the time, they write down what they still hear, and otherwise they are cut off. Harbor finds
+/// what is open again, takes each once, and says of none that nothing was taken before it knows.
+async fn stopped_while_asking(by_staff: bool, within: Duration) -> Result<()> {
+    let mut w = a_slow_provider(false).await?;
+    if by_staff {
+        let mut bills = Vec::new();
+        for n in 0..=LOST {
+            bills.push(w.rents_a_locker(n, LOCKER).await?);
+        }
+        let all: Vec<_> = tokio::try_join!(
+            is_answered(&w, 0, Some(&bills[0])),
+            is_answered(&w, 1, Some(&bills[1])),
+            is_answered(&w, 2, Some(&bills[2])),
+            is_answered(&w, 3, Some(&bills[3])),
+            is_answered(&w, LOST, Some(&bills[LOST])),
+        )
+        .map(|(a, b, c, d, e)| vec![a, b, c, d, e])?;
+        for said in all {
+            said.done()?;
+        }
+    } else {
+        let run = w.preview().await?;
+        w.act(&run, json!({ "action": "start" })).await?;
+        w.asked_all(&run).await?;
+    }
+    let had_time = within > Duration::from_secs(45);
+    let cut_off = w.servers_are_stopped(within).await?;
+    ensure!((cut_off == 0) == had_time, "{cut_off} servers were cut off after {within:?}, so this story is not what it says");
+    ensure!(asked(&w, 1).await? == 1 && w.times_taken_from(1).await? == 1, "the second was not being asked for, so this story shows nothing");
+    w.start().await?;
+    ensure!(is_paid(&w, 0).await?, "the provider had answered before the servers were stopped: {:?}", w.payments(0).await?);
+    if had_time {
+        ensure!(is_paid(&w, 1).await?, "the servers had time to hear the answer, and lost it: {:?}", w.payments(1).await?);
+        ensure!(asked(&w, 1).await? == 1, "the answer was written down, and the provider was asked {} times", asked(&w, 1).await?);
+    } else {
+        says_that_it_does_not_know(&w, 1).await?;
+    }
+    for n in 2..=LOST {
+        says_that_it_does_not_know(&w, n).await?;
+    }
+    what_is_open_ends_well(w, false).await
+}
+
+const TIME_TO_END: Duration = Duration::from_secs(70);
+const CUT_OFF: Duration = Duration::from_secs(10);
+
+#[tokio::test]
+async fn staff_charged_and_the_server_is_stopped_with_time() -> Result<()> {
+    stopped_while_asking(true, TIME_TO_END).await
+}
+
+#[tokio::test]
+async fn staff_charged_and_the_server_is_stopped_and_cut_off() -> Result<()> {
+    stopped_while_asking(true, CUT_OFF).await
+}
+
+#[tokio::test]
+async fn a_run_charges_and_the_server_is_stopped_with_time() -> Result<()> {
+    stopped_while_asking(false, TIME_TO_END).await
+}
+
+#[tokio::test]
+async fn a_run_charges_and_the_server_is_stopped_and_cut_off() -> Result<()> {
+    stopped_while_asking(false, CUT_OFF).await
 }

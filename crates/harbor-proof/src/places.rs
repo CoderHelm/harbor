@@ -23,16 +23,22 @@ pub struct Club {
     pub currency: &'static str,
     /// The account at the provider that it collects through.
     account: Account,
+    key_is_good: bool,
 }
 
 impl Club {
     pub fn new(name: &'static str, currency: &'static str) -> Self {
-        Self { name, currency, account: Account::First }
+        Self { name, currency, account: Account::First, key_is_good: true }
     }
 
     /// Its key opens nothing at the provider until `key_is_right`.
     pub fn with_a_wrong_key(self) -> Self {
-        Self { account: Account::OtherCompany, ..self }
+        Self { account: Account::OtherCompany, key_is_good: false, ..self }
+    }
+
+    /// It has a key of its own, which is good, and its cards are stored there.
+    pub fn with_its_own_key(self) -> Self {
+        Self { account: Account::OtherCompany, key_is_good: true, ..self }
     }
 
     /// It collects through another account at the provider than the first club, where no card of the first is known.
@@ -71,13 +77,19 @@ pub struct Month {
     pub currency: &'static str,
     pub amount: i64,
     card: Card,
+    /// They pay from a bank account and not with a card.
+    debit: bool,
     account: String,
     shopper: String,
 }
 
 impl Month {
     pub fn new(person: usize, club: usize, currency: &'static str, amount: i64) -> Self {
-        Self { person, club, currency, amount, card: Card::Own, account: String::new(), shopper: shopper(person) }
+        Self { person, club, currency, amount, card: Card::Own, debit: false, account: String::new(), shopper: shopper(person) }
+    }
+
+    pub fn by_debit(self) -> Self {
+        Self { debit: true, ..self }
     }
 
     pub fn with_no_card(self) -> Self {
@@ -105,7 +117,7 @@ impl Month {
             merchant: merchant.into(),
             shopper: shopper(self.person),
             token: self.token(),
-            method: "visa".into(),
+            method: if self.debit { "ach" } else { "visa" }.into(),
             last_four: format!("100{}", self.person),
         }
     }
@@ -146,7 +158,16 @@ fn written(minor: i64, currency: &str) -> String {
 impl Places {
     /// Everybody has a card and a membership at the first club, and these other clubs and memberships.
     pub async fn open(people: usize, others: &[Club], more: Vec<Month>) -> Result<Self> {
-        let w = World::open(vec![Member::card(); people]).await?;
+        Self::open_in(World::open(vec![Member::card(); people]).await?, people, others, more).await
+    }
+
+    /// The same with every card at Stripe.
+    pub async fn open_with_stripe(people: usize, others: &[Club], more: Vec<Month>) -> Result<Self> {
+        Self::open_in(World::open_with_stripe(vec![Member::card(); people]).await?, people, others, more).await
+    }
+
+    async fn open_in(w: World, people: usize, others: &[Club], more: Vec<Month>) -> Result<Self> {
+        let at = if w.is_at_stripe() { "stripe" } else { "adyen" };
         let mut files = w.own_files();
         for (name, text) in &mut files {
             for (n, c) in others.iter().enumerate() {
@@ -155,7 +176,8 @@ impl Places {
                     "payment_methods.csv" => {
                         for m in more.iter().filter(|m| m.club == n + 1 && m.card != Card::Nothing) {
                             let (p, merchant) = (m.person, c.merchant());
-                            *text += &format!("T{p}-{n},P{p},C{},adyen,{},{},card,Ending 100{p},100{p},true,{merchant}\n", n + 2, m.token(), shopper(p));
+                            let kind = if m.debit { "bank" } else { "card" };
+                            *text += &format!("T{p}-{n},P{p},C{},{at},{},{},{kind},Ending 100{p},100{p},true,{merchant}\n", n + 2, m.token(), shopper(p));
                         }
                     }
                     _ => {}
@@ -173,13 +195,15 @@ impl Places {
             }
         }
         // The other company is not there yet, so its key opens nothing and its cards come with it.
-        if others.iter().any(|c| c.merchant() == OTHERS) {
+        if others.iter().any(|c| !c.key_is_good) {
             w.bank(Event::KeyIsWrong(OTHER_KEY.into())).await?;
+        } else if others.iter().any(|c| c.merchant() == OTHERS) {
+            w.bank(Event::Company { key: OTHER_KEY.into(), merchant: OTHERS.into() }).await?;
         }
         for m in more.iter().filter(|m| m.club != FIRST && m.card == Card::Own) {
-            let merchant = others[m.club - 1].merchant();
-            if merchant != OTHERS {
-                w.bank(Event::Store(m.stored_at(merchant))).await?;
+            let c = &others[m.club - 1];
+            if c.key_is_good {
+                w.bank(Event::Store(m.stored_at(c.merchant()))).await?;
             }
         }
         // The first club is charged by Harbor already, so a person has to agree to each new membership there.
@@ -218,7 +242,11 @@ impl Places {
             let part = p.w.provider_part_at(c.account);
             let set = p.w.post_as(FINANCE, &format!("/v1/clubs/{id}/billing"), part).await?.done()?;
             let on = list(&set["providers"]).iter().find(|a| a["state"] == "on").map(|a| string(a, "/id"));
-            p.accounts_there.push(on.context("no provider is on")?);
+            let on = on.context("no provider is on")?;
+            if c.key_is_good && c.merchant() == OTHERS {
+                p.w.own_address.push((OTHERS.into(), on.clone()));
+            }
+            p.accounts_there.push(on);
             p.clubs.push(id);
         }
         let first = (0..people).map(|n| Month::new(n, FIRST, "USD", crate::world::PRICE));
@@ -487,11 +515,36 @@ impl Places {
     pub async fn is_disputed(&self, month: usize) -> Result<()> {
         let asked = self.asked_for(&self.months[month]).await?;
         let [paid] = asked.as_slice() else { bail!("one payment was to be disputed, and there are {asked:?}") };
-        self.w.bank(Event::Chargeback { payment: paid.psp.clone(), reason: "10.4 Other fraud".into() }).await?;
+        let reason = if self.w.is_at_stripe() { "fraudulent" } else { "10.4 Other fraud" };
+        self.w.bank(Event::Chargeback { payment: paid.psp.clone(), reason: reason.into() }).await?;
         self.w.deliver().await?;
         let open = self.w.get(&format!("/v1/payments/{}", string(&self.payment_of(month).await?, "/id"))).await?;
         ensure!(list(&open["disputes"]).iter().any(|d| d["state"] == "open"), "the bank said that it is disputed, and Harbor does not show it: {open}");
         Ok(())
+    }
+
+    async fn only_payment(&self, month: usize) -> Result<String> {
+        let asked = self.asked_for(&self.months[month]).await?;
+        let [paid] = asked.as_slice() else { bail!("there was to be one payment, and there are {asked:?}") };
+        Ok(paid.psp.clone())
+    }
+
+    pub async fn is_reported_as_fraud(&self, month: usize) -> Result<()> {
+        self.w.bank(Event::FraudReported { payment: self.only_payment(month).await? }).await?;
+        self.w.deliver().await.map(drop)
+    }
+
+    pub async fn card_is_gone(&self, month: usize) -> Result<()> {
+        self.w.bank(Event::StoredIsGone { token: self.months[month].token() }).await?;
+        self.w.deliver().await.map(drop)
+    }
+
+    /// A debit that had arrived is taken back, because the payer says that they never allowed it.
+    pub async fn debit_comes_back(&self, month: usize) -> Result<()> {
+        let payment = self.only_payment(month).await?;
+        self.w.bank(Event::Chargeback { payment: payment.clone(), reason: "debit_not_authorized".into() }).await?;
+        self.w.bank(Event::DisputeLost { payment }).await?;
+        self.w.deliver().await.map(drop)
     }
 
     /// So many months were taken for this one, each once, in full and from its payer, and nothing else was asked for.

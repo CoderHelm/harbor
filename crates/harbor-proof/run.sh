@@ -4,6 +4,7 @@
 # CARGO, PROOF_TARGET and PROOF_HARBOR can point to another cargo, folder or built Harbor.
 # PROOF_PARTS names the files in tests/ to run, all of them without it, and PROOF_LIMIT the seconds
 # each may take.
+# PROOF_SKIP leaves stories out that have these words in their names, for a group that is told in parts.
 # PROOF_BEFORE is a built Harbor from before the update that tests/updated.rs tells of.
 # PROOF_PATH=aws runs them through Harbor's functions, with a stand-in for the services of AWS.
 set -eu
@@ -115,7 +116,7 @@ if [ "${PROOF_PATH:-}" = aws ]; then
   # The way to Stripe leads through a proxy that only a server is told of.
   # A server of several teams has another way in there, for which there is no stand-in, and the program
   # from before is only told of as a server. tally.py knows the same names.
-  set -- --skip power_was_cut --skip the_preview_did_not_show --skip at_stripe
+  set -- --skip power_was_cut --skip the_preview_did_not_show --skip at_stripe --skip server_is_stopped
   # Nothing waits on its way to a provider where the server asks by itself.
   prove stopped
   prove functions
@@ -128,6 +129,7 @@ else
   prove teams
 fi
 if [ -n "$updated" ]; then prove updated; fi
+for word in ${PROOF_SKIP:-}; do set -- "$@" --skip "$word"; done
 prove stories "$@"
 prove readers "$@"
 prove months "$@"

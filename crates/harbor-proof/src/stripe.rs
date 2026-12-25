@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
 
-use crate::bank::{Back, Bank, Charge, Notice, Said, State, debit, text};
+use crate::bank::{Back, Bank, Charge, FRAUD, GONE, Notice, Said, State, debit, text};
 use crate::page::PAGE;
 use crate::world::MERCHANT;
 
@@ -237,6 +237,14 @@ impl Bank {
             c.map_or(Value::Null, |c| self.intent(&Charge { state: State::Pending, ..c.clone() }))
         };
         let (kind, object) = match (n.event.as_str(), &n.stored) {
+            (GONE, Some((token, last_four))) => (
+                "payment_method.detached",
+                json!({ "id": token, "object": "payment_method", "customer": null, "card": { "brand": n.method, "last4": last_four } }),
+            ),
+            (FRAUD, _) => (
+                "radar.early_fraud_warning.created",
+                json!({ "id": n.psp, "object": "radar.early_fraud_warning", "payment_intent": n.original, "fraud_type": "made_with_stolen_card", "actionable": true }),
+            ),
             ("AUTHORISATION", Some((token, _))) => {
                 let page = json!({ "mode": "setup", "status": "complete", "client_reference_id": n.reference, "customer": n.shopper, "setup_intent": format!("seti_{token}") });
                 ("checkout.session.completed", page)
