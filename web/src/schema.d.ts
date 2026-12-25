@@ -896,11 +896,30 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Say that an amount far above the usual one is right. Harbor then bills this payer by itself, and does not ask about the same
+         * Say that an amount far above the usual one is right. The run then goes on and bills this payer, and Harbor does not ask about the same
          *     price again. A higher one is asked about anew. Only a person who signed in within the last ten minutes can do this.
-         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["confirmBillingRunItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/runs/{id}/prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say whether a price of a plan that is far above what it cost before is right. One answer holds for everybody who pays exactly
+         *     this price at the club. After a yes the run goes on and bills them. Only a person who signed in within the last ten minutes can do this.
+         */
+        post: operations["answerBillingRunPrice"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6470,6 +6489,14 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        AnswerPrice: {
+            /** @description False when the price is wrong. Its members are then billed once it is corrected. */
+            is_right: boolean;
+            /** Format: uuid */
+            plan_id: string;
+            /** Format: int64 */
+            price_minor: number;
+        };
         ApiKey: {
             /** @description Null is every club. */
             clubs?: string[] | null;
@@ -6869,6 +6896,8 @@ export interface components {
              * @description What the same payers owed last month, without tax.
              */
             previous_minor: number;
+            /** @description Prices of a plan far above what it cost before. `answerBillingRunPrice` answers one for everybody who pays it. */
+            prices: components["schemas"]["PriceQuestion"][];
             /** Format: int64 */
             tax_minor: number;
         };
@@ -12305,6 +12334,31 @@ export interface components {
             /** @description Whether the pretend bank says yes. */
             paid: boolean;
         };
+        /** @description A price of a plan that is far above what it cost before. One answer holds for everybody who pays it. */
+        PriceQuestion: {
+            /** Format: date-time */
+            changed_at?: string | null;
+            changed_by?: string | null;
+            /** Format: date */
+            first_day?: string | null;
+            /**
+             * Format: int64
+             * @description How many memberships of this run have it.
+             */
+            members: number;
+            plan: string;
+            /** Format: uuid */
+            plan_id: string;
+            /** Format: int64 */
+            price_minor: number;
+            /**
+             * Format: int64
+             * @description What it cost before.
+             */
+            was_minor?: number | null;
+            /** @description Who said that it is wrong. Its members are billed once it is corrected. */
+            wrong_by?: string | null;
+        };
         PriceReason: {
             code: string;
             /** @description A membership at no cost, which someone has to approve. */
@@ -12681,18 +12735,25 @@ export interface components {
             /** @description Worth a look before saving. None of these stop it. */
             warnings: string[];
         };
-        /** @description A price far above what the plan costs, or above what this person paid before. */
+        /** @description A price far above what the plan cost before, or above what this person paid. */
         RaisedPrice: {
             /** Format: date-time */
             changed_at?: string | null;
             /** @description Who changed it. None when it is from the day they joined. */
             changed_by?: string | null;
+            /**
+             * Format: date
+             * @description The first day of the price.
+             */
+            from?: string | null;
             /** Format: uuid */
             membership_id: string;
             plan: string;
+            /** Format: uuid */
+            plan_id: string;
             /**
              * Format: int64
-             * @description What the plan costs others.
+             * @description What the plan cost others before.
              */
             plan_minor?: number | null;
             /**
@@ -12702,9 +12763,11 @@ export interface components {
             price_minor: number;
             /**
              * Format: int64
-             * @description What they paid before, when the price was changed for them alone.
+             * @description What they were last billed at.
              */
             was_minor?: number | null;
+            /** @description It is the price of the plan, so one answer holds for everybody who pays it. */
+            whole_plan: boolean;
         };
         Rate: {
             activity?: string | null;
@@ -17194,6 +17257,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AmountConfirmed"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    answerBillingRunPrice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerPrice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingRun"];
                 };
             };
             404: {

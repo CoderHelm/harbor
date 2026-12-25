@@ -2866,8 +2866,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Say that an amount far above the usual one is right. Harbor then bills this payer by itself, and does not ask about the same\nprice again. A higher one is asked about anew. Only a person who signed in within the last ten minutes can do this.",
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "summary": "Say that an amount far above the usual one is right. The run then goes on and bills this payer, and Harbor does not ask about the same\nprice again. A higher one is asked about anew. Only a person who signed in within the last ten minutes can do this.",
         "operationId": "confirmBillingRunItem",
         "parameters": [
           {
@@ -2905,6 +2904,65 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AmountConfirmed"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/runs/{id}/prices": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Say whether a price of a plan that is far above what it cost before is right. One answer holds for everybody who pays exactly\nthis price at the club. After a yes the run goes on and bills them. Only a person who signed in within the last ten minutes can do this.",
+        "operationId": "answerBillingRunPrice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerPrice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingRun"
                 }
               }
             }
@@ -22737,6 +22795,28 @@
           }
         }
       },
+      "AnswerPrice": {
+        "type": "object",
+        "required": [
+          "plan_id",
+          "price_minor",
+          "is_right"
+        ],
+        "properties": {
+          "is_right": {
+            "type": "boolean",
+            "description": "False when the price is wrong. Its members are then billed once it is corrected."
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ApiKey": {
         "type": "object",
         "required": [
@@ -23870,7 +23950,8 @@
               "by_change",
               "odd",
               "by_line",
-              "corrections"
+              "corrections",
+              "prices"
             ],
             "properties": {
               "by_change": {
@@ -23917,6 +23998,13 @@
                 "type": "integer",
                 "format": "int64",
                 "description": "What the same payers owed last month, without tax."
+              },
+              "prices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PriceQuestion"
+                },
+                "description": "Prices of a plan far above what it cost before. `answerBillingRunPrice` answers one for everybody who pays it."
               },
               "tax_minor": {
                 "type": "integer",
@@ -39928,6 +40016,69 @@
           }
         }
       },
+      "PriceQuestion": {
+        "type": "object",
+        "description": "A price of a plan that is far above what it cost before. One answer holds for everybody who pays it.",
+        "required": [
+          "plan_id",
+          "plan",
+          "price_minor",
+          "members"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "changed_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "first_day": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many memberships of this run have it."
+          },
+          "plan": {
+            "type": "string"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "was_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What it cost before."
+          },
+          "wrong_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who said that it is wrong. Its members are billed once it is corrected."
+          }
+        }
+      },
       "PriceReason": {
         "type": "object",
         "required": [
@@ -41089,11 +41240,13 @@
       },
       "RaisedPrice": {
         "type": "object",
-        "description": "A price far above what the plan costs, or above what this person paid before.",
+        "description": "A price far above what the plan cost before, or above what this person paid.",
         "required": [
           "membership_id",
+          "plan_id",
           "plan",
-          "price_minor"
+          "price_minor",
+          "whole_plan"
         ],
         "properties": {
           "changed_at": {
@@ -41110,6 +41263,14 @@
             ],
             "description": "Who changed it. None when it is from the day they joined."
           },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first day of the price."
+          },
           "membership_id": {
             "type": "string",
             "format": "uuid"
@@ -41117,13 +41278,17 @@
           "plan": {
             "type": "string"
           },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "plan_minor": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int64",
-            "description": "What the plan costs others."
+            "description": "What the plan cost others before."
           },
           "price_minor": {
             "type": "integer",
@@ -41136,7 +41301,11 @@
               "null"
             ],
             "format": "int64",
-            "description": "What they paid before, when the price was changed for them alone."
+            "description": "What they were last billed at."
+          },
+          "whole_plan": {
+            "type": "boolean",
+            "description": "It is the price of the plan, so one answer holds for everybody who pays it."
           }
         }
       },
