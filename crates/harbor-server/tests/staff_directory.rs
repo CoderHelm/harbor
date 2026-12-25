@@ -155,10 +155,9 @@ async fn with_the_directory_only_nobody_else_comes_in(pool: PgPool) {
     assert_eq!(why(&c.rule(&c.ada, true, Some(grace)).await), (403, "prove_again"));
     exec(&c.app, "UPDATE platform.staff_session SET proved_at = now()").await;
     let before = c.ada.get("/v1/sign-in/rule").await.body;
-    assert_eq!(
-        (&before["left_out"], &before["left_out_people"][0]["name"], &before["can_be_emergency"][0]["id"]),
-        (&json!(1), &json!("Ben Ode"), &json!(grace))
-    );
+    assert_eq!((&before["left_out"], &before["can_be_emergency"][0]["id"]), (&json!(1), &json!(grace)));
+    let left = c.ada.get("/v1/staff/page?where=only_password:is:yes").await.body;
+    assert_eq!((left["rows"].as_array().unwrap().len(), &left["rows"][0]["name"]), (1, &json!("Ben Ode")));
 
     c.directory_only().await;
     // Whoever came in with a password is out at once, and the others are not.
@@ -473,6 +472,9 @@ async fn people_with_a_password_are_invited_to_the_directory(pool: PgPool) {
     .await;
     let path = format!("/v1/sign-in/providers/{}/invitations", c.id);
     let (ben, far) = (id_of(&c.app, "ben@tidewater.example.com").await, id_of(&c.app, "far@saltmarsh.example.com").await);
+    assert_eq!(why(&c.ben.post(&path, json!({})).await), (403, "forbidden"));
+    // Looking after staff is not enough: an invitation opens accounts that may do more than that.
+    give(&c.app, "ben@tidewater.example.com", "Club manager").await;
     assert_eq!(why(&c.ben.post(&path, json!({})).await), (403, "forbidden"));
     assert_eq!(c.ada.post(&path, json!({ "staff": [far] })).await.status, 409);
     // The list names who is left, and who of them this directory can take.
