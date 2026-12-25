@@ -189,7 +189,11 @@ async fn nothing_in_the_database_asks_postgresql_for_a_zone(pool: PgPool) {
     .await
     .unwrap();
     // Before Harbor has brought its rules, there is nobody else to ask.
-    assert_eq!(asks, ["platform.zone_named(text)"], "a step brought these. Write them again in a new step with platform.local(at, c.zone_moments, c.zone_offsets)");
+    assert_eq!(
+        asks,
+        ["platform.zone_named(text)"],
+        "a step brought these. Write them again in a new step with platform.local(at, c.zone_moments, c.zone_offsets)"
+    );
 }
 
 /// Where PostgreSQL is still asked for a time zone by its name, and how often. These only list and show. Take a line away
