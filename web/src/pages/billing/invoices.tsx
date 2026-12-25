@@ -45,6 +45,16 @@ export function Invoices() {
   );
 }
 
+const writtenOffOf = (i: Invoice) => i.settlements.filter((s) => s.kind === "write_off").reduce((sum, s) => sum + s.amount_minor, 0);
+/** How a bill with nothing left to pay came to its end. One that was written off is not called paid. */
+function ended(i: Invoice) {
+  const off = writtenOffOf(i), paid = i.total_minor - i.credited_minor - off;
+  if (off <= 0) return (word[i.state] ?? i.state).toLowerCase();
+  if (off === i.total_minor) return "written off";
+  const parts = [paid > 0 && `${money(paid, i.currency)} paid`, i.credited_minor > 0 && `${money(i.credited_minor, i.currency)} taken off`, `${money(off, i.currency)} written off`].filter(Boolean);
+  return parts.length < 3 ? parts.join(" and ") : `${parts[0]}, ${parts[1]} and ${parts[2]}`;
+}
+
 const settledBy: Record<string, string> = { payment: "Payment", credit: "Account credit", balance: "Paid ahead", refund: "Refund", dispute: "Disputed payment", write_off: "Written off", to_credit: "Kept as credit", gift_card: "Gift card" };
 
 export function InvoicePage() {
@@ -62,7 +72,7 @@ export function InvoicePage() {
   const kept = -i.settlements.filter((s) => s.kind === "to_credit").reduce((sum, s) => sum + s.amount_minor, 0);
   const payer = i.person_id ? <Link className="link" to={`/members/${i.person_id}/payments`}>{i.payer}</Link> : i.payer;
   return (
-    <Page title={i.number} about={bill ? (open ? <>{money(i.open_minor, i.currency)}{i.open_minor < i.total_minor && <> of {money(i.total_minor, i.currency)}</>} is not paid, due {date(i.due_on)}.</> : `${money(i.total_minor, i.currency)}, ${(word[i.state] ?? i.state).toLowerCase()}.`) : `Credit note for ${money(i.total_minor, i.currency)}.`} actions={
+    <Page title={i.number} about={bill ? (open ? <>{money(i.open_minor, i.currency)}{i.open_minor < i.total_minor && <> of {money(i.total_minor, i.currency)}</>} is not paid, due {date(i.due_on)}.</> : `${money(i.total_minor, i.currency)}, ${ended(i)}.`) : `Credit note for ${money(i.total_minor, i.currency)}.`} actions={
       <>
         {writes && bill && i.state !== "credited" && <Menu words="More" items={[{ name: "Take an amount off", do: () => setAsking("credit") }, ...(open && !i.installments.length ? [{ name: "Pay in parts", do: () => setAsking("parts" as const) }] : []), ...(open ? [{ name: "Print", do: () => setTimeout(() => window.print()) }] : [])]} />}
         {!(writes && open) && <Button onClick={() => window.print()}>Print</Button>}
@@ -118,7 +128,7 @@ function Credit({ invoice: i, onClose }: { invoice: Invoice; onClose: () => void
   const [minor, setMinor] = useState<number | null>(most), [reason, setReason] = useState("");
   const send = useDo((_: void, key) => sure(() => api.POST("/v1/invoices/{id}/credit", { params: { path: { id: i.id } }, headers: key, body: { amount_minor: minor, reason } })), () => { toast("Taken off the invoice."); onClose(); });
   const settled = Math.max(0, (minor ?? 0) - i.open_minor);
-  const writtenOff = Math.min(settled, i.settlements.filter((s) => s.kind === "write_off").reduce((sum, s) => sum + s.amount_minor, 0));
+  const writtenOff = Math.min(settled, writtenOffOf(i));
   const back = settled - writtenOff;
   const [refund, setRefund] = useState(false), go = useNavigate();
   const paid = i.settlements.filter((s) => s.kind === "payment" && s.source_id && s.amount_minor > 0);
@@ -135,10 +145,10 @@ function Credit({ invoice: i, onClose }: { invoice: Invoice; onClose: () => void
             <option value="credit">Keep it as credit on the account</option><option value="refund">Give the money back</option>
           </Choose>
         )}
+        {back > 0 && !canRefund && <p>{money(back, i.currency)} of it was paid already, and is kept as credit.</p>}
+        {writtenOff > 0 && !refunding && <p>{back > 0 ? "The other " : ""}{money(writtenOff, i.currency)} was written off and never paid. It does not become credit.</p>}
         {refunding && paid.length > 1 && <Choose label="Payment" value={payment} onChange={(e) => setPayment(e.target.value)}>{paid.map((s) => <option key={s.source_id} value={s.source_id!}>{money(s.amount_minor, i.currency)}, {date(dayOf(s.created_at))}</option>)}</Choose>}
         {refunding ? <p>{money(back, i.currency)} is refunded and taken off the bill, so no credit is left on the account.{(minor ?? 0) > back && ` The ${money((minor ?? 0) - back, i.currency)} that is not paid stays on the invoice.`}</p> : <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(send.error, "reason")} hint="Printed on the credit note." />}
-        {writtenOff > 0 && !refunding && <p>{money(writtenOff, i.currency)} of it was written off and never paid, so that much less is written off.</p>}
-        {back > 0 && !canRefund && <p>{money(back, i.currency)} of it was paid already, and is kept as credit.</p>}
         <Wrong error={send.error} fields={["amount_minor", "reason"]} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={send.isPending} disabled={!minor || minor > most}>{refunding ? "Go to the refund" : "Make a credit note"}</Button></footer>
       </form>
