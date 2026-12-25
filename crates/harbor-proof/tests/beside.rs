@@ -6,7 +6,7 @@ use harbor_proof::bank::Next;
 use harbor_proof::beside::Stop;
 use harbor_proof::relay::Cut;
 use harbor_proof::stopped::Saving;
-use harbor_proof::world::{Member, World};
+use harbor_proof::world::{Member, World, causes};
 use serde_json::json;
 
 fn members(n: usize) -> Vec<Member> {
@@ -63,6 +63,7 @@ async fn some_are_given_back_after_harbor_billed_them() -> Result<()> {
 /// Nobody is charged from then on, and the run does not stay as it was for ever.
 #[tokio::test]
 async fn the_club_goes_back_between_the_question_and_the_charge() -> Result<()> {
+    causes("Somebody is working on this right now", 1)?;
     for saving in [Saving::Charge, Saving::Bill] {
         let mut w = World::open_beside(members(3)).await?;
         w.hand_over(None, Stop::Really).await?;

@@ -10,7 +10,7 @@ use harbor_proof::bank::{Back, Event, Next};
 use harbor_proof::cloud::{Cloud, Post};
 use harbor_proof::page::{Habits, OnPage};
 use harbor_proof::person::Press;
-use harbor_proof::world::{Member, World};
+use harbor_proof::world::{Member, World, causes, causes_between};
 use serde_json::{Value, json};
 
 const LOCKER: i64 = 2_500;
@@ -370,6 +370,9 @@ async fn what_was_taken_beside_cash_waits_for_a_person() -> Result<()> {
 /// Without its marks nobody can know who was first. So nothing is sent and nothing is let go, and it goes on afterwards.
 #[tokio::test]
 async fn nothing_is_sent_and_nothing_let_go_while_the_marks_cannot_be_used() -> Result<()> {
+    causes("could not store a file", 7)?;
+    causes("could not read a file", 5)?;
+    causes("could not list files", 2)?;
     for names in ["payments/asking", "payments/stopped"] {
         let Some(x) = a_charge_waits().await? else { return Ok(()) };
         x.w.minutes(JUST_BEFORE)?;
@@ -395,6 +398,7 @@ async fn nothing_is_sent_and_nothing_let_go_while_the_marks_cannot_be_used() -> 
 #[tokio::test]
 async fn a_let_go_that_was_not_saved_leaves_it_open_and_stopped() -> Result<()> {
     let Some(x) = a_charge_waits().await? else { return Ok(()) };
+    causes("the disk is full", 1)?;
     x.w.minutes(JUST_BEFORE + 4)?;
     let never = "CREATE FUNCTION no_end() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the disk is full'; END $$;
          CREATE CONSTRAINT TRIGGER no_end AFTER UPDATE ON billing.payment DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.state = 'missed') EXECUTE FUNCTION no_end()";
@@ -474,6 +478,9 @@ async fn a_question_comes_after_the_card_was_gone() -> Result<()> {
 #[tokio::test]
 async fn news_waits_until_the_charge_can_be_stopped() -> Result<()> {
     let Some(mut x) = a_charge_waits().await? else { return Ok(()) };
+    // It is tried again for as long as the files are broken.
+    causes_between("a payment could not be stopped", 1, 6)?;
+    causes_between("could not make sure that nothing is charged any more", 1, 6)?;
     x.cloud.breaks("payments/stopped");
     let cloud = x.cloud.clone();
     let mends = async {

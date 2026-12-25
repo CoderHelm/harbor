@@ -5,7 +5,7 @@ use anyhow::{Result, ensure};
 use chrono::Datelike;
 use harbor_proof::bank::State;
 use harbor_proof::stopped::Saving;
-use harbor_proof::world::{Member, PRICE, World};
+use harbor_proof::world::{Member, PRICE, World, causes};
 use serde_json::json;
 
 const MARCH: &str = "2031-03-01";
@@ -73,6 +73,7 @@ async fn one_is_left_out(saving: Saving) -> Result<World> {
 
 #[tokio::test]
 async fn whoever_a_run_left_out_is_billed_for_the_same_month_once() -> Result<()> {
+    causes("this story refuses it", 6)?;
     let mut w = one_is_left_out(Saving::Bill).await?;
     let march = vec![(MARCH.to_string(), 1)];
     assert_eq!(w.left_out().await?, march, "the page Billing has to say who is not billed");
@@ -95,6 +96,7 @@ async fn whoever_a_run_left_out_is_billed_for_the_same_month_once() -> Result<()
 /// Two months go by in which nobody bills anybody, and then all three are billed one after the other.
 #[tokio::test]
 async fn whoever_a_run_left_out_can_still_be_billed_two_months_later() -> Result<()> {
+    causes("this story refuses it", 6)?;
     let mut w = one_is_left_out(Saving::Bill).await?;
     while w.today()?.month() < 5 {
         w.days(1).await?;
@@ -115,6 +117,7 @@ async fn whoever_a_run_left_out_can_still_be_billed_two_months_later() -> Result
 /// They have their bill, and only the charge could not be saved. No second bill is needed for that.
 #[tokio::test]
 async fn whoever_is_billed_and_was_not_charged_pays_once_by_themselves() -> Result<()> {
+    causes("this story refuses it", 6)?;
     let mut w = one_is_left_out(Saving::Charge).await?;
     ensure!(w.left_out().await?.is_empty(), "they are billed, and the page Billing says something else");
     w.days(2).await?;

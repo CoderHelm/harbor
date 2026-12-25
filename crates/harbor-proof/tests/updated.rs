@@ -8,7 +8,7 @@ use harbor_proof::bank::{Event, Next, State};
 use harbor_proof::beside::Stop;
 use harbor_proof::page::{Habits, OnPage};
 use harbor_proof::stopped::Saving;
-use harbor_proof::world::{Member, PRICE, World, token};
+use harbor_proof::world::{Member, PRICE, World, causes, causes_between, token};
 use serde_json::json;
 
 const LOCKER: i64 = 5_000;
@@ -281,6 +281,9 @@ async fn one_refusal_is_unread() -> Result<World> {
 
 #[tokio::test]
 async fn a_bill_waits_until_an_earlier_refusal_is_read_and_is_then_charged_once() -> Result<()> {
+    causes("a request failed", 1)?;
+    // Every command says it.
+    causes_between("could not be read", 1, 40)?;
     let mut w = one_refusal_is_unread().await?;
     // Every command reads what is unread, also the one that signs somebody in for the run. So it is kept
     // from being written down until the run is over.
@@ -319,6 +322,10 @@ async fn a_refusal_that_was_read_before_the_run_holds_up_nothing() -> Result<()>
 /// Something is wrong with what was written down for one member, so it can never be read.
 #[tokio::test]
 async fn a_refusal_that_cannot_be_read_holds_up_nobody_else() -> Result<()> {
+    causes("a request failed", 6)?;
+    // The server says it once, and every command and night again.
+    causes_between("could not be read", 3, 60)?;
+    causes_between("what=\"earlier payments that failed\"", 1, 20)?;
     let mut w = one_refusal_is_unread().await?;
     w.refuses(Saving::Cause, 1).await?;
     // Each night says it, and sets off the alarm for this part of the work and no other.
@@ -404,6 +411,8 @@ async fn an_update_that_was_taken_back_comes_again() -> Result<()> {
 /// charged once.
 #[tokio::test]
 async fn a_charge_that_was_not_saved_is_never_sent_and_does_not_vanish() -> Result<()> {
+    // The run and staff, and then the nights.
+    causes_between("the database saved no payment and did not say why", 3, 40)?;
     let mut w = World::open(vec![Member::card(), Member::card()]).await?;
     w.bill().await?;
     w.until("2031-04-01", true).await?;

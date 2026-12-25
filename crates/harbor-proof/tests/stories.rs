@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::{Event, Next};
 use harbor_proof::relay::{Cut, places};
 use harbor_proof::stopped::Saving;
-use harbor_proof::world::{Member, PRICE, World};
+use harbor_proof::world::{Member, PRICE, World, causes_between};
 use serde_json::json;
 
 fn members(n: usize) -> Vec<Member> {
@@ -40,6 +40,8 @@ async fn a_month_is_billed_and_paid_once() -> Result<()> {
 /// Harbor stays up, and only the connection of whoever works on the run is gone.
 #[tokio::test]
 async fn a_run_that_loses_its_connection_is_taken_up_again() -> Result<()> {
+    // Who of those that save at the same time had the lost connection is not always the same.
+    causes_between("terminating connection due to administrator command", 7, 9)?;
     for saving in [Saving::Bill, Saving::Charge, Saving::Paid] {
         let mut w = World::open(members(3)).await?;
         let run = w.preview().await?;

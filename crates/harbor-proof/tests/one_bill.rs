@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, ensure};
 use harbor_proof::page::{Habits, OnPage};
 use harbor_proof::stopped::Saving;
-use harbor_proof::world::{Member, Reply, World};
+use harbor_proof::world::{Member, Reply, World, causes};
 use serde_json::json;
 
 const LOCKER: i64 = 5_000;
@@ -176,6 +176,7 @@ async fn a_bill_paid_in_cash_before_its_charge_leaves_is_not_charged() -> Result
 /// an end, pressing again takes nothing, and later it is written down once.
 #[tokio::test]
 async fn an_answer_that_could_not_be_written_down_is_known_later() -> Result<()> {
+    causes("this story refuses it", 1)?;
     let mut w = a_member().await?;
     let locker = w.rents_a_locker(0, LOCKER).await?;
     // On AWS the queue hands the answer over again right away, so there it fails once. A server would ask

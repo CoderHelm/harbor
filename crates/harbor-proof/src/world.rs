@@ -347,6 +347,29 @@ pub(crate) fn program(path: &Path, clock: &Path) -> Result<Command> {
     Ok(c)
 }
 
+/// The test that is running.
+fn story() -> String {
+    std::thread::current().name().unwrap_or("a story without a name").to_string()
+}
+
+/// A story that breaks something on purpose says which error Harbor logs then, in words that stand in it, and how often.
+/// Every other error fails the stories, and so does one that comes more often or less: something else broke then.
+pub fn causes(words: &str, times: usize) -> Result<()> {
+    causes_between(words, times, times)
+}
+
+/// The same where it depends on who is faster how often Harbor tries.
+pub fn causes_between(words: &str, least: usize, most: usize) -> Result<()> {
+    writes_down("PROOF_CAUSED", &format!("{least}\t{most}\t{words}"))
+}
+
+/// One line of the story that is running, in a file for errors.py.
+fn writes_down(file: &str, line: &str) -> Result<()> {
+    use std::io::Write;
+    let mut to = std::fs::File::options().append(true).open(setting(file)?).with_context(|| format!("{file} cannot be written"))?;
+    to.write_all(format!("{}\t{line}\n", story()).as_bytes()).with_context(|| format!("writing to {file}"))
+}
+
 /// Takes away what earlier stories left, and makes an empty database. Gives its whole address.
 pub(crate) async fn empty_database(name: &str) -> Result<String> {
     let server = setting("PROOF_DATABASE")?;
@@ -365,6 +388,9 @@ pub(crate) async fn empty_database(name: &str) -> Result<String> {
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP ROLE {gone}"))).execute(&admin).await.context("dropping the user of a team")?;
     }
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}"))).execute(&admin).await.context("making a database")?;
+    // One story is told at a time, so whatever the database writes down after this is of this one. waits.py reads it.
+    let story = story().replace('\'', "");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DO $$ BEGIN RAISE LOG 'story: {story}'; END $$"))).execute(&admin).await.context("naming the story")?;
     if name == "harbor" {
         sqlx::raw_sql(DATABASE_USERS).execute(&admin).await.context("making the functions' users")?;
     }
@@ -404,7 +430,7 @@ pub(crate) fn listens(harbor: &mut Command) -> Result<tokio::sync::mpsc::Unbound
     let (hears, says) = std::io::pipe().context("making a pipe for what Harbor says")?;
     harbor.stderr(says);
     let mut errors = std::fs::File::options().append(true).open(setting("PROOF_ERRORS")?).context("the file for Harbor's errors cannot be written")?;
-    let story = std::thread::current().name().unwrap_or("a story without a name").to_string();
+    let story = story();
     let (tell, told) = tokio::sync::mpsc::unbounded_channel();
     std::thread::Builder::new()
         .name(story.clone())
@@ -727,8 +753,10 @@ impl World {
         let said = String::from_utf8_lossy(&out.stderr);
         ensure!(out.status.success(), "harbor {} ended with {}: {said}", arguments[0], out.status);
         // A job that fails is only logged, and then the story would go on without it.
-        let wrong = said.lines().any(|l| l.contains("ERROR") && !self.grumbles.iter().any(|g| l.contains(g)));
-        ensure!(!wrong, "harbor {} said: {said}", arguments[0]);
+        for line in said.lines().filter(|l| l.contains("ERROR")) {
+            ensure!(self.grumbles.iter().any(|g| line.contains(g)), "harbor {} said: {said}", arguments[0]);
+            writes_down("PROOF_ERRORS", line)?;
+        }
         Ok(String::from_utf8(out.stdout)?)
     }
 

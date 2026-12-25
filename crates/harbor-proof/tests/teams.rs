@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result, ensure};
 use harbor_proof::stopped::Saving;
-use harbor_proof::world::{Member, PRICE, World};
+use harbor_proof::world::{Member, PRICE, World, causes};
 use serde_json::json;
 
 const NOBODY: [i64; 3] = [0; 3];
@@ -55,6 +55,7 @@ async fn one_team_is_stuck_and_the_other_sends_its_bills() -> Result<()> {
 /// The power goes while both are at it. The server takes up both, and the first is still stuck.
 #[tokio::test]
 async fn one_team_is_stuck_when_the_server_takes_up_the_runs_of_both() -> Result<()> {
+    causes("Somebody is working on this right now", 3)?;
     let (mut stuck, mut other) = two_teams().await?;
     let mut runs = Vec::new();
     let mut held = Vec::new();
@@ -84,6 +85,7 @@ async fn one_team_is_stuck_when_the_server_takes_up_the_runs_of_both() -> Result
 /// One payer of the first team can never be billed, and its run is tried until it waits for somebody.
 #[tokio::test]
 async fn one_team_fails_again_and_again_and_the_other_sends_its_bills() -> Result<()> {
+    causes("this story refuses it", 6)?;
     let (mut failing, mut other) = two_teams().await?;
     let run = failing.preview().await?;
     failing.refuses(Saving::Bill, 1).await?;
