@@ -52,6 +52,12 @@ If you have no reference for the payer either, ask the provider for a report of 
 
 A stored card works only in the merchant account it was stored in. If cards and bank debits have accounts of their own, add both under **Settings**, **Billing setup**, **Payment provider**. A card that is found in the wrong one is listed as such, and is not charged.
 
+### One card at several clubs
+
+Somebody who is a member at two of your clubs can pay at both with the same stored card. List it once for each club in `payment_methods.csv`, with an `id` of its own. That works when both clubs collect through the same account at the provider. Harbor then treats it as one card: what stops it at one club stops it at the other, and a replaced card is up to date at both.
+
+If the clubs turn out to collect in different accounts, the card is good only where it was stored. At the other club the member is listed under **A card is needed at this club**.
+
 ## B. You change your payment provider
 
 Card numbers go from the old provider to the new one, and never through you or Harbor.
@@ -98,6 +104,7 @@ These are never guessed. They are listed, and stop the move until somebody settl
 | Another reference fits | Accept the one the provider has |
 | Several could be meant | Choose one |
 | In another merchant account | Add that account, or send a link |
+| A card is needed at this club | Send a link |
 | Not allowed for subscriptions | Send a link |
 | Not found | Send a link |
 | No reference for the payer | Ask the provider for a report |
@@ -162,6 +169,7 @@ Open the run and look at the check. Every membership is in one of three lists: c
 
 - **Harbor has not charged them:** say which days it paid for, and Harbor never bills those. If it was for something else, say so, and Harbor goes on as usual.
 - **Both have charged them:** give one of the two back, here or in the old system.
+- **It can be for several clubs:** somebody can pay at two of your clubs, and the notice does not say for which one it was. It is on the list once, with the clubs it may be for, and Harbor charges that person at none of them by itself. Say which one it was, and Harbor goes on at the others at once.
 
 Harbor can only hold back what it has heard of in time. When both charge in the same minutes, the payer has paid twice, and is on this list.
 

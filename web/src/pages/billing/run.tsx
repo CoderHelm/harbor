@@ -3,7 +3,7 @@ import { type ReactNode, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { choose, useOnly, useZone } from "../../club";
-import { count, date, many, momentIn, money, month } from "../../format";
+import { count, date, local, many, momentIn, money, month } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Search, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
 import { feeWords, SettleFee, settles } from "./account";
 import { Reasons } from "./by-itself";
@@ -203,7 +203,7 @@ function Check({ run: r }: { run: Run }) {
         <Section title="Booking fees to look at">
           {c.booking_fees_minor > 0 && <p className="quiet">{money(c.booking_fees_minor, r.currency)} for late cancels and no shows is on no bill.</p>}
           <List label="Booking fees to look at" rows={c.booking_fees.slice(0, 100)} id={(f) => f.booking_id} name={(f) => f.person} sub={(f) => `${f.what}, ${date(f.on)}`} open={settles(can) ? setWaiving : undefined} columns={[
-            { name: "Why", cell: (f) => <Problem>{feeWords[f.reason]}</Problem> }, { name: "Fee", right: true, phone: true, cell: (f) => money(f.amount_minor, r.currency) },
+            { name: "Why", cell: (f) => <>{f.waits ? feeWords[f.reason] : <Problem>{feeWords[f.reason]}</Problem>}{f.waits && <small>{local(f.waits)}</small>}</> }, { name: "Fee", right: true, phone: true, cell: (f) => money(f.amount_minor, r.currency) },
           ]} />
           {!settles(can) && <WhoCan to="settle a fee" needs={["billing.write"]} club={r.club_id} />}
           {c.booking_fees.length > 100 && <p className="quiet">The first 100 of {count(c.booking_fees.length)}.</p>}

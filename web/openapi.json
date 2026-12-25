@@ -3773,7 +3773,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`.",
+        "summary": "Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "waiveBookingFee",
         "parameters": [
@@ -11072,7 +11072,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Take an amount off an invoice with a credit note. What was already paid for it becomes account credit.",
+        "summary": "Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "creditInvoice",
         "parameters": [
@@ -11102,6 +11102,15 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -14468,7 +14477,7 @@
         "tags": [
           "Moving payments"
         ],
-        "summary": "Say what a payment was for that the old system took beside Harbor. Days that Harbor has billed\nalready are refused: then one of the two has to be given back.",
+        "summary": "Say what a payment was for that the old system took beside Harbor. Days that Harbor has billed\nalready are refused: then one of the two has to be given back. A payment that fits several payers\nbelongs to the one you name, and Harbor goes on charging the others.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "sayWhatOldPaymentWasFor",
         "parameters": [
@@ -23499,6 +23508,13 @@
             "type": "string",
             "description": "- `not_billed`: the next bill has it.\n- `before_harbor`: from before Harbor began to charge this payer.\n- `went_back`: another system charges the payer again since.\n- `theirs`: another system runs and charges this payer.\n- `give_back`: it was billed, and the booking has no fee any more.\n\nHarbor never bills the three in the middle by itself. Somebody bills them once, or lets them go."
           },
+          "waits": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why one that is to be given back has to wait, and what settles it: what was paid for the bill is disputed or on its way back."
+          },
           "what": {
             "type": "string",
             "description": "The class or court."
@@ -29321,6 +29337,56 @@
           }
         }
       },
+      "Fits": {
+        "type": "object",
+        "description": "A payer that a payment of the old system may be from.",
+        "required": [
+          "club_id",
+          "club",
+          "account_id"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "harbor_amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "harbor_payment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "What Harbor took, or is about to take, from this payer within a month of it."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Fix": {
         "type": "object",
         "required": [
@@ -31190,6 +31256,9 @@
               "net_minor",
               "tax_minor",
               "credited_minor",
+              "can_come_off_minor",
+              "disputed_minor",
+              "going_back_minor",
               "bill_to",
               "bill_from",
               "lines",
@@ -31204,6 +31273,11 @@
               },
               "bill_to": {
                 "type": "object"
+              },
+              "can_come_off_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "The most that a credit note can take off now. Less than what is left of the invoice while some of what was paid may still go."
               },
               "club_id": {
                 "type": "string",
@@ -31225,6 +31299,16 @@
                   "null"
                 ],
                 "format": "uuid"
+              },
+              "disputed_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Paid, and disputed by the payer. It can come off once the dispute has ended."
+              },
+              "going_back_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Paid, and in a refund on its way. It can come off once the refund has gone out or has failed."
               },
               "installments": {
                 "type": "array",
@@ -33483,9 +33567,14 @@
           "kind",
           "expired",
           "is_default",
-          "new_details"
+          "new_details",
+          "also_elsewhere"
         ],
         "properties": {
+          "also_elsewhere": {
+            "type": "boolean",
+            "description": "The payer has the same one at another club as well."
+          },
           "expired": {
             "type": "boolean"
           },
@@ -33542,6 +33631,10 @@
           "action": {
             "type": "string",
             "description": "`use` to make it the usual one, or `remove`."
+          },
+          "everywhere": {
+            "type": "boolean",
+            "description": "With `remove`, also at the payer's other clubs that have it and where you may change it. Without this it stays there and is charged there."
           },
           "instead": {
             "type": [
@@ -37293,8 +37386,8 @@
         "description": "A payment the old system took although Harbor charges its payer. Until somebody says what it\nwas for, or it is given back, Harbor charges this payer nothing by itself.",
         "required": [
           "id",
-          "club_id",
-          "account_id",
+          "fits",
+          "fits_elsewhere",
           "taken_at",
           "amount_minor",
           "refunded_minor",
@@ -37302,7 +37395,10 @@
         ],
         "properties": {
           "account_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "amount_minor": {
@@ -37310,11 +37406,26 @@
             "format": "int64"
           },
           "club_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The club and the payer it is from. Empty while `fits` says whom it may be from."
           },
           "currency": {
             "type": "string"
+          },
+          "fits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Fits"
+            },
+            "description": "Whom it may be from, when it fits several. Harbor charges none of them by itself until somebody says to whom it belongs."
+          },
+          "fits_elsewhere": {
+            "type": "boolean",
+            "description": "It may also be from somebody at a club you do not see."
           },
           "harbor_amount_minor": {
             "type": [
@@ -47355,6 +47466,13 @@
             ],
             "format": "uuid",
             "description": "Set when the fee was billed already. What was paid of it is then account credit."
+          },
+          "waits": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a fee that was billed is not off the bill yet, and what settles it. It stays listed under `booking_fees` of the payer's\naccount and of the check after a run, until somebody gives it back."
           }
         }
       },
@@ -47867,6 +47985,14 @@
           "reason"
         ],
         "properties": {
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Whose it was, when it fits several and `days` names no membership."
+          },
           "days": {
             "type": "array",
             "items": {
