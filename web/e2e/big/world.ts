@@ -135,7 +135,8 @@ export const staff = byName(Array.from({ length: 6000 }, (_, n): Row & { name: s
     id: `staff-${n}`, name, email: `${name.replaceAll(" ", ".").toLowerCase()}@tidewater.example.com`, number: n % 9 ? String(20_000 + n) : null, status, problem: n === 47 ? "The password account could not be made" : null, two_step: status === "invited" ? null : n % 7 !== 2, version: 1,
     last_seen_at: status === "invited" ? null : `${day(status === "off" ? 40 + (h(n, 65) % 400) : h(n, 65) % 9)}T14:20:00Z`, last_seen: status === "invited" ? null : day(status === "off" ? 40 + (h(n, 65) % 400) : h(n, 65) % 9),
     every_club: held && wide, clubs: !held || wide ? [] : area.map((c) => c.id), role_id: held ? [roleIds[job]] : [],
-    roles: held ? [{ id: roleIds[job], name: jobs[job], by_group: n % 5 === 1, club_count: wide ? null : area.length, clubs: wide ? [] : area.slice(0, 3).map((c) => ({ id: c.id, name: c.name })) }] : [],
+    roles: held ? [{ id: roleIds[job], name: jobs[job], by_group: n % 5 === 1, waits: false, club_count: wide ? null : area.length, clubs: wide ? [] : area.slice(0, 3).map((c) => ({ id: c.id, name: c.name })) }] : [],
+    ways: status === "invited" ? [] : [{ provider_id: null, name: "Email and password", email: `${name.replaceAll(" ", ".").toLowerCase()}@tidewater.example.com` }],
   };
 }));
 const every_ = [...everything, "memberships.except", "billing.books", "schedule.own", "reports.read", "health.read", "content.publish", "imports.run", "settings.manage", "webhooks.manage"];

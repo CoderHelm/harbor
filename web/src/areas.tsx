@@ -122,8 +122,10 @@ export const places: Place[] = [
   { area: "Settings", part: "Connections and data", name: "Moving payments", to: "/moving-payments", page: MovingPayments, needs: ["billing.read"], inner: { ":view": MovingPayments }, also: "cards switch provider old system charge import" },
 ];
 
+/** All that the emergency administrator can use. */
+const inAnEmergency = ["/settings/sign-in", "/settings/staff", "/settings/roles", "/activity"];
 /** The areas and pages somebody may use. */
-export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && !p.linked && may(session, p.needs) && may(session, p.menu) && (!p.when || p.when(session))) })).filter((a) => a.pages.length > 0);
+export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && !p.linked && may(session, p.needs) && may(session, p.menu) && (!p.when || p.when(session)) && (!session?.emergency || inAnEmergency.includes(p.to))) })).filter((a) => a.pages.length > 0);
 /** The page Harbor opens with: how the clubs stand for whoever runs them, and for everybody else the first page of their work. */
 export function firstOf(session?: Session) {
   const all = areasFor(session).flatMap((a) => a.pages).map((p) => p.to);

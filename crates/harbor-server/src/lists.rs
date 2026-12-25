@@ -108,6 +108,8 @@ impl Ask {
 pub enum Holds {
     Id,
     OneOf(&'static [&'static str]),
+    /// Words that only the data knows.
+    Word,
     Number,
     /// An amount, which can only be compared in one currency.
     Money,
@@ -391,6 +393,7 @@ impl List {
                 }
                 Test::Words(field.is, words, how == "any")
             }
+            (Holds::Word, "any" | "none") => Test::Words(field.is, values(value), how == "any"),
             (Holds::Number | Holds::Money, "over" | "under") => {
                 let number = value.parse().map_err(|_| Error::invalid("where", format!("{value} is not a whole number.")))?;
                 if how == "over" && number >= 0 && !field.some.is_empty() {

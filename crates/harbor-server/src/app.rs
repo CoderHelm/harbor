@@ -21,6 +21,7 @@ use crate::files::Files;
 use crate::hosted::Place;
 use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
+use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{
     billing, blocks, change, club_find, companies, company_find, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments,
@@ -286,6 +287,9 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(signin::profile))
         .routes(routes!(signin::end))
         .routes(routes!(signin::settings, signin::save_settings))
+        .routes(routes!(sign_in_rule::rule, sign_in_rule::save_rule))
+        .routes(routes!(sign_in_rule::read))
+        .routes(routes!(sign_in_rule::invite))
         .routes(routes!(providers::list, providers::add))
         .routes(routes!(providers::update, providers::remove))
         .routes(routes!(providers::on))
@@ -313,6 +317,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(staff::second_step))
         .routes(routes!(staff::roles, staff::add_role))
         .routes(routes!(staff::change_role, staff::remove_role))
+        .routes(routes!(staff::role_directory))
         .routes(routes!(keys::list, keys::make))
         .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))

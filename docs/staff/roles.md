@@ -52,6 +52,10 @@ An update of Harbor never changes what your people can do without asking. When a
 
 A change to a role works from the next click of everybody who has it.
 
+## Ask for the company directory
+
+Open the role and tick **Needs the company directory**. It then counts only for people who signed in with your company's directory. [Signing in](../sign-in.md#for-one-role) says what the others see.
+
 ## Compare roles
 
 Press **Compare roles** on **Roles** and choose two to four. Harbor shows first what one of them can do and another cannot.

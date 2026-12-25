@@ -29,6 +29,9 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "startUpdate",
             "readSignInSettings",
             "saveSignInSettings",
+            "readSignInRule",
+            "saveSignInRule",
+            "readEmergencyNotices",
             "listProviders",
             "addProvider",
             "changeProvider",
@@ -219,6 +222,8 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "addRole",
             "changeRole",
             "removeRole",
+            "changeRoleDirectory",
+            "inviteToDirectory",
         ],
     ),
     (
