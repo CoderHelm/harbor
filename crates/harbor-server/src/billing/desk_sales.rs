@@ -74,7 +74,6 @@ impl Sold {
 pub(super) struct Waiting {
     pub payment: Uuid,
     pub account: Uuid,
-    pub open_minor: i64,
     pub lines: Vec<Line>,
 }
 
@@ -121,7 +120,7 @@ pub(super) async fn waiting(db: &mut PgConnection, club: &Club, only: Option<&[U
         .into_iter()
         .map(|o| {
             let lines = lines(&o, by.get(&o.sale_id).map(Vec::as_slice).unwrap_or_default(), club);
-            Waiting { payment: o.sale_payment_id, account: o.account_id, open_minor: o.open_minor, lines }
+            Waiting { payment: o.sale_payment_id, account: o.account_id, lines }
         })
         .collect())
 }
