@@ -1917,6 +1917,9 @@ async fn a_charge_that_fits_two_clubs_holds_both_until_a_person_says_whose_it_wa
     for sql in [
         "UPDATE billing.provider_account SET state = 'off' WHERE club_id = $1",
         "INSERT INTO platform.run_by (id, club_id, area, runner, charge_from) VALUES (gen_random_uuid(), $1, 'payments', 'here', now() - interval '1 hour')",
+        // Its first run, which begins with a small group, is behind it.
+        "INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, approved_by, started_by, started_at, finished_at)
+         VALUES (gen_random_uuid(), $1, '2020-01-01', '2020-01-31', 'done', '{}', '{}', '{}', now(), now())",
         "UPDATE billing.payment_method SET provider = 'adyen', payer_ref = 'SHOP1' WHERE account_id IN (SELECT id FROM billing.account WHERE club_id = $1)",
     ] {
         sqlx::query(sql).bind(far.club).execute(&m.pool).await.unwrap();

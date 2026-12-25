@@ -103,8 +103,13 @@ fn disputed(payment_ref: String, state: &str) -> About {
     }
 }
 
+/// Asked for by a person, also when nothing is owed yet.
+fn by_hand(w: &World) -> Value {
+    json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "stored", "again": true, "more_than_owed": true })
+}
+
 async fn staff_charge(w: &World) -> common::Reply {
-    w.ask("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "stored" })).await
+    w.ask("POST", "/v1/payments", by_hand(w)).await
 }
 
 async fn yesterday(w: &World) {
@@ -248,8 +253,7 @@ async fn news_from_one_club_stops_what_waits_at_the_other(pool: PgPool) {
     s.near.billed().await;
     let queue = App { work: Work::Queue, ..s.far.app.clone() };
     let desk = with_person(&queue, EVERYTHING).await;
-    let asked = json!({ "account_id": s.far.accounts[0], "amount_minor": PRICE, "how": "stored" });
-    assert_eq!(billing_help::send(&desk, "POST", "/v1/payments", asked, None).await.body["state"], "sent");
+    assert_eq!(billing_help::send(&desk, "POST", "/v1/payments", by_hand(&s.far), None).await.body["state"], "sent");
     let waits = s.far.app.files.list("payments/asks").await.unwrap();
     assert_eq!(waits.len(), 1);
     let news = Notice { id: "open".into(), kind: "news".into(), about: disputed(s.reference(&s.near).await, "open"), seen: Default::default() };
@@ -263,17 +267,17 @@ async fn news_from_one_club_stops_what_waits_at_the_other(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_card_reported_as_stolen_ends_at_every_club(pool: PgPool) {
     let s = shared(pool, "TOK1").await;
-    s.near.billed().await;
-    let (payment, _, reference) = s.near.last(0).await;
-    // The provider corrects itself: the bank turned it down because the card is stolen.
-    sqlx::query("UPDATE billing.payment SET state = 'sent', provider_ref = NULL WHERE id = $1").bind(payment).execute(&s.near.pool).await.unwrap();
-    let outcome = Outcome::Declined { provider_ref: reference.clone(), code: "5 raw:43".into(), text: "Stolen".into() };
-    s.hears("stolen", About::Charge { reference: Some(payment), provider_ref: reference.unwrap(), outcome }).await;
+    s.fake.books.lock().unwrap().mute = true;
+    staff_charge(&s.near).await;
+    s.fake.books.lock().unwrap().mute = false;
+    let payment = s.near.last(0).await.0;
+    // Its answer comes as a notice: the bank turned it down because the card is stolen.
+    let outcome = Outcome::Declined { provider_ref: Some("PSPSTOLEN".into()), code: "5 raw:43".into(), text: "Stolen".into() };
+    s.hears("stolen", About::Charge { reference: Some(payment), provider_ref: "PSPSTOLEN".into(), outcome }).await;
     let ended = "SELECT finished FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND finished IS NOT NULL";
     assert_eq!((s.near.text(ended).await, s.far.text(ended).await), (vec!["another".to_string()], vec!["another".to_string()]));
-    let before = s.taken();
     s.far.billed().await;
-    assert_eq!(s.taken(), before);
+    assert_eq!((s.taken(), s.far.number(ASKED).await), (0, 0));
 
     // Loaded at a third club, it is as finished there.
     let third = club(s.near.app.clone(), "c", &["good"]).await;
@@ -415,7 +419,8 @@ async fn two_records_of_one_person_become_one_with_their_cards(pool: PgPool) {
     };
     let ((kept, version), (gone, other)) = (person(&s.near).await, person(&more[0]).await);
     let body = json!({ "other_id": gone, "other_version": other, "take": [], "reason": "Same person" });
-    let done = billing_help::send(&s.near.desk, "POST", &format!("/v1/people/{kept}/merge"), body, Some(i64::from(version))).await;
+    let editor = with_person(&s.near.app, &["people.read", "people.write"]).await;
+    let done = billing_help::send(&editor, "POST", &format!("/v1/people/{kept}/merge"), body, Some(i64::from(version))).await;
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
     let cards: Vec<(String, i64)> = sqlx::query_as(
         "SELECT m.token_ref, count(DISTINCT a.club_id) FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = $1 AND m.provider = 'adyen' GROUP BY 1 ORDER BY 1",
