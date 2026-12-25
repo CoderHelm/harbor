@@ -27,9 +27,10 @@ pub(crate) const FEW: i64 = 150_000;
 const COUNTED: i64 = 10_000;
 /// How long counting may take, in milliseconds. What somebody searched or filtered for is counted to its end within the longer time.
 const COUNTS_FOR: i32 = 150;
-const COUNTS_FOUND_FOR: i32 = 300;
-/// The same for adding up money, which has no estimate to take its place.
-const SUMS_FOR: i32 = 2_000;
+const COUNTS_FOUND_FOR: i32 = 200;
+/// The same for adding up money while somebody waits for the rows, and when only the sums are asked for.
+const SUMS_FOR: i32 = 200;
+const ONLY_SUMS_FOR: i32 = 2_000;
 const MARKS: i64 = 100;
 /// The marks of a list that is too long to walk are taken from about this many of its rows.
 const SAMPLED: i64 = 20_000;
@@ -62,6 +63,8 @@ pub struct Ask {
     pub starts: Option<String>,
     /// 50 when it is left out, and 200 at most.
     pub limit: Option<i64>,
+    /// `sums` for the sums and the count alone, without rows. They get more time than on the first page.
+    pub only: Option<String>,
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Ask {
@@ -87,6 +90,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Ask {
                 "before" => &mut ask.before,
                 "until" => &mut ask.until,
                 "starts" => &mut ask.starts,
+                "only" => &mut ask.only,
                 _ => continue,
             };
             *slot = Some(value.trim().to_string()).filter(|v| !v.is_empty());
@@ -281,6 +285,7 @@ pub struct Asked {
     until: Option<Line>,
     starts: Option<String>,
     limit: i64,
+    only_sums: bool,
     /// Says which question a place belongs to.
     print: String,
 }
@@ -304,6 +309,8 @@ pub struct ListPlace {
     /// could be added up in time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sums: Option<BTreeMap<String, Vec<Sum>>>,
+    /// The sums or the exact count take longer than the page. Ask the same question with `only=sums` for both.
+    pub sums_later: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -520,6 +527,9 @@ impl List {
         if [&ask.after, &ask.before, &ask.starts].iter().filter(|p| p.is_some()).count() > 1 {
             return Err(Error::invalid("after", "Send one of after, before and starts."));
         }
+        if ask.only.as_deref().is_some_and(|o| o != "sums") {
+            return Err(Error::invalid("only", "This can only be sums."));
+        }
         let asked = (self.name, &ask.scope, &ask.search, &ask.filters, sort);
         let mut print = auth::hash(&serde_json::to_string(&asked)?);
         print.truncate(12);
@@ -556,6 +566,7 @@ impl List {
             until,
             starts,
             limit,
+            only_sums: ask.only.is_some(),
             print,
             few: false,
         };
@@ -856,6 +867,11 @@ impl Asked {
 
     /// The ids of one page in their order, and where it lies in the list.
     pub async fn page(&self, pool: &PgPool) -> Result<(Vec<Uuid>, ListPlace)> {
+        if self.only_sums {
+            let (sums, count) = tokio::try_join!(self.sums(pool, ONLY_SUMS_FOR), self.count(pool, ONLY_SUMS_FOR))?;
+            let total = count.map(|count| ListTotal { count, exact: true });
+            return Ok((Vec::new(), ListPlace { next: None, prev: None, total, sums, sums_later: false }));
+        }
         let limit = self.limit as usize;
         if let Some(line) = &self.before {
             let mut q = self.keys();
@@ -863,12 +879,16 @@ impl Asked {
             let mut rows = self.take(&mut *pool.acquire().await?, q, true, self.limit + 1).await?;
             let prev = rows.get(limit).map(|l| self.cursor(l)).transpose()?;
             rows.truncate(limit);
-            return Ok((rows.iter().rev().map(|r| r.id).collect(), ListPlace { next: Some(self.cursor(line)?), prev, total: None, sums: None }));
+            return Ok((
+                rows.iter().rev().map(|r| r.id).collect(),
+                ListPlace { next: Some(self.cursor(line)?), prev, total: None, sums: None, sums_later: false },
+            ));
         }
         // Where all rows are found first, they are counted on the way.
         let top = self.after.is_none() && self.starts.is_none();
         let counts = self.few && self.first.is_empty() && top;
-        let ((line, mut rows, counted), total, added) = tokio::try_join!(
+        let adds = top && self.wanted().next().is_some();
+        let ((line, mut rows, counted), total, sums) = tokio::try_join!(
             async {
                 let mut db = pool.acquire().await?;
                 if counts {
@@ -897,33 +917,38 @@ impl Asked {
                 Ok((line, rows, None))
             },
             async { if top && !counts { Ok(Some(self.total(pool).await?)) } else { Ok(None) } },
-            async { if top { self.sums(pool).await } else { Ok(None) } },
+            async { if adds { self.sums(pool, SUMS_FOR).await } else { Ok(None) } },
         )?;
         let more = rows.len() > limit;
         rows.truncate(limit);
         let next = rows.last().filter(|_| more).map(|l| self.cursor(l)).transpose()?;
-        let (sums, summed) = added.unzip();
-        let total = match (top, counted.or(summed.flatten())) {
+        let total = match (top, counted) {
             (true, _) if !more => Some(ListTotal { count: rows.len() as i64, exact: true }),
             (true, Some(count)) => Some(ListTotal { count, exact: true }),
             _ => total,
         };
         let prev = line.as_ref().map(|l| self.cursor(l)).transpose()?;
-        Ok((rows.iter().map(|r| r.id).collect(), ListPlace { next, prev, total, sums }))
+        Ok((
+            rows.iter().map(|r| r.id).collect(),
+            ListPlace { next, prev, total, sums_later: adds && (sums.is_none() || total.is_some_and(|t| !t.exact)), sums },
+        ))
     }
 
-    /// The sums, the currency most clubs use first, and how many rows they are the sums of. What takes too long is left out.
-    async fn sums(&self, pool: &PgPool) -> Result<Option<(BTreeMap<String, Vec<Sum>>, Option<i64>)>> {
-        let wanted: Vec<&Adds> = self.list.sums.iter().filter(|a| (a.when)(&self.filters)).collect();
-        if wanted.is_empty() {
+    fn wanted(&self) -> impl Iterator<Item = &'static Adds> {
+        self.list.sums.iter().filter(|a| (a.when)(&self.filters))
+    }
+
+    /// The sums, the currency most clubs use first. All of them, or none when one takes longer than this many milliseconds.
+    async fn sums(&self, pool: &PgPool, time: i32) -> Result<Option<BTreeMap<String, Vec<Sum>>>> {
+        if self.wanted().next().is_none() {
             return Ok(None);
         }
         let mut tx = pool.begin().await?;
-        sqlx::query(crate::db::fixed(format!("SET LOCAL statement_timeout = {SUMS_FOR}"))).execute(&mut *tx).await?;
+        sqlx::query(crate::db::fixed(format!("SET LOCAL statement_timeout = {time}"))).execute(&mut *tx).await?;
         let known: Vec<String> =
             sqlx::query_scalar("SELECT currency::text FROM platform.club GROUP BY currency ORDER BY count(*) DESC, currency").fetch_all(&mut *tx).await?;
         let mut all = BTreeMap::new();
-        for Adds { name, sql, .. } in wanted {
+        for Adds { name, sql, .. } in self.wanted() {
             let (before, after) = sql.split_once("{from}").unwrap_or((sql, ""));
             let mut q = QueryBuilder::new("");
             self.part(&mut q, before, None::<&i64>);
@@ -934,15 +959,21 @@ impl Asked {
                     sums.sort_by_key(|(currency, _)| known.iter().position(|k| k == currency));
                     all.insert(name.to_string(), sums.into_iter().map(|(currency, amount_minor)| Sum { currency, amount_minor }).collect());
                 }
-                Err(e) if took_too_long(&e) => return Ok(Some((all, None)).filter(|(all, _)| !all.is_empty())),
+                Err(e) if took_too_long(&e) => return Ok(None),
                 Err(e) => return Err(e.into()),
             };
         }
-        let mut q = QueryBuilder::new("SELECT count(*)");
-        self.rows(&mut q);
-        match q.build_query_scalar::<i64>().persistent(false).fetch_one(&mut *tx).await {
-            Ok(count) => Ok(Some((all, Some(count)))),
-            Err(e) if took_too_long(&e) => Ok(Some((all, None))),
+        Ok(Some(all))
+    }
+
+    async fn count(&self, pool: &PgPool, time: i32) -> Result<Option<i64>> {
+        let mut tx = pool.begin().await?;
+        sqlx::query(crate::db::fixed(format!("SET LOCAL statement_timeout = {time}"))).execute(&mut *tx).await?;
+        let mut q = QueryBuilder::new("");
+        self.counts(&mut q);
+        match q.build_query_scalar().persistent(false).fetch_one(&mut *tx).await {
+            Ok(count) => Ok(Some(count)),
+            Err(e) if took_too_long(&e) => Ok(None),
             Err(e) => Err(e.into()),
         }
     }

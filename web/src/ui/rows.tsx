@@ -19,7 +19,7 @@ export function Rows<T extends { id: string }>({ name, label, rows, first, colum
     const fit = asked.length && words ? rows.filter((r) => { const its = words(r).toLowerCase(); return asked.every((w) => its.includes(w)); }) : [...rows];
     return value ? fit.sort((a, b) => { const x = value(a) ?? "", y = value(b) ?? ""; return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * down; }) : fit;
   }, [rows, typed, sort, by, words]);
-  const list = { row: (n: number) => shown[n], need: () => undefined, total: { count: shown.length, exact: true }, sums: undefined, markAt: () => undefined, placeOf: async () => 0, answers: `${typed} ${sort}`, ready: true, busy: false, error: undefined, again: () => undefined, loaded: () => shown } as List<T>;
+  const list = { row: (n: number) => shown[n], need: () => undefined, total: { count: shown.length, exact: true }, sums: undefined, adding: undefined, add: () => undefined, markAt: () => undefined, placeOf: async () => 0, answers: `${typed} ${sort}`, ready: true, busy: false, error: undefined, again: () => undefined, loaded: () => shown } as List<T>;
   return (
     <div className="list-part">
       {hint && words && rows.length > 10 && (

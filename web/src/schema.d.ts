@@ -1200,7 +1200,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`.
+         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["waiveBookingFee"];
@@ -3062,7 +3062,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take an amount off an invoice with a credit note. What was already paid for it becomes account credit.
+         * Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["creditInvoice"];
@@ -6595,6 +6595,11 @@ export interface components {
              * @description Their part, with tax.
              */
             amount_minor: number;
+            /**
+             * Format: int64
+             * @description The whole bill these days are on, which can hold more than them. Nothing where nobody had anything to pay.
+             */
+            bill_minor?: number | null;
             currency: string;
             /** Format: date */
             from: string;
@@ -6604,12 +6609,25 @@ export interface components {
             membership_old_id?: string | null;
             /** @description The number of the payer in the current system. */
             old_id?: string | null;
+            /**
+             * Format: int64
+             * @description What was paid on that bill, also with credit or a gift card.
+             */
+            paid_minor: number;
             payer: string;
             plan: string;
-            /** @description `paid`, `open`, or `on its way` for a bank payment that is not settled. */
+            /**
+             * @description `paid`, `open`, `on its way` for a bank payment that is not settled, `written off` when nothing is left to pay and a part
+             *     was given up, or `credited` when all of it was taken back.
+             */
             state: string;
             /** Format: date */
             to: string;
+            /**
+             * Format: int64
+             * @description What was written off of it. Nobody paid that.
+             */
+            written_off_minor: number;
         };
         BillingAccount: {
             /** Format: date */
@@ -6771,6 +6789,8 @@ export interface components {
              *     Harbor never bills the three in the middle by itself. Somebody bills them once, or lets them go.
              */
             reason: string;
+            /** @description Why one that is to be given back has to wait, and what settles it: what was paid for the bill is disputed or on its way back. */
+            waits?: string | null;
             /** @description The class or court. */
             what: string;
         };
@@ -9348,6 +9368,11 @@ export interface components {
         Invoice: components["schemas"]["InvoiceRow"] & {
             bill_from: Record<string, never>;
             bill_to: Record<string, never>;
+            /**
+             * Format: int64
+             * @description The most that a credit note can take off now. Less than what is left of the invoice while some of what was paid may still go.
+             */
+            can_come_off_minor: number;
             /** Format: uuid */
             club_id: string;
             credit_notes: components["schemas"]["CreditNote"][];
@@ -9355,6 +9380,16 @@ export interface components {
             credited_minor: number;
             /** Format: uuid */
             credits_id?: string | null;
+            /**
+             * Format: int64
+             * @description Paid, and disputed by the payer. It can come off once the dispute has ended.
+             */
+            disputed_minor: number;
+            /**
+             * Format: int64
+             * @description Paid, and in a refund on its way. It can come off once the refund has gone out or has failed.
+             */
+            going_back_minor: number;
             installments: components["schemas"]["Installment"][];
             lines: components["schemas"]["InvoiceLine"][];
             /** Format: int64 */
@@ -9418,10 +9453,18 @@ export interface components {
              * @description What is still to be paid.
              */
             open_minor: number;
+            /**
+             * Format: int64
+             * @description What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it.
+             */
+            paid_minor: number;
             payer?: string | null;
             /** Format: uuid */
             person_id?: string | null;
-            /** @description `paid`, `open`, `overdue`, `credited` or `credit_note`. */
+            /**
+             * @description `paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay
+             *     on it and at least a part of it was written off.
+             */
             state: string;
             /** Format: int64 */
             total_minor: number;
@@ -9762,6 +9805,8 @@ export interface components {
             sums?: {
                 [key: string]: components["schemas"]["Sum"][];
             } | null;
+            /** @description The sums or the exact count take longer than the page. Ask the same question with `only=sums` for both. */
+            sums_later: boolean;
             total?: components["schemas"]["ListTotal"] | null;
         };
         ListTotal: {
@@ -9844,11 +9889,19 @@ export interface components {
              * @description What is still to be paid.
              */
             open_minor: number;
+            /**
+             * Format: int64
+             * @description What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it.
+             */
+            paid_minor: number;
             /** @description Who it was made out to, as they were called that day. */
             payer?: string | null;
             /** Format: uuid */
             person_id?: string | null;
-            /** @description `paid`, `open`, `overdue`, `credited` or `credit_note`. */
+            /**
+             * @description `paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay
+             *     on it and at least a part of it was written off.
+             */
             status: string;
             /** Format: int64 */
             total_minor: number;
@@ -13362,7 +13415,10 @@ export interface components {
             waits_to_charge: boolean;
         };
         RunCheck: {
-            /** @description Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later. */
+            /**
+             * @description Billed for the whole month: `paid`, `written_off` when nothing is left to pay and a part was given up, `on_its_way`, or `invoiced`
+             *     when it is paid later.
+             */
             billed: components["schemas"]["Tally"][];
             /** @description Fees for late cancels and no shows that were noted before the preview and are on no bill, and billed ones that are to be given back. */
             booking_fees: components["schemas"]["BookingFee"][];
@@ -14842,6 +14898,11 @@ export interface components {
              * @description Set when the fee was billed already. What was paid of it is then account credit.
              */
             credit_note_id?: string | null;
+            /**
+             * @description Why a fee that was billed is not off the bill yet, and what settles it. It stays listed under `booking_fees` of the payer's
+             *     account and of the check after a run, until somebody gives it back.
+             */
+            waits?: string | null;
         };
         /** @description What to change. Days are days at the club. */
         Wanted: {
@@ -15716,6 +15777,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -15766,6 +15829,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -17525,6 +17590,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -17575,6 +17642,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -17683,6 +17752,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -17733,6 +17804,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -18458,6 +18531,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -18508,6 +18583,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -19079,6 +19156,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -19129,6 +19208,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -21216,6 +21297,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -21266,6 +21349,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -21568,7 +21653,7 @@ export interface operations {
             query?: {
                 club_id?: string;
                 account_id?: string;
-                /** @description `open`, `overdue`, `paid` or `credit_notes`. */
+                /** @description `open`, `overdue`, `paid`, `written_off` or `credit_notes`. */
                 state?: string;
                 /** @description A number or part of a payer's name. */
                 search?: string;
@@ -21647,6 +21732,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -21697,6 +21784,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -21772,6 +21861,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Invoice"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             422: {
@@ -24530,6 +24627,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -24580,6 +24679,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -25250,6 +25351,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -25300,6 +25403,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -28027,6 +28132,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -28077,6 +28184,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -28467,6 +28576,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -28517,6 +28628,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;

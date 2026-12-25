@@ -267,6 +267,7 @@ impl World {
         );
         assert_eq!(self.unnamed().await, 0, "everybody is billed, excused or listed");
         assert_eq!(self.number("SELECT count(*) FROM billing.owing_off($1)").await, 0, "the list of who owes is what the ledger says");
+        assert_eq!(self.number("SELECT count(*) FROM billing.mend_open($1)").await, 0, "what is kept as open is what the settlements leave");
         // Invoice numbers run from one without a hole.
         assert_eq!(
             self.number("SELECT coalesce(max(number) - count(*), 0)::bigint FROM billing.invoice WHERE club_id = $1 AND kind = 'invoice'").await,

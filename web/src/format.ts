@@ -1,4 +1,6 @@
 const plain = new Intl.NumberFormat();
+/** An estimate, to three digits. */
+export const rough = (n: number) => { const by = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 2); return Math.round(n / by) * by; };
 export const count = (n: number) => plain.format(n);
 export const many = (n: number, one: string, more = `${one}s`) => `${count(n)} ${n === 1 ? one : more}`;
 

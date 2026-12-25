@@ -1085,6 +1085,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1200,6 +1209,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -3773,7 +3791,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`.",
+        "summary": "Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "waiveBookingFee",
         "parameters": [
@@ -3929,6 +3947,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4044,6 +4071,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -4229,6 +4265,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4344,6 +4389,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -5649,6 +5703,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5764,6 +5827,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -6697,6 +6769,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6812,6 +6893,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -9964,6 +10054,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10079,6 +10178,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -10537,7 +10645,7 @@
           {
             "name": "state",
             "in": "query",
-            "description": "`open`, `overdue`, `paid` or `credit_notes`.",
+            "description": "`open`, `overdue`, `paid`, `written_off` or `credit_notes`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -10714,6 +10822,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10830,6 +10947,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10899,7 +11025,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Take an amount off an invoice with a credit note. What was already paid for it becomes account credit.",
+        "summary": "Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "creditInvoice",
         "parameters": [
@@ -10929,6 +11055,15 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -15228,6 +15363,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -15343,6 +15487,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -16379,6 +16532,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -16494,6 +16656,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -20456,6 +20627,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -20571,6 +20751,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -21172,6 +21361,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -21287,6 +21485,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -22649,13 +22856,23 @@
           "to",
           "amount_minor",
           "currency",
-          "state"
+          "state",
+          "paid_minor",
+          "written_off_minor"
         ],
         "properties": {
           "amount_minor": {
             "type": "integer",
             "format": "int64",
             "description": "Their part, with tax."
+          },
+          "bill_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The whole bill these days are on, which can hold more than them. Nothing where nobody had anything to pay."
           },
           "currency": {
             "type": "string"
@@ -22685,6 +22902,11 @@
             ],
             "description": "The number of the payer in the current system."
           },
+          "paid_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was paid on that bill, also with credit or a gift card."
+          },
           "payer": {
             "type": "string"
           },
@@ -22693,11 +22915,16 @@
           },
           "state": {
             "type": "string",
-            "description": "`paid`, `open`, or `on its way` for a bank payment that is not settled."
+            "description": "`paid`, `open`, `on its way` for a bank payment that is not settled, `written off` when nothing is left to pay and a part\nwas given up, or `credited` when all of it was taken back."
           },
           "to": {
             "type": "string",
             "format": "date"
+          },
+          "written_off_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was written off of it. Nobody paid that."
           }
         }
       },
@@ -23226,6 +23453,13 @@
           "reason": {
             "type": "string",
             "description": "- `not_billed`: the next bill has it.\n- `before_harbor`: from before Harbor began to charge this payer.\n- `went_back`: another system charges the payer again since.\n- `theirs`: another system runs and charges this payer.\n- `give_back`: it was billed, and the booking has no fee any more.\n\nHarbor never bills the three in the middle by itself. Somebody bills them once, or lets them go."
+          },
+          "waits": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why one that is to be given back has to wait, and what settles it: what was paid for the bill is disputed or on its way back."
           },
           "what": {
             "type": "string",
@@ -30856,6 +31090,9 @@
               "net_minor",
               "tax_minor",
               "credited_minor",
+              "can_come_off_minor",
+              "disputed_minor",
+              "going_back_minor",
               "bill_to",
               "bill_from",
               "lines",
@@ -30870,6 +31107,11 @@
               },
               "bill_to": {
                 "type": "object"
+              },
+              "can_come_off_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "The most that a credit note can take off now. Less than what is left of the invoice while some of what was paid may still go."
               },
               "club_id": {
                 "type": "string",
@@ -30891,6 +31133,16 @@
                   "null"
                 ],
                 "format": "uuid"
+              },
+              "disputed_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Paid, and disputed by the payer. It can come off once the dispute has ended."
+              },
+              "going_back_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Paid, and in a refund on its way. It can come off once the refund has gone out or has failed."
               },
               "installments": {
                 "type": "array",
@@ -31067,6 +31319,7 @@
           "due_on",
           "total_minor",
           "open_minor",
+          "paid_minor",
           "currency",
           "state"
         ],
@@ -31105,6 +31358,11 @@
             "format": "int64",
             "description": "What is still to be paid."
           },
+          "paid_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it."
+          },
           "payer": {
             "type": [
               "string",
@@ -31120,7 +31378,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`paid`, `open`, `overdue`, `credited` or `credit_note`."
+            "description": "`paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay\non it and at least a part of it was written off."
           },
           "total_minor": {
             "type": "integer",
@@ -32042,6 +32300,9 @@
       },
       "ListPlace": {
         "type": "object",
+        "required": [
+          "sums_later"
+        ],
         "properties": {
           "next": {
             "type": [
@@ -32072,6 +32333,10 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "sums_later": {
+            "type": "boolean",
+            "description": "The sums or the exact count take longer than the page. Ask the same question with `only=sums` for both."
           },
           "total": {
             "oneOf": [
@@ -32223,6 +32488,7 @@
           "due_on",
           "total_minor",
           "open_minor",
+          "paid_minor",
           "currency",
           "late_days",
           "status"
@@ -32276,6 +32542,11 @@
             "format": "int64",
             "description": "What is still to be paid."
           },
+          "paid_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it."
+          },
           "payer": {
             "type": [
               "string",
@@ -32292,7 +32563,7 @@
           },
           "status": {
             "type": "string",
-            "description": "`paid`, `open`, `overdue`, `credited` or `credit_note`."
+            "description": "`paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay\non it and at least a part of it was written off."
           },
           "total_minor": {
             "type": "integer",
@@ -42484,7 +42755,7 @@
             "items": {
               "$ref": "#/components/schemas/Tally"
             },
-            "description": "Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later."
+            "description": "Billed for the whole month: `paid`, `written_off` when nothing is left to pay and a part was given up, `on_its_way`, or `invoiced`\nwhen it is paid later."
           },
           "booking_fees": {
             "type": "array",
@@ -46974,6 +47245,13 @@
             ],
             "format": "uuid",
             "description": "Set when the fee was billed already. What was paid of it is then account credit."
+          },
+          "waits": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a fee that was billed is not off the bill yet, and what settles it. It stays listed under `booking_fees` of the payer's\naccount and of the check after a run, until somebody gives it back."
           }
         }
       },

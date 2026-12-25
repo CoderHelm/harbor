@@ -218,6 +218,39 @@ async fn a_very_long_list_says_about_how_many(pool: PgPool) {
     assert_eq!(page(&boss, "where=status:any:off").await["total"], json!({ "count": 0, "exact": true }));
 }
 
+/// The database measures a new column by itself only once a part of the table has changed. Until then it guesses, and a list that
+/// goes by the guess reads everything.
+#[test]
+fn a_step_measures_what_it_adds_to_a_list() {
+    let mut lists = String::new();
+    let mut folders = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                lists += &Some(std::fs::read_to_string(&path).unwrap()).filter(|s| s.contains(": List = List {")).unwrap_or_default();
+            }
+        }
+    }
+    let words: BTreeSet<&str> = lists.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
+    let mut found = 0;
+    // The steps before this one are in use and stay as they are.
+    for step in harbor::db::MIGRATIONS.iter().filter(|m| m.version >= 90) {
+        for change in step.sql.as_str().split("ALTER TABLE ").skip(1) {
+            let change = change.split(';').next().unwrap();
+            let table = change.split_whitespace().next().unwrap();
+            for column in change.split("ADD COLUMN ").skip(1).map(|c| c.split_whitespace().next().unwrap()).filter(|c| words.contains(c)) {
+                found += 1;
+                let measured = [format!("ANALYZE {table} ({column})"), format!("ANALYZE {table};")].iter().any(|a| step.sql.as_str().contains(a));
+                assert!(measured, "step {} adds {column} to {table}, which a list reads. End it with ANALYZE {table} ({column});", step.version);
+            }
+        }
+    }
+    assert!(found > 0);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_number_belongs_to_one_member_of_staff(pool: PgPool) {
     let (_, boss, ..) = many(pool, 8).await;

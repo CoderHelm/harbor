@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type MouseEvent, type PointerEvent as Pointer, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
-import { count, money } from "../format";
+import { count, money, rough } from "../format";
 import type { List } from "../lists";
 import { Icon } from "./icon";
 import { useKeys } from "./keys";
@@ -250,10 +250,11 @@ export function Table<T extends { id: string }>({ label, list, first, columns: e
             );
           })}
         </div>
-        {!phone && sums.length > 0 && (
+        {!phone && (sums.length > 0 || list.adding) && (
           <div role="row" className="table-foot">
-            <span role="gridcell" className="lead">{foot(`${list.total?.exact === false ? "About " : ""}${count(total)}`)}</span>
-            <span role="gridcell" className="sums">{sums.map((m) => <span key={m.currency}>{money(m.amount_minor, m.currency)}</span>)}</span>
+            <span role="gridcell" className="lead">{foot(list.total?.exact === false ? `About ${count(rough(total))}` : count(total))}</span>
+            <span role="gridcell"><span className="sums" aria-live="polite">{sums.map((m) => <span key={m.currency}>{money(m.amount_minor, m.currency)}</span>)}{!sums.length && (list.adding === "wait" ? <span aria-hidden>Adding up</span> : list.adding === "many" ? <span>Too many to add up. Filter the list for a sum.</span>
+              : <span>Not added up. <button type="button" className="link" onClick={list.add}>Try again</button></span>)}</span></span>
           </div>
         )}
       </div>

@@ -207,6 +207,13 @@ function Parts({ move: m, here }: { move: Move; here: boolean }) {
   );
 }
 
+/** What became of a bill. What was paid is only said beside it where that is not all of it. */
+function became(b: Schemas["BilledHere"]) {
+  const parts = b.state === "paid" || b.state === "credited" ? [] : [b.paid_minor > 0 && `${money(b.paid_minor, b.currency)} paid`, b.written_off_minor > 0 && `${money(b.written_off_minor, b.currency)} written off`].filter(Boolean);
+  const whole = parts.length && b.bill_minor !== b.amount_minor ? ` of ${money(b.bill_minor ?? 0, b.currency)}` : "";
+  return `${b.state.charAt(0).toUpperCase()}${b.state.slice(1)}${parts.length ? `: ${parts.join(" and ")}${whole}` : ""}`;
+}
+
 function Billed({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const q = useQuery({ queryKey: ["move", m.id, "billed", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/billed", { params: { path: { id: m.id, turn: t.id } } })) });
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
@@ -217,7 +224,7 @@ function Billed({ move: m, turn: t }: { move: Move; turn: Turn }) {
         <>
           <p><Problem>Set these paid through dates in your current system before you turn its billing on.</Problem></p>
           <List label="What Harbor billed" first="Paid for" rows={q.data} id={(b) => `${b.membership_old_id}${b.old_id}${b.payer}${b.plan}${b.from}`} name={(b) => b.members.map((p) => p.name).join(", ") || b.payer} sub={(b) => [b.plan, b.membership_old_id && `number ${b.membership_old_id}`, `paid by ${b.payer}`].filter(Boolean).join(", ")} columns={[
-            { name: "Paid through", phone: true, cell: (b) => date(b.to) }, { name: "Amount", right: true, cell: (b) => money(b.amount_minor, b.currency) }, { name: "Payment", right: true, cell: (b) => b.state },
+            { name: "Paid through", phone: true, cell: (b) => date(b.to) }, { name: "Amount", right: true, cell: (b) => money(b.amount_minor, b.currency) }, { name: "Payment", right: true, cell: became },
           ]} />
         </>
       )}
