@@ -4034,7 +4034,8 @@ export interface paths {
         put?: never;
         /**
          * Say what a payment was for that the old system took beside Harbor. Days that Harbor has billed
-         *     already are refused: then one of the two has to be given back.
+         *     already are refused: then one of the two has to be given back. A payment that fits several payers
+         *     belongs to the one you name, and Harbor goes on charging the others.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sayWhatOldPaymentWasFor"];

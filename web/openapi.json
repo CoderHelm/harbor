@@ -13367,7 +13367,7 @@
         "tags": [
           "Moving payments"
         ],
-        "summary": "Say what a payment was for that the old system took beside Harbor. Days that Harbor has billed\nalready are refused: then one of the two has to be given back.",
+        "summary": "Say what a payment was for that the old system took beside Harbor. Days that Harbor has billed\nalready are refused: then one of the two has to be given back. A payment that fits several payers\nbelongs to the one you name, and Harbor goes on charging the others.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "sayWhatOldPaymentWasFor",
         "parameters": [

@@ -9,9 +9,10 @@ use std::collections::HashMap;
 
 use adyen_help::{ACCOUNT, Fake, bring, files};
 use axum::http::StatusCode;
-use billing_help::{World, club};
-use common::{Browser, app};
-use harbor::billing::payments::{Heard, heard};
+use billing_help::{EVERYTHING, World, club};
+use common::{Browser, app, with_person};
+use harbor::app::{App, Work};
+use harbor::billing::payments::{Heard, heard, tell};
 use harbor::billing::provider::{About, Answer, Ask, Notice, Outcome, What};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -56,8 +57,8 @@ async fn collects(fake: &Fake, w: &World, account: &str) -> Uuid {
 }
 
 async fn shared(pool: PgPool, token: &str) -> Shared {
-    let near = club(app(pool.clone()), "a", &["good"]).await;
-    let far = club(app(pool), "b", &["good"]).await;
+    let near = club(app(pool), "a", &["good"]).await;
+    let far = club(near.app.clone(), "b", &["good"]).await;
     same_person(&near, &far).await;
     let fake = Fake::start().await;
     fake.holds(ACCOUNT, "SHOP1", token, "1001");
@@ -238,6 +239,25 @@ async fn a_dispute_stops_the_card_at_every_club_until_one_decision(pool: PgPool)
     assert_eq!(staff_charge(&s.far).await.status, StatusCode::CREATED);
     assert_eq!(s.far.number(PAID).await, 1);
     s.sound().await;
+}
+
+/// On AWS a question waits in the bucket for the function that asks the provider.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn news_from_one_club_stops_what_waits_at_the_other(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    s.near.billed().await;
+    let queue = App { work: Work::Queue, ..s.far.app.clone() };
+    let desk = with_person(&queue, EVERYTHING).await;
+    let asked = json!({ "account_id": s.far.accounts[0], "amount_minor": PRICE, "how": "stored" });
+    assert_eq!(billing_help::send(&desk, "POST", "/v1/payments", asked, None).await.body["state"], "sent");
+    let waits = s.far.app.files.list("payments/asks").await.unwrap();
+    assert_eq!(waits.len(), 1);
+    let news = Notice { id: "open".into(), kind: "news".into(), about: disputed(s.reference(&s.near).await, "open"), seen: Default::default() };
+    let what = What::Notice { headers: HashMap::new(), body: String::new() };
+    let ask = Ask { id: Uuid::now_v7(), provider_account: s.told, provider: "adyen".into(), key_name: "pretend".into(), settings: json!({}), what };
+    heard(&crate::common::program(&queue).await, &Heard { ask, said: Answer::Notices(vec![news]) }).await.unwrap();
+    tell(&s.far.app.files, &HashMap::new(), &waits[0]).await.unwrap();
+    assert_eq!(s.taken(), 1, "what was asked for before the news is not sent any more");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
