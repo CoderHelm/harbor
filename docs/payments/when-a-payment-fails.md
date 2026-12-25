@@ -37,9 +37,11 @@ Do not take cash for a bill while a card payment for it has no answer yet. Harbo
 
 1. Talk to the member before you do anything else. Many disputes are a name on a statement that nobody recognized.
 2. Show the bank what they agreed to. On the member's **Payments**, press **What the payer agreed to**, and print it. It has the words, the day and time, and where it came from.
-3. Answer the dispute at your payment provider before the deadline. Harbor cannot do that for you.
+3. Answer the dispute at your payment provider before the deadline. Harbor cannot do that for you. A dispute that nobody answers in time is lost.
 4. If you win, Harbor goes on as before by itself.
 5. If you lose, the amount is owed again and Harbor charges nothing. Agree with the member how it is paid, or give the debt up.
+
+**The last day to answer** stands beside the dispute under **Unpaid**, **To decide**. The provider can still change it, and Harbor shows what the provider said last. Disputes with less than three days left are counted under **Billing**, **Billing runs**, **Needs attention**, until somebody presses **Allow charging again** or the dispute is over. Harbor does not know whether you have answered already. When it says **Last day not reported by the provider**, look the dispute up there the same day.
 
 **A dispute is not a refund.** Do not refund a payment that is disputed. The member would have the money twice. If a refund was already on its way when the payment was taken back, it can still go out. The payment says so. Do not give the money back a second time, and wait for what the provider says.
 
@@ -77,6 +79,7 @@ When payment after payment meets the same trouble, Harbor stops the run and says
 
 - **The payment could not be saved.** Then nothing was sent to the provider and nothing was taken. The bill says so, and Harbor tries it again every day.
 - **It was sent, and the answer could not be saved.** Whoever pressed the button sees the payment as sent, without an end. The money may have been taken, so nothing else is charged until Harbor has asked the provider again, which it does by itself.
+- **It was given up after several tries.** On your own AWS account, whoever installed Harbor gets an email with `payments-stuck` or `jobs-stuck` in it. Ask them to do what is on [Stuck payment work](../running/stuck-payment-work.md), since a notice of the provider that is stuck there does not come a second time.
 
 ## When nobody knows whether it was taken
 

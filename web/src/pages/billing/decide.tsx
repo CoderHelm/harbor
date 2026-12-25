@@ -17,10 +17,11 @@ export const causeWord: Record<string, string> = {
 };
 const kindWord: Record<string, string> = { declined: "Refused", returned: "The bank took it back", inquiry: "The bank asks about it", fraud_report: "Reported as fraud", incoming: "About to be taken back", dispute: "Disputed" };
 /** What happened. A payment that was not collected is told like a dispute, and nobody disputes it. */
-const happened = (f: PaymentFailure) => f.code === "let_go" ? "Somebody let go of it" : f.collects_until ? "The provider could not collect it" : kindWord[f.kind] ?? f.kind;
+const happened = (f: PaymentFailure) => f.code === "let_go" ? "Somebody let go of it" : f.missing_since ? "The money never reached the provider" : f.collects_until ? "The provider could not collect it" : kindWord[f.kind] ?? f.kind;
 const cause = (f: PaymentFailure) => f.code === "let_go" ? "Nobody found it at the provider" : causeWord[f.cause] ?? f.cause;
+const noDay = "Last day not reported by the provider";
 const due = (f: PaymentFailure) => Boolean(f.collects_until) && new Date(f.collects_until!) <= new Date();
-const unplaced: Record<string, string> = { not_ours: "Nobody here made it", several: "Fits more than one payer", other_club: "Belongs to another club", waiting: "Harbor never heard of this payment" };
+const unplaced: Record<string, string> = { not_ours: "Nobody here made it", several: "Fits more than one payer", other_club: "Belongs to another club", unknown: "Harbor does not know what this means", waiting: "Harbor never heard of this payment" };
 
 /** Payments where Harbor does nothing more by itself, the soonest deadline first. */
 export function ToDecide({ club }: { club?: string }) {
@@ -36,8 +37,8 @@ export function ToDecide({ club }: { club?: string }) {
     <>
       {!q.data.length ? <p className="quiet">No payment waits for a decision.</p> : (
         <List label="Payments to decide on" first="Payer" rows={q.data} id={(f) => f.payment_id} name={(f) => f.payer ?? "Unknown"} sub={(f) => f.method} open={(f) => setOpen(f.payment_id)} current={open} columns={[
-          { name: "What happened", cell: (f) => <>{happened(f)}<small>{due(f) ? <Problem>The time is over, ask the provider</Problem> : f.collects_until ? `It still can until ${date(dayOf(f.collects_until))}` : f.cause === "disputed" && f.kind === "dispute" ? null : cause(f)}</small></> },
-          { name: "Answer by", cell: (f) => f.answer_by && <Problem>{date(dayOf(f.answer_by))}</Problem> },
+          { name: "What happened", cell: (f) => <>{happened(f)}<small>{f.missing_since ? <Problem>It can still arrive</Problem> : due(f) ? <Problem>The time is over, ask the provider</Problem> : f.collects_until ? `It still can until ${date(dayOf(f.collects_until))}` : f.cause === "disputed" && f.kind === "dispute" ? null : cause(f)}</small></> },
+          { name: "Answer by", cell: (f) => f.answer_by ? <Problem>{date(dayOf(f.answer_by))}</Problem> : f.to_answer && <Problem>{noDay}</Problem> },
           { name: "Since", right: true, cell: (f) => date(dayOf(f.happened_at)) },
           { name: "Amount", right: true, phone: true, cell: (f) => money(f.amount_minor, f.currency) },
         ]} />
@@ -138,7 +139,7 @@ export function Decision({ payment }: { payment: string }) {
   return (
     <div className="part">
       <h3>{f.held ? "Waits for a decision" : "What went wrong"}</h3>
-      <Facts rows={[["What happened", happened(f)], ["Why", !f.collects_until && cause(f)], ["Answer by", f.answer_by && <Problem>{moment(f.answer_by)}</Problem>], [due(f) ? "Could be collected until" : "Can still be collected until", f.collects_until && moment(f.collects_until)], ["What to tell them", f.to_say]]} />
+      <Facts rows={[["What happened", happened(f)], ["Why", !f.collects_until && cause(f)], ["Answer by", f.answer_by ? <Problem>{moment(f.answer_by)}</Problem> : f.to_answer && <Problem>{noDay}</Problem>], ["Missing since", f.missing_since && moment(f.missing_since)], [due(f) ? "Could be collected until" : "Can still be collected until", !f.missing_since && f.collects_until && moment(f.collects_until)], ["What to tell them", f.to_say]]} />
       {f.held && decides && <p className="actions">{f.collects_until ? <><Button small onClick={() => setAsking("collected")}>It was collected</Button><Button small onClick={() => setAsking("not_collected")}>It was not collected</Button></> : <Button small onClick={() => setAsking("allow")}>Allow charging again</Button>}</p>}
       {f.held && <WhoCan to="decide about this" needs={["billing.refund"]} club={f.club_id} />}
       {asking && <Decide failure={f} action={asking} onClose={() => setAsking(undefined)} />}
@@ -155,7 +156,7 @@ function Decide({ failure: f, action, onClose }: { failure: PaymentFailure; acti
   return (
     <Dialog title={titles[action]} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending) does.mutate(); }}>
-        <p>{allow ? (f.next === "stop" ? "The payer took back their permission or never gave it. Only go on after they agreed again, and write down how and when." : `Harbor charges ${f.code === "let_go" ? f.payer ?? "this payer" : "this way to pay"} by itself again from now on. Nothing is charged this moment.`) : action === "collected" ? `${amount} counts as paid, and nothing is owed for it. See the payment at the provider first.` : `${amount} is owed again. Harbor does not charge it before you allow charging again. Should the provider collect it later all the same, it counts once and you are told.`}</p>
+        <p>{allow ? (f.next === "stop" ? "The payer took back their permission or never gave it. Only go on after they agreed again, and write down how and when." : `Harbor charges ${f.code === "let_go" ? f.payer ?? "this payer" : "this way to pay"} by itself again from now on. Nothing is charged this moment.`) : action === "collected" ? `${amount} counts as paid, and nothing is owed for it. See the payment at the provider first.` : `${amount} is owed again. ${f.missing_since ? `The money can still arrive, and if it is charged again, ${f.payer ?? "the payer"} can pay twice. ` : ""}Harbor does not charge it before you allow charging again. Should the provider collect it later all the same, it counts once and you are told.`}</p>
         <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />
         {early && <Tick label="The provider says that it will not try again" checked={final} onChange={(e) => setFinal(e.target.checked)} />}
         <Wrong error={does.error} fields={["reason"]} />
