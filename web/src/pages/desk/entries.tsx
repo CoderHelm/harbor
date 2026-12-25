@@ -6,9 +6,8 @@ import { count } from "../../format";
 import { useScope } from "../../scope";
 import { type Col, Failed, type FilterField, LinkButton, ListPage, ListPart, Loading, Page, Panel, Problem, Rows, type View, ViewLine } from "../../ui";
 import { club, options, useColumns } from "../lists/shared";
-import { inWords } from "../schedule/data";
-import { usePoints, when } from "./common";
-import { shortWhy } from "./why";
+import { usePoints, useTimed, useWhen, when } from "./common";
+import { inColumn, shortWhy } from "./why";
 
 type Entry = Schemas["ListedEntry"];
 const ways: Record<string, string> = { code: "Code on a phone", card: "Card", no_card: "Without a card", guest: "Guest" };
@@ -19,7 +18,6 @@ const whose = (e: Pick<Entry, "name" | "answer">) => e.name ?? (e.answer === "no
 const why = (e: Entry) => (e.reason === "ok" || e.answer === "not_read" ? null : shortWhy(e.reason));
 const Answer = ({ of: e }: { of: Entry }) => (e.answer === "refused" || e.answer === "not_read" ? <Problem>{answers[e.answer]}</Problem> : <span className={e.answer === "anyway" ? "stands" : "quiet"}>{answers[e.answer]}</span>);
 
-const time: Col<Entry> = { key: "happened_at", name: "When", width: 150, sort: "happened_at", cell: (e) => when(e.happened_at, e.time_zone), phone: "right" };
 const rest: Col<Entry>[] = [
   { key: "answer", name: "Answer", width: 140, cell: (e) => <Answer of={e} />, phone: "below" },
   { key: "reason", name: "Reason", width: 190, cell: why, phone: "below" },
@@ -27,8 +25,8 @@ const rest: Col<Entry>[] = [
   { key: "point", name: "Where", width: 150, sort: "point", cell: (e) => e.point ?? "Front desk" },
   { key: "how", name: "With", width: 150, cell: (e) => ways[e.how] ?? e.how },
 ];
-const all: Col<Entry>[] = [
-  time, ...rest,
+const all = (at: ReturnType<typeof useWhen>): Col<Entry>[] => [
+  { key: "happened_at", name: "When", width: 170, sort: "happened_at", cell: (e) => at(e.happened_at, e.time_zone), phone: "right" }, ...rest,
   { key: "club", name: "Club", width: 190, cell: (e) => e.club },
   { key: "by", name: "By", width: 150, off: true, cell: (e) => e.by },
   { key: "number", name: "Number", width: 110, off: true, cell: (e) => e.number },
@@ -38,14 +36,14 @@ const views: View[] = [
   { id: "unread", name: "Cards not read", where: ["answer:any:not_read"], without: ["answer", "reason", "note"] },
 ];
 const READERS = "/entries?show=readers";
-const facts = (e: Entry): [string, React.ReactNode][] => [
-  ["Answer", answers[e.answer]], ["Reason", e.reason !== "ok" && inWords(e.words)], ["Note", e.note], ["When", when(e.happened_at, e.time_zone)], ["Where", `${e.point ?? "Front desk"}, ${e.club}`],
+const facts = (e: Entry, at: ReturnType<typeof useWhen>): [string, React.ReactNode][] => [
+  ["Answer", answers[e.answer]], ["Reason", e.reason !== "ok" && inColumn(e.words)], ["Note", e.note], ["When", at(e.happened_at, e.time_zone)], ["Where", `${e.point ?? "Front desk"}, ${e.club}`],
   ["With", ways[e.how] ?? e.how], ["By", e.by], ["Decided", e.offline && "By the door, without a connection"],
 ];
 
 /** Everybody who came in, and everybody who did not. */
 export function Entries() {
-  const [params] = useSearchParams(), columns = useColumns(all), scope = useScope(), points = usePoints(scope.kind === "club" ? scope.id : undefined).data;
+  const [params] = useSearchParams(), at = useWhen(), columns = useColumns(useTimed(all)), scope = useScope(), points = usePoints(scope.kind === "club" ? scope.id : undefined).data;
   if (params.get("show") === "readers") return <Readers />;
   const fields: FilterField[] = [
     { key: "happened_at", name: "Day", kind: "day" }, { key: "answer", name: "Answer", kind: "choice", options: options(answers) }, { key: "reason", name: "Reason", kind: "choice", options: reasons.map((value) => ({ value, name: shortWhy(value) })) },
@@ -57,7 +55,7 @@ export function Entries() {
       to={(e) => (e.person_id ? `/members/${e.person_id}` : `/entries?open=${e.id}`)} empty={{ title: "Nobody yet", children: "Everybody who checks in at a desk or a door is listed here." }} actions={<LinkButton kind="main" to="/desk">Open front desk</LinkButton>}
       panel={(e, close) => (
         <Panel key={e.id} title={whose(e)} about={e.number ?? undefined} to={e.person_id ? `/members/${e.person_id}` : undefined} follows onClose={close}>
-          <dl className="sheet-facts">{facts(e).filter(([, v]) => v).map(([name, v]) => <div key={name}><dt>{name}</dt><dd>{v}</dd></div>)}</dl>
+          <dl className="sheet-facts">{facts(e, at).filter(([, v]) => v).map(([name, v]) => <div key={name}><dt>{name}</dt><dd>{v}</dd></div>)}</dl>
           {e.person_id && <p className="full"><Link className="link" to={`/members/${e.person_id}`}>Open the member</Link></p>}
         </Panel>
       )}
@@ -66,11 +64,12 @@ export function Entries() {
 }
 
 /** The visits of one person, on their page. */
-export const Visits = ({ person }: { person: string }) => (
-  <ListPart<Entry>
-    list="desk/entries" title="Visits" noun={["visit", "visits"]} always={[`person_id:any:${person}`]} sort="-happened_at" first={{ name: "When", width: 170, sort: "happened_at", cell: (e) => when(e.happened_at, e.time_zone) }} columns={visits} to={(e) => `/entries?own=1&where=person_id:any:${person}&open=${e.id}`}
-  />
-);
+export const Visits = ({ person }: { person: string }) => {
+  const at = useWhen();
+  return <ListPart<Entry>
+    list="desk/entries" title="Visits" noun={["visit", "visits"]} always={[`person_id:any:${person}`]} sort="-happened_at" first={{ name: "When", width: 190, sort: "happened_at", cell: (e) => at(e.happened_at, e.time_zone) }} columns={visits} to={(e) => `/entries?own=1&where=person_id:any:${person}&open=${e.id}`}
+  />;
+};
 const visits: Col<Entry>[] = [...rest, { key: "club", name: "Club", width: 190, cell: (e) => e.club }];
 
 type Reader = Schemas["Reading"] & { id: string };

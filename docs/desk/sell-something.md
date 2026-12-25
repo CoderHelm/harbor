@@ -34,6 +34,12 @@ The desk can never charge more than is owed. If the card was declined, Harbor sa
 
 The money goes back the way it was paid, unless you choose **Refund another way**.
 
+## Say what is sold
+
+Whoever may manage doors, entry and what is sold presses **Add an item** under **Stock** and writes its name, price and barcode. Everybody at the desk can change the count, enter a delivery and move items to another club.
+
+With several clubs in sight, **Stock** opens on what runs low, and what is missing most stands first. With one club it lists everything by name.
+
 ## Say how this club can be paid
 
 Under **Sales**, **Ways to pay**, press **Switch on** beside each way this club takes.

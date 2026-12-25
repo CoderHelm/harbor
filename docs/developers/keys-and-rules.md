@@ -43,7 +43,7 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `schedule.write` | Change the schedule |
 | `bookings.write` | Book, cancel and check in |
 | `desk.use` | Work at the front desk: entries, guests, sales and drawers |
-| `access.manage` | Change who may come in, doors and machines |
+| `access.manage` | Change who may come in, doors and machines, and what a desk sells |
 | `documents.read` | See signed papers |
 | `documents.write` | Ask for signatures, and add or take off files |
 | `messages.send` | Write and send messages |

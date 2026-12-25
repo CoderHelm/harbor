@@ -230,8 +230,8 @@ function sale(i: number): Row {
   return { id: `sale-${i}`, number: 412_880 - i, created_at: clock(i, 3), club_id: club.id, club: club.name, time_zone: club.time_zone, kind, person_id: n % 4 === 3 ? null : p.id, person: n % 4 === 3 ? null : p.name, items: items.map(([name]) => name), lines, methods: [way[0]], method: way[1], amount_minor, currency: club.currency, by: of(names, h(i, 146)), reason: kind === "return" ? of(["Wrong size", "Damaged", "Bought twice"], i) : null };
 }
 function shelf(i: number): Row {
-  const club = clubs[i % clubs.length]!, [name, category, price] = goods[Math.floor(i / clubs.length)]!, counted = category !== "Rental", on_hand = counted ? h(i, 151) % 60 : 0, low_at = counted ? 6 : null, low = counted && on_hand <= 6;
-  return { id: `shelf-${i}`, club: club.name, club_id: club.id, time_zone: club.time_zone, name, category, on_hand: counted ? on_hand : 2 ** 31, amount_minor: price, currency: club.currency, low, counted, item: { id: `item-${Math.floor(i / clubs.length)}`, club_id: club.id, name, category, barcodes: [`08500010${String(10_000 + Math.floor(i / clubs.length) * 17)}`], price_minor: price, currency: club.currency, tax_rate: 0, counted, on_hand, low_at, version: 1, sold_lately: 0 } };
+  const club = clubs[i % clubs.length]!, [name, category, price] = goods[Math.floor(i / clubs.length)]!, counted = category !== "Rental", on_hand = counted ? h(i, 151) % 60 : 0, low_at = counted ? 6 : null, low = counted && on_hand <= 6, missing = counted ? 6 - on_hand : -(2 ** 31);
+  return { id: `shelf-${i}`, club: club.name, club_id: club.id, time_zone: club.time_zone, name, category, on_hand: counted ? on_hand : 2 ** 31, amount_minor: price, currency: club.currency, low, missing, counted, item: { id: `item-${Math.floor(i / clubs.length)}`, club_id: club.id, name, category, barcodes: [`08500010${String(10_000 + Math.floor(i / clubs.length) * 17)}`], price_minor: price, currency: club.currency, tax_rate: 0, counted, on_hand, low_at, version: 1, sold_lately: 0 } };
 }
 
 /** One list: how many there are, the row of a number, and the words that are looked in. */

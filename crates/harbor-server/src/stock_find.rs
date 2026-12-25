@@ -28,6 +28,10 @@ const STOCK: List = List {
         Field::new("on_hand", Holds::Number)
             .is("CASE WHEN i.counted THEN r.on_hand END")
             .sort(&["CASE WHEN i.counted THEN r.on_hand ELSE 2147483647 END::bigint"]),
+        // How far it is below the number at which it runs low.
+        Field::new("missing", Holds::Number)
+            .is("CASE WHEN i.counted THEN coalesce(r.low_at, 0) - r.on_hand END")
+            .sort(&["CASE WHEN i.counted THEN coalesce(r.low_at, 0) - r.on_hand ELSE -2147483648 END::bigint"]),
         Field::new("counted", Holds::Yes).is("i.counted"),
         Field::new("low", Holds::Yes).is("i.counted AND (r.on_hand < 0 OR r.on_hand <= r.low_at)"),
         Field::new("club_id", Holds::Id).is("r.club_id = ANY({})"),

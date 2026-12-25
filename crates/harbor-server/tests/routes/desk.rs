@@ -81,9 +81,9 @@ fn desk() -> Vec<Route> {
         ("listStock", May("desk.use", Named), at(NOBODY)),
         ("pageStock", May("desk.use", Its), none()),
         ("markStock", May("desk.use", Its), none()),
-        ("addItem", May("desk.use", Named), item.clone()),
-        ("changeItem", May("desk.use", Named), item),
-        ("retireItem", May("desk.use", Every), none()),
+        ("addItem", May("access.manage", Named), item.clone()),
+        ("changeItem", May("access.manage", Named), item),
+        ("retireItem", May("access.manage", Every), none()),
         ("listMovements", May("desk.use", Named), at(NOBODY)),
         ("moveStock", May("desk.use", Named), json!({ "club_id": NOBODY, "kind": "delivery", "quantity": 30 })),
     ]

@@ -73,7 +73,7 @@ Press **Take a photo** under the letters of the name. The browser asks once whet
 
 ## When cards are often not read
 
-**Check-ins** lists everybody who came in or was not let in, with the reason. Filter it by day, door, reason and who was at the desk. **Card readers** shows for each desk and door how many scans of the last 7 days did not arrive whole. A scanner that fails more than once in fifty scans stands there in red. Clean its glass, and look at its cable or battery.
+**Check-ins** lists everybody who came in or was not let in, with the reason. Filter it by day, answer, reason and the way they came in, and with one club chosen also by door. With clubs in several time zones in sight, each time is the time at that club, with its zone beside it. **Card readers** shows for each desk and door how many scans of the last 7 days did not arrive whole. A scanner that fails more than once in fifty scans stands there in red. Clean its glass, and look at its cable or battery.
 
 Harbor's own codes say where they begin and how long they are. For the cards you already have, somebody who may change access opens **Settings**, **Access and doors**, presses **Change** and writes how many **letters and digits a card** has, such as 8. Harbor then waits for a slow scanner, and knows at the first scan whether a card is nobody's or was not read. Without it, a number that nobody has is asked for twice.
 

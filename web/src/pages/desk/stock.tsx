@@ -4,10 +4,10 @@ import api, { ask, read, type Schemas } from "../../api";
 import { count, money } from "../../format";
 import { type Answer, find } from "../../lists";
 import { useScope } from "../../scope";
-import { useEverywhere } from "../../session";
+import { useEverywhere, useMay } from "../../session";
 import { Button, Choose, type Col, Dialog, Effect, Facts, Failed, Field, type FilterField, ListPage, Loading, MoneyField, Panel, PickerField, Problem, Section, TextButton, Tick, toast, type View } from "../../ui";
 import { club, useColumns, useCurrency } from "../lists/shared";
-import { Sure, useChange, when } from "./common";
+import { Sure, useChange, useWhen } from "./common";
 
 type Item = Schemas["Shelf"];
 type Row = Schemas["ListedItem"];
@@ -22,20 +22,21 @@ const all: Col<Row>[] = [
   { key: "price", name: "Price", width: 110, right: true, sort: "price", cell: ({ item: i }) => money(i.price_minor, i.currency) },
   { key: "on_hand", name: "On hand", width: 110, right: true, sort: "on_hand", cell: ({ item: i }) => (!i.counted ? null : isLow(i) ? <Problem>{count(i.on_hand)}</Problem> : count(i.on_hand)), phone: "right", small: ({ item: i }) => (i.counted ? `${count(i.on_hand)} on hand` : "Not counted") },
   { key: "low_at", name: "Low at", width: 100, right: true, cell: ({ item: i }) => i.low_at },
+  { key: "missing", name: "Missing", width: 110, right: true, sort: "missing", cell: ({ item: i }) => (i.counted ? count(Math.max(0, (i.low_at ?? 0) - i.on_hand)) : null) },
 ];
-const views: View[] = [{ id: "all", name: "All" }, { id: "low", name: "Running low", where: ["low:is:yes"], sort: "on_hand" }];
+const every: View = { id: "all", name: "All", without: ["missing"] }, low: View = { id: "low", name: "Running low", where: ["low:is:yes"], sort: "-missing" };
 
-/** What the clubs sell at their desks, and how many each has. */
+/** What the clubs sell at their desks, and how many each has. Over many clubs the same item stands there once for each, so what runs low comes first. */
 export function Stock() {
-  const { all: clubs, clubs: chosen } = useScope(), columns = useColumns(all), currency = useCurrency(), [adding, setAdding] = useState(false);
+  const { all: clubs, clubs: chosen } = useScope(), columns = useColumns(all), currency = useCurrency(), [adding, setAdding] = useState(false), sets = useMay("access.manage");
   const fields: FilterField[] = [
     { key: "low", name: "Running low", kind: "yes" }, { key: "on_hand", name: "On hand", kind: "number" }, { key: "price", name: `Price, in ${currency}`, kind: "money", currency, say: (m) => money(m, currency) }, { key: "counted", name: "Counted", kind: "yes" }, club,
   ];
   return (
     <>
       <ListPage<Row>
-        list="stock" title="Stock" noun={["item", "items"]} hint="Name, category or barcode" sort="name" first={{ name: "Item", width: 240, sort: "name", cell: (r) => r.item.name }} columns={columns} views={views} fields={fields} to={(r) => `/stock?open=${r.id}`}
-        actions={<Button kind="main" onClick={() => setAdding(true)}>Add an item</Button>} empty={{ title: "Nothing to sell yet", children: "What the desk sells is listed here, with its price and how many are left." }}
+        list="stock" title="Stock" noun={["item", "items"]} hint="Name, category or barcode" sort="name" first={{ name: "Item", width: 240, sort: "name", cell: (r) => r.item.name }} columns={columns} views={chosen.length > 1 ? [low, every] : [every, low]} fields={fields} to={(r) => `/stock?open=${r.id}`}
+        actions={sets && <Button kind="main" onClick={() => setAdding(true)}>Add an item</Button>} empty={{ title: "Nothing to sell yet", children: "What the desk sells is listed here, with its price and how many are left." }}
         panel={(r, close) => { const at = clubs.find((c) => c.id === r.item.club_id); return at && <OpenItem key={r.id} row={r} club={at} clubs={clubs} onClose={close} />; }}
       />
       {adding && <AddItem clubs={chosen} onClose={() => setAdding(false)} />}
@@ -58,16 +59,16 @@ function OpenItem({ row, ...its }: { row: Row; club: Club; clubs: Club[]; onClos
 
 function ItemPanel({ item: i, club, clubs, onClose }: { item: Item; club: Club; clubs: Club[]; onClose: () => void }) {
   const [open, setOpen] = useState<"edit" | "count" | "retire">();
-  const everywhere = useEverywhere("desk.use");
+  const everywhere = useEverywhere("access.manage"), sets = useMay("access.manage"), at = useWhen();
   const moves = useQuery({ queryKey: ["stock", "movements", i.id, club.id, i.on_hand], queryFn: () => ask(api.GET("/v1/stock/{id}/movements", { params: { path: { id: i.id }, query: { club_id: club.id } } })) });
   const retire = useChange((_: null, key) => ask(api.POST("/v1/stock/{id}/retire", { params: { path: { id: i.id } }, headers: key })), { fresh: ["stock", "list"], done: () => { toast(`${i.name} is no longer sold.`); onClose(); } });
   return (
-    <Panel title={i.name} about={i.counted ? `${i.on_hand} on hand` : "Not counted"} follows onClose={onClose} foot={<><Button onClick={() => setOpen("edit")}>Edit</Button>{i.counted && <Button kind="main" onClick={() => setOpen("count")}>Change the count</Button>}</>}>
+    <Panel title={i.name} about={i.counted ? `${i.on_hand} on hand` : "Not counted"} follows onClose={onClose} foot={<>{sets && <Button onClick={() => setOpen("edit")}>Edit</Button>}{i.counted && <Button kind="main" onClick={() => setOpen("count")}>Change the count</Button>}</>}>
       <Facts rows={[["Price", money(i.price_minor, i.currency)], ["Tax", i.tax_rate ? `${i.tax_rate / 100}%` : "None"], ["Barcodes", i.barcodes.join(", ") || "None"], ["Low stock at", i.counted && (i.low_at ?? "Not set")]]} />
       {i.counted && (
         <Section title="Stock history">
           {moves.error ? <Failed error={moves.error} again={() => moves.refetch()} /> : !moves.data ? <Loading rows={3} /> : !moves.data.length ? <p className="quiet">Nothing yet.</p> : (
-            <ul className="lines">{moves.data.map((m) => <li key={m.id}><span><strong>{said[m.kind] ?? m.kind}{m.other_club && ` ${m.quantity < 0 ? "to" : "from"} ${m.other_club}`}</strong><small>{[when(m.created_at, club.time_zone), m.by, m.reason].filter(Boolean).join(", ")}</small></span><b>{m.quantity > 0 ? `+${m.quantity}` : m.quantity}</b></li>)}</ul>
+            <ul className="lines">{moves.data.map((m) => <li key={m.id}><span><strong>{said[m.kind] ?? m.kind}{m.other_club && ` ${m.quantity < 0 ? "to" : "from"} ${m.other_club}`}</strong><small>{[at(m.created_at, club.time_zone), m.by, m.reason].filter(Boolean).join(", ")}</small></span><b>{m.quantity > 0 ? `+${m.quantity}` : m.quantity}</b></li>)}</ul>
           )}
         </Section>
       )}

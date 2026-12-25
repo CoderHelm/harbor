@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import api, { ask, Failure, type Key } from "../../api";
 import { useClub } from "../../club";
 import { moment, momentIn } from "../../format";
 import { useKept } from "../../kept";
+import { useScope } from "../../scope";
 import { Button, Dialog, lettersOf } from "../../ui";
 
 /** A change with one key for one intention, so a press that is repeated does nothing twice. `fresh` names what has to be read again. */
@@ -38,6 +39,20 @@ export const todayThere = (zone?: string) => dayThere(new Date().toISOString(), 
 export const clockThere = (text: string, zone?: string) => inZone(zone, { timeStyle: "short" }).format(new Date(text));
 /** A time of today is a time, and any other has its day. */
 export const when = (text: string, zone?: string) => (dayThere(text, zone) === todayThere(zone) ? clockThere(text, zone) : zone ? momentIn(text, zone) : moment(text));
+
+const zoneOf = (text: string, zone: string) => new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName: "short" }).formatToParts(new Date(text)).find((p) => p.type === "timeZoneName")?.value ?? "";
+/** Each club has its own clock. With clubs of more than one time zone in sight, a time says which one it is of. */
+export function useWhen() {
+  const { clubs } = useScope();
+  const several = useMemo(() => { const now = new Date().toISOString(); return new Set([...new Set(clubs.map((c) => c.time_zone))].map((z) => zoneOf(now, z))).size > 1; }, [clubs]);
+  return useCallback((text: string, zone: string) => (several ? `${when(text, zone)} ${zoneOf(text, zone)}` : when(text, zone)), [several]);
+}
+type When = ReturnType<typeof useWhen>;
+/** Columns that show a time, made again only when it is said another way. */
+export function useTimed<T>(columns: (at: When) => T): T {
+  const at = useWhen();
+  return useMemo(() => columns(at), [columns, at]);
+}
 
 /** A question before something that cannot be taken back. */
 export function Sure({ title, children, does, keep = "Cancel", busy, onDo, onClose }: { title: string; children: React.ReactNode; does: string; /** The other button, where what is done is a cancelling itself. */ keep?: string; busy?: boolean; onDo: () => void; onClose: () => void }) {

@@ -13,6 +13,9 @@ export const isQuestion = (reason: string) => ["unsigned", "owes", "outside_hour
 /** There is no plan at all, or none any more. */
 export const isOver = (reason: string) => ["no_membership", "ended"].includes(reason);
 
+/** The same in a column, where nothing ends with a full stop. */
+export const inColumn = (words: string) => inWords(words).replace(/\.$/, "");
+
 /** The one sentence under the answer. */
 export function longWhy(card: Schemas["DeskCard"]) {
   const { reason, words } = card.decision;

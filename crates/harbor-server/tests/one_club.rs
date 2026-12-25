@@ -231,6 +231,13 @@ async fn a_till_belongs_to_its_club(pool: PgPool) {
     assert_eq!(here.send("POST", &format!("/v1/stock/{balls}/retire"), Some(1), Some(json!({}))).await.status, 403);
     assert_eq!(here.get(&format!("/v1/stock/{balls}/movements?club_id={south}")).await.status, 403);
 
+    // Whoever only works at the desk counts and moves what is there. What is sold, and for how much, is not theirs.
+    let desk_only = works(&p, "hal", &[("desk.use", Some(vec![north]))]).await;
+    assert_eq!(price(&desk_only, "Tennis balls", 1, version + 1).await, 403);
+    assert_eq!(desk_only.post("/v1/stock", item(north, "Grip", 1)).await.status, 403);
+    let came = json!({ "club_id": north, "kind": "delivery", "quantity": 3 });
+    assert_eq!(desk_only.post(&format!("/v1/stock/{balls}/movements"), came).await.status, 201);
+
     let cash = |minor: i64| json!([{ "method": "cash", "amount_minor": minor }]);
     let sale = |club: Uuid, point: Uuid, who: Uuid, minor: i64| json!({ "club_id": club, "point_id": point, "person_id": who, "lines": [{ "item_id": balls, "quantity": 1, "unit_minor": minor }], "payments": cash(minor) });
     let drawer = |point: Uuid| json!({ "point_id": point, "float_minor": 1000 });

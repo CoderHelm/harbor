@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import api, { ask } from "../../api";
 import { Failed, Loading, Problem } from "../../ui";
-import { inWords } from "../schedule/data";
 import { dayThere, todayThere, when } from "./common";
 import { useFloor } from "./line";
+import { inColumn } from "./why";
 
 const unread = (reason: string) => reason === "not_read";
 
@@ -22,7 +22,7 @@ export function LastEntries({ id, last }: { id: string; last?: string }) {
             <time dateTime={e.happened_at}>{when(e.happened_at, e.time_zone)}</time>
             <span>{e.point ?? "Front desk"}</span>
             {e.undone ? <span>Undone</span> : e.let_in ? <span>{e.overruled ? "Let in" : "Came in"}</span> : <Problem>{unread(e.reason) ? "Not read" : "Not let in"}</Problem>}
-            <span title={e.note ?? (e.let_in ? undefined : inWords(e.words))}>{e.note ?? (e.let_in ? "" : inWords(e.words))}</span>
+            <span title={e.note ?? (e.let_in ? undefined : inColumn(e.words))}>{e.note ?? (e.let_in ? "" : inColumn(e.words))}</span>
           </li>
         ))}
       </ul>
@@ -30,11 +30,11 @@ export function LastEntries({ id, last }: { id: string; last?: string }) {
   );
 }
 
-/** Cards that were not read and people who were refused today, without those who still wait at the left. */
+/** Cards that were not read and people who were refused today, without anybody who stands at the left. */
 export function NotLetIn({ club }: { club: string }) {
-  const waiting = new Set(useFloor(club).data?.waiting.map((w) => w.person_id));
+  const floor = useFloor(club).data, left = new Set([...(floor?.waiting ?? []), ...(floor?.came_in ?? [])].map((p) => p.person_id));
   const q = useQuery({ queryKey: ["entries", "refused", club], refetchInterval: 15_000, queryFn: () => ask(api.GET("/v1/desk/entries", { params: { query: { club_id: club, let_in: false, limit: 20 } } })) });
-  const rows = q.data?.entries.filter((e) => dayThere(e.happened_at, e.time_zone) === todayThere(e.time_zone) && !(e.person_id && waiting.has(e.person_id))).slice(0, 5);
+  const rows = q.data?.entries.filter((e) => dayThere(e.happened_at, e.time_zone) === todayThere(e.time_zone) && !(e.person_id && left.has(e.person_id))).slice(0, 5);
   if (!rows?.length) return null;
   return (
     <section className="desk-last" aria-label="Not let in">
@@ -45,7 +45,7 @@ export function NotLetIn({ club }: { club: string }) {
             <time dateTime={e.happened_at}>{when(e.happened_at, e.time_zone)}</time>
             <span>{e.name ?? (unread(e.reason) ? "Card not read" : "Nobody's card")}</span>
             <span>{e.point ?? "Front desk"}</span>
-            <span title={e.note ?? inWords(e.words)}>{e.note ?? inWords(e.words)}</span>
+            <span title={e.note ?? undefined}>{e.note ?? (unread(e.reason) ? "" : inColumn(e.words))}</span>
           </li>
         ))}
       </ul>

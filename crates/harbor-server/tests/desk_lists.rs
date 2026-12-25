@@ -144,6 +144,7 @@ async fn the_shelf_says_what_runs_low_and_each_club_has_its_own(pool: PgPool) {
     let r = p.post(&format!("/v1/stock/{}/retire", id(&gone)), json!({})).await;
     assert_eq!(r.status, 204, "{}", r.body);
     assert_eq!(names("sort=-on_hand").await, ["Water", "Balls", "Grip"]);
+    assert_eq!(names("sort=-missing").await, ["Balls", "Grip", "Water"]);
     assert_eq!(names("where=low:is:yes").await, ["Balls"]);
     assert_eq!(names("search=drinks").await, ["Water"]);
     assert_eq!(names("search=bc-ba").await, ["Balls"]);

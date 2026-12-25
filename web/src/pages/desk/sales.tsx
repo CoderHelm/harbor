@@ -2,14 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { count, many, money } from "../../format";
+import { many, money } from "../../format";
 import { find } from "../../lists";
 import { useScope } from "../../scope";
 import { useMay } from "../../session";
 import { Area, Button, type Col, Dialog, Facts, Failed, type FilterField, LinkButton, List, ListPage, Loading, Page, Panel, Problem, Section, Sum, TextButton, Tick, toast, type View, ViewLine } from "../../ui";
 import { ChooseClub } from "../choose-club";
 import { club, options, useColumns, useCurrency } from "../lists/shared";
-import { useChange, useOneClub, usePoints, when } from "./common";
+import { useChange, useOneClub, usePoints, useTimed, useWhen, when } from "./common";
 import { DrawerDialog, useDrawers } from "./drawer";
 import { useMethods, useWay, WayFields } from "./pay";
 
@@ -20,8 +20,8 @@ const kinds: Record<string, string> = { sale: "Sale", return: "Return", payment:
 const ways: Record<string, string> = { card_terminal: "Card", cash: "Cash", on_account: "On account", credit: "Account credit", gift_card: "Gift card", check: "Check", wire: "Wire" };
 
 const what = (s: Row) => (s.kind === "payment" ? "Toward the balance" : `${s.items.join(", ")}${s.lines > s.items.length ? ` and ${s.lines - s.items.length} more` : ""}`);
-const all: Col<Row>[] = [
-  { key: "created_at", name: "When", width: 150, sort: "created_at", cell: (s) => when(s.created_at, s.time_zone), phone: "below" },
+const all = (at: ReturnType<typeof useWhen>): Col<Row>[] => [
+  { key: "created_at", name: "When", width: 170, sort: "created_at", cell: (s) => at(s.created_at, s.time_zone), phone: "below" },
   { key: "kind", name: "Kind", width: 110, cell: (s) => <span className={s.kind === "sale" ? "quiet" : "stands"}>{kinds[s.kind]}</span>, phone: "below" },
   { key: "person", name: "Member", width: 190, cell: (s) => (s.person_id ? <Link className="who" to={`/members/${s.person_id}`}>{s.person}</Link> : null), phone: "below", small: (s) => s.person },
   { key: "items", name: "Items", width: 260, cell: what },
@@ -36,7 +36,7 @@ const besides = [{ name: "Cash drawers", to: "/sales?show=drawers" }, { name: "W
 
 /** What was sold, given back and paid at the desks. */
 export function Sales() {
-  const [query] = useSearchParams(), { club: one } = useOneClub(), { all: clubs } = useScope(), show = query.get("show"), columns = useColumns(all), currency = useCurrency(), sees = useMay("staff.manage");
+  const [query] = useSearchParams(), { club: one } = useOneClub(), { all: clubs } = useScope(), show = query.get("show"), columns = useColumns(useTimed(all)), currency = useCurrency(), sees = useMay("staff.manage");
   if (show) return (
     <Page title="Sales" views={<ViewLine views={[...views.map((v, n) => ({ key: v.id, name: v.name, to: n ? `/sales?view=${v.id}` : "/sales", on: false })), ...besides.map((b) => ({ key: b.to, ...b, on: b.to.endsWith(`=${show}`) }))]} />}>
       {!one ? <ChooseClub>{show === "drawers" ? "Each drawer belongs to one club." : "Each club decides how its desks take money."}</ChooseClub> : show === "drawers" ? <Drawers club={one} /> : <Ways club={one} />}
@@ -48,7 +48,7 @@ export function Sales() {
   ];
   return (
     <ListPage<Row>
-      list="desk/sales" title="Sales" noun={["receipt", "receipts"]} hint="Receipt number, member or item" sort="-created_at" first={{ name: "Receipt", width: 120, sort: "number", cell: (s) => count(s.number) }} columns={columns} views={views} fields={fields} besides={besides}
+      list="desk/sales" title="Sales" noun={["receipt", "receipts"]} hint="Receipt number, member or item" sort="-created_at" first={{ name: "Receipt", width: 120, sort: "number", cell: (s) => String(s.number) }} columns={columns} views={views} fields={fields} besides={besides}
       to={(s) => `/sales?open=${s.id}`} actions={<LinkButton kind="main" to="/desk">Open front desk</LinkButton>} empty={{ title: "Nothing sold yet", children: "Every sale, return and payment at a desk is listed here." }}
       panel={(s, close) => { const at = clubs.find((c) => c.id === s.club_id); return at && <SalePanel key={s.id} id={s.id} club={at} onClose={close} />; }}
     />
@@ -69,16 +69,16 @@ function Ways({ club }: { club: Club }) {
 }
 
 function SalePanel({ id, club, onClose }: { id: string; club: Club; onClose: () => void }) {
-  const [returning, setReturning] = useState(false);
+  const [returning, setReturning] = useState(false), at = useWhen();
   const sale = useQuery({ queryKey: ["sales", "one", id], queryFn: () => ask(api.GET("/v1/desk/sales/{id}", { params: { path: { id } } })) });
   const s = sale.data, h: Head | undefined = s;
   const left = s?.lines.some((l) => l.returned < l.quantity);
   return (
-    <Panel title={h ? `${kinds[h.kind]} ${h.number}` : "Receipt"} about={h && when(h.created_at, club.time_zone)} follows onClose={onClose} foot={h?.kind === "sale" && left && <Button onClick={() => setReturning(true)}>Return items</Button>}>
+    <Panel title={h ? `${kinds[h.kind]} ${h.number}` : "Receipt"} about={h && at(h.created_at, club.time_zone)} follows onClose={onClose} foot={h?.kind === "sale" && left && <Button onClick={() => setReturning(true)}>Return items</Button>}>
       {sale.error ? <Failed error={sale.error} again={() => sale.refetch()} /> : !s || !h ? <Loading rows={3} /> : (
         <>
           <Sum lines={[...s.lines.map((l): [React.ReactNode, string] => [<>{l.quantity > 1 && `${l.quantity} `}{l.name}{l.off_reason && <small>{money(l.off_minor, h.currency)} off. {l.off_reason}</small>}{l.returned > 0 && <small>{many(l.returned, "returned", "returned")}</small>}</>, money(l.unit_minor * l.quantity - l.off_minor, h.currency)]), ...(h.tax_minor ? [["Tax", money(h.tax_minor, h.currency)] as [string, string]] : [])]} total={[h.kind === "return" ? "Given back" : "Total", money(h.total_minor, h.currency)]} />
-          <Section title="Details"><Facts rows={[[h.kind === "return" ? "Given back as" : "Paid with", s.payments.map((p) => <span key={p.method + p.payer_id}>{p.name}{p.reference && ` ${p.reference}`}{p.payer && `, ${p.payer}`}</span>)], ["Member", h.person_id && <Link className="link" to={`/members/${h.person_id}`}>{h.person}</Link>], ["Reason", h.reason], ["By", h.by], ["Original sale", h.returns_id && <Link className="link" to={`/sales?own=1&search=${h.returns_number}&open=${h.returns_id}`}>Receipt {count(h.returns_number!)}</Link>]]} /></Section>
+          <Section title="Details"><Facts rows={[[h.kind === "return" ? "Given back as" : "Paid with", s.payments.map((p) => <span key={p.method + p.payer_id}>{p.name}{p.reference && ` ${p.reference}`}{p.payer && `, ${p.payer}`}</span>)], ["Member", h.person_id && <Link className="link" to={`/members/${h.person_id}`}>{h.person}</Link>], ["Reason", h.reason], ["By", h.by], ["Original sale", h.returns_id && <Link className="link" to={`/sales?own=1&search=${h.returns_number}&open=${h.returns_id}`}>Receipt {(h.returns_number!)}</Link>]]} /></Section>
         </>
       )}
       {returning && s && <Return sale={s} club={club} onClose={() => setReturning(false)} />}

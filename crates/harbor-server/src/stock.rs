@@ -190,7 +190,7 @@ async fn set_barcodes(tx: &mut PgConnection, item: Uuid, barcodes: &[String]) ->
 #[utoipa::path(post, path = "/v1/stock", operation_id = "addItem", tag = "Stock", request_body = ItemTerms,
     responses((status = 201, body = Shelf), (status = 422, body = Problem)))]
 pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<ItemTerms>) -> Result<Answer> {
-    caller.need_at("desk.use", body.club_id)?;
+    caller.need_at("access.manage", body.club_id)?;
     let (name, category, barcodes) = check(&body)?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/stock");
     let tx = &mut change.tx;
@@ -235,7 +235,7 @@ async fn put_on_shelf(tx: &mut PgConnection, item: Uuid, club: &Club, terms: &It
 #[utoipa::path(put, path = "/v1/stock/{id}", operation_id = "changeItem", tag = "Stock", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = ItemTerms,
     responses((status = 200, body = Shelf), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ItemTerms>) -> Result<Answer> {
-    caller.need_at("desk.use", body.club_id)?;
+    caller.need_at("access.manage", body.club_id)?;
     let version = expected_version(&headers)?;
     let (name, category, barcodes) = check(&body)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/stock/{id} {version}"));
@@ -247,7 +247,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::stale());
     }
     let shared = (&before.name, &before.category, before.counted, &before.barcodes) != (&name, &category, body.counted, &barcodes);
-    if shared && let Some(own) = caller.clubs("desk.use")? {
+    if shared && let Some(own) = caller.clubs("access.manage")? {
         let elsewhere: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM desk.item_club WHERE item_id = $1 AND club_id <> ALL($2))")
             .bind(id)
             .bind(own)
@@ -280,7 +280,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 /// Stop selling an item everywhere. Its history stays.
 #[utoipa::path(post, path = "/v1/stock/{id}/retire", operation_id = "retireItem", tag = "Stock", params(("id" = Uuid, Path)), responses((status = 204), (status = 404, body = Problem)))]
 pub async fn retire(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("desk.use")?;
+    caller.need("access.manage")?;
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/stock/{id}/retire"));
     let tx = &mut change.tx;
     let done: Option<(i32,)> =

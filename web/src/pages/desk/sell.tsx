@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { count, money } from "../../format";
+import { useMay } from "../../session";
 import { Button, Dialog, Failed, IconButton, LinkButton, Loading, TextButton } from "../../ui";
 import { useChange } from "./common";
 import { useWay, WayFields } from "./pay";
@@ -23,7 +24,7 @@ export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, on
   club: Schemas["Club"]; point?: string; card?: Schemas["DeskCard"]; lines: Line[]; onChange: (lines: Line[]) => void; onClose: () => void; onDrawer: () => void; onSold: () => void;
 }) {
   const items = useQuery({ queryKey: ["stock", club.id], queryFn: () => ask(api.GET("/v1/stock", { params: { query: { club_id: club.id } } })) });
-  const [text, setText] = useState("");
+  const [text, setText] = useState(""), sets = useMay("access.manage");
   const [asking, setAsking] = useState(false);
   const [sold, setSold] = useState<{ sale: Schemas["Sale"]; change: number }>();
   const payers = card?.payers ?? [], its = useWay(club.id, payers, false), all = useWay(club.id, payers);
@@ -48,7 +49,7 @@ export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, on
   return (
     <aside className="desk-sell" aria-label="Sell">
       <header><h2>{card ? `Sell to ${card.first_name}` : "Sell"}</h2><span className="when-narrow"><IconButton icon="close" label="Close" onClick={onClose} /></span></header>
-      {items.error && !items.data ? <Failed error={items.error} again={() => items.refetch()} /> : !items.data ? <Loading rows={4} /> : !every.length ? <p className="quiet">Nothing is for sale yet. <LinkButton small to="/stock">Add an item</LinkButton></p> : (
+      {items.error && !items.data ? <Failed error={items.error} again={() => items.refetch()} /> : !items.data ? <Loading rows={4} /> : !every.length ? <p className="quiet">Nothing is for sale yet. {sets && <LinkButton small to="/stock">Add an item</LinkButton>}</p> : (
         <>
           {every.length > SHOWN && <input type="search" aria-label="Find an item" placeholder={`Find one of ${count(every.length)} items`} autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />}
           <ul className="goods">{matches.slice(0, SHOWN).map((i) => <li key={i.id}><button type="button" onClick={() => { add(i); setText(""); }}><span>{i.name}</span><small>{money(i.price_minor, i.currency)}{i.counted && i.on_hand <= 0 && <span className="problem">, none left</span>}</small></button></li>)}</ul>
