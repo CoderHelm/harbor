@@ -14,23 +14,26 @@ CREATE TABLE billing.provider_look (
   PRIMARY KEY (provider, key_name)
 );
 
+-- News comes with the provider's own reference, and is looked up by it. What takes long comes first, while everybody can still read.
+CREATE INDEX refund_provider_ref ON billing.refund (provider_ref) WHERE provider_ref IS NOT NULL;
+CREATE INDEX dispute_provider_ref ON billing.dispute (provider_ref);
+CREATE INDEX dispute_not_won ON billing.dispute (payment_id) WHERE state <> 'won';
+CREATE INDEX provider_notice_at ON billing.provider_notice (provider_account_id, received_at DESC);
+CREATE INDEX provider_notice_kept ON billing.provider_notice (provider_account_id, received_at DESC) INCLUDE (outcome)
+  WHERE outcome IN ('waiting', 'not_ours', 'several', 'other_club', 'unknown', 'left_out');
+CREATE INDEX provider_notice_waits_for ON billing.provider_notice ((coalesce(about -> 'dispute' ->> 'payment_ref', about -> 'warned' ->> 'payment_ref'))) WHERE outcome IN ('waiting', 'left_out');
+CREATE INDEX payment_provider_ref ON billing.payment (provider_ref) WHERE provider_ref IS NOT NULL;
+CREATE INDEX payment_declined ON billing.payment (id) WHERE state = 'declined' AND method_id IS NOT NULL AND cause <> 'history';
+
 -- Harbor found it in the provider's list, and it had not arrived by itself.
 ALTER TABLE billing.provider_notice ADD COLUMN found boolean NOT NULL DEFAULT false;
 -- The payment that a notice names, although Harbor could not act on it. Its card is held until somebody has looked, once for each notice.
 ALTER TABLE billing.provider_notice ADD COLUMN payment_id uuid REFERENCES billing.payment (id);
 CREATE INDEX provider_notice_names ON billing.provider_notice (payment_id) WHERE payment_id IS NOT NULL;
+CREATE INDEX provider_notice_found ON billing.provider_notice (provider_account_id, received_at DESC) WHERE found;
 ALTER TABLE billing.payment_failure DROP CONSTRAINT payment_failure_kind_check;
 -- news: the provider said something about the payment that Harbor could not act on
 ALTER TABLE billing.payment_failure ADD CONSTRAINT payment_failure_kind_check CHECK (kind IN ('declined', 'returned', 'inquiry', 'fraud_report', 'incoming', 'dispute', 'news'));
-CREATE INDEX provider_notice_at ON billing.provider_notice (provider_account_id, received_at DESC);
-CREATE INDEX provider_notice_found ON billing.provider_notice (provider_account_id, received_at DESC) WHERE found;
-CREATE INDEX provider_notice_kept ON billing.provider_notice (provider_account_id, received_at DESC) WHERE outcome IN ('waiting', 'not_ours', 'several', 'other_club', 'unknown', 'left_out');
-CREATE INDEX provider_notice_waits_for ON billing.provider_notice ((coalesce(about -> 'dispute' ->> 'payment_ref', about -> 'warned' ->> 'payment_ref'))) WHERE outcome IN ('waiting', 'left_out');
-
--- News comes with the provider's own reference, and is looked up by it.
-CREATE INDEX payment_provider_ref ON billing.payment (provider_ref) WHERE provider_ref IS NOT NULL;
-CREATE INDEX refund_provider_ref ON billing.refund (provider_ref) WHERE provider_ref IS NOT NULL;
-CREATE INDEX dispute_provider_ref ON billing.dispute (provider_ref);
 
 -- Whether nothing has arrived for three days from an account that Harbor took payments with.
 CREATE FUNCTION billing.silent(account uuid) RETURNS boolean LANGUAGE plpgsql STABLE AS $$
@@ -48,7 +51,6 @@ END $$;
 CREATE TABLE billing.unread (
   payment_id  uuid PRIMARY KEY REFERENCES billing.payment (id) ON DELETE CASCADE
 );
-INSERT INTO billing.unread SELECT payment_id FROM billing.unread_failure;
 CREATE FUNCTION billing.to_read() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_TABLE_NAME = 'payment_failure' AND TG_OP = 'INSERT' THEN
@@ -70,3 +72,26 @@ CREATE OR REPLACE VIEW billing.unread_failure AS
     SELECT x.state, x.updated_at FROM billing.dispute x WHERE x.payment_id = p.id AND x.state <> 'won' ORDER BY x.state = 'open' DESC, x.updated_at DESC LIMIT 1) d ON true
   WHERE p.cause <> 'history' AND (d.state IS NOT NULL OR (p.state = 'declined' AND p.method_id IS NOT NULL))
     AND NOT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id);
+
+-- Puts what is missing on that list, for the next failed payments after this one. Says how far it came, or nothing at the end, and which were missing.
+CREATE FUNCTION billing.mend_unread(after uuid, many int, OUT upto uuid, OUT missing uuid[]) LANGUAGE sql AS $$
+  WITH ones AS (
+    SELECT x.id FROM (
+      (SELECT p.id FROM billing.payment p WHERE p.state = 'declined' AND p.method_id IS NOT NULL AND p.cause <> 'history' AND p.id > after ORDER BY p.id LIMIT many)
+      UNION (SELECT d.payment_id FROM billing.dispute d WHERE d.state <> 'won' AND d.payment_id > after ORDER BY d.payment_id LIMIT many)) x
+    ORDER BY x.id LIMIT many
+  ), put AS (
+    INSERT INTO billing.unread SELECT p.id FROM ones s JOIN billing.payment p ON p.id = s.id
+      WHERE p.cause <> 'history' AND NOT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id) AND NOT EXISTS (SELECT 1 FROM billing.unread u WHERE u.payment_id = p.id)
+      ON CONFLICT DO NOTHING RETURNING payment_id
+  )
+  SELECT (SELECT s.id FROM ones s ORDER BY s.id DESC LIMIT 1), ARRAY(SELECT payment_id FROM put ORDER BY payment_id)
+$$;
+-- Filled after the triggers are there. From then on nobody writes a payment until all of this is saved, and then the triggers see it.
+DO $$
+DECLARE last uuid := '00000000-0000-0000-0000-000000000000';
+BEGIN
+  WHILE last IS NOT NULL LOOP
+    last := (SELECT m.upto FROM billing.mend_unread(last, 5000) m);
+  END LOOP;
+END $$;

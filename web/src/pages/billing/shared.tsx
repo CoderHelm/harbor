@@ -105,7 +105,7 @@ export const looked = (p: Schemas["ProviderAccount"]) => (p.looked_at || p.look_
     {(p.looked_at || p.provider === "adyen") && <div>{p.looked_at ? ago(p.looked_at) : "None yet"}</div>}
     {p.look_failed && <Problem>Not everything could be read the last time. {p.look_failed}</Problem>}
     {p.found > 0 && <div>{many(p.found, "notice")} found in 30 days that never arrived</div>}
-    {p.left_out > 0 && <div className="quiet">{many(p.left_out, "notice")} left out, about payments Harbor did not take</div>}
+    {p.left_out > 0 && <div className="quiet">{many(p.left_out, "notice")} so far about payments Harbor did not take. Nothing follows from them.</div>}
   </>
 );
 

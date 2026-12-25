@@ -295,6 +295,8 @@ async fn payments_harbor_did_not_take_are_only_counted(pool: PgPool) {
     s.look().await.unwrap();
     s.look().await.unwrap();
     assert_eq!(s.near.number(DISPUTES).await, 1);
+    // They stay counted, however long ago they came.
+    sqlx::query("UPDATE billing.provider_notice SET received_at = received_at - interval '1 year'").execute(&s.near.pool).await.unwrap();
     let mut counted = 0;
     for w in [&s.near, &s.far] {
         assert_eq!(w.get("/v1/billing/notices").await, json!([]));
