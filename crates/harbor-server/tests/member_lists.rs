@@ -429,7 +429,9 @@ async fn plans_say_what_they_cost_and_what_hangs_on_them(pool: PgPool) {
             for r in rows {
                 let its = format!("m.plan_id = '{}' AND {only}", r["id"].as_str().unwrap());
                 let members = number(&pool, &format!("SELECT count(*) FROM memberships.membership m WHERE m.state IN ('active', 'frozen') AND {its}")).await;
-                let billed = number(&pool, &format!("{BILLED} AND {its}")).await;
+                // One club goes by its own day, and all of them by the day that each has reached.
+                let billed = if only == "true" { BILLED.to_string() } else { BILLED.replace("today(NULL)", &format!("today('{club}')")) };
+                let billed = number(&pool, &format!("{billed} AND {its}")).await;
                 assert_eq!(r["members"], members, "{r}");
                 assert!((r["billed_minor"].as_i64().unwrap() - billed).abs() <= 3, "{billed}: {r}");
             }
@@ -517,6 +519,8 @@ async fn every_standing_finds_whom_the_tables_say(pool: PgPool) {
         ] {
             let there = format!("p.id IN (SELECT person_id FROM {} x)", OWES.replace("CLUB", &format!("a.club_id = '{club}'")));
             let only = if standing == "owes" && at != "true" { there } else { format!("{only} AND {at}") };
+            // Somebody asks for one club, so its own day counts.
+            let only = if standing == "ending_soon" && !query.is_empty() { only.replace("today(NULL)", &format!("today('{club}')")) } else { only };
             let want = asked(&pool, &format!("SELECT p.id FROM people.person p WHERE p.merged_into IS NULL AND {only} ORDER BY {NAME}")).await;
             let mut found = Vec::new();
             let mut after = String::new();
