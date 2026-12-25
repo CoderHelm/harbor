@@ -35,7 +35,7 @@ Every command prints its own help with `--help`.
 | `--url` | `HARBOR_URL` | The address `sign-in-link` puts in the link |
 | | `HARBOR_LOG` | How much is logged, such as `info` or `debug` |
 
-`harbor serve` is for trying Harbor and for working on it. It speaks plain HTTP, so keep it on your own machine.
+`harbor serve` is for trying Harbor and for working on it. It speaks plain HTTP, so keep it on your own machine. Stop it with Ctrl and C. While a payment provider still has to answer, it waits up to 50 seconds for that before it ends.
 
 ### harbor import
 

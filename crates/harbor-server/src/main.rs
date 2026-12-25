@@ -4,6 +4,7 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use harbor::app::{App, Job, Work, openapi, router};
+use harbor::asking::{Asking, ENDS_WITHIN};
 use harbor::directory::{Accounts, Directory, Keep, Question};
 use harbor::files::Files;
 use harbor::hosted::front::{self, Address, Demo};
@@ -217,6 +218,7 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
         directory: Some(Arc::new(directory)),
         may_call: Arc::default(),
         address: None,
+        asking: Asking::default(),
         place: None,
         team: None,
     })
@@ -322,7 +324,9 @@ async fn run(command: Command) -> anyhow::Result<()> {
             }
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
-            axum::serve(listener, router(app)).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
+            let asking = app.asking.clone();
+            axum::serve(listener, router(app)).with_graceful_shutdown(told_to_stop()).await?;
+            end(asking).await;
         }
         Command::Teams { store, base, what } => {
             let ask = match what {
@@ -390,9 +394,40 @@ async fn run(command: Command) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Somebody presses Ctrl and C, or whatever looks after this program ends it.
+async fn told_to_stop() {
+    let pressed = async { tokio::signal::ctrl_c().await.unwrap_or_default() };
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut ends) = signal(SignalKind::terminate()) {
+            return tokio::select! {
+                () = pressed => (),
+                _ = ends.recv() => (),
+            };
+        }
+    }
+    pressed.await;
+}
+
+/// Waits for what payment providers still have to say, so that it is written down before the program ends. What is cut off
+/// here is asked again by the regular work. Whoever says stop once more does not wait.
+async fn end(asking: Asking) {
+    if asking.open() > 0 {
+        tracing::info!("Harbor waits for {} answers of payment providers, for {} seconds at most.", asking.open(), ENDS_WITHIN.as_secs());
+    }
+    tokio::select! {
+        left = asking.end(ENDS_WITHIN) => if left > 0 {
+            tracing::warn!(left, "stopped before a payment provider had answered. Harbor asks again when it runs");
+        },
+        () = told_to_stop() => (),
+    }
+}
+
 async fn serve_demo(app: App, listen: &str) -> anyhow::Result<()> {
     let limits = Limits::default();
     keeper::keep(&app, &limits, true).await?;
+    let asking = app.asking.clone();
     let demo = Demo::new(app.clone(), limits.clone(), 4, 8);
     tokio::spawn(async move {
         loop {
@@ -413,7 +448,8 @@ async fn serve_demo(app: App, listen: &str) -> anyhow::Result<()> {
         },
     ));
     let service = routes.into_make_service_with_connect_info::<std::net::SocketAddr>();
-    axum::serve(listener, service).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
+    axum::serve(listener, service).with_graceful_shutdown(told_to_stop()).await?;
+    end(asking).await;
     Ok(())
 }
 
@@ -447,6 +483,7 @@ fn teams_of(app: App, store: &Store, base: &str, terms: Option<String>) -> anyho
 }
 
 async fn serve_teams(app: App, store: &Store, base: &str, terms: Option<String>, listen: &str) -> anyhow::Result<()> {
+    let asking = app.asking.clone();
     let teams = teams_of(app, store, base, terms)?;
     teams.update_all(&db::MIGRATIONS, None, true).await?;
     teams.keep().await?;
@@ -482,7 +519,8 @@ async fn serve_teams(app: App, store: &Store, base: &str, terms: Option<String>,
         },
     ));
     let service = routes.into_make_service_with_connect_info::<std::net::SocketAddr>();
-    axum::serve(listener, service).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
+    axum::serve(listener, service).with_graceful_shutdown(told_to_stop()).await?;
+    end(asking).await;
     Ok(())
 }
 

@@ -23,6 +23,17 @@ export function useDo<A, R>(act: (what: A, key: Key) => Promise<R>, done?: (resu
   });
 }
 
+/** Whether something was asked for so lately that the provider's answer can still come while somebody looks. */
+export const lately = (at?: string | null) => Boolean(at) && Date.now() - Date.parse(at!) < 180_000;
+/** Accounts are read again while a payment that was just asked for has no answer. */
+export const followed = (all: (Schemas["BillingAccount"] | undefined)[]) => (all.some((a) => a?.debt?.in_flight && lately(a.debt.last_at)) ? 3000 : false);
+
+/** What one person has to pay, at each club. */
+export const useAccounts = (person: string) => useQuery({
+  queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })),
+  refetchInterval: (it) => followed(it.state.data ?? []),
+});
+
 /** What whoever is signed in may do at one club. Null asks for every club. The server checks everything again. */
 export function useCan(club: string | null) {
   const held = useSession().data?.permissions;

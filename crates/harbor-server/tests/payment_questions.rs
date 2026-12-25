@@ -14,10 +14,11 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
-use billing_help::{EVERYTHING, World, world};
+use billing_help::{EVERYTHING, World, club, world};
 use chrono::{TimeDelta, Utc};
 use common::{app, with_person};
 use harbor::app::{App, Work};
+use harbor::asking::Asking;
 use harbor::billing::payments::{self, Heard, heard, heard_file, tell};
 use harbor::billing::provider::{About, Answer, Ask, AtDesk, Charge, Gate, Keys, Notice, Outcome, Refund, RefundOutcome, What, answer};
 use harbor::files::Files;
@@ -717,6 +718,8 @@ struct Shared {
     silent: bool,
     /// Nothing that would move money arrives.
     lost: bool,
+    /// Money is on its way, as with a bank debit.
+    slow: bool,
 }
 
 type Books = Arc<Mutex<Shared>>;
@@ -742,7 +745,7 @@ async fn take(State(books): State<Books>, Path(of): Path<String>, headers: Heade
         return (StatusCode::BAD_GATEWAY, Json(Value::Null));
     }
     let n = b.paid.len();
-    let made = json!({ "id": format!("{of}_{n}"), "of": of, "status": "succeeded", "amount_received": OWED, "currency": "usd",
+    let made = json!({ "id": format!("{of}_{n}"), "of": of, "status": if b.slow { "processing" } else { "succeeded" }, "amount_received": OWED, "currency": "usd",
         "metadata": { "harbor_payment": form.get("metadata[harbor_payment]"), "harbor_refund": form.get("metadata[harbor_refund]") } });
     let said = b.paid.entry((account, headers["idempotency-key"].to_str().unwrap().into())).or_insert(made).clone();
     if b.silent { (StatusCode::BAD_GATEWAY, Json(Value::Null)) } else { (StatusCode::OK, Json(said)) }
@@ -1487,6 +1490,201 @@ fn reported(payment_ref: String) -> About {
     About::Warned { payment_ref, kind: "fraud_report".into(), code: None, answer_by: None }
 }
 
+/// Clubs that collect with one key share an account at Stripe, and Stripe tells one address about all of them.
+struct OneKey {
+    /// The first three share a key, and the last has another one.
+    clubs: Vec<World>,
+    /// The one that Stripe tells.
+    told: Uuid,
+    books: Books,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tells {
+    Renewed,
+    Gone,
+    Stored,
+    DebitPaid,
+    DebitBack,
+    RefundFailed,
+    Disputed,
+    Reported,
+}
+
+impl OneKey {
+    /// Each club has a member with one payment. That of a bank debit is on its way when `slow`.
+    async fn new(pool: PgPool, kind: &str, slow: bool) -> Self {
+        let (books, host) = stripe().await;
+        books.lock().unwrap().slow = slow;
+        let mut clubs = Vec::new();
+        for (name, key) in [("a", "shared"), ("b", "shared"), ("c", "shared"), ("d", "another")] {
+            let c = club(app(pool.clone()), name, &["good"]).await;
+            sqlx::query("UPDATE billing.provider_account SET state = 'off' WHERE club_id = $1").bind(c.club).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO billing.provider_account (id, club_id, provider, kinds, key_name, settings, state) VALUES ($1, $2, 'stripe', '{card,bank}', $3, $4, 'on')")
+                .bind(Uuid::now_v7())
+                .bind(c.club)
+                .bind(key)
+                .bind(json!({ "test_host": host, "test_keys": { "api_key": format!("sk_test_{key}_1") } }))
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("UPDATE billing.payment_method SET provider = 'stripe', kind = $2 WHERE account_id = $1")
+                .bind(c.accounts[0])
+                .bind(kind)
+                .execute(&pool)
+                .await
+                .unwrap();
+            c.done("POST", "/v1/invoices", json!({ "account_id": c.accounts[0], "lines": [{ "description": "Locker", "amount_minor": OWED }] })).await;
+            c.done("POST", "/v1/payments", json!({ "account_id": c.accounts[0], "amount_minor": OWED, "how": "stored" })).await;
+            assert_eq!(c.text("SELECT state FROM billing.payment WHERE club_id = $1").await, [if slow { "pending" } else { "paid" }]);
+            clubs.push(c);
+        }
+        books.lock().unwrap().slow = false;
+        let told = sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE provider = 'stripe' AND club_id = $1")
+            .bind(clubs[0].club)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        Self { clubs, told, books }
+    }
+
+    /// What Stripe says about the member of this club.
+    async fn about(&self, c: &World, tells: Tells) -> About {
+        let (payment, payment_ref, token): (Uuid, String, String) = sqlx::query_as(
+            "SELECT p.id, p.provider_ref, m.token_ref FROM billing.payment p JOIN billing.payment_method m ON m.id = p.method_id WHERE p.club_id = $1",
+        )
+        .bind(c.club)
+        .fetch_one(&c.pool)
+        .await
+        .unwrap();
+        let until = chrono::NaiveDate::from_ymd_opt(2039, 12, 31);
+        let dispute = |state: &str, code: &str| About::Dispute {
+            payment_ref: payment_ref.clone(),
+            provider_ref: format!("du_{payment_ref}"),
+            amount_minor: OWED,
+            state: state.into(),
+            reason: None,
+            code: Some(code.into()),
+            answer_by: None,
+        };
+        match tells {
+            Tells::Renewed => About::Renewed { token, label: Some("Visa ending 7777".into()), last_four: Some("7777".into()), expires_on: until },
+            Tells::Gone => About::Gone { token, payer: None },
+            Tells::Stored => {
+                let setup = Uuid::now_v7();
+                sqlx::query("INSERT INTO billing.method_setup (id, account_id, provider_account_id, state) SELECT $1, $2, id, 'ready' FROM billing.provider_account WHERE club_id = $3 AND provider = 'stripe'")
+                    .bind(setup)
+                    .bind(c.accounts[0])
+                    .bind(c.club)
+                    .execute(&c.pool)
+                    .await
+                    .unwrap();
+                About::Stored {
+                    reference: setup,
+                    token: format!("pm_{setup}"),
+                    payer: None,
+                    kind: "card".into(),
+                    label: "Visa ending 7777".into(),
+                    expires_on: until,
+                    same_account: None,
+                }
+            }
+            Tells::DebitPaid => {
+                let outcome = Outcome::Paid { provider_ref: payment_ref.clone(), amount_minor: OWED, currency: "USD".into() };
+                About::Charge { reference: Some(payment), provider_ref: payment_ref, outcome }
+            }
+            Tells::DebitBack => dispute("lost", "debit_not_authorized"),
+            Tells::Disputed => dispute("open", "fraudulent"),
+            Tells::Reported => About::Warned { payment_ref, kind: "fraud_report".into(), code: Some("made_with_stolen_card".into()), answer_by: None },
+            Tells::RefundFailed => {
+                let back = json!({ "amount_minor": OWED, "reason": "Moved away" });
+                assert_eq!(c.ask("POST", &format!("/v1/payments/{payment}/refunds"), back).await.status, StatusCode::CREATED);
+                let (refund, provider_ref): (Uuid, String) =
+                    sqlx::query_as("SELECT id, provider_ref FROM billing.refund WHERE payment_id = $1 AND state = 'done'")
+                        .bind(payment)
+                        .fetch_one(&c.pool)
+                        .await
+                        .unwrap();
+                let outcome = RefundOutcome::Failed { provider_ref: Some(provider_ref.clone()), why: "The account is closed.".into() };
+                About::Refund { reference: Some(refund), provider_ref, outcome }
+            }
+        }
+    }
+
+    fn charges(&self) -> usize {
+        self.books.lock().unwrap().paid.values().filter(|v| v["of"] == "payment_intents").count()
+    }
+}
+
+/// How often it shows in the club that this was heard.
+fn shows(tells: Tells) -> &'static str {
+    match tells {
+        Tells::Renewed => {
+            "SELECT count(*) FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND m.last_four = '7777'"
+        }
+        Tells::Gone => {
+            "SELECT count(*) FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND m.ended_at IS NOT NULL"
+        }
+        Tells::Stored => "SELECT count(*) FROM billing.method_setup s JOIN billing.account a ON a.id = s.account_id WHERE a.club_id = $1 AND s.state = 'done'",
+        Tells::DebitPaid => "SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state = 'paid'",
+        Tells::DebitBack => "SELECT count(*) FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1 AND d.state = 'lost'",
+        Tells::Disputed => "SELECT count(*) FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1 AND d.state = 'open'",
+        Tells::Reported => {
+            "SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = $1 AND f.kind = 'fraud_report'"
+        }
+        Tells::RefundFailed => {
+            "SELECT count(*) FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = $1 AND r.state = 'failed'"
+        }
+    }
+}
+
+/// It counts at every club with this key, and at no other. After what stops a card the next run charges nothing there.
+async fn is_told_at_one_address(pool: PgPool, tells: Tells) {
+    let bank = matches!(tells, Tells::DebitPaid | Tells::DebitBack);
+    let one = OneKey::new(pool, if bank { "bank" } else { "card" }, tells == Tells::DebitPaid).await;
+    let mut news = Vec::new();
+    for (n, c) in one.clubs.iter().enumerate() {
+        let about = one.about(c, tells).await;
+        news.push(Notice { id: format!("evt_{n}"), kind: "news".into(), about, seen: Default::default() });
+    }
+    let what = What::Notice { headers: HashMap::new(), body: String::new() };
+    let ask = Ask { id: Uuid::now_v7(), provider_account: one.told, provider: "stripe".into(), key_name: "shared".into(), settings: json!({}), what };
+    heard(&crate::common::program(&one.clubs[0].app).await, &Heard { ask, said: Answer::Notices(news) }).await.unwrap();
+
+    let stops = matches!(tells, Tells::Gone | Tells::DebitBack | Tells::Disputed | Tells::Reported);
+    let mut found = Vec::new();
+    for c in &one.clubs {
+        let shown = c.number(shows(tells)).await;
+        let before = one.charges();
+        if stops {
+            c.billed().await;
+        }
+        found.push((shown, one.charges() - before));
+    }
+    let after = usize::from(stops);
+    assert_eq!(found, [(1, 0), (1, 0), (1, 0), (0, after)], "{tells:?}: what each club heard, and what its next run charged");
+}
+
+macro_rules! one_address {
+    ($($name:ident: $tells:ident;)*) => {
+        $(#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+        async fn $name(pool: PgPool) {
+            is_told_at_one_address(pool, Tells::$tells).await;
+        })*
+    };
+}
+
+one_address! {
+    a_renewed_card_is_told_at_one_address: Renewed;
+    a_card_that_is_gone_is_told_at_one_address: Gone;
+    a_card_stored_on_a_page_is_told_at_one_address: Stored;
+    a_bank_debit_that_is_paid_is_told_at_one_address: DebitPaid;
+    a_bank_debit_that_comes_back_is_told_at_one_address: DebitBack;
+    a_refund_that_fails_is_told_at_one_address: RefundFailed;
+    a_dispute_is_told_at_one_address: Disputed;
+    a_fraud_report_is_told_at_one_address: Reported;
+}
+
 /// Something that waits in the bucket, and the news that it should not move any money.
 struct Crossing {
     b: Bucket,
@@ -1729,7 +1927,8 @@ async fn staff_could_not_know(pool: PgPool, way: Way, about: fn(String) -> About
     };
     let pay = json!({ "account_id": b.w.accounts[0], "amount_minor": OWED, "how": "stored", "again": true, "more_than_owed": true });
     if way.server {
-        let app = App { work: Work::Here, ..b.w.app.clone() };
+        // Long enough to see how the question ends.
+        let app = App { work: Work::Here, asking: Asking::answers_within(std::time::Duration::from_secs(60)), ..b.w.app.clone() };
         b.w.desk = with_person(&app, EVERYTHING).await;
         b.w.app = app;
         lost(&b, true);
@@ -1882,10 +2081,13 @@ async fn what_waits_for_a_person_stops_every_charge_asked_for_before(pool: PgPoo
                     sqlx::query(change).bind(payer).bind(card).bind(kind).bind(code).bind(next).bind(lifted).execute(&w.pool).await.unwrap();
                     let should = next == "person" && !lifted && (card == Some(cards[0]) || (*payer == w.accounts[0] && code == "let_go"));
                     waited += i32::from(should);
+                    // Said without the numbers of the card and the account.
+                    let (same_card, no_card, same_payer) = (card == Some(cards[0]), card.is_none(), *payer == w.accounts[0]);
                     let all: Vec<(String, bool, bool, Vec<bool>, bool, bool)> =
                         sqlx::query_as(asks).bind(w.accounts[0]).bind(cards[0]).fetch_all(&w.pool).await.unwrap();
                     for (cause, by_a_person, waits, before, now, refused) in all {
-                        let row = format!("{cause}, {kind}, {code}, {next}, lifted {lifted}, card {card:?}, payer {payer}");
+                        let row =
+                            format!("{cause}, {kind}, {code}, {next}, lifted {lifted}, same card {same_card}, no card {no_card}, same payer {same_payer}");
                         assert_eq!((waits, before), (should, vec![should; 3]), "{row}");
                         assert_eq!((now, refused), (should && !by_a_person, should && !by_a_person), "{row}");
                     }

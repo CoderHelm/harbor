@@ -143,6 +143,10 @@ A run made to compare works out a month as if Harbor had billed all along, and c
 | `declined` | The bank said no |
 | `missed` | The provider never had it, or somebody looked there and did not find it. Nothing was taken |
 
+Whoever presses a button has an answer within ten seconds. When the provider takes longer, it is `sent`, and Harbor goes on asking without them, about the same payment under the same key. Meanwhile the payer is held, so pressing again takes nothing, and the page shows the end when it comes. The same goes for refunds, pages to pay on, card readers and storing a card.
+
+When a Harbor server is told to stop, it asks nothing new and waits up to 50 seconds for the answers that are still open. If it is cut off before that, the hourly work asks what became of them.
+
 A provider remembers a charge's key only for some days. A charge or refund older than 20 hours is therefore only ever looked up, and never sent again.
 
 Before that, asking what became of one can send the same once more, and take the money now if the first never arrived. So before every question that can move money Harbor asks whether it still may: not when the card or account was removed, the bank questioned an earlier payment since the charge was asked for, less is owed, Harbor may not charge the payer any more, or, for a refund, the payment was taken back. Then it only looks. Stripe has a list to look in. What is there counts. What is not there stays open and the payer stays held for at least a day, because the first question may still arrive. Adyen has no such list, so a person looks.
