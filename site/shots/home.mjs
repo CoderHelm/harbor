@@ -3,6 +3,7 @@
  *
  *   node shots/home.mjs [name ...]
  *
+ * Set HARBOR_DEMO to the address of a demo of your own to take them there, which shows what is not on the public one yet.
  * Set HARBOR_STATE to a file, and the next time the same copy is used again as long as it lives.
  * Without names it takes them all. Pictures go to photos/app, for a wide screen and for a phone. Each is taken at the width
  * the page shows it at, and twice as fine, so that the words in it are as sharp as the words beside it.
