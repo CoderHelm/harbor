@@ -146,7 +146,8 @@ async fn a_refund_is_answered_in_time_and_given_once(pool: PgPool) {
     assert!(!in_time(l.w.ask("POST", &path, back)).await.status.is_success());
     late.1.notify_one();
     until(async || known().await == [true]).await;
-    assert_eq!((l.fake.books.lock().unwrap().refunds.len(), l.asks()), (1, 2), "the charge and one refund");
+    let given = l.fake.books.lock().unwrap().refunds.len();
+    assert_eq!((given, l.asks()), (1, 2), "the charge and one refund");
     l.w.sound().await;
 }
 
@@ -189,7 +190,8 @@ async fn a_card_reader_is_answered_in_time(pool: PgPool) {
     assert_eq!(in_time(l.w.ask("POST", &path, pay)).await.status, StatusCode::CONFLICT);
     late.1.notify_one();
     l.becomes(id(&said), "paid").await;
-    assert_eq!((l.fake.books.lock().unwrap().terminal.len(), l.w.owes(0).await), (1, 0));
+    let at_reader = l.fake.books.lock().unwrap().terminal.len();
+    assert_eq!((at_reader, l.w.owes(0).await), (1, 0));
     l.w.sound().await;
 }
 

@@ -14,7 +14,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
-use billing_help::{EVERYTHING, World, world};
+use billing_help::{EVERYTHING, World, club, world};
 use chrono::{TimeDelta, Utc};
 use common::{app, with_person};
 use harbor::app::{App, Work};
@@ -1488,6 +1488,53 @@ fn reported(payment_ref: String) -> About {
     About::Warned { payment_ref, kind: "fraud_report".into(), code: None, answer_by: None }
 }
 
+/// Clubs with one key share an account at Stripe, and Stripe tells one address. What it says there counts for the club it is about.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn stripe_tells_one_address_about_every_club_with_the_same_key(pool: PgPool) {
+    let (b, _) = at_stripe(pool, 1).await;
+    let mut clubs = Vec::new();
+    for (name, key) in [("same", "pretend"), ("other", "another")] {
+        let c = club(app(b.w.pool.clone()), name, &["good"]).await;
+        sqlx::query("UPDATE billing.provider_account SET state = 'off' WHERE club_id = $1").bind(c.club).execute(&c.pool).await.unwrap();
+        sqlx::query("INSERT INTO billing.provider_account (id, club_id, provider, kinds, key_name, settings, state) SELECT gen_random_uuid(), $1, provider, kinds, $2, settings, 'on' FROM billing.provider_account WHERE provider = 'stripe' AND club_id = $3")
+            .bind(c.club)
+            .bind(key)
+            .bind(b.w.club)
+            .execute(&c.pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE billing.payment_method SET provider = 'stripe' WHERE account_id = $1").bind(c.accounts[0]).execute(&c.pool).await.unwrap();
+        c.done("POST", "/v1/invoices", json!({ "account_id": c.accounts[0], "lines": [{ "description": "Locker", "amount_minor": OWED }] })).await;
+        let paid = c.done("POST", "/v1/payments", json!({ "account_id": c.accounts[0], "amount_minor": OWED, "how": "stored" })).await;
+        assert_eq!((paid["state"].as_str(), c.owes(0).await), (Some("paid"), 0));
+        clubs.push(c);
+    }
+    let first: Uuid = sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE provider = 'stripe' AND club_id = $1")
+        .bind(b.w.club)
+        .fetch_one(&b.w.pool)
+        .await
+        .unwrap();
+    let until = chrono::NaiveDate::from_ymd_opt(2039, 12, 31).unwrap();
+    for (n, c) in clubs.iter().enumerate() {
+        let (token, payment_ref): (String, String) = sqlx::query_as(
+            "SELECT m.token_ref, p.provider_ref FROM billing.payment p JOIN billing.payment_method m ON m.id = p.method_id WHERE p.account_id = $1 AND p.state = 'paid' AND p.provider_ref IS NOT NULL",
+        )
+        .bind(c.accounts[0])
+        .fetch_one(&c.pool)
+        .await
+        .unwrap();
+        let renewed = About::Renewed { token, label: None, last_four: Some("7777".into()), expires_on: Some(until) };
+        let news = [renewed, disputed(payment_ref)].into_iter().enumerate();
+        let news = news.map(|(i, about)| Notice { id: format!("EVT{n}{i}"), kind: "news".into(), about, seen: Default::default() }).collect();
+        let what = What::Notice { headers: HashMap::new(), body: String::new() };
+        let ask = Ask { id: Uuid::now_v7(), provider_account: first, provider: "stripe".into(), key_name: "pretend".into(), settings: json!({}), what };
+        heard(&crate::common::program(&b.w.app).await, &Heard { ask, said: Answer::Notices(news) }).await.unwrap();
+        let card = c.text("SELECT m.last_four FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND m.last_four IS NOT NULL").await;
+        let reached = n == 0;
+        assert_eq!((card.contains(&"7777".to_string()), c.owes(0).await), (reached, if reached { OWED } else { 0 }), "club {n}");
+    }
+}
+
 /// Something that waits in the bucket, and the news that it should not move any money.
 struct Crossing {
     b: Bucket,
@@ -1731,7 +1778,7 @@ async fn staff_could_not_know(pool: PgPool, way: Way, about: fn(String) -> About
     let pay = json!({ "account_id": b.w.accounts[0], "amount_minor": OWED, "how": "stored", "again": true, "more_than_owed": true });
     if way.server {
         // Long enough to see how the question ends.
-        let app = App { work: Work::Here, asking: Asking::answers_within(Duration::from_secs(60)), ..b.w.app.clone() };
+        let app = App { work: Work::Here, asking: Asking::answers_within(std::time::Duration::from_secs(60)), ..b.w.app.clone() };
         b.w.desk = with_person(&app, EVERYTHING).await;
         b.w.app = app;
         lost(&b, true);

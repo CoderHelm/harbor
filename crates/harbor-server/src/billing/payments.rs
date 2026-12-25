@@ -1627,12 +1627,12 @@ async fn take_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
     Ok(())
 }
 
-/// The accounts of an install that are one at the provider. Several clubs can share a merchant
-/// account, and its notices may all arrive at the address of one of them.
+/// The accounts of an install that are one at the provider. Several clubs can share a merchant account at Adyen, or a key
+/// at Stripe, and its notices may all arrive at the address of one of them.
 pub(super) async fn same_place(tx: &mut PgConnection, account: Uuid) -> Result<Vec<Uuid>> {
     Ok(sqlx::query_scalar(
         "SELECT b.id FROM billing.provider_account a JOIN billing.provider_account b ON b.id = a.id
-           OR (b.provider = a.provider AND b.key_name = a.key_name AND b.settings ->> 'merchant_account' = a.settings ->> 'merchant_account') WHERE a.id = $1",
+           OR (b.provider = a.provider AND a.provider <> 'demo' AND b.key_name = a.key_name AND b.settings ->> 'merchant_account' IS NOT DISTINCT FROM a.settings ->> 'merchant_account') WHERE a.id = $1",
     )
     .bind(account)
     .fetch_all(tx)
