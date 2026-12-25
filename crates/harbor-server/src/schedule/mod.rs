@@ -297,6 +297,10 @@ pub fn differences(before: &impl Serialize, after: &impl Serialize) -> Result<(V
 /// Answers whether it got to the end.
 pub async fn upkeep(app: &App, deadline: Option<Instant>) -> Result<bool> {
     instructors::warn_of_expiry(app).await?;
+    // Before new classes are made, which could stand where others belong.
+    if !crate::zones::put_right(&app.pool, deadline).await? {
+        return Ok(false);
+    }
     patterns::extend_all(app, deadline).await
 }
 

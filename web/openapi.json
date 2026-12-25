@@ -23611,6 +23611,28 @@
           }
         }
       },
+      "CameOff": {
+        "type": "object",
+        "required": [
+          "coach"
+        ],
+        "properties": {
+          "coach": {
+            "type": "string"
+          },
+          "other": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StandsThere",
+                "description": "What they teach then."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "CancelBooking": {
         "type": "object",
         "properties": {
@@ -24347,6 +24369,13 @@
             "type": "string",
             "format": "uuid"
           },
+          "coach": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The coach who came off it."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -24366,6 +24395,17 @@
           "needs_coach": {
             "type": "boolean",
             "description": "It was moved, and its coach teaches somewhere else at that time. It needs another one."
+          },
+          "other": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StandsThere",
+                "description": "What the coach teaches then, or what is in its place."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "record_id": {
             "type": "string",
@@ -46234,6 +46274,36 @@
           }
         }
       },
+      "StandsThere": {
+        "type": "object",
+        "description": "What stands at the hour of a class or a closure. Only its club is named when that is one you do not look after.",
+        "required": [
+          "club",
+          "starts_local"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "starts_local": {
+            "type": "string",
+            "description": "When it begins, on the clock of its club."
+          }
+        }
+      },
       "StepNow": {
         "type": "object",
         "required": [
@@ -47408,6 +47478,17 @@
           "booked": {
             "type": "integer",
             "format": "int32"
+          },
+          "came_off": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CameOff",
+                "description": "Its coach came off it when the rules of a time zone changed, because they teach something else then."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "can": {
             "type": "boolean",

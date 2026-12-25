@@ -20,12 +20,7 @@ pub fn options(connections: u32) -> PgPoolOptions {
             Box::pin(async move { Ok(young) })
         })
         // A database may have newer time zones than this program, after an update was taken back.
-        .after_connect(|db, _| {
-            Box::pin(async move {
-                crate::zones::take_newer(db).await;
-                Ok(())
-            })
-        })
+        .after_connect(|db, _| Box::pin(crate::zones::take_newer(db)))
 }
 
 /// How long to wait for a connection. The default is long enough for a database that was asleep to wake.
@@ -34,16 +29,21 @@ fn patience(seconds: Option<&str>) -> std::time::Duration {
     std::time::Duration::from_secs(seconds.and_then(|s| s.parse().ok()).filter(|s| (1..=25).contains(s)).unwrap_or(25))
 }
 
-/// When a statement was last found to be older than a change of the database.
+/// When a connection was last found to be older than a change it does not know of: of the tables, or of the rules of the time zones.
 static CHANGED: RwLock<Option<Instant>> = RwLock::new(None);
 
 /// A connection keeps how it reads a table. After an update has changed the table, it answers with this error until it is closed.
 pub(crate) fn old_plan(e: &sqlx::Error) -> bool {
     let old = e.as_database_error().is_some_and(|d| d.code().as_deref() == Some("0A000") && d.message().starts_with("cached plan"));
     if old {
-        *CHANGED.write().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        only_new_ones();
     }
     old
+}
+
+/// Every connection made until now is closed when it is next asked for.
+pub(crate) fn only_new_ones() {
+    *CHANGED.write().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
 }
 
 /// Two transactions waited for each other, and the database ended this one. Nothing of it was written.
@@ -74,6 +74,9 @@ pub async fn connect(options: PgConnectOptions, connections: u32) -> anyhow::Res
     self::options(connections).connect_with(options.options(FOR_LISTS).application_name("harbor")).await.context("could not connect to the database")
 }
 
+/// An update waits so long for what is planned ahead. It is many times what a club with a full calendar takes.
+const SETTLES: std::time::Duration = std::time::Duration::from_secs(60);
+
 pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
     apply(&MIGRATIONS, pool).await
 }
@@ -83,7 +86,7 @@ pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
 pub(crate) async fn apply(changes: &Migrator, pool: &PgPool) -> anyhow::Result<()> {
     let mut changes = Migrator::with_migrations(changes.iter().cloned().collect());
     changes.set_ignore_missing(true).run(pool).await.context("the database changes could not be applied")?;
-    crate::zones::settle(pool).await.context("the time zones could not be brought into the database")?;
+    crate::zones::settle(pool, SETTLES).await.context("the time zones could not be brought into the database")?;
     // The database charges none of them until they are read, and the daily work reads them as well.
     if let Err(e) = crate::billing::failures::read_earlier(pool).await {
         tracing::error!(error = %e, "the earlier payments that failed could not be read");

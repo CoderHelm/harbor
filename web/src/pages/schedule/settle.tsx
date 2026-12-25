@@ -23,7 +23,12 @@ export function whyOf(c: Coach, r: Row) {
   return said.charAt(0).toUpperCase() + said.slice(1);
 }
 /** Who cannot teach it, or that nobody was put on it. */
-export const missing = (r: Row) => (r.absent.length ? `${r.absent.map((x) => x.name).join(" and ")} cannot teach.` : "No coach.");
+export const missing = (r: Row) => (r.absent.length ? `${r.absent.map((x) => x.name).join(" and ")} cannot teach.` : r.came_off ? cameOff(r.came_off, r.club) : "No coach.");
+type Off = { coach: string; other?: Schemas["StandsThere"] | null };
+/** What a coach teaches at the hour of a class of this club. */
+export const teachesThen = ({ coach, other }: Off, club: string) => (other ? `${coach} teaches ${[other.name, (!other.name || other.club !== club) && `at ${other.club}`].filter(Boolean).join(" ")} then` : "");
+/** Why a coach came off a class that kept its hour when a time zone changed. */
+const cameOff = (off: Off, club: string) => `${off.other ? `${teachesThen(off, club)}, and` : off.coach} came off it after a time zone changed.`;
 export const nobody = (r: Row) => !r.coaches.length && !r.more;
 
 /** The suggested coaches first, then everybody else who is qualified. Whether those are free Harbor says when it is saved. */

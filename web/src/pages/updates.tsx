@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import api, { ask } from "../api";
+import api, { ask, type Schemas } from "../api";
 import { ago, date, hour, many } from "../format";
+import { teachesThen } from "./schedule/settle";
 import { Button, Facts, Failed, List, Loading, Now, Page, Section } from "../ui";
 
 const FEW = 5;
@@ -8,6 +9,15 @@ const some = (clubs: string[]) => clubs.length > FEW + 1 ? `${clubs.slice(0, FEW
 
 const kinds: Record<string, string> = { session: "Class", hold: "Closure", rental: "Request to rent", away: "Coach away", sign_up: "Sign up opens" };
 const at = (local: string) => `${date(local.slice(0, 10))}, ${hour(local.slice(11))}`;
+
+type Kept = Schemas["ClockMended"];
+/** What is in its place, or whom it needs. */
+function why(c: Kept) {
+  if (c.needs_coach && c.coach && c.other) return `${teachesThen({ coach: c.coach, other: c.other }, c.club)}.`;
+  if (!c.stays) return "";
+  if (!c.other) return "Something else is in its place.";
+  return `${c.other.name ?? "Something else"} is there at ${hour(c.other.starts_local.slice(11))}.`;
+}
 
 /** What was planned ahead when the rules of a time zone changed. There is nothing to say most of the time. */
 function PutRight() {
@@ -18,9 +28,10 @@ function PutRight() {
   return (
     <Section title="After a time zone changed">
       <p className="quiet">{moved > 0 && `${many(moved, "class or other plan", "classes and other plans")} kept the hour ${moved === 1 ? "it was" : "they were"} planned for. `}{stay > 0 && `${many(stay, "plan")} could not be moved, because something else is there. Change ${stay === 1 ? "it" : "them"} by hand.`}</p>
-      <List headed label="Plans after a time zone changed" first="Plan" rows={items} id={(c) => c.id} name={(c) => c.name} sub={(c) => [kinds[c.kind] ?? c.kind, c.club].join(", ")} to={(c) => (c.kind === "session" ? `/schedule?day=${c.at_local.slice(0, 10)}&class=${c.record_id}` : "/schedule")} columns={[
+      <List headed short={(c) => why(c) || undefined} label="Plans after a time zone changed" first="Plan" rows={items} id={(c) => c.id} name={(c) => c.name} sub={(c) => [kinds[c.kind] ?? c.kind, c.club].join(", ")} to={(c) => (c.kind === "session" ? `/schedule?day=${c.at_local.slice(0, 10)}&class=${c.record_id}` : "/schedule")} columns={[
         { name: "Planned for", cell: (c) => at(c.at_local) },
         { name: "Status", phone: true, cell: (c) => (c.stays ? <span className="stands">Now at {at(c.without_local)}</span> : c.needs_coach ? <span className="stands">Needs a coach</span> : "Kept its hour") },
+        ...(items.some((c) => why(c)) ? [{ name: "Why", cell: why }] : []),
       ]} />
       {items.length < moved + stay && <p className="quiet">These are the newest {items.length}.</p>}
     </Section>

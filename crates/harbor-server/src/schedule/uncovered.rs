@@ -24,6 +24,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::zones;
 
 /// How many coaches are named for a class.
 const BEST: usize = 3;
@@ -65,6 +66,8 @@ pub struct Uncovered {
     pub absent: Vec<Teaches>,
     /// Who still teaches it.
     pub present: Vec<Teaches>,
+    /// Its coach came off it when the rules of a time zone changed, because they teach something else then.
+    pub came_off: Option<CameOff>,
     /// Nobody who is there leads it. False when only an assistant is missing.
     pub uncovered: bool,
     /// Whether you may do something about it here.
@@ -83,6 +86,13 @@ pub struct Uncovered {
     pub coaches: Vec<Suggested>,
     /// How many more would do.
     pub more: usize,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CameOff {
+    pub coach: String,
+    /// What they teach then.
+    pub other: Option<zones::StandsThere>,
 }
 
 /// The clubs whose schedule and coaches the caller may know about.
@@ -148,6 +158,16 @@ async fn rows(db: &mut PgConnection, caller: &Caller, all: Vec<Session>, gone: O
     .fetch_all(&mut *db)
     .await?;
     let mut covers: HashMap<Uuid, Asked> = covers.into_iter().map(|c| (c.session_id, c)).collect();
+    let off: Vec<(Uuid, String, Option<Rows<zones::StandsThere>>)> = sqlx::query_as(fixed(format!(
+        "SELECT DISTINCT ON (m.record_id) m.record_id, i.name, {} FROM platform.clock_mended m JOIN bookings.instructor i ON i.id = m.coach_id
+         WHERE m.record_id = ANY($2) AND m.coach_id IS NOT NULL ORDER BY m.record_id, m.made_at DESC",
+        zones::STANDS_THERE
+    )))
+    .bind(sees(caller).unwrap_or(Some(Vec::new())))
+    .bind(&ids)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut off: HashMap<Uuid, CameOff> = off.into_iter().map(|(id, coach, other)| (id, CameOff { coach, other: other.map(|o| o.0) })).collect();
     let on: HashSet<Uuid> = all.iter().flat_map(|s| s.staff.iter().map(|t| t.instructor_id)).collect();
     let sign_in = reached(db, &on.into_iter().collect::<Vec<_>>()).await?;
     let mut found = if find { suggestions(db, &sees(caller)?, &all, &sites).await? } else { Vec::new() }.into_iter();
@@ -164,8 +184,10 @@ async fn rows(db: &mut PgConnection, caller: &Caller, all: Vec<Session>, gone: O
             };
             let cover = covers.remove(&s.id);
             let Found { coaches, more } = found.next().unwrap_or_default();
+            let uncovered = s.needs_coach && present.iter().all(|t| t.role == "assistant");
             Uncovered {
-                uncovered: s.needs_coach && present.iter().all(|t| t.role == "assistant"),
+                came_off: off.remove(&s.id).filter(|_| uncovered && absent.is_empty()),
+                uncovered,
                 can: problem.is_none(),
                 only_ask: problem.is_none() && !writes,
                 problem,

@@ -77,7 +77,12 @@ pub async fn program(app: &App) -> App {
     let pool = harbor::db::options(most)
         .acquire_timeout(app.pool.options().get_acquire_timeout())
         .idle_timeout(std::time::Duration::from_secs(1))
-        .after_connect(|db, _| Box::pin(async move { sqlx::query("SET ROLE harbor_app").execute(db).await.map(drop) }))
+        .after_connect(|db, _| {
+            Box::pin(async move {
+                sqlx::query("SET ROLE harbor_app").execute(&mut *db).await?;
+                sqlx::query("SELECT set_config('harbor.clock', $1, false)").bind(harbor_core::zone::rules().release()).execute(db).await.map(drop)
+            })
+        })
         .connect_lazy_with(owner.as_ref().clone());
     // Closed when the test closes its own, because a database that somebody is connected to cannot be removed.
     tokio::spawn({

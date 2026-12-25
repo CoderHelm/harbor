@@ -4,8 +4,9 @@
 mod common;
 mod town;
 
-use common::with_person;
+use common::{Browser, with_person};
 use harbor::db::migrate;
+use harbor_core::zone;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use town::{Town, at, id};
@@ -27,11 +28,11 @@ async fn shown(t: &Town) -> Vec<(String, String)> {
     .unwrap()
 }
 
-/// As if all of New York had been planned while its clock was thought to be an hour ahead of what it is.
+/// As if all of New York had been planned by a release that thought its clock an hour ahead of what it is.
 async fn by_older_rules(t: &Town) {
     t.sql(
-        "UPDATE platform.zone SET release = '2000a', offsets = ARRAY(SELECT o + 3600 FROM unnest(offsets) WITH ORDINALITY x(o, n) ORDER BY n) WHERE name = 'America/New_York';
-         UPDATE platform.club SET zone_offsets = '{}', clock_release = '2000a' WHERE time_zone = 'America/New_York';
+        "INSERT INTO platform.zone_known SELECT name, '2000a', moments, ARRAY(SELECT o + 3600 FROM unnest(offsets) WITH ORDINALITY x(o, n) ORDER BY n) FROM platform.zone WHERE name = 'America/New_York';
+         SELECT set_config('harbor.clock', '2000a', false);
          DO $$ DECLARE s record; BEGIN
            FOR s IN SELECT s.id FROM bookings.session s JOIN platform.club c ON c.id = s.club_id WHERE c.time_zone = 'America/New_York' AND s.starts_at > now() ORDER BY s.starts_at LOOP
              UPDATE bookings.session SET starts_at = starts_at - interval '1 hour', ends_at = ends_at - interval '1 hour' WHERE id = s.id;
@@ -40,10 +41,32 @@ async fn by_older_rules(t: &Town) {
          UPDATE bookings.space_hold SET starts_at = starts_at - interval '1 hour', ends_at = ends_at - interval '1 hour';
          UPDATE bookings.rental_request SET starts_at = starts_at - interval '1 hour', ends_at = ends_at - interval '1 hour';
          UPDATE bookings.instructor_away SET starts_at = starts_at - interval '1 hour', ends_at = ends_at - interval '1 hour';
-         UPDATE bookings.season SET everyone_opens_at = everyone_opens_at - interval '1 hour';",
+         UPDATE bookings.season SET everyone_opens_at = everyone_opens_at - interval '1 hour';
+         SELECT set_config('harbor.clock', '', false);",
     )
     .await
     .unwrap();
+}
+
+/// A class in Vancouver, as a program saves it whose rules are these. One from before the marks says nothing.
+fn plan(t: &Town, club: uuid::Uuid, name: &str, at: &str, rules: &str) -> String {
+    format!(
+        "SELECT set_config('harbor.clock', '{rules}', false);
+         INSERT INTO bookings.session (id, activity_id, club_id, title, starts_at, ends_at, on_date, capacity) VALUES (gen_random_uuid(), '{}', '{club}', '{name}', '{at}', '{at}'::timestamptz + interval '1 hour', '2030-01-15', 5);
+         SELECT set_config('harbor.clock', '', false);",
+        t.class
+    )
+}
+
+/// The name, the hour on the clock of its club and the version of every class.
+async fn hours(t: &Town) -> Vec<(String, String, i32)> {
+    sqlx::query_as(
+        "SELECT s.title, to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD HH24:MI'), s.version
+         FROM bookings.session s JOIN platform.club c ON c.id = s.club_id ORDER BY 1",
+    )
+    .fetch_all(&t.app.pool)
+    .await
+    .unwrap()
 }
 
 async fn list(t: &Town) -> Value {
@@ -123,7 +146,8 @@ async fn a_coach_who_is_elsewhere_then_comes_off_and_the_class_keeps_its_hour(po
     let class = t.add(&at(9, "18:00"), json!({ "space_id": t.room, "staff": ines })).await;
     by_older_rules(&t).await;
     // Half past four in Denver is half past six in New York.
-    t.add(&at(9, "16:30"), json!({ "club_id": t.other, "staff": ines })).await;
+    let there = t.add(&at(9, "16:30"), json!({ "club_id": t.other, "staff": ines })).await;
+    let coach = there["staff"][0]["name"].clone();
     migrate(&pool).await.unwrap();
 
     let (first, now) = (t.read(&first).await, t.read(&class).await);
@@ -132,6 +156,15 @@ async fn a_coach_who_is_elsewhere_then_comes_off_and_the_class_keeps_its_hour(po
     let told = list(&t).await;
     assert_eq!((told["moved"].as_i64(), told["stay"].as_i64()), (Some(2), Some(0)));
     assert_eq!((&told["items"][0]["record_id"], &told["items"][0]["needs_coach"]), (&class["id"], &json!(true)));
+    let other = json!({ "id": there["id"], "name": there["name"], "club": "Tidewater Foundry", "starts_local": at(9, "16:30") });
+    assert_eq!((&told["items"][0]["coach"], &told["items"][0]["other"]), (&coach, &other));
+    let day = &at(9, "")[..10];
+    let open = format!("/v1/schedule/uncovered?club_id={}&from={day}&to={day}", t.club);
+    let row = t.get(&open).await["classes"][0].clone();
+    assert_eq!((&row["session_id"], &row["came_off"]), (&class["id"], &json!({ "coach": coach, "other": other })), "{row}");
+    // Somebody who only looks after the first club hears where the coach is, and not what they teach there.
+    let here = Browser::staff(&t.app, "one.club@example.com", &[("Administrator", Some(vec![t.club]))]).await.get("/v1/updates/clocks").await.body;
+    assert_eq!(here["items"][0]["other"], json!({ "id": null, "name": null, "club": "Tidewater Foundry", "starts_local": at(9, "16:30") }));
 
     let r = t.change("PATCH", &format!("/v1/schedule/sessions/{}", id(&class)), &now["version"], json!({ "staff": [{ "instructor_id": t.coaches[1] }] })).await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -165,6 +198,9 @@ async fn a_class_whose_room_is_taken_then_stays_and_is_listed_until_a_person_mov
     let first = &told["items"][0];
     assert_eq!((&first["record_id"], first["stays"].as_bool()), (&class["id"], Some(true)));
     assert_eq!((first["at_local"].as_str(), first["without_local"].as_str()), (Some(at(9, "18:00").as_str()), Some(at(9, "17:00").as_str())));
+    assert_eq!((&first["other"]["name"], &first["other"]["starts_local"]), (&json!("New floor"), &json!(at(9, "18:00"))));
+    migrate(&pool).await.unwrap();
+    assert_eq!(t.read(&class).await["version"], was["version"], "it is moved by a person now, and by no later start");
 
     t.sql(&format!("UPDATE bookings.session SET state = 'cancelled', cancel_reason = 'No room' WHERE id = '{}'", id(&class))).await.unwrap();
     assert_eq!(list(&t).await["stay"], 0);
@@ -175,17 +211,11 @@ async fn the_first_start_puts_right_what_the_releases_before_planned(pool: PgPoo
     // Planned by a release that still knew winter hours in Vancouver. No release has brought its rules yet.
     let t = Town::new(pool.clone()).await;
     t.sql("UPDATE platform.club SET time_zone = 'America/Vancouver' WHERE name = 'Tidewater Foundry'").await.unwrap();
-    let add = |club: uuid::Uuid, name: &str, at: &str| {
-        format!(
-            "INSERT INTO bookings.session (id, activity_id, club_id, title, starts_at, ends_at, on_date, capacity) VALUES (gen_random_uuid(), '{}', '{club}', '{name}', '{at}', '{at}'::timestamptz + interval '1 hour', '2030-01-15', 5);",
-            t.class
-        )
-    };
     let all = [
-        add(t.other, "Winter", "2030-01-16T02:00:00Z"),
-        add(t.other, "Copied", "2030-01-16T04:00:00Z"),
-        add(t.other, "Called off", "2030-01-16T06:00:00Z"),
-        add(t.club, "New York", "2030-01-15T23:00:00Z"),
+        plan(&t, t.other, "Winter", "2030-01-16T02:00:00Z", ""),
+        plan(&t, t.other, "Copied", "2030-01-16T04:00:00Z", ""),
+        plan(&t, t.other, "Called off", "2030-01-16T06:00:00Z", ""),
+        plan(&t, t.club, "New York", "2030-01-15T23:00:00Z", ""),
         "UPDATE bookings.session SET state = 'cancelled', cancel_reason = 'Snow' WHERE title = 'Called off';
          INSERT INTO bookings.external_ref (kind, system, value, record_id) SELECT 'session', 'before', 'C-1', id FROM bookings.session WHERE title = 'Copied';"
             .into(),
@@ -193,19 +223,79 @@ async fn the_first_start_puts_right_what_the_releases_before_planned(pool: PgPoo
     ];
     t.sql(&all.concat()).await.unwrap();
     migrate(&pool).await.unwrap();
-    let hours: Vec<(String, String)> = sqlx::query_as(
-        "SELECT s.title, to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD HH24:MI') FROM bookings.session s JOIN platform.club c ON c.id = s.club_id ORDER BY 1",
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    let is = |name: &str| hours.iter().find(|h| h.0 == name).unwrap().1.clone();
-    assert_eq!((is("Winter"), is("New York")), ("2030-01-15 18:00".into(), "2030-01-15 18:00".into()));
-    // Its own system says when it is, and a class that is called off is not planned any more.
-    assert_eq!((is("Copied"), is("Called off")), ("2030-01-15 21:00".into(), "2030-01-15 23:00".into()));
+    // Its own system says when a copied one is, and a class that is called off is not planned any more.
+    let is = [("Called off", "2030-01-15 23:00", 1), ("Copied", "2030-01-15 21:00", 1), ("New York", "2030-01-15 18:00", 1), ("Winter", "2030-01-15 18:00", 2)];
+    assert_eq!(hours(&t).await, is.map(|(name, at, version)| (name.to_string(), at.to_string(), version)));
     let told = list(&t).await;
     assert_eq!(
         (told["moved"].as_i64(), told["items"][0]["name"].as_str(), told["items"][0]["at_local"].as_str()),
         (Some(1), Some("Winter"), Some("2030-01-15T18:00"))
     );
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_an_older_program_plans_after_an_update_was_taken_back_is_put_right_once(pool: PgPool) {
+    let t = Town::new(pool.clone()).await;
+    t.sql("UPDATE platform.club SET time_zone = 'America/Vancouver' WHERE name = 'Tidewater Foundry'").await.unwrap();
+    migrate(&pool).await.unwrap();
+    let now = zone::rules().release();
+    // Six in the evening is an hour earlier by the rules of today.
+    let new = [plan(&t, t.other, "Edited", "2030-01-16T00:00:00Z", now), plan(&t, t.other, "Renamed", "2030-01-16T01:00:00Z", now)];
+    t.sql(&new.concat()).await.unwrap();
+    migrate(&pool).await.unwrap();
+    assert!(hours(&t).await.iter().all(|h| h.2 == 1), "its own are right already");
+
+    // The program before plans one, moves one to eight o'clock and changes a third without moving it.
+    let old = plan(&t, t.other, "Old", "2030-01-16T02:00:00Z", "")
+        + "UPDATE bookings.session SET starts_at = '2030-01-16T04:00:00Z', ends_at = '2030-01-16T05:00:00Z' WHERE title = 'Edited';
+           UPDATE bookings.session SET starts_at = starts_at, ends_at = ends_at, capacity = 9 WHERE title = 'Renamed';";
+    t.sql(&old).await.unwrap();
+    migrate(&pool).await.unwrap();
+    let right = [("Edited", "2030-01-15 20:00", 2), ("Old", "2030-01-15 18:00", 2), ("Renamed", "2030-01-15 18:00", 1)]
+        .map(|(n, h, v)| (n.to_string(), h.to_string(), v));
+    assert_eq!(hours(&t).await, right);
+    let told = list(&t).await;
+    for _ in 0..2 {
+        migrate(&pool).await.unwrap();
+    }
+    assert_eq!((hours(&t).await, list(&t).await), (right.to_vec(), told), "nothing is moved a second time");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_programs_that_start_at_once_move_a_class_once(pool: PgPool) {
+    let t = Town::new(pool.clone()).await;
+    migrate(&pool).await.unwrap();
+    for day in 2..30 {
+        for clock in ["17:00", "18:00", "19:00"] {
+            t.add(&at(day, clock), json!({ "space_id": t.room })).await;
+        }
+    }
+    let before = shown(&t).await;
+    by_older_rules(&t).await;
+    let (one, other, third) = tokio::join!(migrate(&pool), migrate(&pool), migrate(&pool));
+    one.and(other).and(third).unwrap();
+    assert_eq!(shown(&t).await, before);
+    assert_eq!(t.number("SELECT count(*) FROM bookings.session WHERE version = 2").await, 84);
+    assert_eq!(list(&t).await["moved"], 84);
+    assert_eq!(t.events("session.changed").await.iter().filter(|e| e["changed"] == json!(["time"])).count(), 84);
+    assert_eq!(t.number("SELECT sum((after->>'moved')::int)::bigint FROM platform.audit_log WHERE action = 'clock.put_right'").await, 84);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_program_says_by_which_rules_it_plans(pool: PgPool) {
+    let t = Town::new(pool.clone()).await;
+    let ours = harbor::db::connect(pool.connect_options().as_ref().clone(), 1).await.unwrap();
+    migrate(&ours).await.unwrap();
+    let said: Option<String> = sqlx::query_scalar("SELECT platform.clock_said()").fetch_one(&ours).await.unwrap();
+    assert_eq!(said.as_deref(), Some(zone::rules().release()));
+    let none: Option<String> = sqlx::query_scalar("SELECT platform.clock_said()").fetch_one(&pool).await.unwrap();
+    assert_eq!(none, None);
+    // Through the program's own user, as every request.
+    let class = t.add(&at(9, "18:00"), json!({})).await;
+    let mark: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT clock_release FROM bookings.session WHERE id = '{}'", id(&class))))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(mark.as_deref(), Some(zone::rules().release()));
+    ours.close().await;
 }

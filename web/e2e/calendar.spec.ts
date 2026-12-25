@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { Schemas } from "../src/api";
 import { openClub } from "./full-club";
 
 /** The calendar at its full size, against an invented club: no server answers here. */
@@ -197,6 +198,21 @@ test("a class that needs cover is given to a coach who is qualified and free", a
   expect(sent[0]!.path).toBe("/v1/schedule/uncovered");
   // Coaches get no message, so none is asked for.
   expect(sent[0]!.body.classes).toEqual([expect.objectContaining({ action: "assign", tell_members: true, tell_coaches: false })]);
+});
+
+test("a coach who came off a class when a time zone changed is named, with what they teach instead", async ({ page }) => {
+  await page.setViewportSize(wide);
+  await openClub(page);
+  const day = page.waitForResponse("**/v1/schedule?**");
+  await page.goto("/schedule?view=day");
+  const its = ((await (await day).json()) as { sessions: Schemas["ClassSession"][] }).sessions.find((s) => s.on_date === "2027-01-13" && s.starts_local > "2027-01-13T17:00" && s.state !== "cancelled")!;
+  const row: Schemas["Uncovered"] = {
+    session_id: its.id, version: its.version, name: its.name, kind: its.kind, activity_id: its.activity_id, group_id: its.group_id, club: "Tidewater Harbour", club_id: its.club_id, space: its.space, starts_at: its.starts_at, starts_local: its.starts_local, minutes: its.minutes,
+    state: its.state, booked: its.taken, capacity: its.capacity, waiting: its.waiting, absent: [], present: [], uncovered: true, can: true, only_ask: false, asked: [], people: 0, coaches: [], more: 0, came_off: { coach: "Yara Oakes", other: { name: "Deep Water", club: "Tidewater Bay", starts_local: its.starts_local } },
+  };
+  await page.route("**/v1/schedule/uncovered?**", (route) => route.fulfill({ json: { classes: [row], total: 1 } satisfies Schemas["UncoveredClasses"] }));
+  await page.getByRole("button", { name: "4 need cover, 1 no coach" }).click();
+  await expect(page.getByText("Yara Oakes teaches Deep Water at Tidewater Bay then, and came off it after a time zone changed.")).toBeVisible();
 });
 
 test("every class without a coach is given to the first suggestion in one step", async ({ page }) => {

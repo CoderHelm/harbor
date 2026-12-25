@@ -6896,6 +6896,10 @@ export interface components {
             minutes: number;
             starts_local: string;
         };
+        CameOff: {
+            coach: string;
+            other?: components["schemas"]["StandsThere"] | null;
+        };
         CancelBooking: {
             /** @description Why staff let a late cancel go without its cost. */
             waive?: string | null;
@@ -7137,6 +7141,8 @@ export interface components {
             club: string;
             /** Format: uuid */
             club_id: string;
+            /** @description The coach who came off it. */
+            coach?: string | null;
             /** Format: uuid */
             id: string;
             /** @description `session`, `hold`, `rental`, `away` or `sign_up`. */
@@ -7147,6 +7153,7 @@ export interface components {
             name: string;
             /** @description It was moved, and its coach teaches somewhere else at that time. It needs another one. */
             needs_coach: boolean;
+            other?: components["schemas"]["StandsThere"] | null;
             /**
              * Format: uuid
              * @description The id of that class, hold, request, absence or season.
@@ -14574,6 +14581,15 @@ export interface components {
             /** Format: int32 */
             waitlist_left: number;
         };
+        /** @description What stands at the hour of a class or a closure. Only its club is named when that is one you do not look after. */
+        StandsThere: {
+            club: string;
+            /** Format: uuid */
+            id?: string | null;
+            name?: string | null;
+            /** @description When it begins, on the clock of its club. */
+            starts_local: string;
+        };
         StepNow: {
             /** @description What Harbor sees now. */
             evidence: string;
@@ -14968,6 +14984,7 @@ export interface components {
             asked: components["schemas"]["Candidate"][];
             /** Format: int32 */
             booked: number;
+            came_off?: components["schemas"]["CameOff"] | null;
             /** @description Whether you may do something about it here. */
             can: boolean;
             /** Format: int32 */
