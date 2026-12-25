@@ -123,6 +123,7 @@ Harbor looks for work that should be done once an hour and writes down what is n
 | `memberships_late` | Memberships whose day has come were not changed | Search the log of `worker` for `could not be brought up to date` |
 | `events_late` | Your other software has not heard of changes for two hours | Look at the log of `worker` |
 | `who_owes` | The list of who owes was not what the ledger says, and was put right. Nobody was charged by it | The line says which club and how many payers. [Open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
+| `not_banked` | The list of payments that are not in the bank yet was not what the payouts say, and was put right. No money was moved by it | The line says which club and how many rows. [Open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
 | `team_update`, `team_copy`, `team_restore`, `team_end` | Only with many teams: a team could not be updated, copied, put back or thrown away | The line says which team and why |
 | `emergency_sign_in` | The emergency administrator signed in or let staff use a password again, or their two step sign-in was reset | Ask them. If they do not know of it, sign them out under **Settings, Staff** and reset their password |
 | `no_more_teams` | Only with many teams: AWS allows no more of something | The line says of what. Ask AWS for more under **Service Quotas** |

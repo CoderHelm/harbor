@@ -3,8 +3,8 @@ import { type ReactNode, useState } from "react";
 import { useParams } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { useToday } from "../../club";
-import { ago, count, date, many, money } from "../../format";
-import { Area, Button, Choose, type Column, DateField, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, TextButton, Tick, toast, Views } from "../../ui";
+import { ago, date, many, money } from "../../format";
+import { Area, Button, Choose, type Col, DateField, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, TextButton, Tick, toast, Views } from "../../ui";
 import { type ClubLine, OneClub, useCan, useDo, useSettings, WhoCan, wrong, Wrong } from "./shared";
 
 type All = Schemas["BillingSettings"];
@@ -18,15 +18,13 @@ const percent = (ppm: number) => `${new Intl.NumberFormat(undefined, { maximumFr
 /** How a club bills. Each part is changed on its own. */
 const lacks: Record<string, string> = { provider: "a payment provider", address: "an address for invoices" };
 /** With all clubs chosen: what each still needs. */
-const ready = (clubs: ClubLine[]) => {
-  const not = clubs.filter((c) => c.missing.length).length;
-  return {
-    about: not ? `${count(not)} of ${many(clubs.length, "club")} ${not === 1 ? "is" : "are"} not ready to bill.` : `All ${many(clubs.length, "club")} are ready to bill.`,
-    columns: [
-      ...(new Set(clubs.map((c) => c.currency)).size > 1 ? [{ name: "Currency", cell: (c: ClubLine) => c.currency }] : []),
-      { name: "Status", phone: true, cell: (c) => (c.missing.length ? `Needs ${c.missing.map((m) => lacks[m] ?? m).join(" and ")}` : "Ready") },
-    ] satisfies Column<ClubLine>[],
-  };
+const ready = {
+  sort: "-missing,name",
+  views: [{ id: "all", name: "All" }, { id: "not", name: "Not ready", where: ["missing:empty:no"] }],
+  columns: [
+    { key: "missing", name: "Status", width: 360, sort: "missing", cell: (c) => (c.missing.length ? `Needs ${c.missing.map((m) => lacks[m] ?? m).join(" and ")}` : <span className="quiet">Ready</span>), phone: "below" },
+    { key: "currency", name: "Currency", width: 110, cell: (c) => c.currency },
+  ] satisfies Col<ClubLine>[],
 };
 export const Setup = () => <OneClub title="Billing setup" every={ready}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
 
