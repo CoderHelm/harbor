@@ -418,6 +418,11 @@ async fn the_front_desk_sees_its_own_drawers_and_no_payments_of_the_club(pool: P
         r.body
     };
     let point = made(&manager, "/v1/access/points", json!({ "club_id": c.north, "name": "Front desk", "kind": "desk" })).await["id"].clone();
+    // Which ways to pay a club takes is for whoever sets it up.
+    for (who, status) in [(&early, 403), (&books, 403), (&manager, 200)] {
+        let r = who.send("PUT", "/v1/desk/pay-methods", None, Some(json!({ "club_id": c.north, "methods": ["cash"] }))).await;
+        assert_eq!(r.status, status, "{}", r.body);
+    }
     let towel = json!({ "club_id": c.north, "name": "Towel", "barcodes": [], "price_minor": 500, "tax_rate": 0, "counted": false });
     let towel = made(&manager, "/v1/stock", towel).await["id"].clone();
     let account: Uuid =
