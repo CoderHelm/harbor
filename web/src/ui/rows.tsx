@@ -1,0 +1,37 @@
+import { type ReactNode, useMemo, useState } from "react";
+import type { List } from "../lists";
+import { Icon } from "./icon";
+import { type Col, heights, Table, useLayout, usePhone } from "./table";
+
+type Value = string | number | null | undefined;
+
+/** The table of every list, for rows the page has already. */
+export function Rows<T extends { id: string }>({ name, label, rows, first, columns, by, sort: usual, to, hint, words, empty }: {
+  /** Under which its columns are kept. */ name: string; label: string; rows: T[];
+  first: { name: string; width: number; cell: (row: T) => string; sort?: string; also?: (row: T) => string | null | undefined };
+  columns: Col<T>[]; /** What each column is sorted by. */ by: Record<string, (row: T) => Value>; sort: string; to: (row: T) => string;
+  /** With a search, when there are more than a few: what stands in the field, and the words of a row. */ hint?: string; words?: (row: T) => string;
+  /** When nothing fits the search. */ empty?: ReactNode;
+}) {
+  const layout = useLayout(name, columns), phone = usePhone(), [sort, setSort] = useState(usual), [typed, setTyped] = useState("");
+  const shown = useMemo(() => {
+    const asked = typed.toLowerCase().split(/\s+/).filter(Boolean), down = sort.startsWith("-") ? -1 : 1, value = by[sort.replace("-", "")];
+    const fit = asked.length && words ? rows.filter((r) => { const its = words(r).toLowerCase(); return asked.every((w) => its.includes(w)); }) : [...rows];
+    return value ? fit.sort((a, b) => { const x = value(a) ?? "", y = value(b) ?? ""; return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * down; }) : fit;
+  }, [rows, typed, sort, by, words]);
+  const list = { row: (n: number) => shown[n], need: () => undefined, total: { count: shown.length, exact: true }, sums: undefined, markAt: () => undefined, placeOf: async () => 0, answers: `${typed} ${sort}`, ready: true, busy: false, error: undefined, again: () => undefined, loaded: () => shown } as List<T>;
+  return (
+    <div className="list-part">
+      {hint && words && rows.length > 10 && (
+        <div className="tool-row" role="search" aria-label={label}>
+          <span className="search-in"><Icon name="search" size={16} /><input type="search" aria-label={hint} placeholder={hint} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} /></span>
+        </div>
+      )}
+      {!shown.length ? empty ?? <p className="quiet">Nothing fits.</p> : (
+        <div className="table-box" style={{ height: shown.length * (phone ? 60 : heights[layout.layout.density]) + (phone ? 2 : 34) }}>
+          <Table label={label} list={list} first={first} columns={layout.shown.filter((c) => !c.held || rows.some((r) => c.held!(r)))} layout={layout.layout} onLayout={layout.set} sort={sort} onSort={setSort} to={to} />
+        </div>
+      )}
+    </div>
+  );
+}

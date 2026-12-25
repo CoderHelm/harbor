@@ -20,7 +20,7 @@ const pages: Record<string, { path: string; starts: string; says?: Record<string
   "the usual week": { path: "/weekly", starts: "1 class comes back every week at ", says: {
     "schedule/patterns": [{ id, club_id: club.club_id, activity_id: "a", group_id: "g", name: "Morning Flow", at_time: "07:00", minutes: 60, capacity: 20, weekdays: [1, 3], weeks_ahead: 6, starts_on: "2026-01-05", staff: [], gaps: [], makes: true, needs_coach: false, publishes: true, version: 1 }],
   } },
-  "someone on the staff": { path: `/settings/staff/${id}`, starts: who.email, says: { staff: [who], roles: { permissions: [], roles: [] }, "session/options": { links: false, ways: [] } } },
+  "someone on the staff": { path: `/settings/staff/${id}`, starts: who.email, says: { [`staff/${id}`]: who, roles: { permissions: [], roles: [] }, "session/options": { links: false, ways: [] } } },
   "your account": { path: "/account", starts: who.email, says: { "session/profile": { ...who, sessions: [], add_passkey_url: null }, "session/options": { links: false, ways: [] } } },
   "a member": { path: `/members/${member.id}`, starts: "Active" },
 };

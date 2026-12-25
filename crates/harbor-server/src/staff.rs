@@ -191,6 +191,16 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Sta
     Ok(Json(all))
 }
 
+/// One member of the staff.
+#[utoipa::path(get, path = "/v1/staff/{id}", operation_id = "readStaff", tag = "Administration", params(("id" = Uuid, Path)),
+    responses((status = 200, body = StaffMember), (status = 404, body = Problem)))]
+pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<StaffMember>> {
+    let clubs = caller.clubs("staff.manage")?;
+    settle(&app, Some(&[id])).await?;
+    let staff = one(&mut *app.pool.acquire().await?, id, false).await?;
+    if within(&clubs, &staff) { Ok(Json(staff)) } else { Err(Error::not_found("staff member")) }
+}
+
 /// Whether this caller may give, or take, this role at these clubs. Gives its name.
 pub async fn may_hand_out(db: &mut PgConnection, caller: &Caller, role: Uuid, clubs: Option<&[Uuid]>) -> Result<String> {
     let (name, everything, permissions): (String, bool, Vec<String>) =

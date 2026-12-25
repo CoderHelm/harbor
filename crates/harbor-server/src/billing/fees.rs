@@ -21,7 +21,7 @@ use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result, Sent};
 
-const KEY: &str = "booking:";
+pub(super) const KEY: &str = "booking:";
 
 fn key(booking: Uuid) -> String {
     format!("{KEY}{booking}")
@@ -45,7 +45,7 @@ pub(super) struct Fee {
     /// The own payer of the membership they came with. Empty when no person pays for them.
     pub account_id: Option<Uuid>,
     pub membership_id: Option<Uuid>,
-    club_id: Uuid,
+    pub club_id: Uuid,
     /// `not_billed` when the next bill has it, or why it never will by itself.
     reason: String,
 }

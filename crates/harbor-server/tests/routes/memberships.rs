@@ -48,6 +48,8 @@ pub fn routes() -> Vec<Route> {
         // A company belongs to every club. Someone at one club reads it with their own people on its list.
         ("listCompanyAgreements", May("people.read", Its), none()),
         ("listCompanies", Any(money), none()),
+        ("pageCompanies", Any(money), none()),
+        ("markCompanies", Any(money), none()),
         ("findCompany", Any(money), none()),
         ("readCompany", Any(money), none()),
         ("addCompany", person(Both("people.write", "memberships.write")), company()),

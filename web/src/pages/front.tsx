@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { ask, Failure } from "../api";
+import { fetch } from "../release";
 import { countries, likelyCountry } from "../countries";
 import { frontDoor, HOSTING, INSTALL, OURS } from "../hosting";
 import { moment } from "../format";

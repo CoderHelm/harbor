@@ -1,17 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, type Schemas, unknown } from "../../api";
 import { clock } from "../../format";
 import type { Session } from "../../session";
-import { Button, Choose, Effect, Labelled, TextButton, Tick } from "../../ui";
-import { clubNames, full, grouped, guarded, right, type Clubs, why } from "./rights";
+import { Button, Choose, Effect, Labelled, Section, TextButton, Tick } from "../../ui";
+import { briefly, clubNames, full, grouped, guarded, right, type Clubs, why } from "./rights";
 
 export type Staff = Schemas["StaffMember"];
 export type Role = Schemas["Role"];
 export type Grant = Schemas["Grant"];
 export type Club = Schemas["Club"];
 
-export const useStaff = () => useQuery({ queryKey: ["staff"], queryFn: () => ask(api.GET("/v1/staff")), refetchOnMount: "always" });
+/** During an update the server can still be the one that only knows the whole list. */
+const someone = (id: string) => ask(api.GET("/v1/staff/{id}", { params: { path: { id } } })).catch(async (e: unknown) => {
+  const who = unknown(e) && (await ask(api.GET("/v1/staff"))).find((s) => s.id === id);
+  if (who) return who;
+  throw e;
+});
+export const useStaff = (id: string) => useQuery({ queryKey: ["staff", id], queryFn: () => someone(id), enabled: id !== "", refetchOnMount: "always" });
 export const useRoles = () => useQuery({ queryKey: ["roles"], queryFn: () => ask(api.GET("/v1/roles")), refetchOnMount: "always" });
 /** What a key can be given, and which of it is sensitive. */
 export const useKeyRights = () => useQuery({ queryKey: ["keys", "permissions"], queryFn: () => ask(api.GET("/v1/keys/permissions")), staleTime: 300_000 });
@@ -30,6 +36,8 @@ export function when(text: string | null | undefined, never = "Never") {
   if (days === 1) return "Yesterday";
   return (at.getFullYear() === now.getFullYear() ? near : far).format(at);
 }
+
+export const Yes = () => <svg className="yes" width="18" height="18" viewBox="0 0 18 18" role="img" aria-label="Yes"><path d="M3.500 9.500l3.600 3.600L14.500 5" fill="none" stroke="currentColor" strokeWidth="2.200" /></svg>;
 
 /** Something to paste elsewhere, exactly as it is. */
 export function Copy({ label, text, hint }: { label: string; text: string; hint?: string }) {
@@ -58,7 +66,7 @@ export const Beside = ({ children, action }: { children: ReactNode; action?: Rea
 /** Which clubs: all of them, or some by name. */
 export function ClubPicker({ clubs, at, onChange, all = true, error }: { clubs: Club[]; at: Clubs; onChange: (at: string[] | null) => void; all?: boolean; error?: string }) {
   return (
-    <fieldset className="ticks">
+    <fieldset className="right-group">
       <legend>Clubs</legend>
       {all && <Tick label="All clubs" checked={!at} onChange={(e) => onChange(e.target.checked ? null : [])} />}
       {at && clubs.map((c) => <Tick key={c.id} label={c.name} checked={at.includes(c.id)} onChange={(e) => onChange(e.target.checked ? [...at, c.id] : at.filter((x) => x !== c.id))} />)}
@@ -118,6 +126,25 @@ export function Changes({ name, gains, loses, clubs }: { name: string; gains: Ch
   return <>{said(`${name} will be able to`, gains)}{said(`${name} will no longer be able to`, loses)}</>;
 }
 
+/** What a role can do: an area in each row, its rights side by side. Without onChange it only shows them. */
+export function RoleTable({ every, chosen, onChange, session }: { every: string[]; chosen: string[]; onChange?: (p: string[]) => void; session?: Session }) {
+  const has = (p: string) => Boolean(session && p in session.permissions), lacks = onChange && every.some((p) => !has(p));
+  return (
+    <Section title={`Can do ${every.filter((p) => chosen.includes(p)).length} of ${every.length}`}>
+      {lacks && <p className="quiet">What is grey you cannot give, because you do not have it yourself.</p>}
+      <div className="areas">
+        {grouped(every).map((g) => (
+          <div key={g.group} role="group" aria-label={g.group}>
+            <b aria-hidden="true">{g.group}</b>
+            {onChange ? <div>{g.items.map(([p, words]) => <label key={p} className="tick" title={words}><input type="checkbox" disabled={!has(p) && !chosen.includes(p)} checked={chosen.includes(p)} onChange={(e) => onChange(e.target.checked ? [...chosen, p] : chosen.filter((x) => x !== p))} />{briefly(p)}</label>)}</div>
+              : <ul>{g.items.map(([p, words]) => <li key={p} title={words} className={chosen.includes(p) ? "tick" : "tick not"}>{chosen.includes(p) ? <Yes /> : <i aria-hidden="true" />}<span>{briefly(p)}{!chosen.includes(p) && <span className="hidden">, no</span>}</span></li>)}</ul>}
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
 /** Rights to choose from. Those the person choosing does not hold cannot be given away. */
 export function RightsPicker({ every, chosen, onChange, session, forKey }: { every: string[]; chosen: string[]; onChange: (p: string[]) => void; session?: Session; forKey?: Schemas["KeyPermission"][] }) {
   const has = (p: string) => Boolean(session && p in session.permissions);
@@ -127,7 +154,7 @@ export function RightsPicker({ every, chosen, onChange, session, forKey }: { eve
   return (
     <div className="rights">
       {grouped(every, Boolean(forKey)).map((g) => (
-        <fieldset key={g.group} className="ticks">
+        <fieldset key={g.group} className="right-group">
           <legend>{g.group}</legend>
           {g.items.map(([p, words]) => (
             <Tick key={p} label={<span>{words}{!has(p) && <small>You cannot give this, because you do not have it</small>}{marked(p) && <small>Sensitive. {kept(p) ? "Only someone who may do everything can give this to a key." : "Only for programs that need it."}</small>}</span>} disabled={!free(p) && !chosen.includes(p)} checked={chosen.includes(p)}

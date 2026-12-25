@@ -3,8 +3,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderValue, header};
+use axum::middleware::Next;
+use axum::response::Response;
 use axum::routing::get;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -25,8 +27,8 @@ use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps,
 use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{
-    billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people,
-    people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, updates, watch, web,
+    billing, blocks, change, club_find, companies, company_find, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments,
+    overview, people, people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -308,10 +310,14 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(people_find::unpaid))
         .routes(routes!(people_find::unpaid_marks))
         .routes(routes!(staff::list, staff::invite))
+        .routes(routes!(club_find::page))
+        .routes(routes!(club_find::marks))
+        .routes(routes!(company_find::page))
+        .routes(routes!(company_find::marks))
         .routes(routes!(staff_find::page))
         .routes(routes!(staff_find::marks))
         .routes(routes!(staff_find::find))
-        .routes(routes!(staff::update))
+        .routes(routes!(staff::read, staff::update))
         .routes(routes!(staff::sign_out))
         .routes(routes!(staff::second_step))
         .routes(routes!(staff::roles, staff::add_role))
@@ -469,6 +475,8 @@ fn api() -> OpenApiRouter<App> {
         .merge(schedule::routes())
         .routes(routes!(billing::overview::read))
         .routes(routes!(billing::overview::clubs))
+        .routes(routes!(billing::overview::page))
+        .routes(routes!(billing::overview::marks))
         .routes(routes!(billing::runs::list, billing::runs::create))
         .routes(routes!(billing::runs::read, billing::runs::act))
         .routes(routes!(billing::runs::items))
@@ -486,6 +494,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::debts::write_off))
         .routes(routes!(billing::debts::decide))
         .routes(routes!(billing::invoices::find, billing::invoices::create))
+        .routes(routes!(billing::invoice_find::page))
+        .routes(routes!(billing::invoice_find::marks))
         .routes(routes!(billing::invoices::read))
         .routes(routes!(billing::invoices::credit))
         .routes(routes!(billing::invoices::installments))
@@ -632,6 +642,7 @@ pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_cal
          manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     );
     let policy = HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static("default-src 'self'"));
+    let version = HeaderValue::from_str(&crate::version()).ok();
     let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
     routes
         .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
@@ -640,5 +651,17 @@ pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_cal
         .layer(fixed(header::REFERRER_POLICY, "same-origin"))
         .layer(fixed(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"))
         .layer(fixed(header::HeaderName::from_static("cross-origin-opener-policy"), "same-origin"))
+        .layer(axum::middleware::from_fn(move |request: Request, next: Next| says_version(version.clone(), request, next)))
         .layer(CompressionLayer::new())
+}
+
+/// Says to the app which release answers. Not where other websites and their caches read.
+async fn says_version(version: Option<HeaderValue>, request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let ours = path.starts_with("/v1/") && !["public", "published", "me", "oauth"].contains(&path[4..].split('/').next().unwrap_or_default());
+    let mut answer = next.run(request).await;
+    if let Some(version) = version.filter(|_| ours) {
+        answer.headers_mut().insert("x-harbor-version", version);
+    }
+    answer
 }

@@ -244,8 +244,14 @@ impl World {
         sum
     }
 
-    /// What has to be true whatever happened: the ledger is even, and says the provider holds what it took.
+    /// What has to be true whatever happened, in the books and on the pages of somebody who is signed in.
     pub async fn sound(&self) {
+        self.books_are_sound().await;
+        self.clubs_are_told_right().await;
+    }
+
+    /// The ledger is even, and says the provider holds what it took. Nobody has to be signed in for it.
+    pub async fn books_are_sound(&self) {
         assert_eq!(self.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1").await, 0, "the ledger is even");
         assert_eq!(
             self.number(
@@ -272,6 +278,29 @@ impl World {
             0,
             "no number is missing"
         );
+    }
+
+    /// The pages over all clubs say what is found by reading everything.
+    pub async fn clubs_are_told_right(&self) {
+        let slow: Value = sqlx::query_scalar(include_str!("every_club.sql")).bind(vec![self.club]).fetch_one(&self.pool).await.unwrap();
+        let all = self.get("/v1/billing/clubs").await;
+        let line = all.as_array().unwrap().iter().find(|c| c["club_id"] == json!(self.club)).unwrap();
+        for (name, value) in slow.as_object().unwrap() {
+            assert_eq!(&line[name], value, "{name} of a club");
+        }
+        let page = self.get(&format!("/v1/billing/clubs/page?where=id:any:{}", self.club)).await;
+        let row = &page["rows"][0];
+        for (name, value) in row.as_object().unwrap() {
+            assert!(["id", "name", "waits"].contains(&name.as_str()) || &line[name] == value, "{name} on the page: {value}, {}", line[name]);
+        }
+        // The numbers are the lists behind them.
+        let calls = self.get(&format!("/v1/billing/debts?club_id={}&filter=person", self.club)).await;
+        assert_eq!(calls["count"], line["needs_person"], "payers who need a call");
+        let look = self.get(&format!("/v1/payments?club_id={}&state=look&limit=200", self.club)).await["payments"].as_array().unwrap().len();
+        assert_eq!(Some(look as i64), line["look"].as_i64(), "payments to look at");
+        let named = row["left_out"].as_array().is_some_and(|l| !l.is_empty());
+        assert!(!named || row["waits"].as_i64() > Some(0), "a payer is named and not counted: {row}");
+        assert_eq!(self.number("SELECT billing.mend_banked($1)").await, 0, "the list of payments that are not in the bank is what the payouts say");
     }
 
     /// Memberships a finished run says nothing about.
