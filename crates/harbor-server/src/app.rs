@@ -448,6 +448,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(content::page_prices))
         .routes(routes!(content::mark_prices))
         .routes(routes!(content::product_prices))
+        .routes(routes!(content::page_rules))
+        .routes(routes!(content::mark_rules))
         .routes(routes!(content::page_hours))
         .routes(routes!(content::mark_hours))
         .routes(routes!(content::read_item))

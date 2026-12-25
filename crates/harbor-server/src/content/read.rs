@@ -202,7 +202,7 @@ pub async fn list_items(State(app): State<App>, caller: Caller, Query(q): Query<
     Ok(Json(ItemPage { next: items.last().filter(|_| more).map(|i| i.id), items, counts }))
 }
 
-fn says(kind: &Kind, values: &Values, names: &Names) -> std::collections::BTreeMap<String, String> {
+pub(super) fn says(kind: &Kind, values: &Values, names: &Names) -> std::collections::BTreeMap<String, String> {
     let words = |f: &content::Field| match content::ids(values, &f.name)[..] {
         [] | [_] => content::say(f, values.get(&f.name), names),
         ref many => Some(listed(&many.iter().filter_map(|id| names.get(id).cloned()).collect::<Vec<_>>(), &f.label.to_lowercase())),
