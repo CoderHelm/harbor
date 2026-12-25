@@ -379,6 +379,30 @@ async fn someone_at_one_club_sees_and_changes_that_club(pool: PgPool) {
     assert_eq!(desk.post("/v1/roles", json!({ "name": "Mine", "permissions": ["people.read"] })).await.status, 403);
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_front_desk_counts_the_stock_and_never_sets_a_price(pool: PgPool) {
+    let c = clubs(pool).await;
+    let at = Some(vec![c.north]);
+    let manager = Browser::staff(&c.app, "grace@example.com", &[("Club manager", at.clone())]).await;
+    let desk = Browser::staff(&c.app, "hugo@example.com", &[("Front desk", at)]).await;
+    let item = |price: i64| json!({ "club_id": c.north, "name": "Balls", "barcodes": [], "price_minor": price, "tax_rate": 0, "counted": true, "on_hand": 4 });
+    let path = |id: &Value, more: &str| format!("/v1/stock/{}{more}", id.as_str().unwrap());
+
+    assert_eq!(desk.post("/v1/stock", item(500)).await.status, 403);
+    let made = manager.post("/v1/stock", item(500)).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let (balls, version) = (&made.body["id"], made.body["version"].as_i64());
+    assert_eq!(desk.send("PUT", &path(balls, ""), version, Some(item(1))).await.status, 403);
+    let came = desk.post(&path(balls, "/movements"), json!({ "club_id": c.north, "kind": "delivery", "quantity": 6 })).await;
+    assert_eq!((came.status.as_u16(), &came.body["on_hand"], &came.body["price_minor"]), (201, &json!(10), &json!(500)), "{}", came.body);
+    let dearer = manager.send("PUT", &path(balls, ""), came.body["version"].as_i64(), Some(item(600))).await;
+    assert_eq!((dearer.status.as_u16(), &dearer.body["price_minor"]), (200, &json!(600)), "{}", dearer.body);
+    // An item ends at every club, so nobody at one club ends it.
+    for who in [&desk, &manager] {
+        assert_eq!(who.post(&path(balls, "/retire"), json!({})).await.status, 403);
+    }
+}
+
 async fn role(app: &App, name: &str) -> Uuid {
     sqlx::query_scalar("SELECT id FROM platform.role WHERE name = $1").bind(name).fetch_one(&app.pool).await.unwrap()
 }
