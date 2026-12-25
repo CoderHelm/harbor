@@ -15,6 +15,32 @@ async fn next_month(w: &mut World) -> Result<()> {
     Ok(())
 }
 
+/// A step about a debt is refused in the morning of the day on which the next month is billed. The run leaves that card
+/// alone until another day, and in the end everything is paid once.
+#[tokio::test]
+async fn a_step_and_a_run_on_one_day_try_a_refused_card_once() -> Result<()> {
+    const LOCKER: i64 = 2_500;
+    let mut w = World::open(vec![Member::card(); 2]).await?;
+    w.bill().await?;
+    w.until("2031-03-29", true).await?;
+    w.next(1, vec![Next::Refuse("12".into()); 2]).await?;
+    w.rents_a_locker(1, LOCKER).await?;
+    w.charge(1, LOCKER, None).await?.done()?;
+    w.until("2031-03-31", true).await?;
+    let evening = w.now()?;
+    w.days(1).await?;
+    let step = w.ended_since(1, evening).await?;
+    ensure!(step == [(State::Refused, LOCKER)], "no step was refused on this day, so this story shows nothing: {step:?}");
+    w.bill().await?;
+    let tries = w.ended_since(1, evening).await?;
+    ensure!(tries.len() == 1, "TWICE IN A DAY: nobody asked for it, and one card was tried {} times: {tries:?}", tries.len());
+    w.days(9).await?;
+    w.rest().await?;
+    ensure!(w.owes(1).await? == 0, "they still owe {}", w.owes(1).await?);
+    w.holds().await?;
+    w.proven().await
+}
+
 async fn taken_from(w: &World, n: usize) -> Result<Vec<Charge>> {
     Ok(w.book().await?.charges.into_iter().filter(|c| c.shopper == shopper(n) && c.state == State::Taken).collect())
 }

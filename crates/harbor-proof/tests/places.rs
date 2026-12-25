@@ -4,7 +4,8 @@ use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::Event;
 use harbor_proof::places::{Club, FIRST, Month, Places};
 
-/// Three clubs bill in the same moment. Two people pay at two or three of them, with a card for each.
+/// Three clubs bill in the same moment. Two people pay at two or three of them, with a card for each. This says nothing
+/// about one card at several clubs.
 #[tokio::test]
 async fn clubs_that_bill_at_once_take_each_month_once() -> Result<()> {
     let more = vec![Month::new(0, 1, "USD", 4_900), Month::new(0, 2, "USD", 5_900), Month::new(1, 1, "USD", 4_900), Month::new(2, 2, "USD", 5_900)];
@@ -154,6 +155,40 @@ async fn a_dispute_at_one_club_stops_the_card_at_both() -> Result<()> {
 #[tokio::test]
 async fn a_fraud_report_at_one_club_stops_the_card_at_both() -> Result<()> {
     news_at_one_club_stops_the_card_at_both(true).await
+}
+
+/// The provider does not have a card any more, and tells it to the address of one of two clubs that share an account
+/// there. Neither asks for that card again, and both show who did not pay. Somebody else goes on paying at both.
+#[tokio::test]
+async fn a_card_that_is_gone_ends_at_both_clubs() -> Result<()> {
+    let (mut p, theirs, of_another) = one_card_for_two_clubs().await?;
+    for club in [0, 1] {
+        club_bills(&p, club).await?;
+    }
+    p.each_was_taken_once(&[0, 1]).await?;
+    p.card_is_gone(theirs[0]).await?;
+    p.w.days(30).await?;
+    let april = [club_bills(&p, 0).await?, club_bills(&p, 1).await?];
+    p.w.days(8).await?;
+    p.nobody_asks_for_what_is_gone().await?;
+    for club in [0, 1] {
+        p.has_paid(theirs[club], 1).await?;
+        p.is_left_over(theirs[club], &april[club]).await?;
+        p.has_paid(of_another[club], 2).await?;
+    }
+    Ok(())
+}
+
+/// The payer disputes what two clubs took from one card, and the two notices meet at the worst moment. The second waits
+/// for the first. Neither holds what the other needs, and each payment shows its dispute.
+#[tokio::test]
+async fn two_disputes_about_one_card_never_wait_for_each_other() -> Result<()> {
+    let (p, theirs, _) = one_card_for_two_clubs().await?;
+    for club in [0, 1] {
+        club_bills(&p, club).await?;
+    }
+    p.are_disputed_across(theirs).await?;
+    p.each_shows_its_dispute(&p.payments_of(theirs).await?).await
 }
 
 /// Somebody pays at two clubs with one card and disputes all six months so far, while both clubs are charging the card
