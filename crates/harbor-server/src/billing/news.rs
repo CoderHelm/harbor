@@ -21,7 +21,7 @@ const A_DAY: Duration = Duration::hours(20);
 pub async fn look(app: &App) -> Result<()> {
     let places: Vec<Uuid> = sqlx::query_scalar(
         "SELECT DISTINCT ON (a.key_name) a.id FROM billing.provider_account a WHERE a.provider = 'stripe'
-           AND (a.state = 'on' OR EXISTS (SELECT 1 FROM billing.payment p WHERE p.provider_account_id = a.id AND p.created_at > now() - interval '120 days'))
+           AND (a.state = 'on' OR EXISTS (SELECT 1 FROM billing.payment p WHERE p.club_id = a.club_id AND p.provider_account_id = a.id AND p.created_at > now() - interval '120 days'))
          ORDER BY a.key_name, a.state = 'on' DESC, a.id",
     )
     .fetch_all(&app.pool)
