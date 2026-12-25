@@ -7,7 +7,7 @@ import { date, dayIn, moment, money } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
 import { howMuch } from "./share";
-import { type Can, how, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { type Can, how, Sure, useAccounts, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
 const kinds: Record<string, string> = {
@@ -16,7 +16,7 @@ const kinds: Record<string, string> = {
 
 /** The money of one person: what they owe at each club, how they pay, and everything that happened. */
 export function MemberPayments({ person }: { person: string }) {
-  const q = useQuery({ queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })) });
+  const q = useAccounts(person);
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={6} />;
   if (!q.data.length) return <Empty title="Pays for nothing">Somebody else pays for this member, or there is no membership.</Empty>;
@@ -34,7 +34,7 @@ function unpaid(a: Account) {
 /** The button that takes what is owed. `instead` stands there for whoever may not take payments at that club. */
 export function TakeOwed({ person, account, main, instead }: { person: string; account: string; main?: boolean; instead?: ReactNode }) {
   const [paying, setPaying] = useState(false);
-  const q = useQuery({ queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })) });
+  const q = useAccounts(person);
   const a = q.data?.find((x) => x.id === account), can = useCan(a?.club_id ?? "");
   if (q.error || (a && !can("billing.write"))) return instead;
   return <><Button kind={main ? "main" : "blue"} disabled={!a} onClick={() => setPaying(true)}>Take payment</Button>{paying && a && <TakePayment account={a} onClose={() => setPaying(false)} />}</>;
@@ -42,7 +42,7 @@ export function TakeOwed({ person, account, main, instead }: { person: string; a
 
 /** The box on a member's page: how much, what for and since when. The first of them is taken with the button at the top of the page. */
 export function Owes({ person, account: b, many: several, label, first, children }: { person: string; account: Schemas["Account"]; many: boolean; label: string; first?: boolean; children?: ReactNode }) {
-  const q = useQuery({ queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })) });
+  const q = useAccounts(person);
   const a = q.data?.find((x) => x.id === b.id);
   const charges = a ? unpaid(a) : [], oldest = charges.at(-1);
   // The ledger has the day something was written down. Since when it is owed only the debt knows, and of an amount brought over from another system nobody does.

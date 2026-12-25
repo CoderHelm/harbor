@@ -6,6 +6,8 @@ mod adyen;
 mod demo;
 mod stripe;
 
+pub(crate) use stripe::EVENTS as STRIPE_EVENTS;
+
 pub use demo::sign as sign_demo_notice;
 
 use std::collections::HashMap;
