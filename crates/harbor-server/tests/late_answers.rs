@@ -352,6 +352,27 @@ async fn cut_off(pool: PgPool, money_moved: bool) {
     l.w.sound().await;
 }
 
+/// Two servers are up again on the same database, and nobody does anything there.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn servers_ask_by_themselves_what_became_of_a_payment(pool: PgPool) {
+    let l = late(pool, "TOK1", None).await;
+    let harbor = Program::start(&l).await;
+    l.holds_the_answer();
+    let said = harbor.charge(&l).await;
+    drop(harbor);
+    assert_eq!(l.state(id(&said)).await, "sent");
+    sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '1 hour'").execute(&l.w.pool).await.unwrap();
+    common::marks_are_old(&l.w.app.files);
+    let _up = (Program::start(&l).await, Program::start(&l).await);
+    let begun = Instant::now();
+    while l.state(id(&said)).await != "paid" {
+        assert!(begun.elapsed() < Duration::from_secs(120), "it is still open");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert_eq!((l.fake.taken().len(), l.w.owes(0).await), (1, 0));
+    l.w.sound().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_server_that_is_cut_off_after_the_money_moved_takes_it_once(pool: PgPool) {
     cut_off(pool, true).await;

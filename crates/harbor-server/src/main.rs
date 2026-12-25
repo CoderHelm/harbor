@@ -286,16 +286,9 @@ async fn run(command: Command) -> anyhow::Result<()> {
                     }
                 }
             });
-            // Weekly patterns keep making their sessions for as long as Harbor runs.
+            app.start(Job::Schedule).await?;
             let keep = app.clone();
-            tokio::spawn(async move {
-                loop {
-                    if let Err(e) = keep.start(Job::Schedule).await {
-                        tracing::error!(error = %e, "the schedule could not be carried on");
-                    }
-                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
-                }
-            });
+            tokio::spawn(async move { keep.every_hour().await });
             harbor::moving_payments::proving::carry_on(&app).await?;
             // A version published for a later day starts at midnight at its club, whether or not anybody is working then.
             let clock = app.clone();

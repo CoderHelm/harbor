@@ -158,29 +158,35 @@ impl App {
             Job::Export(id) => Box::pin(export::run(self, id)).await?,
             Job::Turn(id) => Box::pin(turn::run(self, id)).await?,
             Job::Follow => self.follow().await?,
-            Job::Memberships => {
-                if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
-                    self.queue(job).await?;
-                }
-            }
+            Job::Memberships => Box::pin(self.keep_memberships(deadline)).await?,
             Job::PriceIncrease(id) => {
                 if !Box::pin(memberships::increases::run(self, id, deadline)).await? {
                     self.queue(job).await?;
                 }
             }
             Job::Tidy => {
-                Box::pin(tidy(self)).await?;
+                // The others are done as well when something goes wrong in one part.
+                let mut failed = None;
+                let mut went = |what: &str, done: Result<()>| {
+                    if let Err(e) = done {
+                        tracing::error!(what, error = %e, "part of the hourly work failed");
+                        failed.get_or_insert(e);
+                    }
+                };
+                went("old files and records", Box::pin(tidy(self)).await);
                 if self.team.is_some() {
                     // A server with many teams has no shorter clock for this.
-                    self.follow().await?;
+                    went("what others are waited for", self.follow().await);
                 }
-                if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
-                    self.queue(Job::Memberships).await?;
-                }
+                went("memberships", Box::pin(self.keep_memberships(deadline)).await);
                 Box::pin(billing::daily(self)).await;
-                Box::pin(moving_payments::proving::carry_on(self)).await?;
-                Box::pin(self.keep_schedule(deadline)).await?;
+                went("cards that are looked up", Box::pin(moving_payments::proving::carry_on(self)).await);
+                went("schedule", Box::pin(self.keep_schedule(deadline)).await);
                 Box::pin(watch::look(self)).await;
+                if let Some(e) = failed {
+                    self.publish().await;
+                    return Err(e);
+                }
             }
             Job::Schedule => Box::pin(self.keep_schedule(deadline)).await?,
             Job::Preview(id) => Box::pin(billing::runs::preview(self, id)).await?,
@@ -198,6 +204,20 @@ impl App {
         }
         self.publish().await;
         Ok(())
+    }
+
+    /// Does the hourly work for as long as this program runs. On AWS a clock starts it. Servers that share a database may
+    /// do it at the same time, since each part looks again at what it changes once it holds it.
+    pub async fn every_hour(&self) {
+        // Soon after the start, for a server that never runs for an hour.
+        let mut wait = Duration::from_secs(60);
+        loop {
+            tokio::time::sleep(wait).await;
+            if let Err(e) = self.run(Job::Tidy, None).await {
+                tracing::error!(error = %e, "the hourly work was not finished");
+            }
+            wait = Duration::from_secs(3600);
+        }
     }
 
     /// Billing runs nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, and card readers.
@@ -222,6 +242,13 @@ impl App {
             tracing::error!(error = %e, "could not ask the card readers");
         }
         fed
+    }
+
+    async fn keep_memberships(&self, deadline: Option<Instant>) -> Result<()> {
+        if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
+            self.queue(Job::Memberships).await?;
+        }
+        Ok(())
     }
 
     async fn keep_schedule(&self, deadline: Option<Instant>) -> Result<()> {
