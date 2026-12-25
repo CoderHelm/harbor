@@ -793,12 +793,17 @@ test("a drawer that does not add up asks what happened", async () => {
   await page.getByRole("button", { name: "Count and close" }).first().click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Total cash in the drawer").fill("1");
-  await expect(dialog.getByText("Short", { exact: true })).toBeVisible();
-  await pictures("drawer-count");
+  // What should be in it is not said before the count, nor how much is missing.
+  await expect(dialog).not.toContainText(/short|over|taken/i);
   await dialog.getByRole("button", { name: "Close drawer" }).click();
-  await expect(dialog.getByRole("button", { name: "Close drawer" })).toBeVisible();
+  await expect(dialog.getByText("This is not what should be in the drawer.")).toBeVisible();
+  await expect(dialog).not.toContainText(/short|\d\.\d\d/i);
+  await pictures("drawer-count");
   await dialog.getByLabel("What happened").fill("Banked at noon");
   await dialog.getByRole("button", { name: "Close drawer" }).click();
+  await expect(page.getByRole("dialog", { name: "The drawer is closed" }).getByText("Short", { exact: true })).toBeVisible();
+  await pictures("drawer-counted");
+  await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).last().click();
   await expect(page.getByRole("table", { name: "Counted drawers" })).toContainText("short");
 });
 
