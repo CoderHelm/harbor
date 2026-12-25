@@ -193,6 +193,13 @@ CREATE OR REPLACE FUNCTION billing.steps_left(d billing.debt_case) RETURNS SETOF
     AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done x WHERE x.case_id = d.id
       AND (x.step_id = s.id OR (x.action = s.action AND x.message IS NOT DISTINCT FROM s.message AND x.after_days = s.after_days)))
 $$;
+CREATE OR REPLACE FUNCTION billing.tried_today(payer uuid, method uuid, club uuid, asked_for text, item uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT NOT billing.by_a_person(asked_for) AND EXISTS (
+    SELECT 1 FROM billing.payment p JOIN billing.account a ON a.id = p.account_id JOIN platform.club c ON c.id = a.club_id WHERE a.id <> payer AND p.method_id = ANY (billing.same_card(method)) AND p.state = 'declined'
+      AND platform.local(coalesce(p.settled_at, p.created_at), c.zone_moments, c.zone_offsets)::date = billing.today(a.club_id)
+    UNION ALL SELECT 1 FROM billing.payment p WHERE p.account_id = payer AND p.method_id = method AND p.tried_on = billing.today(club)
+      AND (asked_for <> 'run' OR p.cause <> 'run' OR p.state <> 'paid' OR EXISTS (SELECT 1 FROM billing.run_item WHERE id = item AND held_back)))
+$$;
 CREATE OR REPLACE VIEW billing.not_banked_now AS
   SELECT p.id AS payment_id, p.club_id, p.how IN ('card', 'bank') AS by_card, p.provider_account_id, coalesce(p.settled_at, p.created_at) AS since,
     coalesce(p.received_on, platform.local(p.settled_at, c.zone_moments, c.zone_offsets)::date) AS taken_on
@@ -206,3 +213,13 @@ CREATE OR REPLACE VIEW billing.payout_usual_now AS
     FROM billing.payout o JOIN billing.payout_line l ON l.payout_id = o.id AND l.kind = 'payment' JOIN billing.payment p ON p.id = l.payment_id JOIN platform.club c ON c.id = p.club_id
     WINDOW every AS (PARTITION BY o.provider_account_id)) x
   WHERE arrived_on > last - 90 GROUP BY provider_account_id, first;
+CREATE OR REPLACE VIEW memberships.endless_freeze AS
+  SELECT m.id AS membership_id, m.club_id, m.account_id,
+    coalesce(h.person_id, (SELECT person_id FROM billing.account WHERE id = m.account_id)) AS person_id,
+    CASE WHEN NOT f.undated THEN f.starts_on END AS since,
+    coalesce(f.fee_minor, 0) AS fee_minor,
+    f.code IS NULL AS moved_in
+  FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id CROSS JOIN LATERAL (SELECT platform.local(now(), c.zone_moments, c.zone_offsets)::date AS today) t
+  LEFT JOIN memberships.membership_freeze f ON f.membership_id = m.id AND f.starts_on <= t.today AND (f.ends_on IS NULL OR f.ends_on >= t.today)
+  LEFT JOIN LATERAL (SELECT person_id FROM memberships.membership_person WHERE membership_id = m.id ORDER BY (role = 'holder') DESC, starts_on DESC, id LIMIT 1) h ON true
+  WHERE m.state = 'frozen' AND f.ends_on IS NULL;

@@ -177,6 +177,21 @@ async fn a_first_day_from_before_the_update_stays(pool: PgPool) {
     assert_eq!(day.to_string(), "2026-03-01");
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nothing_in_the_database_asks_postgresql_for_a_zone(pool: PgPool) {
+    let asks: Vec<String> = sqlx::query_scalar(
+        "SELECT x.name FROM (
+           SELECT p.oid::regprocedure::text AS name, p.prosrc AS text FROM pg_proc p WHERE p.pronamespace::regnamespace::text NOT IN ('pg_catalog', 'information_schema')
+           UNION ALL SELECT format('%I.%I', schemaname, viewname), definition FROM pg_views WHERE schemaname NOT IN ('pg_catalog', 'information_schema')) x
+         WHERE regexp_replace(x.text, 'AT TIME ZONE ''UTC''', '', 'gi') ~* 'AT TIME ZONE|pg_timezone' ORDER BY 1",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    // Before Harbor has brought its rules, there is nobody else to ask.
+    assert_eq!(asks, ["platform.zone_named(text)"], "a step brought these. Write them again in a new step with platform.local(at, c.zone_moments, c.zone_offsets)");
+}
+
 /// Where PostgreSQL is still asked for a time zone by its name, and how often. These only list and show. Take a line away
 /// when its file is done, and never add one: write platform.local(at, c.zone_moments, c.zone_offsets) or platform.moment(at, ...).
 const STILL_ASKED: &[(&str, usize)] = &[
