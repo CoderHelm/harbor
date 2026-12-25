@@ -18,7 +18,7 @@ Harbor is where a club keeps its members, sells and changes memberships, plans c
 ## Back office
 
 - **The schedule.** Classes, coaches, rooms, lessons, camps and leagues, planned weeks ahead.
-- **The monthly bills.** You see who will pay what, and why it is not the same as last month, before the run starts.
+- **The monthly bills.** Harbor bills every payer on the billing day of the club. Three days before you can see who will pay what, and why it is not the same as last month.
 - **Who did it.** Every change says who made it, and when.
 
 [Try the demo](look-around.md) to see all of this in an invented club. It works on a phone.

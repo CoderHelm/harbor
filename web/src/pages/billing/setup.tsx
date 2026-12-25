@@ -5,6 +5,7 @@ import api, { ask, sure, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { ago, date, many, money } from "../../format";
 import { Area, Button, Choose, type Col, DateField, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, TextButton, Tick, toast, Views } from "../../ui";
+import { BillingDay } from "./by-itself";
 import { type ClubLine, OneClub, useCan, useDo, useSettings, WhoCan, wrong, Wrong } from "./shared";
 
 type All = Schemas["BillingSettings"];
@@ -16,13 +17,13 @@ const kinds: Record<string, string> = { asset: "What the club holds", liability:
 const percent = (ppm: number) => `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(ppm / 10_000)}%`;
 
 /** How a club bills. Each part is changed on its own. */
-const lacks: Record<string, string> = { provider: "a payment provider", address: "an address for invoices" };
+const lacks: Record<string, string> = { provider: "a payment provider", address: "an address for invoices", by_itself: "a decision about monthly billing" };
 /** With all clubs chosen: what each still needs. */
 const ready = {
   sort: "-missing,name",
   views: [{ id: "all", name: "All" }, { id: "not", name: "Not ready", where: ["missing:empty:no"] }],
   columns: [
-    { key: "missing", name: "Status", width: 360, sort: "missing", cell: (c) => (c.missing.length ? `Needs ${c.missing.map((m) => lacks[m] ?? m).join(" and ")}` : <span className="quiet">Ready</span>), phone: "below" },
+    { key: "missing", name: "Status", width: 360, sort: "missing", cell: (c) => (c.missing.length ? `Needs ${new Intl.ListFormat("en").format(c.missing.map((m) => lacks[m] ?? m))}` : <span className="quiet">Ready</span>), phone: "below" },
     { key: "currency", name: "Currency", width: 110, cell: (c) => c.currency },
   ] satisfies Col<ClubLine>[],
 };
@@ -36,7 +37,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
     <Page title="Billing setup" about={club.name}>
       <Views label="Billing setup" items={views.map(([key, name]) => ({ to: key ? `/billing-setup/${key}` : "/billing-setup", name, end: !key }))} />
       {!["companies", "journal"].includes(view) && <WhoCan to="change this" needs={["settings.manage"]} club={club.id} />}
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : view === "provider" ? <Providers all={q.data} /> : view === "debts" ? <Steps all={q.data} /> : view === "accounts" ? <Accounts all={q.data} /> : view === "companies" ? <Companies /> : view === "journal" ? <Journal club={club} /> : <General all={q.data} />}
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : view === "provider" ? <Providers all={q.data} /> : view === "debts" ? <Steps all={q.data} /> : view === "accounts" ? <Accounts all={q.data} /> : view === "companies" ? <Companies /> : view === "journal" ? <Journal club={club} /> : <><BillingDay club={club.id} zone={club.time_zone} /><General all={q.data} /></>}
     </Page>
   );
 }
@@ -51,7 +52,7 @@ function General({ all }: Shown) {
         ["Made out by", s.legal_name ?? all.club], ["Address", s.address && <span className="lines">{s.address}</span>], ["Tax number", s.tax_number], ["Numbers", `${s.invoice_prefix}00001 and ${s.credit_prefix}00001`], ["At the end", s.invoice_note],
         ["Time to pay", s.terms_days ? many(s.terms_days, "day") : "At once"], ["Days of grace", many(s.grace_days, "day")], ["Prices", s.prices_include_tax ? "Include tax" : "Are before tax"],
         ["Booking fees go to", all.accounts.find((a) => a.code === s.fee_ledger_code)?.name ?? s.fee_ledger_code], ["Tax on booking fees", all.tax_categories.find((t) => t.code === (s.fee_tax ?? s.default_tax))?.name],
-        ["Refunds by staff", `Up to ${money(s.refund_limit_minor, all.currency)} for each payment`], ["Billing runs", s.approve_runs ? "Somebody else approves each one" : "Start without approval"],
+        ["Refunds by staff", `Up to ${money(s.refund_limit_minor, all.currency)} for each payment`], ["Billing runs", s.approve_runs ? "Wait until somebody approves them" : "Start without approval"],
       ]} />
       {editing && <EditGeneral all={all} onClose={() => setEditing(false)} />}
     </Section>
@@ -80,7 +81,7 @@ function EditGeneral({ all, onClose }: Shown & { onClose: () => void }) {
           <Choose label="Tax on booking fees" name="fee_tax" defaultValue={s.fee_tax ?? ""} error={bad("fee_tax")}><option value="">As usual</option>{all.tax_categories.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}</Choose>
         </div>
         <MoneyField label="Refunds by staff up to" currency={all.currency} value={limit} onChange={setLimit} error={bad("refund_limit_minor")} />
-        <div><Tick label="Prices include tax" name="prices_include_tax" defaultChecked={s.prices_include_tax} /><Tick label="Somebody else approves each billing run" name="approve_runs" defaultChecked={s.approve_runs} /></div>
+        <div><Tick label="Prices include tax" name="prices_include_tax" defaultChecked={s.prices_include_tax} /><Tick label="Somebody approves each billing run before it starts" name="approve_runs" defaultChecked={s.approve_runs} /></div>
         <Wrong error={save.error} fields={fields} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending}>Save changes</Button></footer>
       </form>

@@ -75,7 +75,7 @@ All of it can be tried, with the pretend provider. No real card is ever asked fo
 | Links to pay, card readers and the test of a connection | Work with the pretend provider where it has them. It has no card readers. For any other provider the answer is that the demo takes no real money |
 | Provider keys | There are none. A demo on AWS has neither the secret for them nor the function that calls providers |
 | Notices from providers | Only a visitor's own browser reaches their copy, so a provider's notice is turned away |
-| Billing runs | A visitor can look at, start, pause and finish one. The worker does it inside the copy |
+| Billing runs | A visitor can look at the next one, start it early, pause it and finish it. The worker does it inside the copy |
 | Debts, installments and payouts | The nightly work does not run, because a copy lasts three hours. The invented clubs come with some of each |
 | Invoices, statements and the journal | Shown and downloaded. Harbor sends none of them by itself, in a demo or anywhere else |
 

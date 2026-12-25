@@ -144,8 +144,8 @@ Choose a day right after a run of the old system, never the middle of one.
 2. Bring in the last files, look up what changed, and compare the last run once more.
 3. Switch in the club's move. Harbor now runs the club, and still charges nobody.
 4. Go through the bills that fell due since the last import, and say for each who billed it. What the old system billed, Harbor never bills again. What it did not, Harbor bills from the first of those days.
-5. **Confirm that the old system bills none of the payers on the list any more.** Harbor refuses while anything under [Look at what is left](#proving-it) is neither fixed nor taken on by name. It charges from the day you confirm, as the calendar at the club has it.
-6. Work out the run. Each membership is billed from the day after it is paid through, so a run in the middle of a month charges only what is not paid yet.
+5. **Confirm that the old system bills none of the payers on the list any more.** Harbor refuses while anything under [Look at what is left](#proving-it) is neither fixed nor taken on by name. It charges from the day you confirm, as the calendar at the club has it. Here you also choose whether Harbor bills the club by itself after the first run.
+6. Work out the first run. Each membership is billed from the day after it is paid through, so a run in the middle of a month charges only what is not paid yet.
 7. Somebody else approves the first run. Compare it with the old system's last one on the same page.
 8. **Charge a few first.** The first run always starts with a small group you choose. Look at them in Harbor and at the provider.
 9. Press **Go on** for the rest. **Stop** works at any time: charges on their way finish, and no new ones begin.

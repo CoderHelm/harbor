@@ -119,7 +119,9 @@ Harbor looks for work that should be done once an hour and writes down what is n
 
 | Word | What it means | What to do |
 | --- | --- | --- |
-| `billing_stopped` | A billing run has not moved for two hours | Open the run under **Billing**. If it stands still, look at the log of `worker` |
+| `billing_stopped` | A monthly run did not start by itself, or paused, or has not moved for two hours. The line names the club and the month | Open the run under **Billing**. It says why. Put right what it names or start it yourself. If it stands still without a reason, look at the log of `worker` |
+| `billing_waits` | A monthly run waits for approval, or left out some payers after several tries | Approve the run under **Billing**, or look at the payers under **Needs attention** there |
+| `billing_below` | A monthly run came to far less than the month before | Open the run under **Billing**. It names the reasons. See whether anybody is missing |
 | `memberships_late` | Memberships whose day has come were not changed | Search the log of `worker` for `could not be brought up to date` |
 | `events_late` | Your other software has not heard of changes for two hours | Look at the log of `worker` |
 | `who_owes` | The list of who owes was not what the ledger says, and was put right. Nobody was charged by it | The line says which club and how many payers. [Open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |

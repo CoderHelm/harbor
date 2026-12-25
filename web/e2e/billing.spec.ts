@@ -356,6 +356,35 @@ test("a payer who comes back while the bank is asked sees that it is on its way"
   await expect(page.getByRole("heading", { name: "Thank you, this is paid" })).toBeVisible({ timeout: 15_000 });
 });
 
+test("the next month is billed by itself, and nobody has to press anything", async ({ page }) => {
+  await chooseClub(page);
+  await page.goto("/billing");
+  const next = page.getByRole("region", { name: "Next run" });
+  await expect(next.getByRole("heading", { name: /^Next run: .+, by itself$/ })).toBeVisible();
+  for (const says of ["Payers", "Total", "Difference to last month", "Needs attention"]) await expect(next.getByText(says, { exact: true })).toBeVisible();
+  await expect(next.getByText("Not yet known")).toHaveCount(0);
+  await sound(page, "billing by itself");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await next.getByRole("button", { name: "Pause" }).click();
+  await expect(page.getByRole("heading", { name: "Nothing is billed by itself" })).toBeVisible();
+  await page.getByRole("button", { name: "Go on" }).click();
+  await expect(next).toBeVisible();
+  await next.getByRole("link", { name: "Run now" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: /^Bill / })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  await page.goto("/billing-setup");
+  await expect(page.getByText(/^On the 1st at 6:00.AM Harbor bills [A-Z][a-z]+ and charges what is stored\.$/)).toBeVisible();
+  await page.getByRole("button", { name: "Change" }).first().click();
+  await dialog.getByLabel("Day of the month").fill("31");
+  await expect(dialog.getByText("From 1 to 28.")).toBeVisible();
+  await dialog.getByLabel("Day of the month").fill("5");
+  await expect(dialog.getByText(/^On the 5th at 6:00/)).toBeVisible();
+  await page.screenshot({ path: "shots/billing-by-itself-choice.png" });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
 test("whoever may only look sees who can do the rest", async ({ page }) => {
   await chooseClub(page);
   await page.route("**/v1/session", async (route) => {
@@ -365,8 +394,8 @@ test("whoever may only look sees who can do the rest", async ({ page }) => {
   const debt = (await debts(page)).find((d) => d.person_id)!, open = (await runs(page)).find((r) => r.state === "ready")!;
   const { invoices } = await get<{ invoices: { id: string }[] }>(page, "/v1/invoices?state=open&limit=1");
   const tries: [string, string, string[]][] = [
-    ["/billing", "Take payments, send bills and refund up to the club's limit", ["Compare with another system"]],
-    [`/billing/${open.id}`, "Take payments, send bills and refund up to the club's limit", ["Start billing", "Approve", "More"]],
+    ["/billing", "Take payments, send bills and refund up to the club's limit", ["Compare with another system", "Pause", "Run now"]],
+    [`/billing/${open.id}`, "Take payments, send bills and refund up to the club's limit", ["Start billing", "Run now", "Approve", "More"]],
     [`/members/${debt.person_id}/payments`, "Take payments, send bills and refund up to the club's limit", ["Take payment", "Remove", "Use first"]],
     [`/invoices/${invoices[0]!.id}`, "Take payments, send bills and refund up to the club's limit", ["Take payment", "More"]],
     ["/matching", "Take payments, send bills and refund up to the club's limit", ["Record a deposit"]],

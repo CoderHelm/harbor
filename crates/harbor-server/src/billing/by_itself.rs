@@ -403,9 +403,11 @@ pub async fn look(app: &App) -> Result<()> {
     }
     // A run that paused because of trouble, and one that reached its end without a few payers.
     let told: Vec<(Uuid, String, NaiveDate, String, i64)> = sqlx::query_as(
-        "UPDATE billing.run r SET told_at = now() FROM platform.club c, LATERAL (SELECT count(*) AS n FROM billing.run_item i WHERE i.run_id = r.id AND i.tries > 0 AND (i.state = 'held' OR i.held_back)) o
-         WHERE c.id = r.club_id AND r.by_itself AND r.told_at IS NULL AND (r.state = 'paused' AND r.failure IS NOT NULL OR r.state = 'done' AND r.rest_of IS NULL AND o.n > 0)
-         RETURNING r.id, c.name, r.period_start, r.state, o.n",
+        "WITH found AS (
+           SELECT r.id, c.name, o.n FROM billing.run r JOIN platform.club c ON c.id = r.club_id
+           CROSS JOIN LATERAL (SELECT count(*) AS n FROM billing.run_item i WHERE i.run_id = r.id AND i.tries > 0 AND (i.state = 'held' OR i.held_back)) o
+           WHERE r.by_itself AND r.told_at IS NULL AND (r.state = 'paused' AND r.failure IS NOT NULL OR r.state = 'done' AND r.rest_of IS NULL AND r.finished_at > now() - interval '2 days' AND o.n > 0))
+         UPDATE billing.run r SET told_at = now() FROM found f WHERE r.id = f.id AND r.told_at IS NULL RETURNING r.id, f.name, r.period_start, r.state, f.n",
     )
     .fetch_all(&app.pool)
     .await?;

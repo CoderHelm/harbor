@@ -45,7 +45,7 @@ The times suit a club that opens at 7:00. Move every line together if yours open
 | --- | --- | --- | --- |
 | The same day | The people who pay are off the billing of the old system, and a person confirmed it in Harbor. Until then Harbor charges nobody | | |
 | Every day for a week | Open the daily check and write what you saw | | |
-| The first billing day | Look at the run before it is approved, and at a few bills after it | | |
+| The first billing day | Work out the first run, look at it before it is approved, and at a few bills after it | | |
 | When that month has closed | Close the move | | |
 
 ## The rehearsal

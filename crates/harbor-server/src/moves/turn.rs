@@ -662,7 +662,7 @@ pub struct Confirm {
     /// How many payers are on the list you worked through. Harbor refuses when its list has another number.
     pub payers: i64,
     /// Whether Harbor bills the club by itself from its second run on. The first one is started by a person. Left out, nothing is
-    /// decided. It counts when the whole club moved.
+    /// decided. It counts when the whole club moved, and takes `settings.manage`.
     #[serde(default)]
     pub bills_by_itself: Option<bool>,
 }
@@ -675,6 +675,9 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
     }
     caller.proved_person()?;
     let Json(body) = body?;
+    if body.bills_by_itself.is_some() {
+        caller.need("settings.manage")?;
+    }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/confirm"));
     let tx = &mut change.tx;
     not_long(tx).await?;

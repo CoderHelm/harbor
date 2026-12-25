@@ -1,11 +1,12 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
-import { choose, useOnly } from "../../club";
-import { count, date, many, money, month } from "../../format";
+import { choose, useOnly, useZone } from "../../club";
+import { count, date, many, momentIn, money, month } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Search, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
 import { feeWords, SettleFee, settles } from "./account";
+import { Reasons } from "./by-itself";
 import { Comparisons } from "./compare";
 import { runWord } from "./runs";
 import { how, NothingHere, signed, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
@@ -49,20 +50,22 @@ export function RunPage() {
   return <Worked key={r.id} run={r} named={named} />;
 }
 
-const said = (r: Run) => (r.kind === "compare" ? "Only to compare. It cannot bill anyone." : r.state === "ready" ? "Nobody has been billed yet." : r.state === "done" ? `Done on ${date((r.finished_at ?? r.created_at).slice(0, 10))}.` : `${runWord[r.state]}.`);
+const said = (r: Run, zone?: string) => (r.by_itself && r.state === "ready" && r.due_at && !r.stopped && !(r.needs_approval && !r.approved_by) ? `Harbor bills it by itself${zone ? ` on ${momentIn(r.due_at, zone)}` : ""}.` : r.kind === "compare" ? "Only to compare. It cannot bill anyone." : r.state === "ready" ? "Nobody has been billed yet." : r.state === "done" ? `Done on ${date((r.finished_at ?? r.created_at).slice(0, 10))}.` : `${runWord[r.state]}.`);
 
 function Worked({ run: r, named }: { run: Run; named: string }) {
   const [params, setParams] = useSearchParams();
   const pick = (name: string, value: string) => setParams(params.get(name) === value ? {} : { [name]: value }, { replace: true, preventScrollReset: true });
   const opens = (name: string, value: string, words: ReactNode) => <button type="button" className="link" aria-pressed={params.get(name) === value} onClick={() => { pick(name, value); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }}>{words}</button>;
-  const c = r.currency, can = useCan(r.club_id), waits = r.needs_approval && !r.approved_by && r.state === "ready";
+  const c = r.currency, can = useCan(r.club_id), zone = useZone(r.club_id), waits = r.needs_approval && !r.approved_by && r.state === "ready";
   const next = waits ? "approve it" : { ready: "start billing", running: "pause it", paused: "go on billing" }[r.state];
   return (
-    <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${said(r)}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} />}>
+    <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${said(r, zone)}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} />}>
       {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}</p></Now>}
       {r.kind === "bill" && next && <WhoCan to={next} needs={waits ? ["billing.write", "billing.refund"] : ["billing.write"]} club={r.club_id} />}
       {["running", "paused"].includes(r.state) && <Progress run={r} />}
-      {waits && <Now title="Somebody else has to approve this run"><p>Whoever worked it out cannot approve it.</p></Now>}
+      {r.stopped && r.state === "ready" && <Now problem title="Harbor did not start this run"><Reasons of={r.stopped} /><p>Nobody has been billed. Put right what is named, and Harbor starts it within the hour. If it is right as it is, start it yourself.</p></Now>}
+      {r.far_below && <Now title="Far less than the month before"><p>{r.far_below}</p></Now>}
+      {waits && (r.by_itself ? <Now title="Somebody has to approve this run"><p>Harbor starts it when it is approved{r.due_at && zone ? `, not before ${momentIn(r.due_at, zone)}` : ""}.</p></Now> : <Now title="Somebody else has to approve this run"><p>Whoever worked it out cannot approve it.</p></Now>)}
       {r.state === "done" && <Check run={r} />}
       {r.kind === "compare" && <Comparisons run={r} />}
       <div className="halves">
@@ -102,7 +105,7 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
 }
 
 function Actions({ run: r, named }: { run: Run; named: string }) {
-  const [asking, setAsking] = useState<"start" | "few" | "drop">();
+  const location = useLocation(), [asking, setAsking] = useState<"start" | "few" | "drop" | undefined>(r.state === "ready" && (location.state as { start?: boolean } | null)?.start ? "start" : undefined);
   const act = useDo(
     (body: Partial<Schemas["RunAction"]> & { action: string }, key) => sure(() => api.POST("/v1/billing/runs/{id}", { params: { path: { id: r.id }, header: { "If-Match": `"${r.version}"` } }, headers: key, body: { first_accounts: [], ...body } })),
     (now) => { setAsking(undefined); toast({ running: "Billing has started.", paused: "Paused. Nobody new is billed.", dropped: "Dropped. Nobody was billed.", ready: "Approved." }[now.state] ?? "Done."); },
@@ -112,8 +115,8 @@ function Actions({ run: r, named }: { run: Run; named: string }) {
   return (
     <>
       {act.error && !asking && <Wrong error={act.error} />}
-      {r.state === "ready" && <Menu words="More" items={[...(waits ? [] : [{ name: "Bill a few first", do: () => setAsking("few" as const) }]), { name: "Drop this run", do: () => setAsking("drop" as const) }]} />}
-      {r.state === "ready" && (waits ? approves && <Button kind="main" busy={act.isPending} onClick={does("approve")}>Approve</Button> : <Button kind="blue" onClick={() => setAsking("start")}>Start billing</Button>)}
+      {r.state === "ready" && !(waits && r.by_itself) && <Menu words="More" items={[...(waits ? [] : [{ name: "Bill a few first", do: () => setAsking("few" as const) }]), ...(r.by_itself ? [] : [{ name: "Drop this run", do: () => setAsking("drop" as const) }])]} />}
+      {r.state === "ready" && (waits ? approves && <Button kind="main" busy={act.isPending} onClick={does("approve")}>Approve</Button> : <Button kind={r.by_itself && !r.stopped ? "plain" : "blue"} onClick={() => setAsking("start")}>{r.by_itself ? "Run now" : "Start billing"}</Button>)}
       {r.state === "running" && <Button kind="main" busy={act.isPending} onClick={does("pause")}>Pause</Button>}
       {r.state === "paused" && <Button kind="blue" busy={act.isPending} onClick={does("resume")}>Go on billing</Button>}
       {asking === "start" && (

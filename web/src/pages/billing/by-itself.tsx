@@ -1,0 +1,114 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useNavigate } from "react-router";
+import api, { ask, sure, type Schemas } from "../../api";
+import { count, date, dayIn, hour, momentIn, money, month } from "../../format";
+import { Button, Choose, Dialog, Facts, Failed, Field, LinkButton, Loading, Now, Problem, Section, TextButton, Tick, toast } from "../../ui";
+import { rightsOf, signed, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+
+type Plan = Schemas["BillingByItself"];
+type Club = Schemas["Club"];
+
+const nth = (day: number) => { const n = new Intl.PluralRules("en", { type: "ordinal" }).select(day); return `${day}${{ one: "st", two: "nd", few: "rd" }[n as string] ?? "th"}`; };
+const hourOf = (h: number) => hour(`${String(h).padStart(2, "0")}:00`);
+/** What a club chooses, with the month it would begin with. */
+export const what = (day: number, at: number, first: string) => `On the ${nth(day)} at ${hourOf(at)} Harbor bills ${month(first, true).replace(/ \d+$/, "")} and charges what is stored.`;
+const needs = ["settings.manage", "billing.write", "billing.read"];
+const mayDecide = (can: (right: string) => boolean) => needs.every(can);
+
+/** The day, the hour and the limit, with the choice itself. */
+export function Decide({ plan: p, onClose }: { plan: Plan; onClose: () => void }) {
+  const [on, setOn] = useState(p.bills ?? true), [day, setDay] = useState(String(p.day)), [at, setAt] = useState(p.hour), [limit, setLimit] = useState(String(p.limit_percent));
+  const save = useDo((body: Schemas["DecideByItself"], key) => sure(() => api.PUT("/v1/clubs/{id}/billing/by-itself", { params: { path: { id: p.club_id }, header: { "If-Match": `"${p.version}"` } }, headers: key, body })), (now) => { toast(now.bills ? "Harbor bills this club by itself." : "Harbor does not bill this club by itself."); onClose(); });
+  const chosen = Number(day), fine = chosen >= 1 && chosen <= 28;
+  return (
+    <Dialog title="Monthly billing" onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!save.isPending && fine) save.mutate({ bills: on, day: chosen, hour: at, limit_percent: Number(limit) }); }}>
+        <Tick label="Harbor bills this club by itself" checked={on} onChange={(e) => setOn(e.target.checked)} />
+        <div className="two">
+          <Field label="Day of the month" name="day" inputMode="numeric" value={day} onChange={(e) => setDay(e.target.value.replace(/\D/g, "").slice(0, 2))} error={wrong(save.error, "day") ?? (day && !fine ? "From 1 to 28." : undefined)} />
+          <Choose label="Hour" name="hour" value={at} onChange={(e) => setAt(Number(e.target.value))} error={wrong(save.error, "hour")}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourOf(h)}</option>)}</Choose>
+        </div>
+        <Field label="Stop when a month is so many percent above the last" name="limit_percent" inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value.replace(/\D/g, "").slice(0, 4))} error={wrong(save.error, "limit_percent")} hint="Then nobody is billed until a person has looked." />
+        <p>{on ? fine && what(chosen, at, p.month) : "A person works out each month and starts it."}</p>
+        <Wrong error={save.error} fields={["day", "hour", "limit_percent"]} />
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind={on && !p.bills ? "blue" : "main"} busy={save.isPending}>{on && !p.bills ? "Switch it on" : "Save"}</Button></footer>
+      </form>
+    </Dialog>
+  );
+}
+
+/** In the billing setup of a club. */
+export function BillingDay({ club, zone }: { club: string; zone: string }) {
+  const [asking, setAsking] = useState(false), can = useCan(club);
+  const q = useQuery({ queryKey: ["billing", "by-itself", club], queryFn: () => ask(api.GET("/v1/clubs/{id}/billing/by-itself", { params: { path: { id: club } } })) });
+  const p = q.data;
+  return (
+    <Section title="Monthly billing" aside={p && mayDecide(can) && p.not_yet !== "other_system" && <TextButton onClick={() => setAsking(true)}>{p.bills === null || p.bills === undefined ? "Decide" : "Change"}</TextButton>}>
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !p ? <Loading rows={3} /> : (
+        <>
+          <p>{p.not_yet === "other_system" ? "Another system charges the members of this club." : p.bills ? what(p.day, p.hour, p.month) : p.bills === false ? "A person works out each month and starts it." : <Problem>Nobody has decided whether Harbor bills this club by itself.</Problem>}</p>
+          {p.bills && <Facts rows={[["Stops when it is above last month by", `More than ${count(p.limit_percent)} percent`], ["Switched on", p.decided_at && `${date(dayIn(p.decided_at, zone))}${p.decided_by ? ` by ${p.decided_by}` : ""}`]]} />}
+        </>
+      )}
+      {asking && p && <Decide plan={p} onClose={() => setAsking(false)} />}
+    </Section>
+  );
+}
+
+/** What comes next, on top of the billing runs. */
+export function NextRun({ plan: p, club, live, waits }: { plan: Plan; club: Club; live?: Schemas["RunRow"]; waits: number }) {
+  const go = useNavigate(), can = useCan(club.id), [asking, setAsking] = useState(false);
+  const own = live?.by_itself && !live.rest_of && live.state === "ready" && live.period_start === p.month ? live : undefined;
+  const run = useQuery({ queryKey: ["billing", "run", own?.id], enabled: Boolean(own), queryFn: () => ask(api.GET("/v1/billing/runs/{id}", { params: { path: { id: own!.id } } })) }).data;
+  const act = useDo((action: string, key) => sure(() => api.POST("/v1/clubs/{id}/billing/by-itself", { params: { path: { id: club.id } }, headers: key, body: { action } })), (now) => toast(now.paused_at ? "Paused. No run starts by itself." : "Harbor goes on by itself."));
+  const early = useDo((_: void, key) => ask(api.POST("/v1/billing/runs", { headers: key, body: { club_id: club.id, month: p.month, compare: false, needs_approval: false } })), (r) => go(`/billing/${r.id}`, { state: { start: true } }));
+  const decide = asking && <Decide plan={p} onClose={() => setAsking(false)} />;
+  if (p.not_yet === "other_system") return null;
+  if (!p.bills) {
+    const nobody = p.bills === null || p.bills === undefined;
+    return (
+      <>
+        <Now title={nobody ? "Nobody has decided whether Harbor bills this club by itself" : "Harbor does not bill this club by itself"} action={mayDecide(can) && <Button kind={nobody ? "blue" : "plain"} onClick={() => setAsking(true)}>Switch it on</Button>}>
+          <p>{nobody ? what(p.day, p.hour, p.month) : "A person works out each month and starts it."}</p>
+          {!mayDecide(can) && can("billing.read") && <p className="quiet">To switch it on, ask somebody whose role has {rightsOf(needs.filter((n) => !can(n)))}.</p>}
+        </Now>
+        {decide}
+      </>
+    );
+  }
+  if (p.paused_at) return (
+    <Now problem title="Nothing is billed by itself" action={can("billing.write") && <Button kind="blue" busy={act.isPending} onClick={() => { if (!act.isPending) act.mutate("go_on"); }}>Go on</Button>}>
+      <p>{p.paused_why ?? `${p.paused_by ?? "Somebody"} paused it on ${momentIn(p.paused_at, club.time_zone)}.`}</p>
+      <Wrong error={act.error} />
+      <WhoCan to="let it go on" needs={["billing.write"]} club={club.id} />
+    </Now>
+  );
+  if (p.not_yet === "first_run") return <Now title="A person starts the first run after the move"><p>It begins with a small group. After it, Harbor bills by itself on the {nth(p.day)} at {hourOf(p.hour)}.</p></Now>;
+  if (own?.stopped) return (
+    <Now problem title={`Harbor did not bill ${month(own.period_start, true)}`} action={<LinkButton kind="main" to={`/billing/${own.id}`}>Open it</LinkButton>}><Reasons of={own.stopped} /></Now>
+  );
+  const difference = run && run.net_minor - run.previous_minor;
+  const waiting = own?.needs_approval && !own.approved_by;
+  return (
+    <section className="next-run" aria-label="Next run">
+      <header>
+        <div><h2>Next run: {momentIn(p.next_at, club.time_zone)}, by itself</h2><p className="quiet">{waiting ? "It waits until somebody approves it." : own ? `${month(p.month, true)}. It is worked out once more at that hour.` : `${month(p.month, true)}. Harbor works it out three days before.`}</p></div>
+        {can("billing.write") && <div className="actions">
+          <Button busy={act.isPending} onClick={() => { if (!act.isPending) act.mutate("pause"); }}>Pause</Button>
+          {own ? <LinkButton to={`/billing/${own.id}`} state={waiting ? undefined : { start: true }}>{waiting ? "Open it" : "Run now"}</LinkButton> : !live && <Button busy={early.isPending} onClick={() => { if (!early.isPending) early.mutate(); }}>Run now</Button>}
+        </div>}
+      </header>
+      <dl>
+        <div><dt>Payers</dt><dd>{own ? <LinkButton to={`/billing/${own.id}`}>{count(own.payers)}</LinkButton> : <span className="quiet">Not yet known</span>}</dd></div>
+        <div><dt>Total</dt><dd>{own ? money(own.total_minor, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
+        <div><dt>Difference to last month</dt><dd>{difference !== undefined && own ? signed(difference, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
+        <div><dt>Needs attention</dt><dd>{waits ? <Problem>{count(waits)}</Problem> : "Nothing"}</dd></div>
+      </dl>
+      <Wrong error={act.error ?? early.error} />
+    </section>
+  );
+}
+
+/** Why Harbor did not start a run, a line for each reason. */
+export const Reasons = ({ of }: { of: string }) => <>{of.split("\n").map((why) => <p key={why}>{why}</p>)}</>;

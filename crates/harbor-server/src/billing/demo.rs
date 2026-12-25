@@ -13,7 +13,7 @@ use super::owed::month_of;
 use super::payments::{ByHand, by_hand};
 use super::provider::{About, Notice, Outcome, Payout, PayoutLine};
 use super::settings::{self, Club};
-use super::{debts, matching, payments, runs};
+use super::{by_itself, debts, matching, payments, runs};
 use crate::app::App;
 use crate::db::fixed;
 use crate::error::Result;
@@ -82,7 +82,11 @@ pub async fn fill(app: &App) -> Result<()> {
         } else {
             debts::daily(app, id).await?;
         }
-        a_run(app, id, this + Months::new(1)).await?;
+        let next = a_run(app, id, this + Months::new(1)).await?;
+        // The second club is not billed here.
+        if n != 1 {
+            starts_by_itself(app, id, next).await?;
+        }
     }
     app.publish().await;
     Ok(())
@@ -210,6 +214,28 @@ async fn a_run(app: &App, club: Uuid, month: NaiveDate) -> Result<Uuid> {
         .await?;
     runs::preview(app, id).await?;
     Ok(id)
+}
+
+/// Omar decided it, and the next month has been worked out already.
+async fn starts_by_itself(app: &App, club: Uuid, run: Uuid) -> Result<()> {
+    let (month, zone): (NaiveDate, String) =
+        sqlx::query_as("SELECT r.period_start, c.time_zone FROM billing.run r JOIN platform.club c ON c.id = r.club_id WHERE r.id = $1")
+            .bind(run)
+            .fetch_one(&app.pool)
+            .await?;
+    sqlx::query("INSERT INTO billing.by_itself (club_id, bills, decided_by, decided_at, month, looked_at) VALUES ($1, true, $2, now() - interval '40 days', $3, now()) ON CONFLICT DO NOTHING")
+        .bind(club)
+        .bind(json!({ "kind": "staff", "name": "Omar Haddad" }))
+        .bind(month)
+        .execute(&app.pool)
+        .await?;
+    sqlx::query("UPDATE billing.run SET by_itself = true, due_at = $2, created_by = $3 WHERE id = $1")
+        .bind(run)
+        .bind(by_itself::due_at(month, 1, 6, zone.parse().unwrap_or(chrono_tz::Tz::UTC)))
+        .bind(super::harbor())
+        .execute(&app.pool)
+        .await?;
+    Ok(())
 }
 
 fn line(description: &str, amount_minor: i64, ledger_code: &str) -> Line {

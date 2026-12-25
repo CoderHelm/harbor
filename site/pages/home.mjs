@@ -65,11 +65,11 @@ export function home({ file, code }) {
 </div></section>
 
 <section class="part tint"><div class="wrap billing">
-  ${screen("run", "A billing run before it starts: the total for January, that nobody has been billed yet, and each reason the total differs from last month", { wide: "(max-width: 1000px) calc(100vw - 64px), 820px" })}
+  ${screen("run", "The billing runs of a club: when the next one starts by itself, its payers, its total, the difference to last month and what needs attention", { wide: "(max-width: 1000px) calc(100vw - 64px), 820px" })}
   <div class="words">
-    <h2>Review the whole billing run before anyone is charged</h2>
-    <p>Harbor works out the month for every payer and compares the total with the month before. Each reason for the difference has an amount, and opens the list of people behind it.</p>
-    <p>People who already owe money or have no way to pay are listed separately. Nothing is charged until someone with permission starts the run.</p>
+    <h2>Billing runs by itself every month</h2>
+    <p>Harbor bills every payer on the club's billing day and charges the stored card or bank account. Whoever needs a person's decision is set aside, and everybody else goes on.</p>
+    <p>If the total does not add up, nobody is charged. Harbor sends an alarm to the address given at the install and shows the reason on the billing page.</p>
   </div>
 </div></section>
 
