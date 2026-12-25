@@ -105,6 +105,11 @@ impl Error {
     pub(crate) fn old_plan(&self) -> bool {
         matches!(self, Error::Broken(e) if e.chain().any(|e| e.downcast_ref::<sqlx::Error>().is_some_and(crate::db::old_plan)))
     }
+
+    /// The transaction waited for another that waited for it, and was not saved. It can be done again.
+    pub(crate) fn gave_way(&self) -> bool {
+        matches!(self, Error::Broken(e) if e.chain().any(|e| e.downcast_ref::<sqlx::Error>().is_some_and(crate::db::gave_way)))
+    }
 }
 
 /// Marks the answer to a request that another connection may do.

@@ -121,15 +121,17 @@ impl Named {
         }
     }
 
-    /// The payers, in the order in which everybody holds more than one.
+    /// The payers, in the order in which everybody holds more than one. What is said about a card is said to the payer at
+    /// every club that has it.
     async fn payers(&self, tx: &mut PgConnection, account: Uuid) -> Result<Vec<Uuid>> {
         Ok(sqlx::query_scalar(
-            "SELECT p.account_id FROM billing.payment p WHERE p.provider_account_id = ANY($2) AND p.provider_ref = ANY($3)
-             UNION SELECT p.account_id FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.provider_account_id = ANY($2) AND r.provider_ref = ANY($4)
-             UNION SELECT p.account_id FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id
+            "WITH named (account_id, method_id) AS (
+               SELECT p.account_id, p.method_id FROM billing.payment p WHERE p.provider_account_id = ANY($2) AND p.provider_ref = ANY($3)
+             UNION SELECT p.account_id, p.method_id FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.provider_account_id = ANY($2) AND r.provider_ref = ANY($4)
+             UNION SELECT p.account_id, p.method_id FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id
                WHERE p.provider_account_id = ANY($2) AND p.provider_ref = ANY($5) AND d.provider_ref IN ('capture:' || p.provider_ref, 'returned:' || p.provider_ref)
-             UNION SELECT o.account_id FROM billing.old_payment o JOIN billing.provider_account v ON v.id = $1 AND v.provider = o.provider WHERE o.payment_ref = ANY($3) AND o.account_id IS NOT NULL
-             ORDER BY 1",
+             UNION SELECT o.account_id, o.method_id FROM billing.old_payment o JOIN billing.provider_account v ON v.id = $1 AND v.provider = o.provider WHERE o.payment_ref = ANY($3) AND o.account_id IS NOT NULL)
+             SELECT account_id FROM named UNION SELECT m.account_id FROM named n JOIN billing.payment_method m ON m.id = ANY (billing.same_card(n.method_id)) ORDER BY 1",
         )
         .bind(account)
         .bind(payments::same_place(tx, account).await?)

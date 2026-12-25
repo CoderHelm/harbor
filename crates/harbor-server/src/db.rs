@@ -36,6 +36,11 @@ pub(crate) fn old_plan(e: &sqlx::Error) -> bool {
     old
 }
 
+/// Two transactions waited for each other, and the database ended this one. Nothing of it was written.
+pub(crate) fn gave_way(e: &sqlx::Error) -> bool {
+    e.as_database_error().is_some_and(|d| d.code().as_deref() == Some("40P01"))
+}
+
 /// Whether a connection was made after that. One that was not is closed, and a new one takes its place.
 pub(crate) fn young_enough(about: &PoolConnectionMetadata) -> bool {
     CHANGED.read().unwrap_or_else(PoisonError::into_inner).is_none_or(|at| about.age < at.elapsed())

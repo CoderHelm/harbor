@@ -6,14 +6,15 @@ mod billing_help;
 mod common;
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use adyen_help::{ACCOUNT, Fake, bring, files};
 use axum::http::StatusCode;
-use billing_help::{EVERYTHING, World, club};
+use billing_help::{EVERYTHING, World, club, payer_first};
 use common::{Browser, app, with_person};
 use harbor::app::{App, Work};
-use harbor::billing::payments::{Heard, heard, tell};
-use harbor::billing::provider::{About, Answer, Ask, Notice, Outcome, What};
+use harbor::billing::payments::{Heard, heard, left_waiting, tell};
+use harbor::billing::provider::{About, Answer, Ask, Notice, Outcome, Payout, PayoutLine, What};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -430,4 +431,161 @@ async fn two_records_of_one_person_become_one_with_their_cards(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(cards, [("TOK1".to_string(), 2), ("TOK2".to_string(), 2)]);
+}
+
+/// Holds the second payer and then wants the first, while `work` holds the first and wants the second. The database ends
+/// `work`, since the other one would wait for long. It has to be done all the same.
+async fn crossed<T>(s: &Shared, work: impl Future<Output = T>) -> T {
+    assert!(s.near.accounts[0] < s.far.accounts[0]);
+    let other = async {
+        let mut tx = s.near.pool.begin().await.unwrap();
+        sqlx::query("SET LOCAL deadlock_timeout = '60s'").execute(&mut *tx).await.unwrap();
+        let take = "SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE";
+        sqlx::query(take).bind(s.far.accounts[0]).execute(&mut *tx).await.unwrap();
+        let waits = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')";
+        for n in 0.. {
+            if sqlx::query_scalar(waits).fetch_one(&s.near.pool).await.unwrap() {
+                break;
+            }
+            assert!(n < 200, "nobody waited for the second payer");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        sqlx::query(take).bind(s.near.accounts[0]).execute(&mut *tx).await.expect("the other one gives way");
+        tx.commit().await.unwrap();
+    };
+    let start = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        work.await
+    };
+    let done = tokio::join!(start, other).0;
+    let ended = "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
+    for n in 0.. {
+        if sqlx::query_scalar::<_, i64>(ended).fetch_one(&s.near.pool).await.unwrap() == 1 {
+            break;
+        }
+        assert!(n < 100, "the database ended one of the two");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    done
+}
+
+/// A payment that was asked for and has no answer, with its question.
+async fn unanswered(s: &Shared, w: &World) -> (Uuid, Ask) {
+    s.fake.books.lock().unwrap().mute = true;
+    staff_charge(w).await;
+    s.fake.books.lock().unwrap().mute = false;
+    let payment = w.last(0).await.0;
+    let ask: Value =
+        sqlx::query_scalar("SELECT body FROM billing.provider_ask WHERE subject_id = $1 ORDER BY id LIMIT 1").bind(payment).fetch_one(&w.pool).await.unwrap();
+    (payment, serde_json::from_value(ask).unwrap())
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_answer_that_had_to_give_way_is_written_down(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    let (_, ask) = unanswered(&s, &s.near).await;
+    let said = Answer::Charge(Outcome::Paid { provider_ref: "PSPLATE".into(), amount_minor: PRICE, currency: "USD".into() });
+    let app = crate::common::program(&s.near.app).await;
+    crossed(&s, heard(&app, &Heard { ask, said })).await.unwrap();
+    assert_eq!(s.near.number(PAID).await, 1);
+    s.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_notice_that_had_to_give_way_is_written_down(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    s.near.billed().await;
+    let about = disputed(s.reference(&s.near).await, "open");
+    crossed(&s, s.hears("open", about)).await;
+    assert_eq!(s.near.number("SELECT count(*) FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1").await, 1);
+    s.far.billed().await;
+    assert_eq!(s.taken(), 1);
+    s.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_notice_that_waits_and_had_to_give_way_is_read(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    s.near.billed().await;
+    let reference = s.reference(&s.near).await;
+    let to = |state: &'static str| sqlx::query("UPDATE billing.payment SET state = $2 WHERE provider_ref = $1").bind(reference.clone()).bind(state);
+    to("pending").execute(&s.near.pool).await.unwrap();
+    s.hears("open", disputed(reference.clone(), "open")).await;
+    to("paid").execute(&s.near.pool).await.unwrap();
+    let waits = "SELECT count(*) FROM billing.provider_notice WHERE outcome = 'waiting' AND $1::uuid IS NOT NULL";
+    assert_eq!(s.near.number(waits).await, 1);
+    let app = crate::common::program(&s.near.app).await;
+    crossed(&s, left_waiting(&app)).await.unwrap();
+    assert_eq!(s.near.number(waits).await, 0);
+    s.far.billed().await;
+    assert_eq!(s.taken(), 1);
+}
+
+const FREE: &str = "SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE NOWAIT";
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payout_holds_the_payer_at_every_club_in_one_order(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    s.far.billed().await;
+    let line = PayoutLine {
+        line_ref: "1".into(),
+        kind: "dispute".into(),
+        provider_ref: Some(format!("capture:{}", s.reference(&s.far).await)),
+        payment_ref: None,
+        gross_minor: -PRICE,
+        fee_minor: 0,
+    };
+    let payout =
+        Payout { provider_ref: "BATCH1".into(), arrived_on: chrono::Utc::now().date_naive(), net_minor: -PRICE, currency: "USD".into(), lines: vec![line] };
+    payer_first(&s.near.pool, s.near.accounts[0], FREE, s.far.accounts[0], s.hears("payout", About::Payouts(vec![payout]))).await;
+    assert_eq!(s.far.number("SELECT count(*) FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1").await, 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_dispute_about_an_old_payment_holds_the_payer_at_every_club_in_one_order(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    sqlx::query(
+        "INSERT INTO billing.old_payment (id, account_id, method_id, paid_on, kind, cause, result, amount_minor, provider, payment_ref)
+         SELECT $1, m.account_id, m.id, current_date - 40, 'card', 'recurring', 'paid', $3, 'adyen', 'OLD1' FROM billing.payment_method m WHERE m.account_id = $2",
+    )
+    .bind(Uuid::now_v7())
+    .bind(s.far.accounts[0])
+    .bind(PRICE)
+    .execute(&s.near.pool)
+    .await
+    .unwrap();
+    let told: Uuid = sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE club_id = $1 AND state = 'on'")
+        .bind(s.far.club)
+        .fetch_one(&s.near.pool)
+        .await
+        .unwrap();
+    let s = Shared { told, ..s };
+    payer_first(&s.near.pool, s.near.accounts[0], FREE, s.far.accounts[0], s.hears("old", disputed("OLD1".into(), "open"))).await;
+    assert_eq!(s.far.number("SELECT count(*) FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1").await, 1);
+}
+
+/// The clubs' runs, answers, notices and payouts of one card all at once.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn news_for_two_clubs_at_the_same_moment_all_counts(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    s.near.billed().await;
+    s.far.billed().await;
+    let of = |reference: String, n: usize| About::Dispute {
+        payment_ref: reference,
+        provider_ref: format!("DIS{n}"),
+        amount_minor: 100,
+        state: "open".into(),
+        reason: None,
+        code: Some("fraudulent".into()),
+        answer_by: None,
+    };
+    let (near, far) = (s.reference(&s.near).await, s.reference(&s.far).await);
+    let ids: Vec<String> = (0..24).map(|n| format!("news{n}")).collect();
+    let news = ids.iter().enumerate().map(|(n, id)| s.hears(id, of(if n % 2 == 0 { near.clone() } else { far.clone() }, n)));
+    futures_util::future::join_all(news).await;
+    let disputes = "SELECT count(*) FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1";
+    assert_eq!((s.near.number(disputes).await, s.far.number(disputes).await), (12, 12));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let ended: i64 = sqlx::query_scalar("SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()").fetch_one(&s.near.pool).await.unwrap();
+    assert_eq!(ended, 0, "they only wait for one another");
 }

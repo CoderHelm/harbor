@@ -435,6 +435,21 @@ pub enum Taken {
     Later,
 }
 
+/// Writes down what a provider said. When the database ended it because it and another waited for each other, it is written
+/// again, since nobody may ever say it a second time.
+async fn until_written<T, F: Future<Output = Result<T>>>(mut write: impl FnMut() -> F) -> Result<T> {
+    let mut tries = 0;
+    loop {
+        match write().await {
+            Err(e) if e.gave_way() && tries < 5 => {
+                tries += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(50 * tries)).await;
+            }
+            done => return done,
+        }
+    }
+}
+
 /// Records what a provider said. The same answer twice changes nothing the second time.
 pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
     if let What::Notice { .. } = h.ask.what {
@@ -447,10 +462,33 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
             _ => return Ok(Taken::Later),
         };
         for notice in notices {
-            Box::pin(take_notice(app, h.ask.provider_account, notice)).await?;
+            until_written(|| Box::pin(take_notice(app, h.ask.provider_account, notice))).await?;
         }
         return Ok(Taken::Recorded);
     }
+    let subject = until_written(|| Box::pin(write_answer(app, h))).await?;
+    if let Said::Charge(Outcome::Paid { provider_ref, .. }) = &h.said {
+        look_again(app, h.ask.provider_account, Again::Paid { provider_ref, payment: Some(subject) }).await;
+    }
+    app.publish().await;
+    super::runs::pause_on_trouble(app, subject).await?;
+    super::runs::close_for(app, subject).await?;
+    if let (What::Look(_), Work::Queue) = (&h.ask.what, app.work) {
+        app.start(Job::Prove(subject)).await?;
+    }
+    // The provider never got the first question, so it is asked again under the same key.
+    if let (
+        What::ChargeState(_) | What::FindCharge(_) | What::RefundState(_) | What::FindRefund(_),
+        Said::Charge(Outcome::Never) | Said::Refund(RefundOutcome::Never),
+    ) = (&h.ask.what, &h.said)
+    {
+        Box::pin(again(app, subject, true)).await?;
+    }
+    Ok(Taken::Recorded)
+}
+
+/// Writes down the answer to a question, and says what the question was about.
+async fn write_answer(app: &App, h: &Heard) -> Result<Uuid> {
     let mut tx = app.pool.begin().await?;
     let subject: Option<Uuid> = sqlx::query_scalar("SELECT subject_id FROM billing.provider_ask WHERE id = $1").bind(h.ask.id).fetch_optional(&mut *tx).await?;
     let subject = subject.ok_or_else(|| Error::not_found("question"))?;
@@ -536,24 +574,7 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
     stops::here().await;
     tx.commit().await?;
     stops::here().await;
-    if let Said::Charge(Outcome::Paid { provider_ref, .. }) = &h.said {
-        look_again(app, h.ask.provider_account, Again::Paid { provider_ref, payment: Some(subject) }).await;
-    }
-    app.publish().await;
-    super::runs::pause_on_trouble(app, subject).await?;
-    super::runs::close_for(app, subject).await?;
-    if let (What::Look(_), Work::Queue) = (&h.ask.what, app.work) {
-        app.start(Job::Prove(subject)).await?;
-    }
-    // The provider never got the first question, so it is asked again under the same key.
-    if let (
-        What::ChargeState(_) | What::FindCharge(_) | What::RefundState(_) | What::FindRefund(_),
-        Said::Charge(Outcome::Never) | Said::Refund(RefundOutcome::Never),
-    ) = (&h.ask.what, &h.said)
-    {
-        Box::pin(again(app, subject, true)).await?;
-    }
-    Ok(Taken::Recorded)
+    Ok(subject)
 }
 
 async fn payer_of(tx: &mut PgConnection, payment: Uuid) -> Result<Option<Uuid>> {
@@ -948,20 +969,24 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
     Ok(Began::Asked(id, Box::new(ask)))
 }
 
+/// Holds a payer at every club that has the same card, in the order in which everybody holds more than one.
+pub(crate) async fn hold_card(tx: &mut PgConnection, account: Uuid, method: Option<Uuid>) -> Result<()> {
+    sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 OR id IN (SELECT account_id FROM billing.payment_method WHERE id = ANY (billing.same_card($2))) ORDER BY id FOR UPDATE")
+        .bind(account)
+        .bind(method)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
 /// Holds the payer and then the payment, always in that order.
 pub(crate) async fn held(tx: &mut PgConnection, id: Uuid) -> Result<(Payer, Pay)> {
     loop {
-        let account: Option<Uuid> = sqlx::query_scalar("SELECT account_id FROM billing.payment WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?;
-        let account = account.ok_or_else(|| Error::not_found("payment"))?;
+        let whose: Option<(Uuid, Option<Uuid>)> =
+            sqlx::query_as("SELECT account_id, method_id FROM billing.payment WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?;
+        let (account, method) = whose.ok_or_else(|| Error::not_found("payment"))?;
         // What is said about a card is said to the payer at every club that has it.
-        sqlx::query(
-            "SELECT 1 FROM billing.account WHERE id = $2 OR id IN (SELECT m.account_id FROM billing.payment p JOIN billing.payment_method m ON m.id = ANY (billing.same_card(p.method_id)) WHERE p.id = $1)
-             ORDER BY id FOR UPDATE",
-        )
-        .bind(id)
-        .bind(account)
-        .execute(&mut *tx)
-        .await?;
+        hold_card(tx, account, method).await?;
         let payer = hold(tx, account).await?;
         let sql = format!("{PAY} WHERE id = $1 FOR UPDATE");
         let pay: Pay = sqlx::query_as(fixed(sql)).bind(id).fetch_one(&mut *tx).await?;
@@ -1825,7 +1850,7 @@ async fn read_again(tx: &mut PgConnection, account: Uuid, notice: &str) -> Resul
 /// Two notices about one payment can be saved in the same moment, and neither sees the other. So each looks
 /// once more when it is saved, and the later one finds both. What this misses is left to the daily work.
 async fn look_again(app: &App, account: Uuid, heard: Again<'_>) -> bool {
-    let done = async {
+    let done = until_written(|| async {
         let mut tx = app.pool.begin().await?;
         let read = match heard {
             Again::Paid { provider_ref, payment } => waiting(&mut tx, account, provider_ref, payment).await?,
@@ -1836,7 +1861,7 @@ async fn look_again(app: &App, account: Uuid, heard: Again<'_>) -> bool {
         }
         tx.commit().await?;
         Ok::<_, Error>(())
-    };
+    });
     match done.await {
         Ok(()) => true,
         Err(e) => {
@@ -1846,6 +1871,7 @@ async fn look_again(app: &App, account: Uuid, heard: Again<'_>) -> bool {
     }
 }
 
+#[derive(Clone, Copy)]
 enum Again<'a> {
     Paid { provider_ref: &'a str, payment: Option<Uuid> },
     Waits(&'a str),
