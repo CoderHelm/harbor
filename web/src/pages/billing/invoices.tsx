@@ -114,10 +114,12 @@ function Paper({ invoice: i }: { invoice: Invoice }) {
 }
 
 function Credit({ invoice: i, onClose }: { invoice: Invoice; onClose: () => void }) {
-  const most = i.total_minor - i.credited_minor;
+  const most = i.can_come_off_minor, waits = i.disputed_minor + i.going_back_minor > 0;
   const [minor, setMinor] = useState<number | null>(most), [reason, setReason] = useState("");
   const send = useDo((_: void, key) => sure(() => api.POST("/v1/invoices/{id}/credit", { params: { path: { id: i.id } }, headers: key, body: { amount_minor: minor, reason } })), () => { toast("Taken off the invoice."); onClose(); });
-  const back = Math.max(0, (minor ?? 0) - i.open_minor);
+  const settled = Math.max(0, (minor ?? 0) - i.open_minor);
+  const writtenOff = Math.min(settled, i.settlements.filter((s) => s.kind === "write_off").reduce((sum, s) => sum + s.amount_minor, 0));
+  const back = settled - writtenOff;
   const [refund, setRefund] = useState(false), go = useNavigate();
   const paid = i.settlements.filter((s) => s.kind === "payment" && s.source_id && s.amount_minor > 0);
   const given = i.settlements.filter((s) => s.kind === "refund" || s.kind === "dispute").reduce((sum, s) => sum - s.amount_minor, 0);
@@ -126,7 +128,8 @@ function Credit({ invoice: i, onClose }: { invoice: Invoice; onClose: () => void
   return (
     <Dialog title={`Take an amount off ${i.number}`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (refunding) go(`/payments?open=${payment}&refund=${back}`); else if (!send.isPending && minor) send.mutate(); }}>
-        <MoneyField label="Amount with tax" currency={i.currency} value={minor} onChange={setMinor} error={wrong(send.error, "amount_minor")} hint={`Up to ${money(most, i.currency)}.`} />
+        <MoneyField label="Amount with tax" currency={i.currency} value={minor} onChange={setMinor} error={wrong(send.error, "amount_minor")} hint={most ? `Up to ${money(most, i.currency)}${waits ? " now" : ""}.` : "Nothing can come off this bill now."} />
+        <StillWaits invoice={i} />
         {canRefund && (
           <Choose label={`${money(back, i.currency)} of it was paid already`} value={refund ? "refund" : "credit"} onChange={(e) => setRefund(e.target.value === "refund")} hint="One or the other. The money is never given twice.">
             <option value="credit">Keep it as credit on the account</option><option value="refund">Give the money back</option>
@@ -134,11 +137,22 @@ function Credit({ invoice: i, onClose }: { invoice: Invoice; onClose: () => void
         )}
         {refunding && paid.length > 1 && <Choose label="Payment" value={payment} onChange={(e) => setPayment(e.target.value)}>{paid.map((s) => <option key={s.source_id} value={s.source_id!}>{money(s.amount_minor, i.currency)}, {date(dayOf(s.created_at))}</option>)}</Choose>}
         {refunding ? <p>{money(back, i.currency)} is refunded and taken off the bill, so no credit is left on the account.{(minor ?? 0) > back && ` The ${money((minor ?? 0) - back, i.currency)} that is not paid stays on the invoice.`}</p> : <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(send.error, "reason")} hint="Printed on the credit note." />}
+        {writtenOff > 0 && !refunding && <p>{money(writtenOff, i.currency)} of it was written off and never paid, so that much less is written off.</p>}
         {back > 0 && !canRefund && <p>{money(back, i.currency)} of it was paid already, and is kept as credit.</p>}
         <Wrong error={send.error} fields={["amount_minor", "reason"]} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={send.isPending} disabled={!minor}>{refunding ? "Go to the refund" : "Make a credit note"}</Button></footer>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={send.isPending} disabled={!minor || minor > most}>{refunding ? "Go to the refund" : "Make a credit note"}</Button></footer>
       </form>
     </Dialog>
+  );
+}
+
+/** Why a part cannot come off the bill yet, and what settles it. */
+function StillWaits({ invoice: i }: { invoice: Invoice }) {
+  return (
+    <>
+      {i.disputed_minor > 0 && <p>The payer disputes {money(i.disputed_minor, i.currency)} of what was paid for this bill. That can come off once the dispute has ended.</p>}
+      {i.going_back_minor > 0 && <p>A refund of {money(i.going_back_minor, i.currency)} is on its way. That can come off once the refund has gone out or has failed.</p>}
+    </>
   );
 }
 
