@@ -11,6 +11,7 @@ pub(crate) use stripe::EVENTS as STRIPE_EVENTS;
 pub use demo::sign as sign_demo_notice;
 
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -641,7 +642,10 @@ fn in_time(what: &What) -> What {
 /// A question that is refused, such as for want of a key, leaves the money where it may be.
 /// An error means that nothing was sent this time.
 pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask, gate: &Gate<'_>) -> anyhow::Result<Answer> {
-    asked(files, keys, &Ask { what: in_time(&ask.what), ..ask.clone() }, gate).await
+    let ask = Ask { what: in_time(&ask.what), ..ask.clone() };
+    // Its type ends here, so that the work around it does not grow with everything a provider's client is made of.
+    let asked: Pin<Box<dyn Future<Output = anyhow::Result<Answer>> + Send + '_>> = Box::pin(asked(files, keys, &ask, gate));
+    asked.await
 }
 
 /// How long the function that asks providers may run at most, as the template says it.
