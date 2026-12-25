@@ -172,7 +172,10 @@ impl Places {
                 }
             }
         }
-        // The other company is not there yet, so its cards come with the key.
+        // The other company is not there yet, so its key opens nothing and its cards come with it.
+        if others.iter().any(|c| c.merchant() == OTHERS) {
+            w.bank(Event::KeyIsWrong(OTHER_KEY.into())).await?;
+        }
         for m in more.iter().filter(|m| m.club != FIRST && m.card == Card::Own) {
             let merchant = others[m.club - 1].merchant();
             if merchant != OTHERS {
@@ -281,6 +284,42 @@ impl Places {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         bail!("a run waits for ever: {}", self.runs(runs).await?)
+    }
+
+    /// Presses Start, and again once whatever stopped it is over. Harbor may refuse a start that cannot take anything.
+    pub async fn goes_on(&self, run: &str) -> Result<()> {
+        let path = format!("/v1/billing/runs/{run}");
+        let now = self.w.get(&path).await?;
+        let action = match string(&now, "/state").as_str() {
+            "ready" => "start",
+            "paused" => "resume",
+            _ => return Ok(()),
+        };
+        let said = self.w.post_version(FINANCE, "POST", &path, number(&now, "/version"), json!({ "action": action })).await?;
+        if !said.went()? {
+            eprintln!("the run could not {action}: {}", said.body["detail"]);
+        }
+        Ok(())
+    }
+
+    /// The fault lies with the club, so none of its members is a debtor for it: nobody owes since a refusal, is written
+    /// to, or is kept out at the door, and no try of theirs is used up.
+    pub async fn no_member_hears_of_it(&self, club: usize) -> Result<()> {
+        let told: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT e.type, count(*) FROM platform.outbox_event e JOIN billing.account a ON a.id = e.subject_id
+             WHERE a.club_id = $1::uuid AND e.type IN ('debt.opened', 'debt.message_due', 'debt.needs_a_person', 'account.blocked') GROUP BY e.type ORDER BY e.type",
+        )
+        .bind(&self.clubs[club])
+        .fetch_all(&self.w.pool)
+        .await?;
+        let (counted,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM billing.payment_failure f JOIN billing.account a ON a.id = f.account_id WHERE a.club_id = $1::uuid AND f.next <> 'nobodys_fault'",
+        )
+        .bind(&self.clubs[club])
+        .fetch_one(&self.w.pool)
+        .await?;
+        ensure!(told.is_empty() && counted == 0, "THE MEMBERS PAY FOR A FAULT OF THE CLUB: {told:?}, and {counted} tries of theirs were counted");
+        Ok(())
     }
 
     pub async fn runs(&self, runs: &[String]) -> Result<Value> {

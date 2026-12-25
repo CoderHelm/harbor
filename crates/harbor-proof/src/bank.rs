@@ -176,6 +176,8 @@ pub enum Event {
         key: String,
         merchant: String,
     },
+    /// This key opens nothing, until a company has it.
+    KeyIsWrong(String),
     /// The notices that were not sent yet wait until this is taken back. Later ones go out as usual.
     NoticesWait(bool),
     /// So many requests for a refund never get an answer. They are `done` all the same, or never arrive.
@@ -368,6 +370,7 @@ pub struct Bank {
     pub asked: HashMap<String, u32>,
     pub(crate) readers: Readers,
     companies: Vec<Company>,
+    wrong_keys: Vec<String>,
     /// The company that is asking, of which 0 is the first.
     asker: usize,
     refunds_lost: (u32, bool),
@@ -407,6 +410,7 @@ impl Default for Bank {
             asked: HashMap::new(),
             readers: Readers::default(),
             companies: Vec::new(),
+            wrong_keys: Vec::new(),
             asker: 0,
             refunds_lost: (0, false),
             keys: HashMap::new(),
@@ -496,7 +500,8 @@ impl Bank {
         if let Some(n) = self.companies.iter().position(|c| c.key == key) {
             return Some(n + 1);
         }
-        let elsewhere = key.starts_with(LIVE) || self.companies.iter().any(|c| c.key.strip_prefix(LIVE) == Some(key));
+        let elsewhere =
+            key.starts_with(LIVE) || self.wrong_keys.iter().any(|k| k == key) || self.companies.iter().any(|c| c.key.strip_prefix(LIVE) == Some(key));
         (!elsewhere).then_some(0)
     }
 
@@ -1002,6 +1007,7 @@ impl Bank {
                     self.companies.push(Company { key, merchant });
                 }
             }
+            Event::KeyIsWrong(key) => self.wrong_keys.push(key),
             Event::DebitsSay(what) => self.of_debits = what,
             Event::NoticesWait(true) => self.kept_back.append(&mut self.outbox),
             Event::NoticesWait(false) => {
