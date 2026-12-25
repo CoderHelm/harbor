@@ -413,7 +413,7 @@ fn natural(file: &str) -> &'static [&'static str] {
         "memberships" => &["payer_person_id", "club_id", "plan_id", "starts_on"],
         "membership_people" => &["membership_id", "person_id"],
         "freezes" | "price_changes" => &["membership_id", "starts_on"],
-        "payment_methods" => &["provider", "token_ref", "payer_person_id", "club_id"],
+        "payment_methods" => &["provider", "token_ref"],
         "payments" => &["provider", "payment_ref"],
         "balances" => &["person_id", "club_id", "currency"],
         "notes" => &["person_id", "body"],
