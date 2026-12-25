@@ -46,7 +46,7 @@ function useDebts(filter: string, club: string, search: string, on: boolean): Li
   const row = (n: number): Row | undefined => { const d = all[pages.indexOf(Math.floor(n / PAGE))]?.data?.debts[n % PAGE]; return d && { id: d.account_id, its: d }; };
   return {
     row, answers, ready: first.data !== undefined, busy: first.isPlaceholderData, error: first.error ?? undefined,
-    total: first.data && { count: total, exact: true }, sums: first.data && { owes: first.data.total }, said: first.data && who(first.data), first: first.data,
+    total: first.data && { count: total, exact: true }, sums: first.data && { owes: first.data.total }, adding: undefined, add: () => undefined, said: first.data && who(first.data), first: first.data,
     need: (from, to) => { const has = asked.current.pages, was = has.size; for (let n = Math.floor(from / PAGE); n * PAGE <= Math.min(to, total - 1); n++) has.add(n); if (has.size > was) draw(); },
     markAt: () => undefined, placeOf: async () => 0, again: () => void first.refetch(), loaded: () => all.flatMap((q) => q.data?.debts ?? []).map((d) => ({ id: d.account_id, its: d })),
   };

@@ -23,12 +23,12 @@ macro_rules! due {
     };
 }
 
-/// What is not paid, found through those who owe and not among everything that was ever billed.
+/// What is not paid by those who owe. A payer whose balance covers it owes nothing.
 const OPEN: &str = concat!(
     "LEFT JOIN (SELECT s.id, s.open_minor, ",
     due!(),
-    " AS due FROM billing.owing w JOIN billing.invoice_standing s ON s.account_id = w.account_id
-      WHERE w.open_minor > 0 AND s.open_minor > 0 AND ({at}::uuid[] IS NULL OR w.club_id = ANY({at}))) o ON o.id = r.id"
+    " AS due FROM (SELECT i.id, i.due_on, k.open_minor FROM billing.open_invoice k JOIN billing.invoice i ON i.id = k.invoice_id JOIN billing.owing w ON w.account_id = i.account_id
+      WHERE w.open_minor > 0 AND ({at}::uuid[] IS NULL OR i.club_id = ANY({at}))) s) o ON o.id = r.id"
 );
 
 /// What is paid has nothing open, and there one asks what it comes to.
@@ -86,8 +86,9 @@ const INVOICES: List = List {
         Adds {
             name: "open_minor",
             when: some_open,
-            sql: "SELECT s.currency::text, sum(s.open_minor)::bigint FROM billing.owing w JOIN billing.invoice_standing s ON s.account_id = w.account_id
-             WHERE w.open_minor > 0 AND s.open_minor > 0 AND s.id IN (SELECT r.id{from}) GROUP BY s.currency",
+            sql: "SELECT s.currency::text, sum(s.open_minor)::bigint FROM 
+               SELECT i.currency, k.open_minor FROM billing.open_invoice k JOIN billing.invoice i ON i.id = k.invoice_id JOIN billing.owing w ON w.account_id = i.account_id
+               WHERE w.open_minor > 0 AND i.id IN (SELECT r.id{from})) s GROUP BY s.currency",
         },
         Adds {
             name: "total_minor",
@@ -97,18 +98,30 @@ const INVOICES: List = List {
     ],
 };
 
-/// The same list where only what was written off is wanted. Few of those payers still owe, so each invoice is not held against all that is open.
+/// The same list where only what is paid is wanted. Each invoice is looked up among what is open, and no day is worked out for that.
+const PAID: List = List {
+    fields: fields!(Field::new("status", Holds::OneOf(STATES)).is(
+        "r.kind = 'invoice' AND r.written_off_minor = 0 AND r.total_minor <> (SELECT coalesce(sum(total_minor), 0) FROM billing.invoice WHERE credits_id = r.id)
+          AND NOT EXISTS (SELECT 1 FROM billing.open_invoice k JOIN billing.owing w ON w.account_id = r.account_id AND w.open_minor > 0 WHERE k.invoice_id = r.id)",
+    )),
+    ..INVOICES
+};
+
+/// And where only what was written off is wanted.
 const WRITTEN_OFF: List = List {
     fields: fields!(Field::new("status", Holds::OneOf(STATES)).is(
         "r.written_off_minor > 0 AND r.total_minor <> (SELECT coalesce(sum(total_minor), 0) FROM billing.invoice WHERE credits_id = r.id)
-          AND NOT EXISTS (SELECT 1 FROM billing.owing w WHERE w.account_id = r.account_id AND w.open_minor > 0
-            AND (SELECT s.open_minor FROM billing.invoice_standing s WHERE s.id = r.id) > 0)",
+          AND NOT EXISTS (SELECT 1 FROM billing.open_invoice k JOIN billing.owing w ON w.account_id = r.account_id AND w.open_minor > 0 WHERE k.invoice_id = r.id)",
     )),
     ..INVOICES
 };
 
 fn list(ask: &Ask) -> &'static List {
-    if ask.filters.iter().any(|f| f == "status:any:written_off") { &WRITTEN_OFF } else { &INVOICES }
+    match ask.filters.iter().filter(|f| f.starts_with("status:")).map(String::as_str).collect::<Vec<_>>()[..] {
+        ["status:any:written_off"] => &WRITTEN_OFF,
+        ["status:any:paid"] => &PAID,
+        _ => &INVOICES,
+    }
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
