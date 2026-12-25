@@ -49,7 +49,7 @@ The settings page of the provider shows when Harbor last looked, what it found, 
 | Radar | Early fraud warnings |
 | Charges, payment intents, payment methods, refunds and Checkout sessions | What an event is about |
 
-After three days without a single notice, although Harbor took payments, the settings page says so and the alarm for billing work goes off. Look in Stripe whether the endpoint is on and answers.
+When no notice arrives for three days after Harbor took a payment, the settings page says so and the alarm for billing work goes off. Look in Stripe whether the endpoint is on and answers.
 
 ## Several clubs with one account
 

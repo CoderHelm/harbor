@@ -12221,7 +12221,7 @@ export interface components {
             settings: {
                 [key: string]: string;
             };
-            /** @description Whether nothing has arrived for three days although Harbor took payments with it. Then its notices do not reach Harbor. */
+            /** @description Whether nothing has arrived for three days since Harbor took a payment with it. Then its notices do not reach Harbor. */
             silent: boolean;
             state: string;
             /** Format: int32 */

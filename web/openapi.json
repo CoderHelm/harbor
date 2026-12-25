@@ -39365,7 +39365,7 @@
           },
           "silent": {
             "type": "boolean",
-            "description": "Whether nothing has arrived for three days although Harbor took payments with it. Then its notices do not reach Harbor."
+            "description": "Whether nothing has arrived for three days since Harbor took a payment with it. Then its notices do not reach Harbor."
           },
           "state": {
             "type": "string"
