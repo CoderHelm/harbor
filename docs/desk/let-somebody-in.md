@@ -14,7 +14,7 @@ You see at once whether somebody may come in, and the visit is written down.
 3. Without a card, type a few letters of the name, a phone number or an email, and press Enter. Whoever came in today stands first, then the members of this club. The photo, the birth date and the plan tell two people with one name apart.
 4. Read the band below the name.
 
-![Somebody was found by name: the name, the plan, the green band May come in and the button Check in, with who waits and who came in at the left](../images/desk-light.webp)
+![Somebody was found by name: the name, the plan, the green band May come in and the button Check in, with who waits and who came in at the left](../images/desk-wide-light.webp)
 
 | The desk says | What to do |
 | --- | --- |

@@ -19,7 +19,7 @@ curl -H "X-Api-Key: $HARBOR_KEY" $HARBOR/v1/clubs
 
 Make one under **Settings**, **API keys**. Say what it is for, what it can do, for which clubs and until when. You see the key once, because Harbor does not keep it. To stop a key, press **Turn off** beside it. It stops at once.
 
-![Making a key: what it is for, how long it works and the clubs](../images/key-light.webp)
+![Making a key: what it is for, how long it works and the clubs](../images/key-wide-light.webp)
 
 Everything a key does is under **Activity**, with its name.
 
