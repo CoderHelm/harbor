@@ -736,7 +736,7 @@ pub async fn give_back(tx: &mut PgConnection, club: &Club, payer: &Payer, lines:
         tx,
         club,
         payer,
-        Written { id, kind: "credit_note", credits: None, reason, due_on: club.today, period: None, run_id: Some(run), actor },
+        Written { id, kind: "credit_note", credits: None, reason, due_on: club.today, period: None, run_id: Some(run), actor, rates: None },
         &lines,
         &priced,
     )
