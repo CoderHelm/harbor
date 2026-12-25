@@ -341,7 +341,7 @@ struct ClubNow {
 /// What counts today. A record that was taken away does not.
 const NOW: &str = "WITH now AS (SELECT * FROM (
     SELECT DISTINCT ON (item_id) item_id, kind, title, body, clubs, retires FROM catalog.standing_version
-    WHERE kind IN ('club_details', 'plan', 'price', 'page') AND (starts_on IS NULL OR starts_on <= (SELECT max((now() AT TIME ZONE time_zone)::date) FROM platform.club))
+    WHERE kind IN ('club_details', 'plan', 'price', 'page') AND (starts_on IS NULL OR starts_on <= (SELECT max(platform.local(now(), zone_moments, zone_offsets)::date) FROM platform.club))
     ORDER BY item_id, starts_on DESC NULLS LAST, number DESC) v WHERE NOT retires)";
 
 /// Plans and prices are read once for all clubs. Read again for each club, they take seconds at 250.
@@ -359,8 +359,8 @@ async fn clubs(db: &mut PgConnection) -> Result<Vec<ClubNow>> {
          ) SELECT c.name,
            EXISTS (SELECT 1 FROM hours h WHERE h.clubs = '{{}}' OR c.id = ANY(h.clubs)) AS hours,
            EXISTS (SELECT 1 FROM offer o WHERE o.currency = c.currency::text AND (o.plan_clubs = '{{}}' OR c.id = ANY(o.plan_clubs)) AND (o.clubs = '{{}}' OR c.id = ANY(o.clubs))
-             AND (o.starts_on IS NULL OR o.starts_on <= (now() AT TIME ZONE c.time_zone)::date)
-             AND (o.ends_on IS NULL OR o.ends_on >= (now() AT TIME ZONE c.time_zone)::date)) AS sells,
+             AND (o.starts_on IS NULL OR o.starts_on <= platform.local(now(), c.zone_moments, c.zone_offsets)::date)
+             AND (o.ends_on IS NULL OR o.ends_on >= platform.local(now(), c.zone_moments, c.zone_offsets)::date)) AS sells,
            (SELECT min(provider) FROM billing.provider_account WHERE club_id = c.id AND state = 'on') AS provider,
            EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = c.id AND state = 'on' AND provider <> $1) AS real
          FROM platform.club c WHERE c.state <> 'closed' ORDER BY c.name, c.id"

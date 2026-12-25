@@ -509,7 +509,7 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         after: Option<Value>,
     }
     let logged: Vec<Logged> = sqlx::query_as(
-        "SELECT l.id, l.occurred_at, (l.occurred_at AT TIME ZONE coalesce(c.time_zone, 'UTC'))::date AS on, l.actor, l.action, l.before, l.after
+        "SELECT l.id, l.occurred_at, coalesce(platform.local(l.occurred_at, c.zone_moments, c.zone_offsets), l.occurred_at AT TIME ZONE 'UTC')::date AS on, l.actor, l.action, l.before, l.after
          FROM platform.audit_log l LEFT JOIN platform.club c ON c.id = (SELECT home_club_id FROM people.person WHERE id = $1)
          WHERE l.person_id IN (SELECT id FROM people.person WHERE id = $1 OR merged_into = $1)
            AND split_part(l.action, '.', 1) IN ('household', 'relationship', 'person', 'block', 'company') ORDER BY l.occurred_at DESC, l.id DESC LIMIT 200",

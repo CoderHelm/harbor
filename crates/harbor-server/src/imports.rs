@@ -14,6 +14,7 @@ use chrono::{DateTime, Utc};
 use harbor_core::bring::{self, Converted};
 use harbor_core::check::{self, Checked, Folder, Known, Row, Severity};
 use harbor_core::format::{self, FILES, File, HARBOR_SOURCE, Kind};
+use harbor_core::zone::day_of_import;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, Row as _};
@@ -27,7 +28,6 @@ use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::files::Upload;
 use crate::hosted;
-use crate::memberships::today_in;
 use crate::moves::choose::Chosen;
 use crate::moves::classes;
 use crate::moves::handback::{Merge, Open, entered};
@@ -106,7 +106,7 @@ pub fn read_own(path: &std::path::Path) -> anyhow::Result<(Folder, Vec<String>)>
     let mut folder = read_folder(path)?;
     let Some(recipe) = folder.get(bring::RECIPE_FILE).filter(|_| !folder.contains_key(format::MANIFEST)) else { return Ok((folder, Vec::new())) };
     let recipe: bring::Recipe = serde_json::from_slice(recipe).with_context(|| format!("{} could not be read", bring::RECIPE_FILE))?;
-    let day = today_in(&recipe.defaults.time_zone, Utc::now());
+    let day = day_of_import(&recipe.defaults.time_zone, Utc::now());
     let own = bring::own(&mut folder);
     let mut made = bring::convert(&bring::read(&folder)?, &recipe, day);
     made.folder.extend(own);
@@ -1087,7 +1087,7 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
             let tables = bring::read(&folder)?;
             Ok(match recipe {
                 Some(r) => {
-                    let day = today_in(&r.defaults.time_zone, made_at);
+                    let day = day_of_import(&r.defaults.time_zone, made_at);
                     Ok(bring::convert(&tables, &r, day))
                 }
                 None => Err(tables.iter().map(bring::sketch).collect()),
