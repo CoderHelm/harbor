@@ -533,7 +533,7 @@ pub async fn what_for(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     }
     sqlx::query(
         "UPDATE billing.old_payment p SET decided_at = now(), decided_by = $2, decided_why = $3, updated_at = now(), account_id = $4,
-           paid_on = CASE WHEN p.account_id IS NULL THEN (p.taken_at AT TIME ZONE c.time_zone)::date ELSE p.paid_on END FROM platform.club c WHERE p.id = $1 AND c.id = $5",
+           paid_on = CASE WHEN p.account_id IS NULL THEN platform.local(p.taken_at, c.zone_moments, c.zone_offsets)::date ELSE p.paid_on END FROM platform.club c WHERE p.id = $1 AND c.id = $5",
     )
         .bind(id)
         .bind(caller.actor())
