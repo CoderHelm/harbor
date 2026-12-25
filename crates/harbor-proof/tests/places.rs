@@ -1,9 +1,9 @@
 //! Several clubs at one Harbor, and more than one currency.
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use harbor_proof::places::{Club, FIRST, Month, Places};
 
-/// Three clubs bill in the same moment. Two people pay at two or three of them, with one card for all.
+/// Three clubs bill in the same moment. Two people pay at two or three of them, with a card for each.
 #[tokio::test]
 async fn clubs_that_bill_at_once_take_each_month_once() -> Result<()> {
     let more = vec![Month::new(0, 1, "USD", 4_900), Month::new(0, 2, "USD", 5_900), Month::new(1, 1, "USD", 4_900), Month::new(2, 2, "USD", 5_900)];
@@ -14,30 +14,31 @@ async fn clubs_that_bill_at_once_take_each_month_once() -> Result<()> {
     p.proven(&[0, 1, 2]).await
 }
 
-/// The key of one club is wrong. The two others bill as if it were not there, and nobody of the third counts as
-/// refused. Once its key is right, its own months are taken, each once.
+/// The key of one club is wrong. The two others bill as if it were not there. The third is told, and its members are
+/// not: for five nights nobody of them is a debtor, is written to or is kept out. Once the key is right, each of its
+/// months is taken once.
 #[tokio::test]
 async fn a_club_that_cannot_charge_stops_no_other() -> Result<()> {
     let more = vec![Month::new(0, 1, "USD", 4_900), Month::new(1, 1, "USD", 4_900), Month::new(0, 2, "USD", 5_900), Month::new(2, 2, "USD", 5_900)];
     let mut p = Places::open(3, &[Club::new("Tidewater South", "USD"), Club::new("Tidewater East", "USD").with_a_wrong_key()], more).await?;
     let runs = [p.preview(2).await?, p.preview(0).await?, p.preview(1).await?];
-    p.all_start(&runs).await?;
+    p.goes_on(&runs[0]).await?;
+    p.all_start(&runs[1..]).await?;
     p.finish(&runs[1..]).await?;
+    p.w.days(5).await?;
     p.each_was_taken_once(&[0, 1]).await?;
+    p.no_member_hears_of_it(2).await?;
     let stopped = &p.runs(&runs[..1]).await?[0];
     ensure!(stopped["state"] != "done", "the run of a club without a key says it is done: {stopped}");
-    ensure!(stopped["failure"].is_string() || stopped["left_over"].as_i64() > Some(0), "nobody is told why the run stands still: {stopped}");
 
     p.key_is_right().await?;
-    if stopped["state"] == "paused" {
-        p.w.act(&runs[0], serde_json::json!({ "action": "resume" })).await?;
-    }
+    p.goes_on(&runs[0]).await?;
     p.w.days(1).await?;
     p.finish(&runs[..1]).await?;
     p.proven(&[0, 1, 2]).await
 }
 
-/// Clubs in three currencies, one of which has no cents, and somebody who pays in all of them with one card.
+/// Clubs in three currencies, one of which has no cents, and somebody who pays in all of them.
 #[tokio::test]
 async fn each_club_takes_and_gives_back_in_its_currency() -> Result<()> {
     let more = vec![Month::new(0, 1, "CAD", 12_900), Month::new(0, 2, "JPY", 12_900), Month::new(1, 2, "JPY", 9_800)];
@@ -63,7 +64,7 @@ async fn each_club_takes_and_gives_back_in_its_currency() -> Result<()> {
 /// One club has a member who pays in another currency than the others, besides a membership in the usual one.
 #[tokio::test]
 async fn one_run_with_two_currencies_adds_neither_to_the_other() -> Result<()> {
-    let mut p = Places::open(2, &[], vec![Month::new(0, FIRST, "CAD", 7_700)]).await?;
+    let mut p = Places::open(2, &[], vec![Month::new(0, FIRST, "CAD", 7_700).with_no_card()]).await?;
     p.card_for(2).await?;
     let run = p.preview(FIRST).await?;
     let runs = [run];
@@ -74,4 +75,249 @@ async fn one_run_with_two_currencies_adds_neither_to_the_other() -> Result<()> {
     p.payouts_are_right().await?;
     p.no_sum_is_mixed(&runs[0], FIRST).await?;
     p.proven(&[FIRST]).await
+}
+
+/// Three people pay at a second club as well. One has a card of its own there, one has none, and for one the files name
+/// the card of the first club again, which is as good there. The one without is billed, charged nothing on any night,
+/// and a person sees them with what they owe.
+#[tokio::test]
+async fn whoever_has_no_card_at_a_club_is_billed_there_and_listed() -> Result<()> {
+    let more =
+        vec![Month::new(0, 1, "USD", 4_900), Month::new(1, 1, "USD", 4_900).with_no_card(), Month::new(2, 1, "USD", 5_900).with_the_card_of_the_first_club()];
+    let p = Places::open(3, &[Club::new("Tidewater South", "USD")], more).await?;
+    let runs = [p.preview(0).await?, p.preview(1).await?];
+    p.all_start(&runs).await?;
+    p.finish(&runs).await?;
+    p.proven(&[0, 1]).await
+}
+
+/// One person pays at two clubs with one stored card, which the files name at both. Each club takes its own month once,
+/// whichever bills first, and also when both bill in the same moment.
+#[tokio::test]
+async fn one_card_pays_at_two_clubs_each_month_once() -> Result<()> {
+    for order in [vec![vec![0], vec![1]], vec![vec![1], vec![0]], vec![vec![0, 1]], vec![vec![1, 0]]] {
+        let more = vec![Month::new(0, 1, "USD", 4_900).with_the_card_of_the_first_club(), Month::new(1, 1, "USD", 4_900)];
+        let p = Places::open(2, &[Club::new("Tidewater South", "USD")], more).await?;
+        for together in &order {
+            let mut runs = Vec::new();
+            for club in together {
+                runs.push(p.preview(*club).await?);
+            }
+            p.all_start(&runs).await?;
+            p.finish(&runs).await?;
+        }
+        p.proven(&[0, 1]).await.with_context(|| format!("the clubs billed in this order: {order:?}"))?;
+    }
+    Ok(())
+}
+
+/// Somebody disputes what one of two clubs took from the card they have at both. From then on neither charges that card
+/// by itself, whichever club it was, and both show who did not pay. Somebody else goes on paying at both.
+#[tokio::test]
+async fn a_dispute_at_one_club_stops_the_card_at_both() -> Result<()> {
+    for at in [0, 1] {
+        let more = vec![Month::new(0, 1, "USD", 4_900).with_the_card_of_the_first_club(), Month::new(1, 1, "USD", 4_900).with_the_card_of_the_first_club()];
+        // The first two months are those of the first club, and then the two people come in the same order.
+        let (theirs, of_another) = ([0, 2], [1, 3]);
+        let mut p = Places::open(2, &[Club::new("Tidewater South", "USD")], more).await?;
+        let march = [p.preview(0).await?, p.preview(1).await?];
+        p.all_start(&march).await?;
+        p.finish(&march).await?;
+        p.each_was_taken_once(&[0, 1]).await?;
+
+        p.is_disputed(theirs[at]).await?;
+        p.w.days(30).await?;
+        let april = [p.preview(0).await?, p.preview(1).await?];
+        p.all_start(&april).await?;
+        p.finish(&april).await?;
+        p.w.days(8).await?;
+        for club in [0, 1] {
+            let place = || format!("the dispute was at club {at}, and this is about club {club}");
+            p.has_paid(theirs[club], 1).await.with_context(place)?;
+            p.is_left_over(theirs[club], &april[club]).await.with_context(place)?;
+            p.has_paid(of_another[club], 2).await.with_context(place)?;
+        }
+    }
+    Ok(())
+}
+
+/// The files name the card of one person for another. That line is refused and named, the other one is billed and
+/// listed, and their month is never taken from the person whose card it is.
+#[tokio::test]
+async fn a_card_pays_for_nobody_but_its_payer() -> Result<()> {
+    let more = vec![Month::new(0, 1, "USD", 4_900).with_the_card_of_the_first_club(), Month::new(1, 1, "USD", 5_900).with_the_card_of(0)];
+    let p = Places::open(2, &[Club::new("Tidewater South", "USD")], more).await?;
+    let runs = [p.preview(0).await?, p.preview(1).await?];
+    p.all_start(&runs).await?;
+    p.finish(&runs).await?;
+    p.proven(&[0, 1]).await
+}
+
+/// The second club collects through another account at the provider, where the card of the first is not known. The files
+/// name it there all the same. That line is refused with the reason, the month is billed, taken from nobody, and listed.
+/// Somebody else has a card that is stored for that club, and pays with it.
+#[tokio::test]
+async fn a_card_is_no_good_where_another_account_collects() -> Result<()> {
+    let more = vec![Month::new(0, 1, "USD", 4_900).with_a_card_that_is_unknown_there(), Month::new(1, 1, "USD", 5_900)];
+    let p = Places::open(2, &[Club::new("Tidewater South", "USD").with_another_account()], more).await?;
+    let runs = [p.preview(0).await?, p.preview(1).await?];
+    p.all_start(&runs).await?;
+    p.finish(&runs).await?;
+    p.proven(&[0, 1]).await
+}
+
+/// Two people with one card each, which pays at both clubs. The months of the first person come first, then those of the second.
+async fn one_card_for_two_clubs() -> Result<(Places, [usize; 2], [usize; 2])> {
+    let more = vec![Month::new(0, 1, "USD", 4_900).with_the_card_of_the_first_club(), Month::new(1, 1, "USD", 4_900).with_the_card_of_the_first_club()];
+    Ok((Places::open(2, &[Club::new("Tidewater South", "USD")], more).await?, [0, 2], [1, 3]))
+}
+
+async fn club_bills(p: &Places, club: usize) -> Result<String> {
+    let run = p.preview(club).await?;
+    p.all_start(std::slice::from_ref(&run)).await?;
+    p.finish(std::slice::from_ref(&run)).await?;
+    Ok(run)
+}
+
+/// The bank refuses a card at one club in the morning. The other club bills on the same day and leaves that card alone
+/// until the next one, whichever club was first. Then each month is taken once.
+#[tokio::test]
+async fn a_card_refused_at_one_club_is_left_alone_at_the_other_that_day() -> Result<()> {
+    for first in [0, 1] {
+        let (mut p, theirs, of_another) = one_card_for_two_clubs().await?;
+        let other = 1 - first;
+        p.is_refused(theirs[first], 1).await?;
+        club_bills(&p, first).await?;
+        ensure!(p.asked_and_refused(&theirs).await? == (1, 1), "the card was not refused once, so this story shows nothing");
+        // Longer than two charges sent at once can be apart.
+        tokio::time::sleep(std::time::Duration::from_secs(25)).await;
+        club_bills(&p, other).await?;
+        ensure!(p.asked_and_refused(&theirs).await? == (1, 1), "REFUSED TODAY at club {first}, and club {other} asked for the same card again");
+        for month in of_another {
+            p.has_paid(month, 1).await?;
+        }
+        p.w.days(1).await?;
+        p.has_paid(theirs[other], 1).await.context("the day after, at the club that had waited")?;
+        p.w.days(8).await?;
+        ensure!(p.asked_and_refused(&theirs).await? == (3, 1), "each club takes its month once after one refusal: {:?}", p.asked_and_refused(&theirs).await?);
+        p.a_refusal_ends_the_day(&theirs).await?;
+        p.has_paid(theirs[other], 1).await?;
+    }
+    Ok(())
+}
+
+/// Both clubs bill in the same moment and the bank refuses the card at both, which nobody could know. After that it is
+/// left alone for the day, and no club asks for it twice on any day.
+#[tokio::test]
+async fn a_card_refused_at_two_clubs_at_once_is_tried_once_a_day_at_each() -> Result<()> {
+    let (mut p, theirs, of_another) = one_card_for_two_clubs().await?;
+    p.is_refused(theirs[0], 2).await?;
+    let runs = [p.preview(0).await?, p.preview(1).await?];
+    p.all_start(&runs).await?;
+    p.finish(&runs).await?;
+    p.a_refusal_ends_the_day(&theirs).await?;
+    for month in of_another {
+        p.has_paid(month, 1).await?;
+    }
+    p.w.days(12).await?;
+    p.a_refusal_ends_the_day(&theirs).await?;
+    ensure!(p.asked_and_refused(&theirs).await? == (4, 2), "each club takes its month once after two refusals: {:?}", p.asked_and_refused(&theirs).await?);
+    Ok(())
+}
+
+/// The card was refused at one club today. Somebody who signed in charges it at the other club on the same day, which
+/// is theirs to decide, and that month is not taken again by itself.
+#[tokio::test]
+async fn a_person_may_charge_a_card_that_another_club_was_refused_today() -> Result<()> {
+    let (mut p, theirs, _) = one_card_for_two_clubs().await?;
+    p.is_refused(theirs[0], 1).await?;
+    club_bills(&p, 0).await?;
+    tokio::time::sleep(std::time::Duration::from_secs(25)).await;
+    club_bills(&p, 1).await?;
+    ensure!(p.asked_and_refused(&theirs).await? == (1, 1), "REFUSED TODAY at one club, and the other asked for the same card by itself");
+    ensure!(p.staff_charge(theirs[1]).await?, "a person asked for this charge, and Harbor did not let them");
+    p.has_paid(theirs[1], 1).await?;
+    p.w.days(8).await?;
+    p.has_paid(theirs[1], 1).await?;
+    ensure!(p.asked_and_refused(&theirs).await? == (3, 1), "each club takes its month once: {:?}", p.asked_and_refused(&theirs).await?);
+    Ok(())
+}
+
+/// The bank refuses the card every time, at both clubs. After six refusals within 30 days, counted over both, nobody
+/// asks for it any more at either, and both clubs show who did not pay.
+#[tokio::test]
+async fn six_refusals_of_a_card_count_over_all_clubs() -> Result<()> {
+    let (mut p, theirs, of_another) = one_card_for_two_clubs().await?;
+    p.is_refused(theirs[0], 40).await?;
+    let runs = [club_bills(&p, 0).await?, club_bills(&p, 1).await?];
+    for day in 0..14 {
+        p.w.days(1).await?;
+        if p.asked_and_refused(&theirs).await?.1 >= 6 {
+            break;
+        }
+        // Harbor asks less often by itself than a day apart, so somebody at the desk does, by turns.
+        p.staff_charge(theirs[day % 2]).await?;
+    }
+    let (asked, refused) = p.asked_and_refused(&theirs).await?;
+    ensure!((asked, refused) == (6, 6), "SIX IN 30 DAYS: the card was asked for {asked} times and refused {refused} times");
+    for month in theirs {
+        ensure!(p.asked_and_refused(&[month]).await?.1 > 0, "the refusals were all at one club, so this story shows nothing");
+    }
+    for _ in 0..5 {
+        p.w.days(1).await?;
+        for month in theirs {
+            ensure!(!p.staff_charge(month).await?, "a card that was refused six times could be charged once more");
+        }
+    }
+    ensure!(p.asked_and_refused(&theirs).await? == (6, 6), "SIX IN 30 DAYS: the card was asked for again");
+    for club in [0, 1] {
+        p.is_left_over(theirs[club], &runs[club]).await?;
+        p.has_paid(of_another[club], 1).await?;
+    }
+    Ok(())
+}
+
+/// The system from before takes March from somebody who pays at two clubs, and its notice names only the payer. Nobody
+/// can tell which club it was for, so neither charges them, and one entry on the list says so. Then a person says which.
+/// That club never takes this month, and the other one does, once.
+async fn an_old_charge_may_mean_two_clubs(one_card: bool) -> Result<()> {
+    for (meant, free) in [(0, 1), (1, 0)] {
+        let months = [Month::new(0, 1, "USD", 12_900), Month::new(1, 1, "USD", 4_900)];
+        let more = months.into_iter().map(|m| if one_card { m.with_the_card_of_the_first_club() } else { m }).collect();
+        let mut p = Places::open(2, &[Club::new("Tidewater South", "USD")], more).await?;
+        let (theirs, of_another) = ([0, 2], [1, 3]);
+        p.another_system_was_here().await?;
+        p.is_taken_by_the_other_system(theirs[0]).await?;
+
+        club_bills(&p, free).await?;
+        club_bills(&p, meant).await?;
+        p.w.days(3).await?;
+        for club in [0, 1] {
+            ensure!(p.asked_and_refused(&theirs[club..=club]).await?.0 == 0, "PAID TWICE: the other system took one of these months, and club {club} charged");
+            p.has_paid(of_another[club], 1).await?;
+        }
+        let waits = p.one_waits_for_a_word().await?;
+
+        p.it_was_for(&waits, theirs[meant]).await?;
+        p.nothing_waits_for_a_word().await?;
+        club_bills(&p, free).await?;
+        club_bills(&p, meant).await?;
+        p.w.days(3).await?;
+        p.has_paid(theirs[free], 1).await.context("the club that the payment was not for")?;
+        p.has_paid(theirs[meant], 0).await.context("the club that the payment was for")?;
+        for month in of_another {
+            p.has_paid(month, 1).await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_old_charge_that_may_mean_two_clubs_holds_both_until_a_person_says() -> Result<()> {
+    an_old_charge_may_mean_two_clubs(false).await
+}
+
+#[tokio::test]
+async fn an_old_charge_to_the_card_of_two_clubs_holds_both_until_a_person_says() -> Result<()> {
+    an_old_charge_may_mean_two_clubs(true).await
 }
