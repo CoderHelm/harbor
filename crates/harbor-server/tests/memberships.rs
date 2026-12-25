@@ -587,7 +587,7 @@ async fn someone_at_one_club_learns_nothing_of_another(pool: PgPool) {
     for list in ["membership-changes", "price-increases"] {
         let none = desk.get(&format!("/v1/{list}/page")).await.body;
         assert_eq!((&none["rows"], &none["total"]["count"]), (&json!([]), &json!(0)), "{list}");
-        assert_eq!(desk.get(&format!("/v1/{list}/page?scope=club:{SOUTH}")).await.status, 404, "{list}");
+        assert_eq!(desk.get(&format!("/v1/{list}/page?scope=club:{SOUTH}")).await.status, 422, "{list}");
     }
 
     // At their own club the same person does all of it.

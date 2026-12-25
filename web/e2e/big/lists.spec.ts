@@ -634,3 +634,17 @@ test("whatever a club waits for has its words, also where only that waits", asyn
   expect(kinds.filter((_, n) => !says[n]!.startsWith("2 "))).toEqual([]);
   expect(new Set(says).size).toBe(kinds.length);
 });
+
+test("an amount is asked for in the currency its filter names", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  const asked: string[][] = [];
+  page.on("request", (r) => { const u = new URL(r.url()); if (/\/(people|invoices)\/page$/.test(u.pathname)) asked.push(u.searchParams.getAll("where")); });
+  for (const [at, where] of [["/members?own=1&where=owes:over:5000", "owes:over:5000"], ["/invoices?own=1&where=total:under:9000", "total:under:9000"]] as const) {
+    await page.goto(at);
+    await expect(page.locator(".row .lead a").first()).toBeVisible();
+    expect(asked.at(-1)).toEqual([where, "currency:any:USD"]);
+  }
+  await page.goto("/invoices?view=overdue");
+  await expect(page.locator(".row .lead a").first()).toBeVisible();
+  expect(asked.at(-1)!.join()).not.toContain("currency");
+});
