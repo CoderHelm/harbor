@@ -592,20 +592,14 @@ async fn what_was_paid_before_the_bill_goes_to_other_bills_and_then_to_credit(po
     w.sound().await;
 }
 
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn what_was_written_off_is_not_given_back(pool: PgPool) {
-    let w = world(app(pool), &[""]).await;
-    let s = opened(&w).await;
-    let sale = s.sells(0, 1).await;
-    w.billed().await;
-    let invoice: Uuid = sqlx::query_scalar("SELECT id FROM billing.invoice WHERE account_id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
-    // All of it is written off.
+/// So much of a bill is written off.
+async fn write_off(w: &World, n: usize, invoice: Uuid, amount: i64) {
     let mut tx = w.pool.begin().await.unwrap();
     sqlx::query(
         "INSERT INTO billing.settlement (id, invoice_id, amount_minor, kind, source_id) VALUES (gen_random_uuid(), $1, $2, 'write_off', gen_random_uuid())",
     )
     .bind(invoice)
-    .bind(PRICE + GOGGLES)
+    .bind(amount)
     .execute(&mut *tx)
     .await
     .unwrap();
@@ -615,12 +609,22 @@ async fn what_was_written_off_is_not_given_back(pool: PgPool) {
            (VALUES ('write_offs', NULL::uuid, $3::bigint), ('receivable', $2, -$3)) x (code, account, amount)",
     )
     .bind(w.club)
-    .bind(w.accounts[0])
-    .bind(PRICE + GOGGLES)
+    .bind(w.accounts[n])
+    .bind(amount)
     .execute(&mut *tx)
     .await
     .unwrap();
     tx.commit().await.unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_was_written_off_is_not_given_back(pool: PgPool) {
+    let w = world(app(pool), &[""]).await;
+    let s = opened(&w).await;
+    let sale = s.sells(0, 1).await;
+    w.billed().await;
+    let invoice: Uuid = sqlx::query_scalar("SELECT id FROM billing.invoice WHERE account_id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
+    write_off(&w, 0, invoice, PRICE + GOGGLES).await;
     made(s.takes_back(&sale, 1).await);
     assert_eq!((w.owes(0).await, w.credit(0).await, on(&w, "write_offs").await, left_on_bills(&w, 0).await), (0, 0, PRICE, 0));
 }
@@ -723,4 +727,31 @@ async fn money_for_a_late_bill_does_not_go_to_what_waits(pool: PgPool) {
     w.billed().await;
     w.sound().await;
     assert_eq!(sums(&w).await, [bill(2_000, 160)], "all of the sale is on the next bill");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_was_written_off_does_not_leave_the_drawer(pool: PgPool) {
+    let w = world(app(pool), &[""]).await;
+    let s = opened(&w).await;
+    let sale = s.sells(0, 2).await;
+    w.billed().await;
+    let invoice: Uuid = sqlx::query_scalar("SELECT id FROM billing.invoice WHERE account_id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
+    // The membership and one of the two were paid, and the other was written off.
+    s.pays_check(0, PRICE + GOGGLES).await;
+    write_off(&w, 0, invoice, GOGGLES).await;
+    let back = |many: i64| {
+        let line = json!({ "line_id": sale["lines"][0]["id"], "quantity": many, "to_shelf": true });
+        let pays = json!([{ "method": "check", "amount_minor": GOGGLES * many, "reference": "77" }]);
+        let body = json!({ "point_id": s.desk, "reason": "Too small", "lines": [line], "payments": pays });
+        let path = format!("/v1/desk/sales/{}/returns", id(&sale));
+        let clerk = &s.clerk;
+        async move { send(clerk, "POST", &path, body, None).await }
+    };
+    let r = back(2).await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(r.body.to_string().contains("Up to 21.60 USD can go back this way."), "{}", r.body);
+    made(back(1).await);
+    assert_eq!(back(1).await.status, 409, "the other one was never paid");
+    made(s.takes_back(&sale, 1).await);
+    assert_eq!((w.owes(0).await, w.credit(0).await, on(&w, "write_offs").await, left_on_bills(&w, 0).await), (0, 0, 0, 0));
 }

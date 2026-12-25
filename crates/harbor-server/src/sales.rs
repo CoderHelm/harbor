@@ -636,6 +636,7 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let (club, actor) = (Club::read(tx, sold.head.club_id).await?, caller.actor());
     hold_payers(tx, &body.payments, &club, Some(id)).await?;
     desk_sales::unclear(tx, id).await?;
+    desk_sales::was_paid(tx, id, body.payments.iter().filter(|p| p.method != "on_account").map(|p| p.amount_minor).sum()).await?;
     let (mut net, mut tax, mut lines) = (0, 0, Vec::new());
     let mut incomes: BTreeMap<&str, i64> = BTreeMap::new();
     for l in &body.lines {

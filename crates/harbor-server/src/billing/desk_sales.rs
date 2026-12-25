@@ -247,6 +247,36 @@ pub async fn unclear(db: &mut PgConnection, sale: Uuid) -> Result<()> {
     if unclear { Err(Error::conflict(LOOK_FIRST)) } else { Ok(()) }
 }
 
+/// Refuses to give money back for a part of a sale that was written off, because nobody paid it. `amount` is what goes back in
+/// another way than to the account it was sold on. There the bill and what was written off get smaller instead.
+pub async fn was_paid(db: &mut PgConnection, sale: Uuid, amount: i64) -> Result<()> {
+    if amount == 0 {
+        return Ok(());
+    }
+    let (left, written_off, currency): (i64, i64, String) = sqlx::query_as(
+        "SELECT s.total_minor - (SELECT coalesce(sum(total_minor), 0) FROM desk.sale WHERE returns_id = s.id)::bigint,
+           (SELECT coalesce(sum(least(b.minor, o.minor)), 0)::bigint FROM (
+               SELECT d.invoice_id, sum((SELECT coalesce(sum(net_minor + tax_minor), 0) FROM billing.invoice_line WHERE invoice_id = d.invoice_id AND once_key LIKE 'sale:' || sp.id || ':%')
+                 - (SELECT coalesce(sum(c.net_minor + c.tax_minor), 0) FROM billing.invoice n JOIN billing.invoice_line c ON c.invoice_id = n.id
+                     WHERE n.credits_id = d.invoice_id AND c.once_key LIKE 'sale-back:%' AND split_part(c.once_key, ':', 3) = sp.id::text)) AS minor
+               FROM desk.sale_payment sp JOIN billing.desk_billed d ON d.sale_payment_id = sp.id WHERE sp.sale_id = s.id GROUP BY d.invoice_id) b
+             CROSS JOIN LATERAL (SELECT coalesce(sum(amount_minor), 0) AS minor FROM billing.settlement WHERE invoice_id = b.invoice_id AND kind = 'write_off') o),
+           s.currency::text
+         FROM desk.sale s WHERE s.id = $1",
+    )
+    .bind(sale)
+    .fetch_one(db)
+    .await?;
+    let most = (left - written_off).max(0);
+    if written_off > 0 && amount > most {
+        return Err(Error::conflict(format!(
+            "A part of this sale was written off and never paid. Up to {} {currency} can go back this way. Put the rest on the account it was sold on.",
+            money(most, &currency)
+        )));
+    }
+    Ok(())
+}
+
 /// Takes what came back off the bill the sale is on, with a credit note. The return posted the money, so the note does not.
 /// The next bill has only what is left of a sale that is on none yet. What was paid before goes to other bills, and then to account credit.
 pub async fn came_back(tx: &mut PgConnection, b: Back<'_>, actor: &Value) -> Result<()> {

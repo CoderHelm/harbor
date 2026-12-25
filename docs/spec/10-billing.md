@@ -67,7 +67,7 @@ After a run its check names what was bought on account before the preview and is
 
 The next payment of a membership has what the payer bought on account in it, on a line of its own. With several memberships the sum is shown once, on the payer's billing account, and each membership says that there is more. Somebody who is not the payer is not told what the payer bought.
 
-A return before the bill leaves the line off. After the bill it is a credit note on it, with the tax of that line. What was paid already goes to other open bills first and then becomes account credit. What was written off was not paid, so it is not given back. When something else was taken off the same bill before, the desk cannot take the return, and somebody who works on bills looks at it first.
+A return before the bill leaves the line off. After the bill it is a credit note on it, with the tax of that line. What was paid already goes to other open bills first and then becomes account credit. What was written off was not paid, so it is not given back, neither as credit nor in cash. When something else was taken off the same bill before, the desk cannot take the return, and somebody who works on bills looks at it first.
 
 ### What a posting keeps
 
