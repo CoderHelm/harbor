@@ -20,6 +20,8 @@ A list with `/page` in its address takes the same questions, whatever is in it.
 | Coaches | `/v1/instructors/page` |
 | Clubs | `/v1/clubs/page` |
 | Companies | `/v1/companies/page` |
+| Planned changes of memberships | `/v1/membership-changes/page` |
+| Price increases | `/v1/price-increases/page` |
 | Invoices and credit notes | `/v1/invoices/page` |
 | Billing of each club | `/v1/billing/clubs/page` |
 
@@ -187,6 +189,31 @@ One row for each club that is not closed.
 | **`until`** | `from`, `to`, `empty`: the last day of its agreement |
 | **`people`** | `over`, `under`: people on its list |
 | **`memberships`** | `over`, `under`: memberships it helps to pay for |
+
+### Planned changes of memberships
+
+`search` finds the people on the membership.
+
+| Field | Operators |
+| --- | --- |
+| **`on`** | `from`, `to`: the day it takes effect. For somebody who leaves it is their last day |
+| **`name`**, **`club`** | Only to sort by |
+| `kind` | `any`, `none`: `freeze`, `unfreeze`, `cancel`, `buy_out`, `cool_off`, `change_plan`, `transfer_club`, `transfer_person`, `change_payer`, `extend`, `free_days`, `price`, `add_person`, `remove_person`, `add_addon`, `end_addon`, `start_share`, `end_share` |
+| `club_id` | `any`, `none` |
+| `person_id` | `any`, `none`: somebody on the membership |
+
+### Price increases
+
+`search` finds the plan, the club or the reason. The list has none that was dropped. One for every club is only there for those who look after them all.
+
+| Field | Operators |
+| --- | --- |
+| **`created`** | `from`, `to` |
+| **`name`**, **`club`** | Only to sort by |
+| **`effective_on`** | `from`, `to` |
+| `status` | `any`, `none`: `draft`, `scheduling`, `planned`, and `in_effect` from its day on |
+| `club_id` | `any`, `none`, `empty`: it is for every club |
+| `plan_id` | `any`, `none` |
 
 ### Invoices and credit notes
 

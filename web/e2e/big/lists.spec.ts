@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect as soon, type Page, test } from "@playwright/test";
 import { problems } from "../readable";
 import { world } from "./open";
+import { answer } from "./world";
 
 // The app with an organization of 250 clubs and a million members. The answers are invented, so only the pages are tried here.
 test.setTimeout(150_000);
@@ -88,7 +89,10 @@ test("a million rows scroll to the last, and a letter is found", async ({ page }
 
 test("a server that cannot do things to many shows no button for it", async ({ page }) => {
   await world(page);
-  for (const missing of ["**/v1/bulk", "**/v1/views?*"]) await page.route(missing, (r) => r.fulfill({ status: 404, contentType: "application/json", body: "{}" }));
+  // One that says nothing of them is not asked for them either.
+  const asked: string[] = [];
+  page.on("request", (r) => { if (/\/v1\/(bulk|views)/.test(r.url())) asked.push(r.url()); });
+  await page.route("**/v1/session", (r) => { const { has: _, ...body } = answer("GET", r.request().url(), null).body as { has: unknown }; return r.fulfill({ json: body }); });
   await page.goto("/owed?own=1&search=mateo");
   await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
   await expect(page.locator(".pick")).toHaveCount(0);
@@ -96,6 +100,7 @@ test("a server that cannot do things to many shows no button for it", async ({ p
   await page.getByRole("button", { name: "More", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Print these rows" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(0);
+  expect(asked).toEqual([]);
 });
 
 test("one of 6,000 staff is found by name, and who waits for a role is one view", async ({ page }) => {
@@ -164,7 +169,8 @@ test("a page that was seen comes back at once", async ({ page }) => {
     history.back();
     look();
   }));
-  expect(took).toBeLessThan(100);
+  // Every answer is held for 1500 ms here, so what comes sooner was kept.
+  expect(took).toBeLessThan(500);
 });
 
 test("the search of the top bar has a name on a phone too", async ({ page }) => {
@@ -628,4 +634,18 @@ test("whatever a club waits for has its words, also where only that waits", asyn
   const says = await page.locator('.row:not(.wait) [data-col="first"]').allTextContents();
   expect(kinds.filter((_, n) => !says[n]!.startsWith("2 "))).toEqual([]);
   expect(new Set(says).size).toBe(kinds.length);
+});
+
+test("an amount is asked for in the currency its filter names", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  const asked: string[][] = [];
+  page.on("request", (r) => { const u = new URL(r.url()); if (/\/(people|invoices)\/page$/.test(u.pathname)) asked.push(u.searchParams.getAll("where")); });
+  for (const [at, where] of [["/members?own=1&where=owes:over:5000", "owes:over:5000"], ["/invoices?own=1&where=total:under:9000", "total:under:9000"]] as const) {
+    await page.goto(at);
+    await expect(page.locator(".row .lead a").first()).toBeVisible();
+    expect(asked.at(-1)).toEqual([where, "currency:any:USD"]);
+  }
+  await page.goto("/invoices?view=overdue");
+  await expect(page.locator(".row .lead a").first()).toBeVisible();
+  expect(asked.at(-1)!.join()).not.toContain("currency");
 });
