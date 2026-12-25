@@ -36,12 +36,12 @@ async fn a_club(app: &App, name: &str) -> Uuid {
 
 /// Everything that was read is checked and loaded.
 async fn arrive(app: &App) {
-    program(&app).await.run(Job::Follow, None).await.unwrap();
+    program(app).await.run(Job::Follow, None).await.unwrap();
     let came: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.import_batch WHERE state = 'checking' ORDER BY id").fetch_all(&app.pool).await.unwrap();
     assert!(!came.is_empty(), "nothing was read");
     for batch in came {
-        program(&app).await.run(Job::Check(batch), None).await.unwrap();
-        program(&app).await.run(Job::Load(batch), None).await.unwrap();
+        program(app).await.run(Job::Check(batch), None).await.unwrap();
+        program(app).await.run(Job::Load(batch), None).await.unwrap();
         let (state, why): (String, Option<String>) =
             sqlx::query_as("SELECT state, failure FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&app.pool).await.unwrap();
         assert_eq!((state.as_str(), why), ("done", None));
