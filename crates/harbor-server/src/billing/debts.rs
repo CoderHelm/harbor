@@ -390,6 +390,10 @@ pub struct Debt {
     pub cannot_charge: Option<String>,
     #[serde(skip)]
     pub not_tried: Option<String>,
+    /// Whether the provider said something about an earlier payment that nobody has looked at. Only known for one account.
+    #[serde(skip)]
+    #[sqlx(skip)]
+    pub news: bool,
     #[serde(skip)]
     pub kind: String,
     /// The next step that will be taken. Trying again is left out when it could not take any money.

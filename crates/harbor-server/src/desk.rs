@@ -17,7 +17,8 @@ use uuid::Uuid;
 use crate::access::{AtClub, Club, Found, at_desk, facts, may_enter, read, rule, who};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::billing::debts;
+use crate::billing::desk::{HOLD, why_not};
+use crate::billing::{debts, payments};
 use crate::change::{self, Answer, audit, begin_change, event};
 use crate::documents;
 use crate::error::{Error, Problem, Result};
@@ -73,6 +74,12 @@ pub struct Payer {
     /// Set when the last payment asked of them was declined.
     pub declined_on: Option<NaiveDate>,
     pub declined_why: Option<String>,
+    /// Why the desk takes nothing from them for now. Empty when it may.
+    #[sqlx(default)]
+    pub hold: Option<String>,
+    #[serde(skip)]
+    #[sqlx(default)]
+    declined_how: Option<String>,
 }
 
 /// Something of the club they still have.
@@ -210,11 +217,11 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     let mut payers: Vec<Payer> = sqlx::query_as(
         "SELECT p.id AS person_id, own.id AS account_id, p.first_name || ' ' || p.last_name AS name, coalesce((SELECT sum(l.amount_minor) FROM billing.account a
              JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE a.person_id = p.id AND a.club_id = $2 AND a.currency = $3), 0)::bigint AS owes_minor,
-           w.id AS method_id, w.label AS method, t.on_day AS declined_on, t.why AS declined_why
+           w.id AS method_id, w.label AS method, t.on_day AS declined_on, t.code AS declined_why, t.how AS declined_how
          FROM people.person p LEFT JOIN billing.account own ON own.person_id = p.id AND own.club_id = $2 AND own.currency = $3
          LEFT JOIN LATERAL (SELECT pm.id, coalesce(pm.label, CASE pm.kind WHEN 'card' THEN 'the card on file' ELSE 'the bank account on file' END) AS label
            FROM billing.payment_method pm WHERE pm.account_id = own.id AND pm.is_default AND pm.ended_at IS NULL AND (pm.expires_on IS NULL OR pm.expires_on >= $4)) w ON true
-         LEFT JOIN LATERAL (SELECT x.* FROM (SELECT platform.local(y.created_at, c.zone_moments, c.zone_offsets)::date AS on_day, y.decline_text AS why, y.state FROM billing.payment y JOIN platform.club c ON c.id = y.club_id WHERE y.account_id = own.id
+         LEFT JOIN LATERAL (SELECT x.* FROM (SELECT platform.local(y.created_at, c.zone_moments, c.zone_offsets)::date AS on_day, y.decline_code AS code, y.how, y.state FROM billing.payment y JOIN platform.club c ON c.id = y.club_id WHERE y.account_id = own.id
            ORDER BY y.created_at DESC LIMIT 1) x WHERE x.state = 'declined') t ON true
          WHERE p.id IN (SELECT unnest(ids) FROM (SELECT desk.payers($1, $4) AS ids) x) ORDER BY (p.id = $1) DESC, p.id",
     )
@@ -230,6 +237,13 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         if let Some(p) = payers.iter_mut().find(|p| p.account_id == Some(l.account_id)) {
             (p.overdue_minor, p.overdue_since) = (l.minor, l.since);
         }
+    }
+    let held = payments::news_waits(&mut *db, &accounts).await?;
+    for p in &mut payers {
+        if let Some(how) = &p.declined_how {
+            p.declined_why = Some(why_not(how, p.declined_why.as_deref()).into());
+        }
+        p.hold = p.account_id.filter(|a| held.contains(a)).map(|_| HOLD.into());
     }
 
     let mut todos = todos(&mut *db, person, club, today, &who.first_name, who.birth_date, &payers, &decision).await?;

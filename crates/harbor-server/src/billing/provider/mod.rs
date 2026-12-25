@@ -102,6 +102,8 @@ pub enum What {
     Look(Look),
     /// Whether the keys and the account work. Charges nothing.
     Works,
+    /// What the provider has said lately, by its own list. Charges nothing.
+    Missed(Missed),
     /// A charge by whoever holds a card to the reader at the desk.
     DeskCharge(AtDesk),
     DeskState(AtDesk),
@@ -112,6 +114,30 @@ pub enum What {
         body: String,
     },
 }
+
+/// What is looked for in a provider's own list of news.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Missed {
+    pub since: DateTime<Utc>,
+    /// When it was asked. The next look begins there.
+    pub until: DateTime<Utc>,
+    /// The list was never read to its end before.
+    pub first: bool,
+    /// The ids of what has arrived already.
+    pub known: Vec<String>,
+    pub lists: Option<Lists>,
+}
+
+/// Disputes and fraud reports are also looked up themselves, since news is kept for a while only.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Lists {
+    pub since: DateTime<Utc>,
+    /// Disputes that have not ended here.
+    pub open: Vec<String>,
+}
+
+/// The id of something that was looked up itself, and not in the news, begins with this.
+pub const BY_LOOKING: &str = "look:";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Charge {
@@ -218,6 +244,14 @@ pub enum Answer {
     },
     Payouts(Vec<Payout>),
     Notices(Vec<Notice>),
+    /// News from the provider's own list.
+    Missed {
+        news: Vec<Notice>,
+        /// There was more than one look can read.
+        more: bool,
+        /// Why something could not be read.
+        failed: Option<String>,
+    },
     /// Payers that are not in here have not been looked up yet.
     Held(Vec<Held>),
     Works {
@@ -397,6 +431,8 @@ pub enum About {
     /// A payout is ready to be matched.
     PayoutReady,
     Payouts(Vec<Payout>),
+    /// A report of disputes. Each row is what a notice of its own said, or would have said.
+    Disputes(Vec<Notice>),
     /// Nothing Harbor needs to act on.
     Other,
     /// Something Harbor does not know. It is kept, for a person to look at.
@@ -480,6 +516,9 @@ pub(crate) trait Provider {
     async fn works(&self) -> Answer {
         cannot()
     }
+    async fn missed(&self, _: &Missed) -> Answer {
+        cannot()
+    }
     async fn desk_charge(&self, _: &AtDesk) -> Answer {
         cannot()
     }
@@ -503,6 +542,7 @@ pub(crate) trait Provider {
             What::Cancel(c) => self.cancel(c).await,
             What::Look(l) => self.look(l).await,
             What::Works => self.works().await,
+            What::Missed(m) => self.missed(m).await,
             What::DeskCharge(d) => self.desk_charge(d).await,
             What::DeskState(d) => self.desk_state(d).await,
             What::Notice { headers, body } => {
@@ -555,9 +595,14 @@ impl What {
         match self {
             What::Charge(c) | What::ChargeState(c) => Moves::Charge(c),
             What::Refund(r) | What::RefundState(r) => Moves::Refund(r),
-            What::FindCharge(_) | What::FindRefund(_) | What::Cancel(_) | What::Look(_) | What::Works | What::Payouts { .. } | What::Notice { .. } => {
-                Moves::Nothing
-            }
+            What::FindCharge(_)
+            | What::FindRefund(_)
+            | What::Cancel(_)
+            | What::Look(_)
+            | What::Works
+            | What::Missed(_)
+            | What::Payouts { .. }
+            | What::Notice { .. } => Moves::Nothing,
             // Only the person in front of the page or the reader pays there. A reader is asked once, minutes after the checks at most.
             What::StorePage(_) | What::PayPage(_) | What::PayPageState(_) | What::PayPageClose(_) | What::DeskCharge(_) | What::DeskState(_) => Moves::Nothing,
         }

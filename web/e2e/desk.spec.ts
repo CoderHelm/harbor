@@ -431,8 +431,10 @@ test("forty in line are grouped by what is in the way", async () => {
 test("the one main button is what puts it right, and there is none when nothing here does", async () => {
   const id = member.person_id, card = await get<Card & { todos: unknown[]; payers: object[] }>(`/v1/desk/people/${id}?club_id=${club}`);
   const past = new Date(Date.now() - 20 * 86_400_000).toISOString().slice(0, 10);
+  const hold = "There is news about an earlier payment that somebody has to look at first. Take nothing for what they owe until then. Billing is looking at it.";
   const cases = [
     ["desk-owes", "owes", `Overdue: 129.00 USD since ${past}.`, "Check first", [/^Charge Visa 4417, \$129\.00/]],
+    ["desk-news", "owes", `Overdue: 129.00 USD since ${past}.`, "Check first", []],
     ["desk-hours", "outside_hours", "Off peak starts at 14:00 today.", "Check first", []],
     ["desk-paused", "frozen", "The membership is frozen.", "No entry", [/^End the freeze/]],
     ["desk-blocked", "blocked", "Blocked from coming in. Unpaid damage.", "No entry", []],
@@ -440,7 +442,7 @@ test("the one main button is what puts it right, and there is none when nothing 
     ["desk-ended", "ended", `The membership ended on ${past}.`, "No entry", [/^Renew/]],
   ] as const;
   for (const [name, reason, words, word, black] of cases) {
-    const payer = { person_id: id, name: nameOf(member), owes_minor: reason === "owes" ? 12_900 : 0, overdue_minor: reason === "owes" ? 12_900 : 0, overdue_since: null, method_id: crypto.randomUUID(), method: "Visa 4417", declined_on: null, declined_why: null };
+    const payer = { person_id: id, name: nameOf(member), owes_minor: reason === "owes" ? 12_900 : 0, overdue_minor: reason === "owes" ? 12_900 : 0, overdue_since: null, method_id: crypto.randomUUID(), method: "Visa 4417", declined_on: null, declined_why: null, hold: name === "desk-news" ? hold : null };
     await page.route(`**/v1/desk/people/${id}*`, (route) => route.fulfill({ json: { ...card, todos: [], payers: [payer], decision: { ...card.decision, allowed: false, reason, words } } }));
     await openDesk();
     await field().fill(nameOf(member));
@@ -451,7 +453,13 @@ test("the one main button is what puts it right, and there is none when nothing 
     await expect(now.getByRole("button", { name: "Let in anyway" })).toHaveCount(reason === "blocked" ? 0 : 1);
     await axe();
     await pictures(name);
-    if (reason === "owes") {
+    if (name === "desk-news") {
+      await expect(now.getByText(hold)).toBeVisible();
+      await page.keyboard.press("p");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(now.getByRole("button", { name: /^(Charge|Take) / })).toHaveCount(0);
+    }
+    if (name === "desk-owes") {
       // Enter never takes money. A press on the button that names the card and the sum does, and two presses do it once.
       const heard = changes(), asked: unknown[] = [];
       await page.route("**/v1/desk/charges", async (route) => { asked.push(route.request().postDataJSON()); await new Promise((r) => setTimeout(r, 200)); await route.fulfill({ status: 201, json: { state: "declined", amount_minor: 12_900, decline_text: "The card has expired." } }); });

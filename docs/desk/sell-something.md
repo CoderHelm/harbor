@@ -26,6 +26,8 @@ Open the person on the **Front desk** and press the button with the sum. It name
 
 The desk can never charge more than is owed. If the card was declined, Harbor says so and offers another way first.
 
+Sometimes the payment provider sends news about an earlier payment that somebody has to look at, for example that a declined payment was paid after all. Until then the desk takes nothing for what this person owes, and says so in place of the button. Whether they may come in does not change, and they can still buy something. Once somebody in billing has looked at it, the button is back.
+
 ## Give money back
 
 1. Open **Sales** and find the sale by its receipt number, the member or the item. Press it.
