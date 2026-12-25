@@ -128,7 +128,7 @@ export function Images() {
   const add = writes && <Button kind="main" onClick={sending.choose}>Add an image</Button>;
   const none = q.data && !all.length && !search;
   return (
-    <Page title="Images" about={writes ? `JPEG, PNG, WebP or GIF${largest ? `, up to ${megabytes(largest)}` : ""}. Drop one anywhere on this page.` : "What your pages and plans show."} actions={!none && add}>
+    <Page title="Images" about={writes ? `JPEG, PNG, WebP or GIF${largest ? `, up to ${megabytes(largest)}` : ""}. Drop one anywhere on this page.` : "What your plans show."} actions={!none && add}>
       <div {...(writes ? sending.drop : {})} className={sending.over ? "library aimed" : "library"}>
         {!none && <Search label="Search images" hint="Search images" value={search} onChange={setSearch} />}
         {sending.error && <p className="wrong" role="alert">{sending.error}</p>}
