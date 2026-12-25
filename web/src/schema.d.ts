@@ -1200,7 +1200,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`.
+         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["waiveBookingFee"];
@@ -3062,7 +3062,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take an amount off an invoice with a credit note. What was already paid for it becomes account credit.
+         * Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["creditInvoice"];
@@ -6689,6 +6689,7 @@ export interface components {
             nobody_charges?: components["schemas"]["NobodyCharges"] | null;
             returns?: components["schemas"]["ReturnRate"] | null;
             runs: components["schemas"]["RunRow"][];
+            sums?: components["schemas"]["BookSums"] | null;
         };
         BillingProof: {
             by: string;
@@ -6770,6 +6771,19 @@ export interface components {
             count: number;
             problem: string;
         };
+        /** @description What the books say of the money. They are read for it, so it is only there for whoever asks with `sums=true`. */
+        BookSums: {
+            /**
+             * Format: int64
+             * @description Taken this month, less what was given back.
+             */
+            collected_minor: number;
+            /**
+             * Format: int64
+             * @description Taken and not in the bank yet.
+             */
+            on_the_way_minor: number;
+        };
         /** @description A fee for a late cancel or a no show that something is still to be done about. */
         BookingFee: {
             /**
@@ -6796,6 +6810,8 @@ export interface components {
              *     Harbor never bills the three in the middle by itself. Somebody bills them once, or lets them go.
              */
             reason: string;
+            /** @description Why one that is to be given back has to wait, and what settles it: what was paid for the bill is disputed or on its way back. */
+            waits?: string | null;
             /** @description The class or court. */
             what: string;
         };
@@ -9389,6 +9405,11 @@ export interface components {
         Invoice: components["schemas"]["InvoiceRow"] & {
             bill_from: Record<string, never>;
             bill_to: Record<string, never>;
+            /**
+             * Format: int64
+             * @description The most that a credit note can take off now. Less than what is left of the invoice while some of what was paid may still go.
+             */
+            can_come_off_minor: number;
             /** Format: uuid */
             club_id: string;
             credit_notes: components["schemas"]["CreditNote"][];
@@ -9396,6 +9417,16 @@ export interface components {
             credited_minor: number;
             /** Format: uuid */
             credits_id?: string | null;
+            /**
+             * Format: int64
+             * @description Paid, and disputed by the payer. It can come off once the dispute has ended.
+             */
+            disputed_minor: number;
+            /**
+             * Format: int64
+             * @description Paid, and in a refund on its way. It can come off once the refund has gone out or has failed.
+             */
+            going_back_minor: number;
             installments: components["schemas"]["Installment"][];
             lines: components["schemas"]["InvoiceLine"][];
             /** Format: int64 */
@@ -12254,7 +12285,7 @@ export interface components {
             settings: {
                 [key: string]: string;
             };
-            /** @description Whether nothing has arrived for three days although Harbor took payments with it. Then its notices do not reach Harbor. */
+            /** @description Whether nothing has arrived for three days since Harbor took a payment with it. Then its notices do not reach Harbor. */
             silent: boolean;
             state: string;
             /** Format: int32 */
@@ -14872,11 +14903,6 @@ export interface components {
             answer_soon: number;
             /**
              * Format: int64
-             * @description Taken this month, less what was given back.
-             */
-            collected_minor: number;
-            /**
-             * Format: int64
              * @description Accounts with something that is not paid, and all of it, with what is not due yet.
              */
             debts: number;
@@ -14897,11 +14923,6 @@ export interface components {
              * @description Debts whose steps have come to one that needs a person. After a change of the rules it takes some minutes until this is true again.
              */
             needs_person: number;
-            /**
-             * Format: int64
-             * @description Taken and not in the bank yet.
-             */
-            on_the_way_minor: number;
             /**
              * Format: int64
              * @description Payments and refunds the provider has not answered for.
@@ -14926,6 +14947,11 @@ export interface components {
              * @description Set when the fee was billed already. What was paid of it is then account credit.
              */
             credit_note_id?: string | null;
+            /**
+             * @description Why a fee that was billed is not off the bill yet, and what settles it. It stays listed under `booking_fees` of the payer's
+             *     account and of the check after a run, until somebody gives it back.
+             */
+            waits?: string | null;
         };
         /** @description What to change. Days are days at the club. */
         Wanted: {
@@ -15412,6 +15438,8 @@ export interface operations {
         parameters: {
             query: {
                 club_id: string;
+                /** @description True for `sums` as well, which take longer the more the club has in its books. */
+                sums?: boolean;
             };
             header?: never;
             path?: never;
@@ -21861,6 +21889,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Invoice"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             422: {

@@ -211,7 +211,7 @@ pub struct ProviderAccount {
     pub version: i32,
     /// When it last sent word.
     pub last_notice_at: Option<chrono::DateTime<Utc>>,
-    /// Whether nothing has arrived for three days although Harbor took payments with it. Then its notices do not reach Harbor.
+    /// Whether nothing has arrived for three days since Harbor took a payment with it. Then its notices do not reach Harbor.
     pub silent: bool,
     /// When Harbor last read the provider's own list, or its report of disputes, for what never arrived.
     pub looked_at: Option<chrono::DateTime<Utc>>,

@@ -342,3 +342,51 @@ async fn an_account_that_says_nothing_for_three_days_is_shown(pool: PgPool) {
     assert_eq!((&s.provider(&s.near).await["silent"], &s.provider(&s.far).await["silent"]), (&json!(false), &json!(false)));
     s.look().await.unwrap();
 }
+
+/// Whether the settings say that nothing arrives, at the two clubs with one key.
+async fn silent(s: &Two) -> [bool; 2] {
+    [s.provider(&s.near).await["silent"] == true, s.provider(&s.far).await["silent"] == true]
+}
+
+/// Puts back when something happened, as if so many hours had gone by since.
+async fn hours_go_by(s: &Two, hours: i32) {
+    for sql in [
+        "UPDATE billing.payment SET created_at = created_at - $1 * interval '1 hour'",
+        "UPDATE billing.provider_notice SET received_at = received_at - $1 * interval '1 hour'",
+    ] {
+        sqlx::query(sql).bind(hours).execute(&s.near.pool).await.unwrap();
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_club_that_bills_once_a_month_is_quiet_and_not_silent(pool: PgPool) {
+    let s = Two::new(pool.clone()).await;
+    // It has the same provider, a key of its own and no payment.
+    let new = club(s.near.app.clone(), "c", &["good"]).await;
+    sqlx::query("UPDATE billing.provider_account SET provider = 'stripe', key_name = 'own', settings = (SELECT settings FROM billing.provider_account WHERE key_name = 'shared' LIMIT 1) WHERE club_id = $1")
+        .bind(new.club)
+        .execute(&pool)
+        .await
+        .unwrap();
+    s.told("evt_month", About::Other).await;
+    for day in 1..=30 {
+        hours_go_by(&s, 24).await;
+        assert_eq!(silent(&s).await, [false, false], "day {day}");
+        if day % 10 == 4 {
+            s.look().await.unwrap();
+        }
+    }
+    // The next month is billed, and no word of it comes any more.
+    sqlx::query("UPDATE billing.payment SET created_at = now()").execute(&pool).await.unwrap();
+    for (day, says) in [(2, false), (4, true), (12, true), (28, true)] {
+        let gone: i32 =
+            sqlx::query_scalar("SELECT (extract(epoch FROM now() - max(created_at)) / 3600)::int FROM billing.payment").fetch_one(&pool).await.unwrap();
+        hours_go_by(&s, day * 24 - gone).await;
+        assert_eq!(silent(&s).await, [says, says], "day {day}");
+        assert_eq!(s.look().await.is_err(), says, "day {day}");
+        assert_eq!(s.provider(&new).await["silent"], false, "it never took a payment, day {day}");
+    }
+    s.told("evt_again", About::Other).await;
+    assert_eq!(silent(&s).await, [false, false]);
+    s.look().await.unwrap();
+}

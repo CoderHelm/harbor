@@ -867,9 +867,10 @@ async fn the_journal_is_even_every_day(pool: PgPool) {
         n += 1;
     }
     assert!(n >= 3 && d == c && d >= PRICE * 2, "{text}");
-    let overview = w.get(&format!("/v1/billing?club_id={}", w.club)).await;
+    let overview = w.get(&format!("/v1/billing?club_id={}&sums=true", w.club)).await;
+    let sums = &overview["sums"];
     assert_eq!(
-        (overview["debts"].as_i64(), overview["collected_minor"].as_i64(), overview["on_the_way_minor"].as_i64()),
+        (overview["debts"].as_i64(), sums["collected_minor"].as_i64(), sums["on_the_way_minor"].as_i64()),
         (Some(1), Some(PRICE), Some(PRICE)),
         "{overview}"
     );
