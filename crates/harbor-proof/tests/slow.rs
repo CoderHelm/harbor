@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::Event;
-use harbor_proof::world::{Member, PRICE, World, says, token};
+use harbor_proof::world::{Member, PRICE, Reply, World, says, token};
 use serde_json::{Value, json};
 
 /// How long the provider takes for each member. Harbor stops waiting after forty seconds.
@@ -14,6 +14,8 @@ const TAKES: [Option<u64>; 4] = [Some(5), Some(29), Some(95), None];
 /// The one of whom no request arrives, and nobody hears that either.
 const LOST: usize = TAKES.len();
 const LOCKER: i64 = 2_500;
+/// Whoever presses the button for a charge has an answer after this, also when the provider has given none.
+const ANSWERED_WITHIN: Duration = Duration::from_secs(15);
 
 async fn a_slow_provider(stripe: bool) -> Result<World> {
     let members = vec![Member::card(); LOST + 1];
@@ -124,7 +126,14 @@ async fn a_run_is_answered_late_or_never_at_stripe() -> Result<()> {
     a_run_with_slow_answers(true).await
 }
 
-/// Staff press the button for five people at once, and go on working while the provider is slow.
+async fn is_answered(w: &World, n: usize, bill: Option<&str>) -> Result<Reply> {
+    tokio::time::timeout(ANSWERED_WITHIN, w.press_to_charge(n, LOCKER, bill))
+        .await
+        .with_context(|| format!("NO ANSWER AT THE DESK: whoever charged Ada{n} heard nothing for {ANSWERED_WITHIN:?}"))?
+}
+
+/// Staff press the button for five people at once, and go on working while the provider is slow. Harbor says after ten
+/// seconds at the latest that it has no answer yet, and goes on asking behind it.
 #[tokio::test]
 async fn staff_charge_and_are_answered_late_or_never() -> Result<()> {
     let mut w = a_slow_provider(false).await?;
@@ -134,11 +143,11 @@ async fn staff_charge_and_are_answered_late_or_never() -> Result<()> {
     }
     let bill = |n: usize| bills[n].as_str();
     let (a, b, c, d, e) = tokio::try_join!(
-        w.press_to_charge(0, LOCKER, bill(0)),
-        w.press_to_charge(1, LOCKER, bill(1)),
-        w.press_to_charge(2, LOCKER, bill(2)),
-        w.press_to_charge(3, LOCKER, bill(3)),
-        w.press_to_charge(LOST, LOCKER, bill(LOST)),
+        is_answered(&w, 0, bill(0)),
+        is_answered(&w, 1, bill(1)),
+        is_answered(&w, 2, bill(2)),
+        is_answered(&w, 3, bill(3)),
+        is_answered(&w, LOST, bill(LOST)),
     )?;
     for said in [a, b, c, d, e] {
         // Whoever pressed has an answer. It is no error, and claims nothing that nobody knows.
