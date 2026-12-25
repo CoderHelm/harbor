@@ -33,7 +33,7 @@ export function Sell({ club, point, card, lines: taken, onChange, onClose, onDra
   const [text, setText] = useState("");
   const [asking, setAsking] = useState(false);
   const [sold, setSold] = useState<{ sale: Schemas["Sale"]; change: number }>();
-  const payers = card?.payers ?? [], its = useWay(club.id, payers, false), all = useWay(club.id, payers);
+  const payers = (card?.payers ?? []).filter((p) => p.on_account), its = useWay(club.id, payers, false), all = useWay(club.id, payers);
   const added = lines.filter((l) => !l.item.tax_included), within = lines.filter((l) => l.item.tax_included);
   const total = sumOf(lines, (l) => l.item.price_minor * l.quantity) + sumOf(added, taxOf);
   const sell = useChange((payments: Schemas["NewSale"]["payments"], key) => ask(api.POST("/v1/desk/sales", { headers: key, body: { club_id: club.id, point_id: point, person_id: card?.person_id, lines: lines.map((l) => ({ item_id: l.item.id, quantity: l.quantity, unit_minor: l.item.price_minor, off_minor: 0, tax_minor: taxOf(l) })), payments } })), {
@@ -85,7 +85,8 @@ export function Sell({ club, point, card, lines: taken, onChange, onClose, onDra
             </div>
           ))}<div className="total"><dt>Total</dt><dd>{money(total, club.currency)}</dd></div></dl>
           {total > 0 ? <Button kind="main" onClick={() => { sell.clear(); setAsking(true); }}>Take {money(total, club.currency)}</Button> : <Button kind="main" busy={sell.busy} onClick={() => sell.go([])}>Hand out</Button>}
-          {account && payer && total > 0 && <Button busy={sell.busy && !asking} onClick={() => sell.go([{ method: "on_account", amount_minor: total, payer_id: payer.person_id }])}>Put on {payer.person_id === card?.person_id ? "the membership" : `${payer.name}'s`} bill</Button>}
+          {account && payer && total > 0 && <Button busy={sell.busy && !asking} onClick={() => sell.go([{ method: "on_account", amount_minor: total, payer_id: payer.person_id }])}>On account</Button>}
+          {account && payer && total > 0 && <p className="quiet">On account comes on the next bill of {payer.name}.</p>}
           {problem}
         </section>
       )}

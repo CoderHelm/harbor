@@ -19,7 +19,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ledger::{Post, post};
 use crate::billing::payments::{self, ByHand, Meant, by_hand};
-use crate::billing::{invoices, settings};
+use crate::billing::{desk_sales, invoices, settings};
 use crate::change::{Answer, audit, begin_change, event, refused};
 use crate::error::{Error, Problem, Result};
 use crate::pack_sales;
@@ -374,7 +374,15 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
                 if !known && !may.contains(&payer) {
                     return Err(Error::invalid("payer_id", "That account does not pay for this person."));
                 }
-                Some(account(tx, payer, sale.club).await?)
+                let account = account(tx, payer, sale.club).await?;
+                if came.is_none() {
+                    // It comes on their next bill, so Harbor has to be the one who bills them.
+                    sqlx::query("SELECT platform.steady()").execute(&mut *tx).await?;
+                    if !payments::may_charge(tx, account).await? {
+                        return Err(Error::conflict(payments::NOT_OURS));
+                    }
+                }
+                Some(account)
             }
             _ => None,
         };
@@ -493,7 +501,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         NewSaleRow { id: Uuid::now_v7(), club: &club, point: body.point_id, kind: "sale", returns: None, person: body.person_id, net, tax, reason: None };
     insert_sale(tx, &sale, &actor).await?;
     for (l, id, item, why, line_tax) in &lines {
-        sqlx::query("INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, off_minor, off_reason, tax_minor, income, tax_included) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)")
+        sqlx::query("INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, off_minor, off_reason, tax_minor, income, tax_included, tax_category, taxes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)")
             .bind(Uuid::now_v7())
             .bind(sale.id)
             .bind(id)
@@ -505,6 +513,8 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             .bind(line_tax)
             .bind(item.product_id.is_some().then_some(&item.income))
             .bind(item.tax_included)
+            .bind(&item.taxed.0)
+            .bind(sqlx::types::Json(&item.taxed.1))
             .execute(&mut **tx)
             .await?;
         if item.counted {
@@ -669,6 +679,13 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     entries.extend(incomes.iter().map(|(income, back)| (*income, None, *back)));
     entries.push(("tax", None, tax));
     post(tx, sale.post("desk_return", "Desk return", &actor), &entries).await?;
+    // What went back to an account comes off the bill it is on already.
+    let worth: Vec<(Uuid, i64)> =
+        lines.iter().map(|(l, was, off, tax)| (was.id, was.unit_minor * i64::from(l.quantity) - off + if was.tax_included { 0 } else { *tax })).collect();
+    for (account, amount_minor) in paid.iter().filter_map(|(p, n)| Some((p.account?, *n))) {
+        let back = desk_sales::Back { sale: id, returned: sale.id, account, amount_minor, lines: &worth, why: &why };
+        Box::pin(desk_sales::came_back(tx, back, &actor)).await?;
+    }
     finish_sale(app, change, &caller, &sale, "sale.returned").await
 }
 

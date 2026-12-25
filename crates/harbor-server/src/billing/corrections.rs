@@ -140,7 +140,7 @@ impl Fix {
             period: None,
             days: None,
             once_key: None,
-            fixed: Some(Fixed { correction_id: self.id, net: sign * self.net, tax: sign * self.tax, rates: self.rates.clone() }),
+            fixed: Some(Fixed { correction_id: Some(self.id), net: sign * self.net, tax: sign * self.tax, rates: self.rates.clone() }),
         }
     }
 }

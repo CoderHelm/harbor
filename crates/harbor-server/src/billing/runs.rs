@@ -32,7 +32,7 @@ use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
 use super::payments::{self, Began, NOT_OURS, NOT_SAVED, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club, Rates};
-use super::{check, debts, harbor, stops, tries};
+use super::{check, debts, desk_sales, harbor, stops, tries};
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
@@ -52,6 +52,8 @@ pub(super) enum Part {
     Once,
     /// A fee for a late cancel or a no show.
     Fee,
+    /// Bought at the desk on account.
+    Desk,
 }
 
 /// What one payer is to be billed.
@@ -79,7 +81,7 @@ impl Bill {
     }
     /// How the database is told that a correction was made.
     fn how(&self, f: &Fix) -> &'static str {
-        let on = |lines: &[Line]| lines.iter().any(|l| l.fixed.as_ref().is_some_and(|x| x.correction_id == f.id));
+        let on = |lines: &[Line]| lines.iter().any(|l| l.fixed.as_ref().is_some_and(|x| x.correction_id == Some(f.id)));
         match f.given {
             Some(_) => "given",
             None if on(&self.back) => "credit",
@@ -98,8 +100,9 @@ impl Due {
     fn of(&self, membership: Uuid, part: Part) -> i64 {
         self.lines.iter().filter(|(p, l)| *p == part && l.membership_id == Some(membership)).map(|l| l.1.amount_minor).sum()
     }
-    fn fees(&self) -> i64 {
-        self.lines.iter().filter(|(p, _)| *p == Part::Fee).map(|l| l.1.amount_minor).sum()
+    /// What a kind of line comes to that belongs to no membership.
+    fn all(&self, part: Part) -> i64 {
+        self.lines.iter().filter(|(p, _)| *p == part).map(|l| l.1.amount_minor).sum()
     }
     fn add(&mut self, f: Fix) {
         if !self.memberships.contains(&f.membership_id) {
@@ -133,7 +136,8 @@ impl Due {
             from: l.period.map(|p| p.0),
             to: l.period.map(|p| p.1),
             booking_id: l.once_key.as_deref().and_then(fees::booking),
-            corrects: l.fixed.is_some(),
+            sale_payment_id: l.once_key.as_deref().and_then(desk_sales::payment),
+            corrects: l.fixed.as_ref().is_some_and(|f| f.correction_id.is_some()),
             to_credit: false,
         };
         let on_bill = bill.lines.iter().zip(&bill.priced.lines).map(|(l, sums)| line(l, *sums, l.amount_minor));
@@ -414,9 +418,9 @@ pub(crate) async fn parts(db: &mut PgConnection, club: &Club, owed: &[Owed], new
 #[derive(Serialize, Deserialize, Clone, ToSchema)]
 pub struct BillChange {
     /// `started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,
-    /// `leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed.
+    /// `leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `desk` for what was bought at the desk on account, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed.
     pub kind: String,
-    /// None for a fee, which belongs to a booking.
+    /// None for a fee, which belongs to a booking, and for what was bought at the desk.
     pub membership_id: Option<Uuid>,
     pub plan: String,
     pub person: Option<String>,
@@ -582,11 +586,18 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
     for (account, f) in fees::with_payers(db, club, noted).await? {
         due.entry(ways.usual(account)).or_default().lines.push((Part::Fee, f.line(&books)));
     }
+    let sales = if compare { Vec::new() } else { desk_sales::waiting(db, club, None).await? };
+    for s in sales {
+        due.entry(ways.usual(s.account)).or_default().lines.extend(s.lines.into_iter().map(|l| (Part::Desk, l)));
+    }
     let unclear: HashSet<Uuid> = corrections.unsettled.iter().map(|u| u.membership_id).collect();
     let mut was = dues(&before, &paid_before, &books, &ways);
     if !compare {
         for (account, line) in fees::billed_in(db, club, last_month).await? {
             was.entry(ways.usual(account)).or_default().lines.push((Part::Fee, line));
+        }
+        for (account, line) in desk_sales::billed_in(db, club, last_month).await? {
+            was.entry(ways.usual(account)).or_default().lines.push((Part::Desk, line));
         }
     }
 
@@ -645,6 +656,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
                     Part::Extra => "extra",
                     Part::Once => "leaving",
                     Part::Fee => "booking_fee",
+                    Part::Desk => "desk",
                 };
                 changes.push(BillChange {
                     kind: kind.into(),
@@ -655,9 +667,11 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
                 });
             }
         }
-        if d.fees() != w.fees() {
-            let plan = "Booking fees".into();
-            changes.push(BillChange { kind: "booking_fee".into(), membership_id: None, plan, person: None, amount_minor: d.fees() - w.fees() });
+        for (part, kind, plan) in [(Part::Fee, "booking_fee", "Booking fees"), (Part::Desk, "desk", "Bought at the desk")] {
+            let amount_minor = d.all(part) - w.all(part);
+            if amount_minor != 0 {
+                changes.push(BillChange { kind: kind.into(), membership_id: None, plan: plan.into(), person: None, amount_minor });
+            }
         }
         if d.memberships.is_empty() && d.lines.is_empty() && changes.is_empty() {
             continue;
@@ -1050,6 +1064,9 @@ impl Row {
     }
 }
 
+/// What a preview showed for a line from the desk: the words, how it came about, and the sums before tax and in tax.
+type SaleSeen<'a> = (&'a str, Option<&'a str>, i64, i64);
+
 /// The lines of each membership with who pays them and with what, in an order of their own, to tell whether anything changed.
 fn compared<'a>(lines: impl Iterator<Item = (Key, &'a RunLine)>) -> HashMap<Uuid, Vec<String>> {
     let mut out: HashMap<Uuid, Vec<String>> = HashMap::new();
@@ -1133,14 +1150,15 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Writes down what is billed after all, when some of a payer's memberships or fees are left out.
+    /// Writes down what is billed after all, when some of a payer's memberships, fees or things from the desk are left out.
     async fn shrink(&self, tx: &mut PgConnection, i: &Row, lines: &[RunLine], bill: &Bill, out: &LeftOut) -> Result<()> {
         let priced = &bill.priced;
         let mut gone: Vec<BillChange> = Vec::new();
         for l in &i.lines {
             // What was to go back as credit was never on the bill.
             let net = if l.to_credit { 0 } else { l.net_minor };
-            let waived = l.booking_id.is_some_and(|b| !lines.iter().any(|x| x.booking_id == Some(b)));
+            let waived = l.booking_id.is_some_and(|b| !lines.iter().any(|x| x.booking_id == Some(b)))
+                || l.sale_payment_id.is_some_and(|s| !lines.iter().any(|x| x.sale_payment_id == Some(s)));
             if !waived && !l.membership_id.is_some_and(|m| out.contains_key(&m)) {
                 continue;
             }
@@ -1266,6 +1284,35 @@ impl Run<'_> {
                     ("held", CHANGED)
                 } else {
                     ("gone", "A fee is not owed any more.")
+                };
+                waived.insert(*key, why);
+            }
+        }
+        // The same for what was bought at the desk, which stays as it was looked at or waits.
+        let mut sales: HashMap<Uuid, (Key, Vec<SaleSeen<'_>>)> = HashMap::new();
+        for (key, l) in items.iter().flat_map(|i| i.lines.iter().map(move |l| (i.key(), l))) {
+            if let Some(payment) = l.sale_payment_id {
+                sales.entry(payment).or_insert_with(|| (key, Vec::new())).1.push((l.description.as_str(), l.detail.as_deref(), l.net_minor, l.tax_minor));
+            }
+        }
+        if !sales.is_empty() {
+            let accounts: Vec<Uuid> = held.keys().copied().collect();
+            let mut still: HashSet<Uuid> = HashSet::new();
+            let mut billed: HashSet<Uuid> = HashSet::new();
+            for s in desk_sales::waiting(&mut tx, club, Some(&accounts)).await? {
+                let Some((key, seen)) = sales.get(&s.payment) else { continue };
+                still.insert(s.payment);
+                let now = s.lines.iter().filter_map(|l| l.fixed.as_ref().map(|f| (l.description.as_str(), l.detail.as_deref(), f.net, f.tax)));
+                if *key == ways.usual(s.account) && !not_ours.contains_key(&s.account) && now.eq(seen.iter().copied()) {
+                    billed.insert(s.payment);
+                    due.entry(*key).or_default().lines.extend(s.lines.into_iter().map(|l| (Part::Desk, l)));
+                }
+            }
+            for (payment, (key, _)) in sales.iter().filter(|(p, _)| !billed.contains(p)) {
+                let why = match not_ours.get(&key.0) {
+                    Some(why) => ("held", *why),
+                    None if still.contains(payment) => ("held", CHANGED),
+                    None => ("gone", "It was paid or taken back after the preview."),
                 };
                 waived.insert(*key, why);
             }
@@ -1792,6 +1839,9 @@ pub struct RunLine {
     /// The booking a fee is for.
     #[serde(default)]
     pub booking_id: Option<Uuid>,
+    /// The payment on account that this was bought with at the desk.
+    #[serde(default)]
+    pub sale_payment_id: Option<Uuid>,
     /// It corrects days that were billed before. The words say which days, and why.
     #[serde(default)]
     pub corrects: bool,

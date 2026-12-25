@@ -16,7 +16,7 @@ The sale is paid, the item is off the count, and there is a receipt with a numbe
 4. Choose how it is paid. For cash, write what you were given, and Harbor works out the change.
 5. Press the blue button.
 
-Harbor adds the tax and takes the item from the stock. Point at **Tax** to see the rate of each item. For a member you can also press **Put on the membership bill**, if this club allows it.
+Harbor adds the tax and takes the item from the stock. Point at **Tax** to see the rate of each item. You can also press **On account**, if this club allows it. The sale then comes on the next bill of the person named there.
 
 The basket belongs to the person who stands there. Before you go on to somebody else, Harbor asks whether to leave the sale. When somebody else scans meanwhile, their visit counts, and the sale stays open.
 

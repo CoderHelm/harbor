@@ -131,13 +131,19 @@ impl Fee {
 
 /// The fees that were billed in the month a day begins, by payer, to hold the next month against.
 pub(super) async fn billed_in(db: &mut PgConnection, club: &Club, month: NaiveDate) -> Result<Vec<(Uuid, Line)>> {
+    billed_as(db, club, month, "booking:%").await
+}
+
+/// The same for all lines with a key like this one.
+pub(super) async fn billed_as(db: &mut PgConnection, club: &Club, month: NaiveDate, keys: &str) -> Result<Vec<(Uuid, Line)>> {
     let rows: Vec<(Uuid, i64)> = sqlx::query_as(
         "SELECT i.account_id, sum(CASE WHEN $3 THEN l.net_minor + l.tax_minor ELSE l.net_minor END)::bigint FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
-           JOIN billing.run r ON r.id = i.run_id WHERE i.club_id = $1 AND r.period_start = $2 AND l.once_key LIKE 'booking:%' GROUP BY 1",
+           JOIN billing.run r ON r.id = i.run_id WHERE i.club_id = $1 AND r.period_start = $2 AND l.once_key LIKE $4 GROUP BY 1",
     )
     .bind(club.id)
     .bind(month)
     .bind(club.settings.prices_include_tax)
+    .bind(keys)
     .fetch_all(db)
     .await?;
     let line = |amount_minor| Line {

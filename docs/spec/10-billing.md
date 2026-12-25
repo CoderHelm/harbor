@@ -55,6 +55,18 @@ Billing runs, previews, fees, session packs and the desk all ask the same functi
 
 What a club sells in its shop points to a published product, which says how it is taxed. Tax is worked out for each line and rounded half up. Booking fees can point to a fee product.
 
+### Bought on account
+
+A sale on account at the desk goes to a person: the buyer, or somebody who pays for them. A company pays what its agreement says and nothing else. Where another system still charges the payer, the desk cannot sell on account.
+
+The sale posts the money, the income and the tax. The next billing run puts it on the payer's bill, one line for each line of the sale, with the tax it was sold with. Those lines post nothing. Somebody without a membership gets a bill for it as well. It is late from the day the bill is due, and not before.
+
+Money that came in before the run pays the oldest first, so at most what is still owed is billed. A balance from an old system is not a sale and stays a balance.
+
+A return before the bill leaves the line off. After the bill it is a credit note on it, and what was paid already becomes account credit.
+
+### What a posting keeps
+
 A posting keeps the account and the rate it was made with. A return or a credit goes to the account and rate of the line it is for, also when they were changed since.
 
 ## Payers

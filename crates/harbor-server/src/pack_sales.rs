@@ -51,6 +51,8 @@ pub struct PackForSale {
     #[serde(skip)]
     tax: String,
     #[serde(skip)]
+    rates: Vec<(String, i32)>,
+    #[serde(skip)]
     clubs: Vec<Uuid>,
 }
 
@@ -110,6 +112,7 @@ async fn on_offer(db: &mut PgConnection, club: &Club, person: Option<Uuid>) -> R
             version_id: p.version_id,
             code: cover.map(|c| c.1.clone()),
             income: ledger_code,
+            rates: rates.get(&tax_category).cloned().unwrap_or_default(),
             tax: tax_category,
             clubs: p.clubs.clone(),
         });
@@ -213,7 +216,7 @@ pub async fn sold(tx: &mut PgConnection, club: &Club, sale: Uuid, person: Uuid, 
     for p in packs {
         let (line, id) = (Uuid::now_v7(), Uuid::now_v7());
         sqlx::query(
-            "INSERT INTO desk.sale_line (id, sale_id, product_id, income, name, quantity, unit_minor, off_minor, off_reason, tax_minor) VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $8, $9)",
+            "INSERT INTO desk.sale_line (id, sale_id, product_id, income, name, quantity, unit_minor, off_minor, off_reason, tax_minor, tax_category, taxes) VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $8, $9, $10, $11)",
         )
         .bind(line)
         .bind(sale)
@@ -224,6 +227,8 @@ pub async fn sold(tx: &mut PgConnection, club: &Club, sale: Uuid, person: Uuid, 
         .bind(p.off)
         .bind(p.why.as_deref().filter(|_| p.off > 0))
         .bind(p.tax)
+        .bind(&p.pack.tax)
+        .bind(sqlx::types::Json(&p.pack.rates))
         .execute(&mut *tx)
         .await?;
         sqlx::query(

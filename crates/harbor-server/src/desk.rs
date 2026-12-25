@@ -69,6 +69,9 @@ pub struct Payer {
     /// The card or bank account on file that is charged first. Empty when there is none that still works.
     pub method_id: Option<Uuid>,
     pub method: Option<String>,
+    /// Harbor bills them, so what they take on account comes on their next bill. Otherwise nothing is sold to them on account.
+    #[sqlx(default)]
+    pub on_account: bool,
     /// Set when the last payment asked of them was declined.
     pub declined_on: Option<NaiveDate>,
     pub declined_why: Option<String>,
@@ -211,7 +214,7 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     let mut payers: Vec<Payer> = sqlx::query_as(
         "SELECT p.id AS person_id, own.id AS account_id, p.first_name || ' ' || p.last_name AS name, coalesce((SELECT sum(l.amount_minor) FROM billing.account a
              JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE a.person_id = p.id AND a.club_id = $2 AND a.currency = $3), 0)::bigint AS owes_minor,
-           w.id AS method_id, w.label AS method, t.on_day AS declined_on, t.why AS declined_why
+           platform.may_charge($2, p.id) AS on_account, w.id AS method_id, w.label AS method, t.on_day AS declined_on, t.why AS declined_why
          FROM people.person p LEFT JOIN billing.account own ON own.person_id = p.id AND own.club_id = $2 AND own.currency = $3
          LEFT JOIN LATERAL (SELECT pm.id, coalesce(pm.label, CASE pm.kind WHEN 'card' THEN 'the card on file' ELSE 'the bank account on file' END) AS label
            FROM billing.payment_method pm WHERE pm.account_id = own.id AND pm.is_default AND pm.ended_at IS NULL AND (pm.expires_on IS NULL OR pm.expires_on >= $4)) w ON true

@@ -9,6 +9,7 @@ pub mod compare;
 pub mod corrections;
 pub mod debts;
 pub mod demo;
+pub mod desk_sales;
 pub mod elsewhere;
 pub mod failures;
 pub mod fees;

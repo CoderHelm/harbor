@@ -96,6 +96,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `club_settings`, `club_ledger`, `tax_category`, `tax_rate`, `accounting_map`, `product_account` | What a club decides about its billing | built |
 | `tax_kind` | The tax categories of the organization. A club gives each its own name and rates | built |
 | `booked_as`, `run_booking` | The account and tax a club's last run used for each product, and what the next run changes | built |
+| `desk_billed` | Which bill a sale on account is on | built |
 | `split` | A part of a membership another person pays, or a fixed amount from anybody | built |
 | `invoice`, `invoice_line`, `invoice_tax`, `settlement` | A bill or credit note, and what was put against it | built |
 | `payment`, `refund`, `dispute` | Money taken, given back and argued about | built |

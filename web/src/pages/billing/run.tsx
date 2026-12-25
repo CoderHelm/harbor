@@ -19,8 +19,9 @@ const change: Record<string, (n: number) => string> = {
   caught_up: (n) => `${count(n)} with days from before`, billed: (n) => `${count(n)} billed already`, shared: (n) => `${many(n, "bill")} shared differently`,
   extra: (n) => `${many(n, "extra")} added, ended or changed`, free_days: (n) => `${count(n)} with a different number of free days`, leaving: (n) => `${count(n)} paying to leave early`,
   booking_fee: (n) => `${many(n, "payer")} with other fees for late cancels and no shows`,
+  desk: (n) => `${many(n, "payer")} with something else bought at the desk`,
   corrected: (n) => `${count(n)} corrected for days billed before`,
-  left_out: (n) => `${many(n, "membership")} changed after the preview and left out`,
+  left_out: (n) => `${count(n)} changed after the preview and left out`,
 };
 const odd: Record<string, string> = {
   no_method: "No way to pay is chosen", not_corrected: "Billed days that are not corrected", expired: "Card has expired", owes: "Owes from before", gap: "Was not billed for more than a month", nobody: "Nobody is on the membership", free: "Pays nothing", below_zero: "Comes to less than zero", large: "Far more than others pay",
@@ -323,7 +324,7 @@ function Payers({ run: r }: { run: Run }) {
 }
 
 function OnePayer({ item: i, onClose }: { item: Item; onClose: () => void }) {
-  const kinds: Record<string, string> = { started: "Started", ended: "Ended", frozen: "Frozen", back: "Back from a freeze", price: "New price", part_month: "A part of the month", yearly: "Yearly payment", once: "Single payment", caught_up: "Days from before", billed: "Billed already", shared: "Shared differently", extra: "Extras", free_days: "Free days", leaving: "Leaving early", booking_fee: "Late cancels and no shows", corrected: "Correction of days billed before", left_out: "Left out, changed after the preview" };
+  const kinds: Record<string, string> = { started: "Started", ended: "Ended", frozen: "Frozen", back: "Back from a freeze", price: "New price", part_month: "A part of the month", yearly: "Yearly payment", once: "Single payment", caught_up: "Days from before", billed: "Billed already", shared: "Shared differently", extra: "Extras", free_days: "Free days", leaving: "Leaving early", booking_fee: "Late cancels and no shows", desk: "On account", corrected: "Correction of days billed before", left_out: "Left out, changed after the preview" };
   const back = i.lines.filter((l) => l.to_credit);
   return (
     <SidePanel title={i.payer ?? "Unknown"} about={itemWord[i.state]} to={i.person_id ? `/members/${i.person_id}/payments` : undefined} onClose={onClose} foot={i.invoice_id && <LinkButton to={`/invoices/${i.invoice_id}`}>Open invoice {i.invoice}</LinkButton>}>

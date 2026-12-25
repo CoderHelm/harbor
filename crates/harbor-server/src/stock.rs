@@ -48,6 +48,10 @@ pub struct Shelf {
     #[sqlx(default)]
     #[serde(skip)]
     pub income: String,
+    /// Its tax category, and the name and rate of each tax it is sold with.
+    #[sqlx(skip)]
+    #[serde(skip)]
+    pub taxed: (Option<String>, Vec<(String, i32)>),
     /// A service is sold and never counted.
     pub counted: bool,
     pub on_hand: i32,
@@ -82,6 +86,7 @@ async fn booked(db: &mut PgConnection, club: Uuid, mut items: Vec<Shelf>) -> Res
     for i in &mut items {
         i.income = SHOP_INCOME.into();
         i.tax_rates = i32::try_from(i.tax_ppm).into_iter().filter(|r| *r > 0).collect();
+        i.taxed = (None, i.tax_rates.iter().map(|r| ("Tax".into(), *r)).collect());
     }
     if items.iter().all(|i| i.product_id.is_none()) {
         return Ok(items);
@@ -91,7 +96,9 @@ async fn booked(db: &mut PgConnection, club: Uuid, mut items: Vec<Shelf>) -> Res
     for i in &mut items {
         let Some(product) = i.product_id else { continue };
         let as_sold = books.of(product);
-        i.tax_rates = rates.get(&as_sold.tax_category).into_iter().flatten().map(|r| r.1).collect();
+        let taxes = rates.get(&as_sold.tax_category).cloned().unwrap_or_default();
+        i.tax_rates = taxes.iter().map(|r| r.1).collect();
+        i.taxed = (Some(as_sold.tax_category), taxes);
         i.tax_ppm = i.tax_rates.iter().map(|r| i64::from(*r)).sum();
         i.tax_included = club.settings.prices_include_tax;
         i.income = as_sold.ledger_code;
