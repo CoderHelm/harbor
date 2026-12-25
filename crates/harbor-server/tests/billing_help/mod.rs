@@ -239,8 +239,14 @@ impl World {
         sum
     }
 
-    /// What has to be true whatever happened: the ledger is even, and says the provider holds what it took.
+    /// What has to be true whatever happened, in the books and on the pages of somebody who is signed in.
     pub async fn sound(&self) {
+        self.books_are_sound().await;
+        self.clubs_are_told_right().await;
+    }
+
+    /// The ledger is even, and says the provider holds what it took. Nobody has to be signed in for it.
+    pub async fn books_are_sound(&self) {
         assert_eq!(self.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1").await, 0, "the ledger is even");
         assert_eq!(
             self.number(
@@ -261,7 +267,6 @@ impl World {
         );
         assert_eq!(self.unnamed().await, 0, "everybody is billed, excused or listed");
         assert_eq!(self.number("SELECT count(*) FROM billing.owing_off($1)").await, 0, "the list of who owes is what the ledger says");
-        self.clubs_are_told_right().await;
         // Invoice numbers run from one without a hole.
         assert_eq!(
             self.number("SELECT coalesce(max(number) - count(*), 0)::bigint FROM billing.invoice WHERE club_id = $1 AND kind = 'invoice'").await,
