@@ -19,7 +19,6 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::{self, Caller};
-use crate::developer::door::Member;
 use crate::error::{Error, OldPlan, Result};
 
 /// Routes that move money or change what somebody owes. They refuse to run without an `Idempotency-Key`, because a program that
@@ -28,7 +27,6 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("PATCH", "/v1/billing/accounts/{id}"),
     ("POST", "/v1/billing/accounts/{id}/credit"),
     ("POST", "/v1/billing/accounts/{id}/gift-card"),
-    ("POST", "/v1/billing/accounts/{id}/move-rest"),
     ("POST", "/v1/billing/credits/{id}"),
     ("POST", "/v1/billing/debts/{id}/charge"),
     ("POST", "/v1/billing/debts/{id}/write-off"),
@@ -52,9 +50,6 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("POST", "/v1/invoices"),
     ("POST", "/v1/invoices/{id}/credit"),
     ("POST", "/v1/invoices/{id}/installments"),
-    ("POST", "/v1/me/memberships"),
-    ("POST", "/v1/me/memberships/{id}/changes"),
-    ("POST", "/v1/me/payment-pages"),
     ("POST", "/v1/membership-changes/{id}/undo"),
     ("POST", "/v1/memberships"),
     ("POST", "/v1/memberships/{id}/changes"),
@@ -86,11 +81,11 @@ pub async fn needs_key(State(app): State<App>, path: MatchedPath, request: Reque
         return next.run(request).await;
     }
     // Whoever is not signed in hears that first.
-    let of_member = path.as_str().starts_with("/v1/me/");
     let (mut parts, _) = request.into_parts();
-    let known =
-        if of_member { Member::from_request_parts(&mut parts, &app).await.map(|_| ()) } else { Caller::from_request_parts(&mut parts, &app).await.map(|_| ()) };
-    known.err().unwrap_or_else(Error::needs_key).into_response()
+    match Caller::from_request_parts(&mut parts, &app).await {
+        Ok(_) => Error::needs_key().into_response(),
+        Err(e) => e.into_response(),
+    }
 }
 
 tokio::task_local! {
@@ -208,6 +203,8 @@ pub struct Change {
     pub tx: Transaction<'static, Postgres>,
     /// The caller and the key they sent, when they sent one.
     key: Option<(String, String)>,
+    /// Whether open charges were looked at already for what this changes.
+    looked: bool,
 }
 
 pub enum Begin {
@@ -219,14 +216,10 @@ pub enum Begin {
 /// Begins a change. With an `Idempotency-Key`, a repeat of the same request gets
 /// the first answer without its secrets, and waits for it if it is still being made.
 pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
-    begin_for(app, caller.id().to_string(), headers, request, route).await
-}
-
-/// The same for a caller who is not staff, such as a member.
-pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
     let fingerprint = auth::hash(&format!("{route}\n{}", serde_json::to_string(request)?));
-    let mut tx = app.pool.begin().await?;
-    let Some(key) = sent_key(headers) else { return Ok(Begin::New(Change { tx, key: None })) };
+    let mut tx = app.pool.begin().await.map_err(Error::no_connection)?;
+    let Some(key) = sent_key(headers) else { return Ok(Begin::New(Change { tx, key: None, looked: false })) };
+    let who = caller.id().to_string();
     // The insert waits here while another request holds the same key.
     let fresh = sqlx::query(
         "INSERT INTO platform.request_key (caller, key, request_hash, expires_at) VALUES ($1, $2, $3, $4)
@@ -242,7 +235,7 @@ pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &im
     .await?
     .rows_affected();
     if fresh > 0 {
-        return Ok(Begin::New(Change { tx, key: Some((who, key.to_string())) }));
+        return Ok(Begin::New(Change { tx, key: Some((who, key.to_string())), looked: false }));
     }
     let (hash, status, version, body): (String, i32, Option<i32>, Value) =
         sqlx::query_as("SELECT request_hash, status_code, etag, response FROM platform.request_key WHERE caller = $1 AND key = $2")
@@ -269,8 +262,18 @@ macro_rules! begin_change {
 pub(crate) use begin_change;
 
 impl Change {
+    /// Stops the charges that are wrong because of this change, before it is saved. Gives back whether one of them is
+    /// being asked for at this moment. Nothing more may be posted after it.
+    pub async fn stop_what_is_wrong(&mut self, app: &App) -> Result<bool> {
+        self.looked = true;
+        crate::billing::payments::stop_what_is_wrong(app, &mut self.tx, None).await
+    }
+
     /// Saves everything, with the answer for a repeat. Dropping a change instead undoes it.
     pub async fn finish(mut self, app: &App, answer: Answer) -> Result<Answer> {
+        if !self.looked {
+            self.stop_what_is_wrong(app).await?;
+        }
         if let Some((who, key)) = &self.key {
             sqlx::query("UPDATE platform.request_key SET status_code = $3, etag = $4, response = $5 WHERE caller = $1 AND key = $2")
                 .bind(who)
