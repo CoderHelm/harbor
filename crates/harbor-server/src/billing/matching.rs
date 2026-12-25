@@ -92,8 +92,8 @@ struct Placed {
 async fn taken_before(tx: &mut PgConnection, account: Uuid, line: &SentLine) -> Result<bool> {
     let refs: Vec<&String> = line.provider_ref.iter().chain(&line.payment_ref).collect();
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM billing.old_payment o JOIN billing.account a ON a.id = o.account_id OR (o.account_id IS NULL AND a.id IN (SELECT account_id FROM billing.old_payment_fits WHERE old_payment_id = o.id))
-           JOIN billing.provider_account v ON v.club_id = a.club_id AND v.provider = o.provider WHERE v.id = $1 AND o.payment_ref = ANY($2))",
+        "SELECT EXISTS (SELECT 1 FROM billing.old_payment o JOIN billing.account a ON a.id = o.account_id JOIN billing.provider_account v ON v.club_id = a.club_id AND v.provider = o.provider
+           WHERE v.id = $1 AND o.payment_ref = ANY($2))",
     )
     .bind(account)
     .bind(refs)
@@ -128,7 +128,7 @@ impl Named {
              UNION SELECT p.account_id FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.provider_account_id = ANY($2) AND r.provider_ref = ANY($4)
              UNION SELECT p.account_id FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id
                WHERE p.provider_account_id = ANY($2) AND p.provider_ref = ANY($5) AND d.provider_ref IN ('capture:' || p.provider_ref, 'returned:' || p.provider_ref)
-             UNION SELECT o.account_id FROM billing.old_payment o JOIN billing.provider_account v ON v.id = $1 AND v.provider = o.provider WHERE o.payment_ref = ANY($3) AND o.account_id IS NOT NULL
+             UNION SELECT o.account_id FROM billing.old_payment o JOIN billing.provider_account v ON v.id = $1 AND v.provider = o.provider WHERE o.payment_ref = ANY($3)
              ORDER BY 1",
         )
         .bind(account)
