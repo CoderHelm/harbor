@@ -30,7 +30,7 @@ use crate::{Deliver, Delivered, plain};
 
 pub(crate) const MERCHANT: &str = "TidewaterCards";
 /// The other account the club has at the provider. Harbor is not connected to it.
-const ELSEWHERE: &str = "TidewaterSwimming";
+pub(crate) const ELSEWHERE: &str = "TidewaterSwimming";
 /// The account of another company there, and the one with real money when the key alone says which it is.
 pub(crate) const OTHERS: &str = "QuayCards";
 const REAL: &str = "TidewaterReal";

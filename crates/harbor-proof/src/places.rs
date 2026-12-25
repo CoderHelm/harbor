@@ -7,10 +7,12 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
 
-use crate::bank::{Back, Event, State, Stored};
-use crate::world::{Account, FINANCE, MERCHANT, Member, OTHER_KEY, OTHERS, World, list, number, shopper, string, token};
+use crate::bank::{Back, Event, Next, State, Stored};
+use crate::old::KEY as OLD_KEY;
+use crate::world::{Account, ELSEWHERE, FINANCE, MERCHANT, Member, OTHER_KEY, OTHERS, World, list, number, shopper, string, token};
 
 /// The first club is there already, and bills everybody a month in dollars.
 pub const FIRST: usize = 0;
@@ -19,17 +21,31 @@ pub const FIRST: usize = 0;
 pub struct Club {
     pub name: &'static str,
     pub currency: &'static str,
-    /// Its key opens nothing at the provider until `key_is_right`.
-    pub wrong_key: bool,
+    /// The account at the provider that it collects through.
+    account: Account,
 }
 
 impl Club {
     pub fn new(name: &'static str, currency: &'static str) -> Self {
-        Self { name, currency, wrong_key: false }
+        Self { name, currency, account: Account::First }
     }
 
+    /// Its key opens nothing at the provider until `key_is_right`.
     pub fn with_a_wrong_key(self) -> Self {
-        Self { wrong_key: true, ..self }
+        Self { account: Account::OtherCompany, ..self }
+    }
+
+    /// It collects through another account at the provider than the first club, where no card of the first is known.
+    pub fn with_another_account(self) -> Self {
+        Self { account: Account::OtherMerchant, ..self }
+    }
+
+    fn merchant(&self) -> &'static str {
+        match self.account {
+            Account::OtherMerchant => ELSEWHERE,
+            Account::OtherCompany => OTHERS,
+            _ => MERCHANT,
+        }
     }
 }
 
@@ -40,6 +56,8 @@ enum Card {
     Own,
     /// The one that pays at the first club.
     Same,
+    /// The one of the first club, at a club that collects through another account, where nobody knows it.
+    UnknownThere,
     /// The one of this other person. Harbor refuses that line and says so.
     Of(usize),
     Nothing,
@@ -70,6 +88,10 @@ impl Month {
         Self { card: Card::Same, ..self }
     }
 
+    pub fn with_a_card_that_is_unknown_there(self) -> Self {
+        Self { card: Card::UnknownThere, ..self }
+    }
+
     pub fn with_the_card_of(self, person: usize) -> Self {
         Self { card: Card::Of(person), ..self }
     }
@@ -92,7 +114,7 @@ impl Month {
         match self.card {
             Card::Own => format!("{}AT{}", token(self.person), self.club),
             Card::Of(another) => token(another),
-            Card::Same | Card::Nothing => token(self.person),
+            Card::Same | Card::UnknownThere | Card::Nothing => token(self.person),
         }
     }
 }
@@ -104,7 +126,11 @@ struct Charged {
     amount: i64,
     state: State,
     shopper: String,
+    at: DateTime<Utc>,
 }
+
+/// Whom Harbor asks after a refusal on the same day is a fault only when it could know of that refusal.
+const AT_ONCE: TimeDelta = TimeDelta::seconds(20);
 
 pub struct Places {
     pub w: World,
@@ -128,7 +154,7 @@ impl Places {
                     "clubs.csv" => *text += &format!("C{},{},America/New_York,{},US\n", n + 2, c.name, c.currency),
                     "payment_methods.csv" => {
                         for m in more.iter().filter(|m| m.club == n + 1 && m.card != Card::Nothing) {
-                            let (p, merchant) = (m.person, if c.wrong_key { OTHERS } else { MERCHANT });
+                            let (p, merchant) = (m.person, c.merchant());
                             *text += &format!("T{p}-{n},P{p},C{},adyen,{},{},card,Ending 100{p},100{p},true,{merchant}\n", n + 2, m.token(), shopper(p));
                         }
                     }
@@ -146,8 +172,12 @@ impl Places {
                 }
             }
         }
-        for m in more.iter().filter(|m| m.club != FIRST && m.card == Card::Own && !others[m.club - 1].wrong_key) {
-            w.bank(Event::Store(m.stored_at(MERCHANT))).await?;
+        // The other company is not there yet, so its cards come with the key.
+        for m in more.iter().filter(|m| m.club != FIRST && m.card == Card::Own) {
+            let merchant = others[m.club - 1].merchant();
+            if merchant != OTHERS {
+                w.bank(Event::Store(m.stored_at(merchant))).await?;
+            }
         }
         // The first club is charged by Harbor already, so a person has to agree to each new membership there.
         let path = w.sends_files(FINANCE, files).await.context("bringing the other clubs in")?;
@@ -167,18 +197,22 @@ impl Places {
         let problems = w.get(&format!("{path}/problems?file=payment_methods")).await?;
         for m in more.iter().filter(|m| m.club != FIRST && m.card != Card::Nothing) {
             let line = format!("T{}-{}", m.person, m.club - 1);
-            let refused = list(&problems).iter().any(|p| p["old_id"] == line && p["severity"] == "refused");
+            let refused = list(&problems).iter().find(|p| p["old_id"] == line && p["severity"] == "refused");
             ensure!(
-                refused != m.has_a_card(),
+                refused.is_some() != m.has_a_card(),
                 "a card is good for its payer at every club of this account, and for nobody else: {line} of {m:?} in {problems}"
             );
+            if m.card == Card::UnknownThere {
+                let why = refused.map(|p| string(p, "/message").to_lowercase()).unwrap_or_default();
+                ensure!(why.contains("card") && why.contains("club"), "the reason does not say that a card is needed at that club: {why:?}");
+            }
         }
         sqlx::query("DELETE FROM platform.run_by").execute(&w.pool).await.context("making the clubs Harbor's own")?;
 
         let mut p = Self { clubs: vec![w.club.clone()], accounts_there: vec![w.provider_account.clone()], months: Vec::new(), w };
         for c in others {
             let (id,): (String,) = sqlx::query_as("SELECT id::text FROM platform.club WHERE name = $1").bind(c.name).fetch_one(&p.w.pool).await?;
-            let part = p.w.provider_part_at(if c.wrong_key { Account::OtherCompany } else { Account::First });
+            let part = p.w.provider_part_at(c.account);
             let set = p.w.post_as(FINANCE, &format!("/v1/clubs/{id}/billing"), part).await?.done()?;
             let on = list(&set["providers"]).iter().find(|a| a["state"] == "on").map(|a| string(a, "/id"));
             p.accounts_there.push(on.context("no provider is on")?);
@@ -277,6 +311,7 @@ impl Places {
     pub async fn each_was_taken_once(&self, clubs: &[usize]) -> Result<()> {
         let book = self.w.book().await?;
         ensure!(book.misuse.is_empty(), "the provider was asked for what nobody may ask: {:?}", book.misuse);
+        ensure!(book.not_held.is_empty(), "a card was to be charged through an account that does not know it: {:?}", book.not_held);
         let mut whose: BTreeMap<String, Vec<(i64, String, State, String)>> = BTreeMap::new();
         for c in &book.charges {
             let payment = self.w.get(&format!("/v1/payments/{}", c.reference)).await.context("the provider has a charge that Harbor does not know")?;
@@ -308,16 +343,105 @@ impl Places {
         Ok(())
     }
 
-    /// What was ever asked of the provider for the account of a month, whatever became of it.
+    /// What Harbor ever asked of the provider for the account of a month, whatever became of it.
     async fn asked_for(&self, m: &Month) -> Result<Vec<Charged>> {
         let mut all = Vec::new();
-        for c in self.w.book().await?.charges {
+        for c in self.w.book().await?.charges.into_iter().filter(|c| c.asked_by != OLD_KEY) {
             let payment = self.w.get(&format!("/v1/payments/{}", c.reference)).await.context("the provider has a charge that Harbor does not know")?;
             if payment["account_id"] == m.account {
-                all.push(Charged { psp: c.psp, amount: c.amount, state: c.state, shopper: c.shopper });
+                all.push(Charged { psp: c.psp, amount: c.amount, state: c.state, shopper: c.shopper, at: c.at });
             }
         }
         Ok(all)
+    }
+
+    /// The bank refuses the card of a month so many times, for lack of money.
+    pub async fn is_refused(&self, month: usize, times: usize) -> Result<()> {
+        self.w.bank(Event::Next { token: self.months[month].token(), what: vec![Next::Refuse("12".into()); times] }).await
+    }
+
+    /// How often the card of these months was asked for, and how many of those were refused.
+    pub async fn asked_and_refused(&self, months: &[usize]) -> Result<(usize, usize)> {
+        let mut all = Vec::new();
+        for month in months {
+            all.extend(self.asked_for(&self.months[*month]).await?);
+        }
+        Ok((all.len(), all.iter().filter(|c| c.state == State::Refused).count()))
+    }
+
+    /// Nobody in person asked for any of these. No club took its card twice on one day, and once the card was refused
+    /// anywhere, no club asked for it again on that day. What was sent before anybody could know of the refusal is none.
+    pub async fn a_refusal_ends_the_day(&self, months: &[usize]) -> Result<()> {
+        let mut all = Vec::new();
+        for month in months {
+            all.extend(self.asked_for(&self.months[*month]).await?.into_iter().map(|c| (*month, c)));
+        }
+        all.sort_by_key(|(_, c)| c.at);
+        for (n, (month, first)) in all.iter().enumerate() {
+            for (other, later) in all[n + 1..].iter().filter(|(_, c)| c.at.date_naive() == first.at.date_naive()) {
+                ensure!(month != other, "TWICE IN A DAY: one club asked for the same card at {} and at {}", first.at, later.at);
+                let known = first.state == State::Refused && later.at - first.at > AT_ONCE;
+                ensure!(!known, "REFUSED TODAY, AND ASKED AGAIN: {first:?} for {:?}, and then {later:?}", self.months[*month]);
+            }
+        }
+        Ok(())
+    }
+
+    /// Somebody at the desk charges what is owed for a month. Gives whether Harbor let them.
+    pub async fn staff_charge(&self, month: usize) -> Result<bool> {
+        let m = &self.months[month];
+        let what = json!({ "account_id": m.account, "amount_minor": m.amount, "how": "stored" });
+        let went = self.w.post_as(FINANCE, "/v1/payments", what).await?.went()?;
+        self.w.deliver().await?;
+        Ok(went)
+    }
+
+    /// Another system ran all these clubs until the end of February, and Harbor has charged for them since.
+    pub async fn another_system_was_here(&self) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO platform.run_by (id, club_id, area, runner, charge_from)
+             SELECT gen_random_uuid(), c.id, 'payments', 'here', timestamp '2031-03-01' AT TIME ZONE c.time_zone FROM platform.club c WHERE c.id = ANY($1::uuid[])",
+        )
+        .bind(&self.clubs)
+        .execute(&self.w.pool)
+        .await
+        .context("noting since when Harbor charges")?;
+        Ok(())
+    }
+
+    /// That system takes a month from the card of somebody all the same, and Harbor hears of it by a notice.
+    pub async fn is_taken_by_the_other_system(&self, month: usize) -> Result<()> {
+        let m = &self.months[month];
+        let body = json!({
+            "merchantAccount": MERCHANT, "amount": { "value": m.amount, "currency": m.currency }, "reference": "OLD-203103", "shopperReference": m.shopper,
+            "paymentMethod": { "storedPaymentMethodId": m.token() }, "shopperInteraction": "ContAuth", "recurringProcessingModel": "Subscription",
+        });
+        self.w.asks_as_the_other_system("OLD-203103", &body).await?;
+        self.w.deliver().await.map(drop)
+    }
+
+    /// The one entry about what the other system took, on the list that is not of one club.
+    pub async fn one_waits_for_a_word(&self) -> Result<String> {
+        let there = self.w.get("/v1/billing/paid-there").await?;
+        let [one] = list(&there) else { bail!("ONE PAYMENT, AND NOT ONE ENTRY: the list of what the other system took is {there}") };
+        Ok(string(one, "/id"))
+    }
+
+    pub async fn nothing_waits_for_a_word(&self) -> Result<()> {
+        let there = self.w.get("/v1/billing/paid-there").await?;
+        ensure!(list(&there).is_empty(), "somebody said what that payment was for, and it is still on the list: {there}");
+        Ok(())
+    }
+
+    /// Somebody at the desk says that this payment was for March at the club of a month.
+    pub async fn it_was_for(&self, old_payment: &str, month: usize) -> Result<()> {
+        let (membership,): (String,) = sqlx::query_as("SELECT id::text FROM memberships.membership WHERE account_id = $1::uuid")
+            .bind(&self.months[month].account)
+            .fetch_one(&self.w.pool)
+            .await?;
+        let days = json!([{ "membership_id": membership, "from": "2031-03-01", "to": "2031-03-31" }]);
+        let what = json!({ "days": days, "reason": "The report of the other system names the club" });
+        self.w.post_as(FINANCE, &format!("/v1/old-payments/{old_payment}/what-for"), what).await?.done().map(drop)
     }
 
     /// The payer of a month tells their bank that they never made this payment, and Harbor hears of it.

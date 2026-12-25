@@ -126,18 +126,17 @@ impl World {
             "merchantAccount": MERCHANT, "amount": { "value": a.price, "currency": "USD" }, "reference": reference, "shopperReference": a.shopper,
             "paymentMethod": { "storedPaymentMethodId": a.token }, "shopperInteraction": "ContAuth", "recurringProcessingModel": "Subscription",
         });
-        let said = self
-            .http
-            .post(format!("{}/checkout/v72/payments", self.provider.url))
-            .header("x-api-key", OLD_KEY)
-            .header("idempotency-key", &reference)
-            .json(&body)
-            .send()
-            .await?;
-        ensure!(said.status().is_success(), "the old system was told {}", said.status());
-        let said: Value = said.json().await?;
+        let said = self.asks_as_the_other_system(&reference, &body).await?;
         let paid = matches!(string(&said, "/resultCode").as_str(), "Authorised" | "Received");
         Ok(Charged { first, last, on, amount: a.price, paid, psp: string(&said, "/pspReference") })
+    }
+
+    /// Sends a charge with the key of the old system, and gives what the provider said.
+    pub(crate) async fn asks_as_the_other_system(&self, key: &str, body: &Value) -> Result<Value> {
+        let to = format!("{}/checkout/v72/payments", self.provider.url);
+        let said = self.http.post(to).header("x-api-key", OLD_KEY).header("idempotency-key", key).json(body).send().await?;
+        ensure!(said.status().is_success(), "the old system was told {}", said.status());
+        Ok(said.json().await?)
     }
 
     pub fn old_books(&mut self, n: usize, c: Charged) -> Result<()> {
