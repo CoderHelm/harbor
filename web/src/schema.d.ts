@@ -8964,6 +8964,11 @@ export interface components {
             methods: components["schemas"]["Method"][];
             /**
              * Format: int64
+             * @description Bought on account and still to be paid, which comes on the next bill.
+             */
+            on_account_minor: number;
+            /**
+             * Format: int64
              * @description What they owe. Below zero when they have paid ahead.
              */
             owes_minor: number;
@@ -11223,6 +11228,11 @@ export interface components {
             amount_minor: number;
             /** Format: date */
             on: string;
+            /**
+             * @description The payer also bought something on account that the next billing run takes, and it is not in this sum. Their billing account
+             *     says how much. False when the person looked at is not the payer.
+             */
+            on_account: boolean;
             /**
              * @description What the sum is made of, line by line. They add up to it. A line that corrects days billed before says so in words, tax that
              *     is not in the prices is a line of its own, and so is credit that is used or left.
@@ -14828,6 +14838,26 @@ export interface components {
             /** Format: int64 */
             refunded_minor: number;
         };
+        OnAccount: {
+            /** Format: uuid */
+            account_id: string;
+            /** Format: int64 */
+            amount_minor: number;
+            /**
+             * Format: int64
+             * @description The receipt.
+             */
+            number: number;
+            /** Format: date */
+            on: string;
+            payer?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            /** @description `not_billed`, `other_system` when Harbor does not charge this payer, or `other_currency`. */
+            reason: string;
+            /** Format: uuid */
+            sale_id: string;
+        };
         Open: {
             /** @description Who took it on. */
             accepted_by?: string | null;
@@ -17405,6 +17435,13 @@ export interface components {
             memberships: number;
             /** @description Something was changed for days that another system billed. Harbor never corrects those. */
             old_days: components["schemas"]["LeftOver"][];
+            /** @description Bought on account at the desk before the preview, and still on no bill. */
+            on_account: components["schemas"]["OnAccount"][];
+            /**
+             * Format: int64
+             * @description What those come to.
+             */
+            on_account_minor: number;
         };
         /** @description Days that were billed before and cost something else now, with tax. */
         RunCorrections: {

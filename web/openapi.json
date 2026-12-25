@@ -45056,6 +45056,7 @@
           "collect",
           "owes_minor",
           "credit_minor",
+          "on_account_minor",
           "methods",
           "way_to_pay",
           "splits",
@@ -45129,6 +45130,11 @@
             "items": {
               "$ref": "#/components/schemas/Method"
             }
+          },
+          "on_account_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bought on account and still to be paid, which comes on the next bill."
           },
           "owes_minor": {
             "type": "integer",
@@ -51749,7 +51755,8 @@
         "required": [
           "on",
           "amount_minor",
-          "parts"
+          "parts",
+          "on_account"
         ],
         "properties": {
           "amount_minor": {
@@ -51759,6 +51766,10 @@
           "on": {
             "type": "string",
             "format": "date"
+          },
+          "on_account": {
+            "type": "boolean",
+            "description": "The payer also bought something on account that the next billing run takes, and it is not in this sum. Their billing account\nsays how much. False when the person looked at is not the payer."
           },
           "parts": {
             "type": "array",
@@ -62365,6 +62376,57 @@
           }
         }
       },
+      "OnAccount": {
+        "type": "object",
+        "required": [
+          "sale_id",
+          "number",
+          "on",
+          "account_id",
+          "amount_minor",
+          "reason"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The receipt."
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string",
+            "description": "`not_billed`, `other_system` when Harbor does not charge this payer, or `other_currency`."
+          },
+          "sale_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "Open": {
         "type": "object",
         "required": [
@@ -69731,7 +69793,9 @@
           "credit_left",
           "old_days",
           "booking_fees",
-          "booking_fees_minor"
+          "booking_fees_minor",
+          "on_account",
+          "on_account_minor"
         ],
         "properties": {
           "billed": {
@@ -69799,6 +69863,18 @@
               "$ref": "#/components/schemas/LeftOver"
             },
             "description": "Something was changed for days that another system billed. Harbor never corrects those."
+          },
+          "on_account": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OnAccount"
+            },
+            "description": "Bought on account at the desk before the preview, and still on no bill."
+          },
+          "on_account_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What those come to."
           }
         }
       },
