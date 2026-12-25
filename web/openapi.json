@@ -79876,7 +79876,7 @@
           },
           "code": {
             "type": "string",
-            "description": "`sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`."
+            "description": "`sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, or `clock` while the clock of the club is not certain."
           },
           "currency": {
             "type": [

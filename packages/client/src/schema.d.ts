@@ -19894,6 +19894,12 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        TimeZones: {
+            /** @description The release of IANA they are from, such as `2026f`. */
+            release: string;
+            /** @description Clubs whose clock is not certain. Nothing is billed there until it is. */
+            unsure: string[];
+        };
         Timeline: {
             /** @description What is ahead, soonest first. */
             ahead: components["schemas"]["MembershipEntry"][];
@@ -19941,7 +19947,7 @@ export interface components {
             about_id?: string | null;
             /** Format: int64 */
             amount_minor?: number | null;
-            /** @description `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`. */
+            /** @description `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, or `clock` while the clock of the club is not certain. */
             code: string;
             currency?: string | null;
             text: string;
@@ -20220,6 +20226,8 @@ export interface components {
             /** @description `current`, `available`, `updating`, `taken_back`, `busy` or `problem`. */
             state?: string | null;
             target?: string | null;
+            /** @description The rules of the time zones Harbor goes by. */
+            time_zones?: components["schemas"]["TimeZones"];
         };
         UseGiftCard: {
             /** @description Use the same amount although it was used for them in the last ten minutes. */
