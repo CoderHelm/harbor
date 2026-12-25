@@ -263,7 +263,7 @@ const HOURS_FROM: &str = "(WITH now AS (SELECT DISTINCT ON (item_id) * FROM cata
             WHERE i.kind = 'club_details' AND (v.id IS NOT NULL OR d.item_id IS NOT NULL))
         SELECT c.id, c.name, t.day, s.id AS item_id, s.body, coalesce(s.draft, false) AS draft, s.changed_at, s.changed_by, ARRAY[c.id] AS clubs,
           (SELECT min((o ->> 'on')::date) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.body -> 'other_days') = 'array' THEN s.body -> 'other_days' ELSE '[]' END) o WHERE (o ->> 'on')::date > t.day) AS next_on
-        FROM platform.club c CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS day) t
+        FROM platform.club c CROSS JOIN LATERAL (SELECT platform.local(now(), c.zone_moments, c.zone_offsets)::date AS day) t
           LEFT JOIN LATERAL (SELECT * FROM said WHERE cardinality(said.clubs) = 0 OR c.id = ANY (said.clubs) ORDER BY said.body IS NULL, said.id LIMIT 1) s ON true
         WHERE c.state <> 'closed') r";
 
