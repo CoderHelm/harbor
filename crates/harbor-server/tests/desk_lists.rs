@@ -142,7 +142,7 @@ async fn the_shelf_says_what_runs_low_and_each_club_has_its_own(pool: PgPool) {
     };
     assert_eq!(names("").await, ["Balls", "Grip", "Old shirt", "Water"]);
     let r = p.post(&format!("/v1/stock/{}/retire", id(&gone)), json!({})).await;
-    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.status, 204, "{}", r.body);
     assert_eq!(names("sort=-on_hand").await, ["Water", "Balls", "Grip"]);
     assert_eq!(names("where=low:is:yes").await, ["Balls"]);
     assert_eq!(names("search=drinks").await, ["Water"]);
@@ -156,6 +156,8 @@ async fn the_shelf_says_what_runs_low_and_each_club_has_its_own(pool: PgPool) {
 async fn whoever_works_at_one_club_finds_nothing_of_another(pool: PgPool) {
     let p = place(pool).await;
     came(&p).await;
+    // The first one to sign in becomes the administrator.
+    Browser::staff(&p.app, "owner@example.com", &[]).await;
     let front = Browser::staff(&p.app, "front@example.com", &[("Front desk", Some(vec![p.other_club]))]).await;
     let r = front.get("/v1/desk/entries/page").await;
     assert_eq!((r.status.as_u16(), &r.body["total"]["count"]), (200, &json!(1)), "{}", r.body);

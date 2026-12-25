@@ -19,7 +19,7 @@ export function useSoon(club: Schemas["Club"]) {
   return { error: day_.error, again: day_.refetch, soon: day_.data?.sessions.filter((s) => s.state === "published" && minutesOf(s.starts_local) >= now).toSorted((a, b) => a.starts_local.localeCompare(b.starts_local)) };
 }
 
-const left = (s: Session) => (s.taken < s.capacity ? `${s.capacity - s.taken} left` : s.waitlist_size > 0 ? `Full, ${s.waiting} waiting` : "Full");
+const left = (s: Session) => (s.taken < s.capacity ? `${s.capacity - s.taken} left` : s.waiting > 0 ? `Full, ${s.waiting} waiting` : "Full");
 
 /** The next classes, with one press to book the person who stands here. */
 export function NextClasses({ club, card, most, onFresh }: { club: Schemas["Club"]; card?: Card; /** How many are shown. */ most: number; onFresh: () => void }) {

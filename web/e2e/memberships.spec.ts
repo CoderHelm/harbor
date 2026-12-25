@@ -78,7 +78,8 @@ test("a membership is sold, frozen, seen ahead and the freeze is undone", async 
 
   await page.getByRole("button", { name: "Undo", exact: true }).first().click();
   await expect(page.getByText(/^Active since/)).toBeVisible();
-  await page.getByRole("link", { name: "History" }).click();
+  await page.getByRole("navigation", { name: "Member", exact: true }).getByRole("button", { name: /^More/ }).click();
+  await page.getByRole("menuitemradio", { name: "History", exact: true }).click();
   await expect(page.getByText("Reason: Broken wrist")).toBeVisible();
   await expect(page.getByText(/^Undone by Grace Lin/)).toBeVisible();
 });

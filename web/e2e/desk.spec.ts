@@ -487,7 +487,7 @@ test("with the length of its cards known, a scan that pauses is waited for and o
   await expect(page.getByText("This card was not read completely. This says nothing about the person.")).toBeVisible();
   await say("");
   await page.goto("/entries?view=unread");
-  await expect(rows().first()).toContainText("Not read");
+  await expect(rows().first()).toContainText("Card not read");
   await page.goto("/entries?show=readers");
   await expect(rows().first()).toBeVisible();
   await axe();

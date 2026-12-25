@@ -29,7 +29,7 @@ test("check-ins have a column for each fact, and are found by day, answer and re
   await page.goto(`/entries?own=1&where=${encodeURIComponent("reason:any:owes")}&where=${encodeURIComponent(`happened_at:from:${NOW}`)}`);
   await expect(rows(page).first()).toContainText("Overdue");
   await rows(page).first().click();
-  await expect(page.getByRole("complementary").getByText("Overdue: 89.00 USD")).toBeVisible();
+  await expect(page.getByRole("complementary").getByText("Overdue: $89.00.")).toBeVisible();
   await shot(page, "check-ins-open");
   expect(await problems(page)).toEqual([]);
 });
@@ -64,6 +64,7 @@ test("stock is one list for a club or for all of them", async ({ page }) => {
 });
 
 const someone = (n: number) => person(4_000 + n * 911), at = (minutes: number) => new Date(Date.parse(`${NOW}T22:52:00Z`) - minutes * 60_000).toISOString();
+const shelf = [["Water", 250], ["Recovery shake", 850], ["Towel", 300], ["Oat bar", 375], ["Racket grip", 700], ["Padlock", 1200], ["Swim cap", 900], ["Chalk", 1100]] as const;
 /** The desk of one club, with so many in line for the same reason. */
 async function desk(page: Page, waiting: number, reasons = ["ended"]) {
   await world(page, { role: "administrator", at: "club-0-3" });
@@ -72,7 +73,8 @@ async function desk(page: Page, waiting: number, reasons = ["ended"]) {
   const kept: Record<string, unknown> = {
     "desk/floor": { waiting: Array.from({ length: waiting }, (_, n) => ({ person_id: someone(20 + n).id, name: someone(20 + n).name, photo: null, reason: reasons[n % reasons.length], words: "", since: at(1 + n), taken_by: null, mine: false, born_in: null })), came_in: Array.from({ length: 12 }, (_, n) => ({ entry_id: `e${n}`, person_id: someone(n).id, name: someone(n).name, photo: null, happened_at: at(3 + n * 2), how: "card", note: null, class: null, class_starts_local: null, times: 1, fresh: false })), in_today: 1204, card_lengths: [] },
     "access/points": [{ id: "point-1", club_id: club.id, name: "Front desk", kind: "desk", state: "ok" }],
-    "desk/guests": [], stock: [],
+    "desk/guests": [],
+    stock: shelf.map(([name, price], n) => ({ id: `item-${n}`, club_id: club.id, name, category: null, barcodes: [], price_minor: price, currency: club.currency, tax_rate: 0, tax_included: false, counted: false, on_hand: 0, sold_lately: 20 - n, retired: false, version: 1 })),
     schedule: { now_local: `${NOW}T17:52`, sessions: classes.map((name, n) => ({ id: `s${n}`, name, state: "published", starts_local: `${NOW}T${18 + Math.floor(n / 2)}:${n % 2 ? "30" : "00"}`, starts_at: at(-10), ends_at: at(-55), minutes: 45, capacity: 24, taken: 14 + n * 2, waiting: 0, waitlist_size: 5, staff: [{ name: "Ola Fenn" }], space: "Studio 2" })) },
   };
   await page.route((url) => url.pathname.slice(4) in kept || /^\/v1\/desk\/(entries|people\/\w+)$/.test(url.pathname), (route) => {
