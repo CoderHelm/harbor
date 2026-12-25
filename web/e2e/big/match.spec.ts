@@ -18,6 +18,7 @@ for (const [width, room] of [[1440, 300], [390, 300]] as const) test(`the names 
   await page.route(`**/v1/imports/${id}/mapping`, (r) => r.fulfill({ json: mapping }));
   await page.route(`**/v1/imports/${id}/mapping/try`, (r) => r.fulfill({ json: mapping.review }));
   await page.goto(`/move/${id}`);
+  await expect(page.locator(".top p")).toHaveText(/^Grace Lin, /);
   await page.getByText("Harbor did not match").click();
   for (const name of names) {
     const heading = page.getByText(name, { exact: true }).and(page.locator("strong"));

@@ -155,7 +155,7 @@ function Payers({ move: m }: { move: Move }) {
               { name: "Status", phone: true, wraps: true, cell: (p) => (p.reason ? <>Excused<small>{p.reason}, {p.reason_by}</small></> : p.state === "invoice" ? words.invoice : (
                 <>
                   <Problem>{words[p.state] ?? p.state}</Problem>
-                  <span className="line choices">
+                  <span className="line in-a-row">
                     {p.person_id && <Link className="link" to={`/members/${p.person_id}/payments`}>{p.state === "missing" ? "Add a way to pay" : "See how they pay"}<span className="hidden"> for {p.name}</span></Link>}
                     <TextButton onClick={() => setAbout(p)}>Excuse<span className="hidden"> {p.name}</span></TextButton>
                   </span>

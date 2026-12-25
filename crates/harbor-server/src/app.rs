@@ -26,8 +26,8 @@ use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps,
 use crate::signin::{self, Install};
 use crate::{access, desk, documents, floor, keeping, machines, messages, routing, sales, seal, signing, stock, texts, webhooks};
 use crate::{
-    adults, billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people,
-    people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, updates, watch, web,
+    adults, billing, blocks, change, club_find, companies, company_find, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments,
+    overview, people, people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -432,10 +432,14 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(people_find::unpaid))
         .routes(routes!(people_find::unpaid_marks))
         .routes(routes!(staff::list, staff::invite))
+        .routes(routes!(club_find::page))
+        .routes(routes!(club_find::marks))
+        .routes(routes!(company_find::page))
+        .routes(routes!(company_find::marks))
         .routes(routes!(staff_find::page))
         .routes(routes!(staff_find::marks))
         .routes(routes!(staff_find::find))
-        .routes(routes!(staff::update))
+        .routes(routes!(staff::read, staff::update))
         .routes(routes!(staff::sign_out))
         .routes(routes!(staff::second_step))
         .routes(routes!(staff::roles, staff::add_role))
@@ -623,6 +627,8 @@ fn billing_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(billing::overview::read))
         .routes(routes!(billing::overview::clubs))
+        .routes(routes!(billing::overview::page))
+        .routes(routes!(billing::overview::marks))
         .routes(routes!(billing::runs::list, billing::runs::create))
         .routes(routes!(billing::runs::read, billing::runs::act))
         .routes(routes!(billing::runs::items))
@@ -640,6 +646,8 @@ fn billing_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::debts::write_off))
         .routes(routes!(billing::debts::decide))
         .routes(routes!(billing::invoices::find, billing::invoices::create))
+        .routes(routes!(billing::invoice_find::page))
+        .routes(routes!(billing::invoice_find::marks))
         .routes(routes!(billing::invoices::read))
         .routes(routes!(billing::invoices::credit))
         .routes(routes!(billing::invoices::installments))

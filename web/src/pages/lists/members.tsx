@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Navigate, useSearchParams } from "react-router";
 import { date, money, phone } from "../../format";
 import { find } from "../../lists";
-import { useScope } from "../../scope";
+import { useClubAsked, useScope } from "../../scope";
 import { useMay } from "../../session";
 import { type Bulk, Button, type Chosen, type Col, type FilterField, LinkButton, ListPage, Panel, type View } from "../../ui";
 import { Balances } from "../billing/balance";
@@ -40,6 +40,8 @@ const views: View[] = [
 ];
 /** Who owes is for whoever sees the billing of the club. The others see it on the page of the one in front of them. */
 const withoutMoney = all.filter((c) => c.key !== "owes").map((c): Col<Person> => (c.key === "status" ? { ...c, cell: (r) => <Standing row={{ ...r, owes_minor: 0 }} />, small: undefined } : c));
+/** What is missing, without what is about money. */
+const missing: View = { id: "missing", name: "Something missing", where: ["needs:any:guardian,nobody_covered,no_end"], later: true };
 /** What the lines of the Overview, and links from before, ask for. */
 const standings: Record<string, string> = {
   owes: "view=owing", frozen: "view=frozen", ending_soon: "view=leaving", no_guardian: "own=1&where=needs:any:guardian", no_payment_method: "own=1&where=needs:any:way_to_pay", nobody_covered: "own=1&where=needs:any:nobody_covered",
@@ -54,9 +56,8 @@ function useBills() {
 
 /** Every member. People come to find one of them, or all of a kind. */
 export function Members() {
-  const [params] = useSearchParams(), { choose } = useScope(), at = params.get("club");
-  useEffect(() => { if (at) choose("club", at); }, [at, choose]);
-  const bills = useBills(), asked = params.get("standing"), standing = asked && (bills || !aboutMoney(asked)) ? asked : undefined, search = !params.has("own") && params.get("search");
+  const [params] = useSearchParams(), at = useClubAsked(), bills = useBills();
+  const asked = params.get("standing"), standing = asked && (bills || !aboutMoney(asked)) ? asked : undefined, search = !params.has("own") && params.get("search");
   if (at || asked || search) return <Navigate to={`/members?${standing ? standings[standing] ?? "" : search ? new URLSearchParams({ own: "1", search }) : ""}`.replace(/\?$/, "")} replace />;
   return <Everyone />;
 }
@@ -72,7 +73,7 @@ function Everyone() {
   return (
     <>
       <ListPage<Person>
-        jump list="people" title="Members" noun={["person", "people"]} hint="Name, number, phone or email" sort="name" first={{ ...first, width: 270 }} columns={columns} views={bills ? views : views.filter((v) => v.id !== "owing")} fields={fields} to={(r) => `/members/${r.id}`}
+        jump list="people" title="Members" noun={["person", "people"]} hint="Name, number, phone or email" sort="name" first={{ ...first, width: 270 }} columns={columns} views={bills ? views : views.flatMap((v) => (v.id === "owing" ? [] : v.id === "missing" ? [missing] : [v]))} fields={fields} to={(r) => `/members/${r.id}`}
         actions={<>{sells && <LinkButton to="/members/join">Sell a membership</LinkButton>}{adds && <Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}</>} bulk={bulk}
         empty={{ title: "No members yet", children: "Bring them from your old system, or add one by hand.", action: <LinkButton to="/move">Move your data in</LinkButton> }}
         panel={(r, close) => <Beside key={r.id} row={r} onClose={close} />}

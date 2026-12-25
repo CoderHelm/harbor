@@ -9,7 +9,7 @@ export const rights: { group: string; items: [string, string][] }[] = [
   { group: "Schedule", items: [["schedule.own", "See their own classes and check people in"], ["schedule.read", "See the schedule"], ["schedule.write", "Change the schedule"], ["bookings.write", "Book and cancel for members"]] },
   { group: "Front desk", items: [["desk.use", "Check members in"], ["access.manage", "Manage doors and entry"]] },
   { group: "Documents and messages", items: [["documents.read", "See signed documents"], ["documents.write", "Collect signatures"], ["health.read", "See answers about health and private files"], ["messages.send", "Send messages to members"]] },
-  { group: "Plans and club hours", items: [["content.read", "See drafts of plans and club hours"], ["content.write", "Write plans, prices and club hours"], ["content.publish", "Approve and publish"]] },
+  { group: "Products", items: [["content.read", "See drafts of plans and club hours"], ["content.write", "Write plans, prices and club hours"], ["content.publish", "Approve and publish"]] },
   { group: "Data", items: [["imports.run", "Move data in"], ["export.read", "Take a copy of everything"], ["reports.read", "See reports about whole clubs"], ["audit.read", "See activity"]] },
   { group: "Settings", items: [["staff.manage", "Invite people and change roles"], ["settings.manage", "Change sign-in, API keys, websites and updates"], ["webhooks.manage", "Send events to other systems"]] },
 ];
@@ -22,6 +22,19 @@ const forKeys: Record<string, string> = {
   "billing.write": "Send bills and take payments, also from a card on file. It gives nothing back",
   "billing.refund": "Give money back: refunds, credit and credit notes, up to the limit of the club",
 };
+/** The same in a word or two, for a table where the area stands at the left. */
+const short: Record<string, string> = {
+  "people.read": "See", "people.write": "Edit",
+  "memberships.read": "See", "memberships.sell": "Sell and freeze", "memberships.write": "Change and end", "memberships.except": "Allow exceptions",
+  "accounts.read": "One member's bills", "billing.read": "The club's billing", "billing.books": "The books", "billing.write": "Charge and refund", "billing.refund": "Refund over the limit",
+  "schedule.own": "Their own classes", "schedule.read": "See", "schedule.write": "Change", "bookings.write": "Book for members",
+  "desk.use": "Check members in", "access.manage": "Doors and entry",
+  "documents.read": "See signed documents", "documents.write": "Collect signatures", "health.read": "Health and private files", "messages.send": "Send messages",
+  "content.read": "See drafts", "content.write": "Write", "content.publish": "Approve and publish",
+  "imports.run": "Move data in", "export.read": "Copy everything", "reports.read": "Reports", "audit.read": "Activity",
+  "staff.manage": "Staff and roles", "settings.manage": "Sign in, keys, updates", "webhooks.manage": "Send events",
+};
+export const briefly = (permission: string) => short[permission] ?? right(permission);
 const words = new Map(rights.flatMap((g) => g.items));
 export const right = (permission: string) => words.get(permission) ?? permission;
 export const rightOfKey = (permission: string) => forKeys[permission] ?? right(permission);

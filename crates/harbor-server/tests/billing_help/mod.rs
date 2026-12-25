@@ -262,12 +262,29 @@ impl World {
         );
         assert_eq!(self.unnamed().await, 0, "everybody is billed, excused or listed");
         assert_eq!(self.number("SELECT count(*) FROM billing.owing_off($1)").await, 0, "the list of who owes is what the ledger says");
+        self.clubs_are_told_right().await;
         // Invoice numbers run from one without a hole.
         assert_eq!(
             self.number("SELECT coalesce(max(number) - count(*), 0)::bigint FROM billing.invoice WHERE club_id = $1 AND kind = 'invoice'").await,
             0,
             "no number is missing"
         );
+    }
+
+    /// The pages over all clubs say what is found by reading everything.
+    pub async fn clubs_are_told_right(&self) {
+        let slow: Value = sqlx::query_scalar(include_str!("every_club.sql")).bind(vec![self.club]).fetch_one(&self.pool).await.unwrap();
+        let all = self.get("/v1/billing/clubs").await;
+        let line = all.as_array().unwrap().iter().find(|c| c["club_id"] == json!(self.club)).unwrap();
+        for (name, value) in slow.as_object().unwrap() {
+            assert_eq!(&line[name], value, "{name} of a club");
+        }
+        let page = self.get(&format!("/v1/billing/clubs/page?where=id:any:{}", self.club)).await;
+        let row = &page["rows"][0];
+        for (name, value) in row.as_object().unwrap() {
+            assert!(["id", "name", "waits"].contains(&name.as_str()) || &line[name] == value, "{name} on the page: {value}, {}", line[name]);
+        }
+        assert_eq!(self.number("SELECT billing.mend_banked($1)").await, 0, "the list of payments that are not in the bank is what the payouts say");
     }
 
     /// Memberships a finished run says nothing about.

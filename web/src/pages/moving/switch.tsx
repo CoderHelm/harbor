@@ -206,7 +206,7 @@ function Some({ move: m }: { move: Move }) {
         <Dialog title="Move some people first" onClose={close} wide>
           <PersonField label="Members" value={null} onChange={(p) => p && !people.some((o) => o.id === p.id) && setPeople([...people, p])} hint="Add as many as you want." />
           {people.length > 0 && <ul className="chosen">{people.map((p) => <li key={p.id}>{p.name}<TextButton onClick={() => setPeople(people.filter((o) => o.id !== p.id))}>Take out<span className="hidden"> {p.name}</span></TextButton></li>)}</ul>}
-          <fieldset className="ticks plans-asked"><legend>Or everyone who pays for a plan</legend>{all.data?.filter((p) => p.live > 0).map((p) => <Tick key={p.id} label={p.name} checked={plans.includes(p.id)} onChange={(e) => setPlans(e.target.checked ? [...plans, p.id] : plans.filter((o) => o !== p.id))} />)}</fieldset>
+          <fieldset className="plans-asked"><legend>Or everyone who pays for a plan</legend>{all.data?.filter((p) => p.live > 0).map((p) => <Tick key={p.id} label={p.name} checked={plans.includes(p.id)} onChange={(e) => setPlans(e.target.checked ? [...plans, p.id] : plans.filter((o) => o !== p.id))} />)}</fieldset>
           {some && (coming.error ? <Failed error={coming.error} again={out.length ? () => setOut([]) : undefined} /> : !coming.data ? <Loading rows={3} /> : (
             <>
               <h3 className="along">Who comes along: {many(coming.data.length, "person", "people")}</h3>

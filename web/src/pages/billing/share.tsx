@@ -48,7 +48,7 @@ export function SharePage() {
     return theirs && <small>{money(theirs.total_minor, c)} of the bill of {date(bill!.on)}</small>;
   };
   return (
-    <Page title="Who pays" about={<>{s.person_id ? <Link className="link" to={`/members/${s.person_id}`}>{s.member}</Link> : "Nobody"}{`, ${s.plan} at ${s.club}. ${money(s.price_minor, c)} ${every[s.cadence] ?? ""}`.trimEnd()}.</>} actions={writes && <Button kind="main" onClick={() => setDoing(<Pays shares={s} onClose={close} />)}>Add a payer</Button>}>
+    <Page title="Who pays" about={<span>{s.person_id ? <Link className="link" to={`/members/${s.person_id}`}>{s.member}</Link> : "Nobody"}{`, ${s.plan} at ${s.club}. ${money(s.price_minor, c)} ${every[s.cadence] ?? ""}`.trimEnd()}.</span>} actions={writes && <Button kind="main" onClick={() => setDoing(<Pays shares={s} onClose={close} />)}>Add a payer</Button>}>
       <WhoCan to="change who pays" needs={["billing.write"]} club={s.club_id} />
       <Section title="Payers">
         <div className="payers"><Facts rows={[

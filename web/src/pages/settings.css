@@ -1,31 +1,33 @@
-.narrow { max-width: 760px; } .narrow .section { margin-bottom: 44px; } form.narrow .section { margin-bottom: 0; padding-top: 12px; } .narrow.last { margin-top: 44px; }
+.narrow { max-width: 760px; } .narrow .section { margin-bottom: 44px; } form.narrow .section { margin-bottom: 0; padding-top: 12px; }
 .stack { display: grid; gap: 16px; } .stack > .button { justify-self: start; } .actions.end { justify-content: flex-end; }
 .section > :is(p, form, .stack, .actions) + :is(p, div, .grants, table) { margin-top: 16px; } .section > .facts + p { margin-top: 16px; } .section > .grants + p { margin-top: 16px; }
 .own-line { display: block; } .own-line + .own-line { margin-top: 2px; }
 .beside { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; }
 .copy { display: flex; gap: 10px; } .copy input { flex: 1; min-width: 0; }
 .numbered { list-style: decimal; padding-left: 20px; display: grid; gap: 6px; margin: 16px 0; }
-.ticks { min-width: 0; margin: 0; padding: 0; border: 0; } .ticks legend { padding: 0 0 4px; color: var(--ink); font-weight: 600; } .ticks .tick { align-items: flex-start; padding: 9px 0; } .ticks input { margin-top: 2px; }
+.right-group { min-width: 0; margin: 0; padding: 0; border: 0; } .right-group legend { padding: 0 0 4px; color: var(--ink); font-weight: 600; }
 .rights { display: grid; gap: 20px; } .rights legend { width: 100%; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: .875rem; font-weight: 600; }
+/* What a role can do: an area in each row */
+.one-role, .areas { max-width: 1240px; } .section > header + .areas { margin-top: 0; } p + .section:has(> .areas) { margin-top: 24px; }
+.areas > div { display: grid; grid-template-columns: 200px minmax(0, 1fr); padding: 3px 0; border-bottom: 1px solid var(--line); } .areas > div > b { padding-block: calc((var(--control) - 4px - 1lh) / 2); color: var(--ink); font-weight: 600; }
+.areas > div > :last-child { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 0 12px; } .areas .yes, .areas i { flex: none; width: 18px; height: 18px; margin-top: calc((1lh - 18px) / 2); color: var(--blue); } .areas .not { color: var(--mute); }
+.areas i::after { content: ""; display: block; width: 8px; margin: 8px 5px 0; border-top: 1.5px solid var(--mute); } .areas label:has(:disabled) { color: var(--mute); cursor: not-allowed; }
 .grants { display: grid; gap: 20px; justify-items: start; } .grant { display: grid; gap: 14px; justify-items: start; width: 100%; padding-bottom: 20px; border-bottom: 1px solid var(--line); } .grant > .field { width: 100%; max-width: 420px; }
 .pickers { max-width: 860px; margin-bottom: 28px; }
 
 .matrix thead th { min-width: 104px; vertical-align: bottom; color: var(--ink); font-size: 1rem; font-weight: 600; white-space: normal; } .matrix thead small { font-weight: 400; white-space: nowrap; } .matrix thead a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.matrix thead td { border-bottom: 1px solid var(--ink); } .matrix tbody > tr > * { padding-block: 12px; } .matrix tbody th { min-width: 230px; color: var(--text); font-size: .9375rem; font-weight: 400; }
-.matrix tbody .group th { padding: 28px 0 10px; color: var(--ink); font-size: 1.0625rem; font-weight: 600; }
+.matrix thead td { border-bottom: 1px solid var(--ink); } .matrix tbody > tr > * { padding-block: 7px; } .matrix tbody th { min-width: 340px; color: var(--text); font-size: .875rem; font-weight: 400; }
+@media (max-width: 1200px) { .matrix.two-wide tbody th { min-width: 200px; } .matrix.two-wide thead small { white-space: normal; } }
+.matrix tbody .group th { padding: 20px 0 6px; color: var(--ink); font-size: .875rem; font-weight: 600; }
 .matrix .yes { display: block; margin-top: 2px; color: var(--blue); } .matrix .no { font-size: .875rem; color: var(--mute); }
-/* The rights stay in sight while the roles scroll past */
-.all-roles .matrix :is(tbody th[scope="row"], thead td) { position: sticky; left: 0; background: var(--page); }
 /* The last role that shows fades while more follow. The rights at the left never do */
 .scroll[data-before] { mask-image: none; } .scroll[data-after] { mask-image: linear-gradient(to left, transparent, #000 48px); }
-.each-role { display: none; } .two-wide { max-width: 860px; }
+.two-wide { max-width: 1240px; }
 
 .shut { width: 100vw; height: 100dvh; max-width: none; max-height: none; border: 0; border-radius: 0; background: var(--page); } .shut > div { display: grid; gap: 16px; width: min(440px, 100% - 40px); margin: 22vh auto 0; } .shut h1 { margin-bottom: 8px; }
 
 .tidy time { white-space: nowrap; }
 
-/* From here on not every role fits beside the rights */
-@media (max-width: 1200px) { .all-roles { display: none; } .each-role { display: block; } }
 @media (max-width: 820px) {
   /* The name takes what the role leaves, and the address has a line of its own */
   .people .list, .people :is(thead, tbody) { display: block; } .people thead tr { display: flex; justify-content: space-between; } .people thead th { flex: 1; }
@@ -33,6 +35,7 @@
   .people tbody th { display: contents; } .people .opens { overflow-wrap: break-word; } .people th > small { grid-area: 2 / 1 / auto / -1; width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .people .problem { white-space: normal; }
   .people .list tbody .phone { grid-area: 1 / 2; padding: 0; border: 0; white-space: normal; }
   .tidy .list button.link { margin-block: -9px; }
-  .matrix.two-wide tbody th { min-width: 112px; } .matrix.two-wide thead th { min-width: 56px; }
+  .matrix.two-wide tbody th { min-width: 0; } .matrix.two-wide thead th { min-width: 56px; }
   .actions.end { flex-flow: column-reverse; align-items: stretch; } .ticks .tick { min-height: 44px; }
+  .areas > div { grid-template-columns: minmax(0, 1fr); padding: 10px 0; } .areas > div > b { padding: 0; } .areas > div > :last-child { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 }

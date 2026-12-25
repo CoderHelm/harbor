@@ -1,6 +1,6 @@
 -- An invented organization with hundreds of clubs, for finding out what is slow. Only for an empty database.
 -- `large.people` says how many members, `large.back` and `large.ahead` how many weeks of classes, `large.bills` how many
--- months of bills there are. The first four clubs have half a year of classes, with people in them.
+-- months of bills there are. The first four clubs have `large.busy` weeks of classes behind them, with people in them.
 -- staff1@tidewater.example.com may do everything.
 -- Everything is picked by number, so it is the same every time.
 
@@ -83,7 +83,7 @@ SELECT pg_temp.id('class ' || c.n || ' ' || d.day, k) AS id, pg_temp.id('activit
   (d.day + make_interval(hours => 6 + (k / r.used)::int)) AT TIME ZONE cl.time_zone AS starts_at, d.day AS on_date, c.n AS club, (k + d.g * 7 + 7000) % c.coaches AS coach
 FROM large_club c JOIN platform.club cl ON cl.id = c.id
 CROSS JOIN LATERAL (SELECT least(c.rooms, CASE c.n WHEN 1 THEN 12 ELSE 5 END) AS used) r
-CROSS JOIN LATERAL (SELECT g, (now() AT TIME ZONE cl.time_zone)::date + g AS day FROM generate_series(-7 * CASE WHEN c.n <= 4 THEN 26 ELSE current_setting('large.back')::int END, 7 * current_setting('large.ahead')::int - 1) g) d
+CROSS JOIN LATERAL (SELECT g, (now() AT TIME ZONE cl.time_zone)::date + g AS day FROM generate_series(-7 * CASE WHEN c.n <= 4 THEN current_setting('large.busy')::int ELSE current_setting('large.back')::int END, 7 * current_setting('large.ahead')::int - 1) g) d
 CROSS JOIN LATERAL generate_series(0, c.classes - 1) k;
 INSERT INTO bookings.session (id, activity_id, club_id, space_id, starts_at, ends_at, on_date, capacity, waitlist_size, state, published_at)
 SELECT l.id, l.activity_id, l.club_id, l.space_id, l.starts_at, l.starts_at + make_interval(mins => a.minutes), l.on_date, a.capacity, a.waitlist_size, 'published', now()
@@ -244,4 +244,6 @@ INSERT INTO people.listed SELECT * FROM people.to_list;
 SELECT billing.keep_owing(array_agg(id)) FROM billing.account;
 ANALYZE billing.owing;
 INSERT INTO billing.unpaid SELECT * FROM billing.to_unpaid;
+INSERT INTO billing.not_banked SELECT * FROM billing.not_banked_now;
+ANALYZE billing.not_banked;
 SELECT catalog.keep_plan_counts(platform.today(NULL));
