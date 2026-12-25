@@ -16,7 +16,7 @@ Every change works the same way. A box asks for a first day and a reason, and sa
 3. If the new plan covers fewer people, choose who stays.
 4. Write a reason, read **What changes** and press **Change to** the new plan.
 
-![Changing from One Club to All Clubs: the new price, the commitment and the next payment](../images/change-plan-light.webp)
+![Changing from One Club to All Clubs: the new price, the commitment and the next payment](../images/change-plan-wide-light.webp)
 
 ## Other changes
 
