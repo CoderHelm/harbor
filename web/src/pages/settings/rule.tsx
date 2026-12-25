@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useState } from "react";
-import api, { ask, Failure, type Key, once, type Schemas, sure } from "../../api";
+import api, { ask, Failure, type Key, type Schemas, sure } from "../../api";
 import { count, many, moment } from "../../format";
 import { useKept } from "../../kept";
 import type { Session } from "../../session";
@@ -96,11 +96,12 @@ function LeftOut({ rule: r, directories, onClose }: { rule: Rule; directories: D
   const takes = (email: string) => Boolean(directory?.domains.includes(email.split("@").at(-1)!.toLowerCase()));
   const invite = useKept(
     async (staff: string[] | null, key) => {
-      let [invited, more, its] = [0, true, key];
-      // The server takes so many at once. What was done stays done, so stopping in between loses nothing.
-      while (more) {
-        const said = await sure(() => api.POST("/v1/sign-in/providers/{id}/invitations", { params: { path: { id: way } }, headers: its, body: { staff } }));
-        [invited, more, its] = [invited + said.invited, said.more, once()];
+      let [invited, more] = [0, true];
+      // The server takes so many at once, each part with a key of its own. Pressed again after a failure, the parts that
+      // were done answer as before, and it goes on from there.
+      for (let part = 0; more; part++) {
+        const said = await sure(() => api.POST("/v1/sign-in/providers/{id}/invitations", { params: { path: { id: way } }, headers: { "idempotency-key": `${key["idempotency-key"]}-${part}` }, body: { staff } }));
+        [invited, more] = [invited + said.invited, said.more];
       }
       return invited;
     },
