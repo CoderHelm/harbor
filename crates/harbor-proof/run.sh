@@ -143,6 +143,7 @@ prove slow "$@"
 prove settlement "$@"
 # Only told when it is named. tally.py says why.
 prove files "$@"
+prove written_off "$@"
 prove worlds "$@"
 prove beside "$@"
 prove companies_beside "$@"

@@ -27,6 +27,7 @@ pub mod stripe;
 pub mod teams;
 pub mod update;
 pub mod world;
+pub mod written_off;
 
 use serde::{Deserialize, Serialize};
 
