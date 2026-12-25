@@ -50,7 +50,7 @@ pub struct EntryCard {
     /// Empty when this sign-in is tied to no key, since such an app can sign no codes.
     pub pass: Option<EntryPass>,
     /// What the club's current system gave for this moment.
-    pub code: Option<EntryCode>,
+    pub code: Option<MemberEntryCode>,
 }
 
 /// It names nobody and opens nothing without the key of this phone.
@@ -62,7 +62,7 @@ pub struct EntryPass {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
-pub struct EntryCode {
+pub struct MemberEntryCode {
     pub text: String,
     /// `qr` or `code_128`.
     pub drawn: String,
@@ -130,7 +130,7 @@ pub async fn cards(State(app): State<App>, me: Member, Json(body): Json<EntryAsk
         .map(|person| EntryCard {
             person_id: person,
             pass: good.iter().find(|g| g.0 == person).map(|(_, id, until)| EntryPass { id: *id, good_until: *until }),
-            code: codes.iter().find(|c| c.0 == person).map(|(_, text, drawn, good_until)| EntryCode {
+            code: codes.iter().find(|c| c.0 == person).map(|(_, text, drawn, good_until)| MemberEntryCode {
                 text: text.clone(),
                 drawn: if *drawn == Drawn::Qr { "qr" } else { "code_128" }.into(),
                 good_until: *good_until,

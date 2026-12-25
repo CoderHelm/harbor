@@ -5,7 +5,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::front::{Front, connected, copied_plan, followed_with, follows};
+use common::front::{Front, connected, copied_plan, follows};
 use common::{Client, Reply, program};
 use harbor::connected::command::due;
 use harbor_core::acting::faults::Fault;
