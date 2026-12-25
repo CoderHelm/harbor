@@ -248,6 +248,11 @@ async fn a_change_is_in_the_list_with_the_change(pool: PgPool) {
         format!("UPDATE memberships.membership SET plan_id = '{other}' WHERE id = '{payer}'"),
         format!("UPDATE memberships.membership_person SET ends_on = greatest(starts_on, current_date) WHERE membership_id = '{payer}'"),
         format!("UPDATE billing.payment_method SET is_default = false WHERE account_id = '{account}'"),
+        format!("UPDATE people.relationship SET confirmed = false WHERE to_person_id = '{child}'"),
+        format!("UPDATE people.person SET birth_date = NULL WHERE id = '{child}'"),
+        format!("UPDATE people.person SET adult_said = true WHERE id = '{child}'"),
+        format!("UPDATE people.person SET adult_said = NULL WHERE id = '{child}'"),
+        format!("UPDATE people.household_member SET role = 'other' WHERE person_id = '{child}'"),
         format!("DELETE FROM people.relationship WHERE to_person_id = '{child}'"),
         format!("UPDATE people.person SET status = 'closed' WHERE id = '{child}'"),
         format!("UPDATE memberships.membership_price_line SET amount_minor = 0 WHERE membership_id = '{payer}'"),
@@ -466,8 +471,8 @@ async fn every_standing_finds_whom_the_tables_say(pool: PgPool) {
         ),
         (
             "no_guardian",
-            "p.status = 'active' AND p.birth_date > platform.today(NULL) - interval '18 years' AND NOT EXISTS (SELECT 1 FROM people.relationship
-               WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND (ends_on IS NULL OR ends_on >= platform.today(NULL)))"
+            "p.status = 'active' AND NOT people.is_adult(p) AND NOT EXISTS (SELECT 1 FROM people.relationship
+               WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND confirmed AND (ends_on IS NULL OR ends_on >= platform.today(NULL)))"
                 .into(),
         ),
         ("endless_freeze", "p.id IN (SELECT person_id FROM memberships.endless_freeze)".into()),
