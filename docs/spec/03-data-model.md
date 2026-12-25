@@ -95,7 +95,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `payment_failure` | Why a payment did not work or came back, and what follows | built |
 | `method_link` | A link with which a payer stores a way to pay, or pays what is due | built |
 | `agreement` | What a payer agreed to before a way to pay was stored, in the words they saw. It never changes | built |
-| `provider_account`, `provider_ask`, `provider_notice`, `method_setup` | A payment provider, what it was asked, what it sent, and a page to store a card | built |
+| `provider_account`, `provider_ask`, `provider_notice`, `provider_look`, `method_setup` | A payment provider, what it was asked, what it sent, how far its own list was read, and a page to store a card | built |
 | `payout`, `payout_line`, `deposit`, `deposit_payment` | What reached the bank | built |
 | `order`, `order_line`, `terminal`, `drawer_count`, `stock_item`, `stock_movement` | Sales at the front desk | |
 

@@ -3,9 +3,9 @@ import { type ReactNode, useState } from "react";
 import { useParams } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { useToday } from "../../club";
-import { ago, count, date, many, money } from "../../format";
-import { Area, Button, Choose, type Column, DateField, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, TextButton, Tick, toast, Views } from "../../ui";
-import { type ClubLine, OneClub, useCan, useDo, useSettings, WhoCan, wrong, Wrong } from "./shared";
+import { count, date, many, money } from "../../format";
+import { Area, Button, Choose, type Column, DateField, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Section, TextButton, Tick, toast, Views } from "../../ui";
+import { type ClubLine, lastNotice, looked, lookedWord, OneClub, useCan, useDo, useSettings, WhoCan, wrong, Wrong } from "./shared";
 
 type All = Schemas["BillingSettings"];
 type Part = Schemas["SettingsPart"];
@@ -100,7 +100,7 @@ function Providers({ all }: Shown) {
         <Section key={p.id} title={p.name ?? nameOf(p.provider)} aside={sets && <TextButton onClick={() => setEditing(p)}>Change</TextButton>}>
           <Facts rows={[
             ["Status", p.state === "on" ? "On" : "Off"], ["Provider", nameOf(p.provider)], ["Takes", p.kinds.map((k) => ({ card: "Cards", bank: "Bank debits" })[k] ?? k).join(" and ").replace(" Bank", " bank")], ["Name of the keys", p.key_name],
-            ["Last notice", p.last_notice_at ? ago(p.last_notice_at) : p.provider === "demo" ? null : <Problem>None yet</Problem>], ["Send notices to", p.provider !== "demo" && <code>{`${window.location.origin}/v1/payments/notices/${p.id}`}</code>],
+            ["Last notice", lastNotice(p)], [lookedWord(p.provider), looked(p)], ["Send notices to", p.provider !== "demo" && <code>{`${window.location.origin}/v1/payments/notices/${p.id}`}</code>],
             [`Events to choose at ${nameOf(p.provider)}`, eventsOf(p.provider).length > 0 && eventsOf(p.provider).map((e) => <div key={e}><code>{e}</code></div>)],
           ]} />
         </Section>
