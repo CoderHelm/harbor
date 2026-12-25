@@ -293,7 +293,10 @@ function page(name: string, part: string, q: URLSearchParams, may: Set<string> |
   const after = q.get("after"), before = q.get("before"), end = before ? Number(before.slice(1)) : undefined, top = !after && !before;
   const from = end !== undefined ? Math.max(0, end - limit) : after ? Number(after.slice(1)) : Math.max(0, begins), to = Math.min(all.length, end ?? from + limit);
   const sums = top && list.sums && all.length ? Object.fromEntries(list.sums.filter((s) => name !== "invoices" || (s === "total_minor") === q.getAll("where").includes("status:any:paid")).filter(() => name !== "invoices" || !q.getAll("where").includes("status:any:written_off")).map((s) => { const by_ = new Map<string, number>(); for (const i of all) { const r = list.row(i), c = String(r.currency); by_.set(c, (by_.get(c) ?? 0) + Number(r[s])); } return [s, [...by_].sort((a, b) => usual.indexOf(a[0]) - usual.indexOf(b[0])).map(([currency, amount_minor]) => ({ currency, amount_minor }))]; })) : null;
-  return ok({ rows: Array.from(all.slice(from, to), list.row), next: to < all.length ? `c${to}` : null, prev: from > 0 ? `c${from}` : null, total: top ? { count: all.length, exact } : null, sums });
+  // Over many clubs the money is added up after the rows are there.
+  const later = name === "invoices" && all.length > 100_000 && !!sums?.total_minor;
+  if (q.get("only") === "sums") return ok({ rows: [], next: null, prev: null, total: { count: all.length, exact: true }, sums, sums_later: false });
+  return ok({ rows: Array.from(all.slice(from, to), list.row), next: to < all.length ? `c${to}` : null, prev: from > 0 ? `c${from}` : null, total: top ? { count: all.length, exact } : null, sums: later ? undefined : sums, sums_later: Boolean(later) || (!!sums && !exact) });
 }
 
 /** What somebody who owes is collected for, as the pages of billing ask for it. */
