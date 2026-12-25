@@ -96,7 +96,7 @@ async fn off(pool: &PgPool) -> i64 {
         pool,
         "SELECT (SELECT count(*) FROM (TABLE people.listed EXCEPT TABLE people.to_list) x) + (SELECT count(*) FROM (TABLE people.to_list EXCEPT TABLE people.listed) x)
            + (SELECT count(*) FROM (TABLE billing.unpaid EXCEPT TABLE billing.to_unpaid) x) + (SELECT count(*) FROM (TABLE billing.to_unpaid EXCEPT TABLE billing.unpaid) x)
-           + (SELECT count(*) FROM people.touched) + (SELECT count(*) FROM people.list_later) + (SELECT count(*) FROM platform.club c, billing.owing_off(c.id))",
+           + (SELECT count(*) FROM people.touched) + (SELECT count(*) FROM people.list_later) + (SELECT count(*) FROM platform.club c, billing.owing_off(c.id)) + (SELECT count(*) FROM platform.club c, billing.mend_open(c.id))",
     )
     .await
 }
@@ -717,6 +717,8 @@ async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
         if state == "paid" || state.starts_with("open") {
             assert_eq!(is, number(&pool, &format!("SELECT sum({column})::bigint {from}")).await, "{state}");
         }
+        let alone = page(&boss, "invoices", &format!("where=status:any:{state}&only=sums")).await;
+        assert_eq!((&alone["sums"], &alone["rows"], &alone["total"]), (&some["sums"], &json!([]), &some["total"]), "{state}");
     }
     let overdue = page(&boss, "invoices", "where=status:any:overdue&sort=due_on&limit=200").await;
     let days: Vec<i64> = overdue["rows"].as_array().unwrap().iter().map(|r| of(r, "late_days")).collect();
@@ -800,4 +802,24 @@ async fn amounts_of_two_currencies_are_kept_apart(pool: PgPool) {
         assert_eq!(boss.get(&format!("/v1/{list}/page?sort=-owes&starts=5000")).await.status, 422);
         page(&boss, list, "sort=-owes&starts=5000&where=currency:any:USD").await;
     }
+}
+
+/// A page never waits for money that takes long to add up, and says how to ask for it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn sums_that_take_long_come_by_themselves(pool: PgPool) {
+    let (_, boss) = filled(&pool).await;
+    let quick = page(&boss, "invoices", "").await;
+    assert_eq!((quick["sums"]["open_minor"].is_array(), &quick["sums_later"]), (true, &json!(false)), "{}", quick["sums"]);
+
+    let mut held = pool.begin().await.unwrap();
+    sqlx::query("LOCK billing.settlement IN ACCESS EXCLUSIVE MODE").execute(&mut *held).await.unwrap();
+    let (slow, ()) = tokio::join!(page(&boss, "invoices", ""), async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        held.rollback().await.unwrap();
+    });
+    assert_eq!((&slow["sums"], &slow["sums_later"], &slow["total"]), (&Value::Null, &json!(true), &quick["total"]));
+    assert_eq!(ids(&slow), ids(&quick));
+    let alone = page(&boss, "invoices", "only=sums").await;
+    assert_eq!((&alone["sums"], &alone["sums_later"], &alone["rows"]), (&quick["sums"], &json!(false), &json!([])));
+    assert_eq!(boss.get("/v1/invoices/page?only=rows").await.status, 422);
 }
