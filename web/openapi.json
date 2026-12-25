@@ -44168,6 +44168,26 @@
           }
         }
       },
+      "TimeZones": {
+        "type": "object",
+        "required": [
+          "release",
+          "unsure"
+        ],
+        "properties": {
+          "release": {
+            "type": "string",
+            "description": "The release of IANA they are from, such as `2026f`."
+          },
+          "unsure": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Clubs whose clock is not certain. Nothing is billed there until it is."
+          }
+        }
+      },
       "Timeline": {
         "type": "object",
         "required": [
@@ -44807,6 +44827,10 @@
               "string",
               "null"
             ]
+          },
+          "time_zones": {
+            "$ref": "#/components/schemas/TimeZones",
+            "description": "The rules of the time zones Harbor goes by."
           }
         }
       },
