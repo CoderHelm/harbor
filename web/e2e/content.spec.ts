@@ -117,6 +117,7 @@ test("what two people type at once is never lost", async ({ browser }) => {
 test("a plan says what it will cost, from when and who has to approve it", async () => {
   await page.goto("/plans");
   await page.getByRole("searchbox", { name: /^Search / }).fill("One Club");
+  await expect(page).toHaveURL(/search=One/);
   await page.getByRole("grid").getByRole("link", { name: "One Club", exact: true }).click();
   await page.getByRole("link", { name: "Edit", exact: true }).click();
   const change = page.locator(".around li").filter({ hasText: "Waits for approval by" });
