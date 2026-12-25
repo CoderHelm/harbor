@@ -202,7 +202,7 @@ test("who owes is one number on every page", async ({ page }) => {
     const members = await get<{ count: number }>(page, "/v1/people?standing=owes");
     expect([owed.people, members.count]).toEqual([people, people]);
     await page.goto("/owed");
-    await expect(page.getByText(new RegExp(`^${people} people`))).toBeVisible({ timeout: 3000 });
+    await expect(page.getByRole("main").getByText(`${people} people`, { exact: true })).toBeVisible({ timeout: 3000 });
   }).toPass();
 });
 

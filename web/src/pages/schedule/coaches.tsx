@@ -50,7 +50,7 @@ export function CoverBoard() {
   const [giving, setGiving] = useState<Cover>();
   const writes = useMay("schedule.write");
   const back = useChange((c: Cover, key) => ask(api.POST("/v1/cover/{id}/withdraw", { params: { path: { id: c.id } }, headers: key })), (c) => `${c.asked_by} teaches ${c.name} after all.`);
-  const act: Col<Cover> = { key: "do", name: "", width: 236, right: true, phone: "right", cell: (c) => <span className="row-actions"><Button small onClick={() => back.mutate(c)}>Not needed</Button><Button small onClick={() => setGiving(c)}>Choose coach</Button></span>, small: (c) => <Button small onClick={() => setGiving(c)}>Choose</Button> };
+  const act: Col<Cover> = { key: "do", name: "What to do", width: 236, right: true, phone: "right", cell: (c) => <span className="row-actions"><Button small onClick={() => back.mutate(c)}>Not needed</Button><Button small onClick={() => setGiving(c)}>Choose coach</Button></span>, small: (c) => <Button small onClick={() => setGiving(c)}>Choose</Button> };
   const open = q.data?.filter((c) => c.state === "open") ?? [], done = q.data?.filter((c) => c.state !== "open") ?? [];
   return (
     <Page title="Cover" about={q.data && (open.length ? `${many(open.length, "class needs", "classes need")} someone else.` : "Every class has its coach.")}>
