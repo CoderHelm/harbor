@@ -41,14 +41,17 @@ CREATE TABLE billing.on_record (
   let_go  uuid
 );
 
--- An amount far above the usual one that a person said is right: the price of a membership, or the bill of an account. A higher one
--- is asked about anew.
+-- What a person said about an amount far above the usual one: the price of a plan, the price of a membership, or the bill of an
+-- account. For a plan it holds for exactly this price, and otherwise for every amount up to it.
 CREATE TABLE billing.confirmed (
-  about        uuid PRIMARY KEY,
   club_id      uuid NOT NULL REFERENCES platform.club (id),
+  about        uuid NOT NULL,
   amount_minor bigint NOT NULL,
+  -- false when they said that it is wrong
+  is_right     boolean NOT NULL,
   confirmed_by jsonb NOT NULL,
-  confirmed_at timestamptz NOT NULL DEFAULT now()
+  confirmed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (club_id, about, amount_minor)
 );
 
 -- A run of the release before has none of this.
@@ -71,3 +74,5 @@ CREATE INDEX run_rest_of ON billing.run (rest_of) WHERE rest_of IS NOT NULL;
 ALTER TABLE billing.run_item ADD COLUMN raised jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE billing.run_item ADD COLUMN confirmed_by jsonb;
 ALTER TABLE billing.run_item ADD COLUMN confirmed_at timestamptz;
+-- When somebody was told that a run has such prices, before its hour.
+ALTER TABLE billing.run ADD COLUMN asked_at timestamptz;

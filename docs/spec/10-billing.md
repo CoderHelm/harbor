@@ -125,9 +125,16 @@ A club has a billing day, from the 1st to the 28th, and an hour, both on its own
 
 A run that stopped is looked at again every hour, and starts once the reason is gone. A person can start it as it is.
 
-**An amount that is far too high** sets its payer aside, and the others are billed. It is a price of more than five times what the plan costs, a price that was changed for one person to more than five times what it was, or a bill of more than ten times the usual one that has more than doubled. What a plan costs is its list price, or what the member in the middle pays when that is more. A price that was billed before is not asked about, and one that changed for the whole plan counts towards the limit of the club instead.
+**An amount that is far too high** sets its payer aside, and the others are billed. It is a price of more than five times what the plan cost before, a price of more than five times what this member was last billed at, or a bill of more than ten times the usual one that has more than doubled. What the plan cost before is what the member in the middle was last billed at. With fewer than four members it is the list price. A price they were billed at before is not asked about, and neither is somebody who comes from a low price to the one the others pay.
 
-The payer stays under **Needs attention** with the amount, what it was last month, and who changed the price. A person with `billing.write` who signed in within the last ten minutes confirms it, or changes the price, and Harbor bills them the next day. The confirmation holds for that price from then on, and a higher one is asked about again. A key cannot confirm it.
+A new price of a plan is one question for everybody who pays it: "Gold went from $49.00 to $490.00 at 38 members. Is that right?" It names the first day and who typed the price. A price of one member is asked about at that member, with the amount and what it was last month. The questions come when the run is worked out three days before, on the billing page and in the run.
+
+A person with `billing.write` who signed in within the last ten minutes answers, and the answer stands in **Activity**.
+
+- **Yes:** the same run goes on and bills them. The answer holds for that price from then on, and a new price is asked about again.
+- **No:** nobody is billed at that price. They stay listed until the price is corrected, and Harbor bills them the next day.
+
+A key cannot answer. A yes to a price is no yes to the total of the month, which has its own limit.
 
 **Far below last month** does not stop a run, because whoever is in it is billed rightly. The run and the billing page say by how much and for which reasons.
 

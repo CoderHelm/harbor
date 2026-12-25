@@ -480,27 +480,151 @@ async fn far_above_last_month_it_waits_and_within_the_limit_it_goes(pool: PgPool
     w.sound().await;
 }
 
+/// Says whether the price of the plan a payer has is right.
+async fn says(by: &common::Client, run: &Value, price: i64, is_right: bool) -> common::Reply {
+    let path = format!("/v1/billing/runs/{}/prices", run["id"].as_str().unwrap());
+    let asked = by.get(&format!("/v1/billing/runs/{}", run["id"].as_str().unwrap())).await.body;
+    let plan = asked["prices"][0]["plan_id"].clone();
+    let plan = if plan.is_null() { json!(Uuid::nil()) } else { plan };
+    send(by, "POST", &path, json!({ "plan_id": plan, "price_minor": price, "is_right": is_right }), None).await
+}
+
+async fn run_of(w: &World) -> Value {
+    let id = all(w).await[0]["id"].as_str().unwrap().to_owned();
+    w.get(&format!("/v1/billing/runs/{id}")).await
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_zero_too_many_in_the_price_of_a_whole_plan_stops_the_month(pool: PgPool) {
-    let w = world(app(pool), &["good", "good", "good", "good"]).await;
+async fn one_yes_settles_the_new_price_of_a_plan_for_everybody_who_pays_it(pool: PgPool) {
+    let w = world(app(pool), &["good"; 40]).await;
     on_and_due(&w).await;
-    for n in 0..4 {
+    for n in 0..38 {
         new_price_of(&w, n, PRICE * 10).await;
     }
-    let rise = Uuid::now_v7();
-    sqlx::query("INSERT INTO memberships.price_increase (id, plan_id, club_id, effective_on, how, amount, own_prices, reason, state, made_by) SELECT $1, plan_id, club_id, $3, 'to', $4, true, 'list_price', 'done', '{}' FROM memberships.membership WHERE id = $2")
-        .bind(rise)
-        .bind(membership(&w, 0).await)
-        .bind(month().0)
-        .bind(PRICE * 10)
+    work(&w).await;
+    let run = run_of(&w).await;
+    assert_eq!((run["state"].as_str(), &run["stopped"], w.provider_took().await), (Some("done"), &Value::Null, PRICE * 2), "{run}");
+    let asked = &run["prices"];
+    assert_eq!(asked.as_array().unwrap().len(), 1, "{asked}");
+    let asked = &asked[0];
+    assert_eq!((asked["members"].as_i64(), asked["was_minor"].as_i64(), asked["price_minor"].as_i64()), (Some(38), Some(PRICE), Some(PRICE * 10)), "{asked}");
+    assert_eq!(
+        (asked["first_day"].as_str(), asked["changed_by"].is_string(), &asked["wrong_by"]),
+        (Some(month().0.to_string().as_str()), true, &Value::Null),
+        "{asked}"
+    );
+
+    let key = with_key(&w.app, EVERYTHING).await;
+    assert_eq!(says(&key, &run, PRICE * 10, true).await.status, StatusCode::FORBIDDEN);
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&w.pool).await.unwrap();
+    assert_eq!(says(&w.desk, &run, PRICE * 10, true).await.status, StatusCode::FORBIDDEN);
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now()").execute(&w.pool).await.unwrap();
+    assert_eq!(says(&w.desk, &run, PRICE * 9, true).await.status, StatusCode::CONFLICT, "only the price that was asked about");
+    let r = says(&w.desk, &run, PRICE * 10, true).await;
+    assert_eq!((r.status, &r.body["prices"]), (StatusCode::OK, &json!([])), "{}", r.body);
+    work(&w).await;
+    let after = run_of(&w).await;
+    assert_eq!((all(&w).await.len(), &after["id"], after["state"].as_str()), (1, &run["id"], Some("done")), "the same run goes on");
+    assert_eq!(w.provider_took().await, PRICE * 2 + PRICE * 380);
+    assert_eq!(w.number("SELECT count(*) FROM platform.audit_log WHERE action = 'billing_price.confirmed' AND $1::uuid IS NOT NULL").await, 1);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn after_a_no_nobody_is_billed_until_the_price_is_corrected(pool: PgPool) {
+    let w = world(app(pool), &["good"; 6]).await;
+    on_and_due(&w).await;
+    for n in 0..2 {
+        new_price_of(&w, n, PRICE * 10).await;
+    }
+    work(&w).await;
+    let run = run_of(&w).await;
+    assert_eq!(w.provider_took().await, PRICE * 4, "{run}");
+    let r = says(&w.desk, &run, PRICE * 10, false).await;
+    assert_eq!((r.status, r.body["prices"][0]["wrong_by"].is_string()), (StatusCode::OK, true), "{}", r.body);
+    a_day_later(&w).await;
+    work(&w).await;
+    assert_eq!((w.provider_took().await, all(&w).await.len()), (PRICE * 4, 1));
+    let held = w.get(&format!("/v1/billing/runs/{}/items?state=held", run["id"].as_str().unwrap())).await;
+    assert!(held["count"] == 2 && held["items"][0]["note"].as_str().unwrap().starts_with("A person said that this price is wrong"), "{held}");
+
+    for n in 0..2 {
+        new_price_of(&w, n, PRICE).await;
+    }
+    a_day_later(&w).await;
+    work(&w).await;
+    assert_eq!(w.provider_took().await, PRICE * 6);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_price_that_is_answered_before_the_hour_holds_nobody_up(pool: PgPool) {
+    let w = world(app(pool), &["good"; 6]).await;
+    on(&w).await;
+    for n in 0..6 {
+        new_price_of(&w, n, PRICE * 10).await;
+    }
+    due(&w, -Duration::days(2)).await;
+    work(&w).await;
+    work(&w).await;
+    let run = run_of(&w).await;
+    assert_eq!((run["state"].as_str(), run["prices"][0]["members"].as_i64()), (Some("ready"), Some(6)), "{run}");
+    assert_eq!(w.number("SELECT count(*) FROM billing.run WHERE club_id = $1 AND asked_at IS NOT NULL").await, 1);
+    let r = says(&w.desk, &run, PRICE * 10, true).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    nobody_billed(&w).await;
+    // A yes to the price is no yes to the sum of the month.
+    due(&w, Duration::zero()).await;
+    work(&w).await;
+    let run = run_of(&w).await;
+    assert!(run["state"] == "ready" && run["prices"] == json!([]) && run["stopped"].as_str().unwrap().contains("900 percent"), "{run}");
+}
+
+/// Puts some payers on a plan of their own, at a price they were billed at before.
+async fn gold(w: &World, who: std::ops::Range<usize>, minor: i64) {
+    let plan = Uuid::now_v7();
+    sqlx::query("INSERT INTO catalog.plan SELECT (jsonb_populate_record(NULL::catalog.plan, to_jsonb(p) || jsonb_build_object('id', $1, 'name', 'Gold'))).* FROM catalog.plan p WHERE id = (SELECT plan_id FROM memberships.membership WHERE id = $2)")
+        .bind(plan)
+        .bind(membership(w, 0).await)
         .execute(&w.pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE memberships.membership_change SET increase_id = $1 WHERE kind = 'price'").bind(rise).execute(&w.pool).await.unwrap();
+    for n in who {
+        sqlx::query("UPDATE memberships.membership SET plan_id = $2 WHERE id = $1").bind(membership(w, n).await).bind(plan).execute(&w.pool).await.unwrap();
+        price(w, n, minor).await;
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_small_plan_in_a_large_club_is_asked_about_though_the_sum_is_within_the_limit(pool: PgPool) {
+    let w = world(app(pool), &["good"; 30]).await;
+    gold(&w, 0..2, PRICE / 10).await;
+    on_and_due(&w).await;
+    for n in 0..2 {
+        new_price_of(&w, n, PRICE).await;
+    }
     work(&w).await;
-    let run = all(&w).await[0].clone();
-    assert!(run["state"] == "ready" && run["stopped"].as_str().unwrap().contains("900 percent"), "{run}");
-    nobody_billed(&w).await;
+    let run = run_of(&w).await;
+    assert_eq!((run["state"].as_str(), &run["stopped"], w.provider_took().await), (Some("done"), &Value::Null, PRICE * 28), "{run}");
+    let asked = &run["prices"][0];
+    assert_eq!((asked["plan"].as_str(), asked["members"].as_i64(), asked["was_minor"].as_i64()), (Some("Gold"), Some(2), Some(PRICE / 10)), "{asked}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_price_typed_ahead_of_its_month_is_held_against_the_last_bill(pool: PgPool) {
+    let w = world(app(pool), &["good"; 4]).await;
+    on_and_due(&w).await;
+    let next = month().0 + Months::new(1);
+    let plan_id =
+        sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE id = $1").bind(membership(&w, 0).await).fetch_one(&w.pool).await.unwrap();
+    let what = What::Price { plan_id, amount_minor: PRICE * 10, reason: "list_price".into(), note: None, approved_by: None, until: None };
+    change(&w, 0, next, what).await;
+    // This month is billed after it was typed, at the old price.
+    work(&w).await;
+    all_once(&w).await;
+    let run = w.looked_at(next, false).await;
+    let items = w.get(&format!("/v1/billing/runs/{run}/items?odd=raised")).await;
+    assert_eq!((items["count"].as_i64(), items["items"][0]["raised"][0]["was_minor"].as_i64()), (Some(1), Some(PRICE)), "{items}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -636,7 +760,8 @@ async fn world_in(w: &World, pool: PgPool) -> World {
 async fn backup(w: &mut World) -> World {
     let options = (*w.pool.connect_options()).clone();
     let name = options.get_database().unwrap().to_owned();
-    let copy = format!("{name}_b");
+    // A name of its own, since a longer one would be cut off.
+    let copy = format!("by_copy_{}", Uuid::now_v7().simple());
     program(&w.app).await.pool.close().await;
     w.pool.close().await;
     let mut server: PgConnection = options.clone().database("postgres").connect().await.unwrap();
@@ -722,13 +847,16 @@ async fn a_copy_from_the_middle_of_a_run_charges_nobody_again(pool: PgPool) {
     on(&w).await;
     let run = w.looked(false).await;
     does(&w, run, "start").await;
-    let mut n = 1;
-    while taken(&w).await == 0 {
-        assert!(stops::run(n, runs::bill(&program(&w.app).await, run, None)).await.is_none(), "it came to the end");
-        n += 1;
-    }
-    let half = taken(&w).await;
-    assert!(half < PRICE * 4, "{half}");
+    // Two are charged, and the bills of the other two cannot be made yet.
+    let sql = format!(
+        "CREATE FUNCTION public.breaks() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.account_id IN ('{}', '{}') THEN RAISE EXCEPTION 'broken'; END IF; RETURN NEW; END $$;
+         CREATE TRIGGER breaks BEFORE INSERT ON billing.invoice FOR EACH ROW EXECUTE FUNCTION public.breaks();",
+        w.accounts[2], w.accounts[3]
+    );
+    sqlx::raw_sql(AssertSqlSafe(sql)).execute(&w.pool).await.unwrap();
+    runs::bill(&program(&w.app).await, run, None).await.unwrap();
+    sqlx::raw_sql("DROP TRIGGER breaks ON billing.invoice").execute(&w.pool).await.unwrap();
+    assert_eq!(taken(&w).await, PRICE * 2);
     let copy = backup(&mut w).await;
     assert!(runs::bill(&program(&w.app).await, run, None).await.unwrap());
     assert_eq!(taken(&w).await, PRICE * 4);
@@ -895,6 +1023,45 @@ async fn a_new_member_far_above_the_plan_waits_whether_they_pay_by_the_month_or_
         let item = aside(&w, &run).await;
         assert_eq!((item["raised"][0]["plan_minor"].as_i64(), &item["raised"][0]["was_minor"]), (Some(PRICE), &Value::Null), "{cadence}: {item}");
     }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_comes_from_a_low_price_to_the_one_the_others_pay_is_not_asked_about(pool: PgPool) {
+    let w = world(app(pool), &["good"; 6]).await;
+    price(&w, 0, PRICE / 10).await;
+    on_and_due(&w).await;
+    new_price(&w, PRICE).await;
+    work(&w).await;
+    let run = run_of(&w).await;
+    assert_eq!((run["state"].as_str(), &run["prices"], w.provider_took().await), (Some("done"), &json!([]), PRICE * 6), "{run}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_wrong_price_in_the_list_is_no_measure_for_itself(pool: PgPool) {
+    let w = world(app(pool), &["good"; 6]).await;
+    let plan: Uuid =
+        sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE id = $1").bind(membership(&w, 0).await).fetch_one(&w.pool).await.unwrap();
+    let currency: String = sqlx::query_scalar("SELECT currency FROM platform.club WHERE id = $1").bind(w.club).fetch_one(&w.pool).await.unwrap();
+    let item = Uuid::now_v7();
+    sqlx::query("INSERT INTO catalog.item (id, kind) VALUES ($1, 'price')").bind(item).execute(&w.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO catalog.version (id, item_id, number, title, body, clubs, starts_on, origin, written_by, published_by) VALUES ($1, $2, 1, 'Gold', $3, '{}', '2020-01-01', 'harbor', '[]', '{}')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(item)
+    .bind(json!({ "product": [plan], "amount": { "amount_minor": PRICE * 10, "currency": currency } }))
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    on_and_due(&w).await;
+    new_price(&w, PRICE * 10).await;
+    work(&w).await;
+    let run = run_of(&w).await;
+    assert_eq!(
+        (w.provider_took().await, run["prices"][0]["members"].as_i64(), run["prices"][0]["was_minor"].as_i64()),
+        (PRICE * 5, Some(1), Some(PRICE)),
+        "{run}"
+    );
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

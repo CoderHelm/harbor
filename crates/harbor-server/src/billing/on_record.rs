@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::app::App;
@@ -81,55 +81,80 @@ pub(super) async fn let_go(tx: &mut PgConnection, club: Uuid) -> Result<()> {
 /// The record while one run is billed.
 pub(super) struct Writing<'a> {
     app: &'a App,
-    record: Mutex<(u64, Record)>,
+    club: Uuid,
+    month: NaiveDate,
+    run: Uuid,
+    after: bool,
+    /// How many asked so far, and the ids that are not written yet.
+    waiting: Mutex<(u64, Vec<Uuid>)>,
     written: tokio::sync::Mutex<u64>,
+}
+
+/// One at a time writes the record of a club, wherever it runs.
+async fn alone(app: &App, club: Uuid) -> Result<Transaction<'static, Postgres>> {
+    let mut tx = app.pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('billing on record ' || $1::text, 0))").bind(club).execute(&mut *tx).await?;
+    Ok(tx)
 }
 
 /// Writes down that a run started, before it charges anybody. Err is what the database does not know. With `after` the run is
 /// over and only what it held back is charged, so the last start that stands there stays.
 pub(super) async fn begin(app: &App, club: Uuid, month: NaiveDate, run: Uuid, after: bool) -> Result<std::result::Result<Writing<'_>, Uuid>> {
-    let mut db = app.pool.acquire().await?;
-    let (month, run, asked) = match look(app, &mut db, club).await? {
+    let mut tx = alone(app, club).await?;
+    let found = match look(app, &mut tx, club).await? {
         Found::Unknown(mark, false) => return Ok(Err(mark)),
-        Found::Known(r) if r.run == run || after => (r.month, r.run, r.asked),
-        _ => (month, run, Vec::new()),
+        Found::Known(r) => Some(r),
+        _ => None,
     };
-    let record = Record { mark: Uuid::now_v7(), club, month, run, written_at: Utc::now(), asked };
-    app.files.put(&file(club), serde_json::to_vec(&record)?).await?;
+    let writing = Writing { app, club, month, run, after, waiting: Mutex::default(), written: tokio::sync::Mutex::new(0) };
+    writing.put(found, &[]).await?;
     sqlx::query("INSERT INTO billing.on_record (club_id, kept) VALUES ($1, true) ON CONFLICT (club_id) DO UPDATE SET kept = true WHERE NOT on_record.kept")
         .bind(club)
-        .execute(&mut *db)
+        .execute(&mut *tx)
         .await?;
-    Ok(Ok(Writing { app, record: Mutex::new((0, record)), written: tokio::sync::Mutex::new(0) }))
+    tx.commit().await?;
+    Ok(Ok(writing))
 }
 
 impl Writing<'_> {
+    async fn put(&self, found: Option<Record>, ids: &[Uuid]) -> Result<()> {
+        let (month, run) = found.as_ref().filter(|_| self.after).map_or((self.month, self.run), |r| (r.month, r.run));
+        let mut asked = found.map(|r| r.asked).unwrap_or_default();
+        asked.retain(|id| !ids.contains(id));
+        asked.extend(ids);
+        asked.drain(..asked.len().saturating_sub(KEPT));
+        let record = Record { mark: Uuid::now_v7(), club: self.club, month, run, written_at: Utc::now(), asked };
+        self.app.files.put(&file(self.club), serde_json::to_vec(&record)?).await?;
+        Ok(())
+    }
+
     /// Writes these down. The database has them already, and nobody was asked for them yet.
     pub(super) async fn asks(&self, ids: &[Uuid]) -> Result<()> {
         if ids.is_empty() {
             return Ok(());
         }
         let mine = {
-            let mut now = self.record.lock().unwrap_or_else(PoisonError::into_inner);
-            now.0 += 1;
-            now.1.asked.extend(ids);
-            let too_many = now.1.asked.len().saturating_sub(KEPT);
-            now.1.asked.drain(..too_many);
-            now.0
+            let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+            waiting.0 += 1;
+            waiting.1.extend(ids);
+            waiting.0
         };
         let mut written = self.written.lock().await;
         // Whoever wrote last wrote this down as well.
         if *written >= mine {
             return Ok(());
         }
-        let (upto, record) = {
-            let mut now = self.record.lock().unwrap_or_else(PoisonError::into_inner);
-            now.1.mark = Uuid::now_v7();
-            now.1.written_at = Utc::now();
-            now.clone()
+        let tx = alone(self.app, self.club).await?;
+        let found = match self.app.files.get(&file(self.club)).await? {
+            Some(bytes) => Some(serde_json::from_slice(&bytes)?),
+            None => None,
         };
-        self.app.files.put(&file(record.club), serde_json::to_vec(&record)?).await?;
+        // They stay on the list until they are written, also when this one dies.
+        let (upto, all) = self.waiting.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        self.put(found, &all).await?;
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner).1.drain(..all.len());
         *written = upto;
+        tx.commit().await?;
         Ok(())
     }
 }

@@ -6,7 +6,7 @@ import { choose, useOnly, useZone } from "../../club";
 import { count, date, local, many, momentIn, money, month } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Search, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
 import { feeWords, SettleFee, settles } from "./account";
-import { Reasons } from "./by-itself";
+import { PriceQuestions, Reasons } from "./by-itself";
 import { Comparisons } from "./compare";
 import { runWord } from "./runs";
 import { how, NothingHere, signed, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
@@ -64,6 +64,7 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
       {r.kind === "bill" && next && <WhoCan to={next} needs={waits ? ["billing.write", "billing.refund"] : ["billing.write"]} club={r.club_id} />}
       {["running", "paused"].includes(r.state) && <Progress run={r} />}
       {r.stopped && r.state === "ready" && <Now problem title="Harbor did not start this run"><Reasons of={r.stopped} /><p>Nobody has been billed. Put right what is named, and Harbor starts it within the hour. If it is right as it is, start it yourself.</p></Now>}
+      <PriceQuestions run={r} />
       {r.far_below && <Now title="Far less than the month before"><p>{r.far_below}</p></Now>}
       {waits && (r.by_itself ? <Now title="Somebody has to approve this run"><p>Harbor starts it when it is approved{r.due_at && zone ? `, not before ${momentIn(r.due_at, zone)}` : ""}.</p></Now> : <Now title="Somebody else has to approve this run"><p>Whoever worked it out cannot approve it.</p></Now>)}
       {r.state === "done" && <Check run={r} />}
@@ -301,6 +302,8 @@ function Payers({ run: r }: { run: Run }) {
 function Confirm({ item: i, run: r }: { item: Item; run: Run }) {
   const can = useCan(r.club_id), zone = useZone(r.club_id);
   const yes = useDo((_: void, key) => ask(api.POST("/v1/billing/runs/{id}/items/{item}/confirm", { params: { path: { id: r.id, item: i.id } }, headers: key, body: { total_minor: i.total_minor } })), () => toast("Confirmed. Harbor bills it by itself."));
+  const ofPlan = i.raised.find((p) => p.whole_plan);
+  if (!i.confirmed_at && ofPlan && !i.odd.includes("large") && i.raised.every((p) => p.whole_plan)) return <p className="quiet">The price of {ofPlan.plan} is asked about once for everybody who pays it, on top of this run.</p>;
   if (i.confirmed_at) return <p className="quiet">{i.confirmed_by ?? "Somebody"} confirmed this amount{zone && ` on ${momentIn(i.confirmed_at, zone)}`}.</p>;
   return (
     <div className="part">

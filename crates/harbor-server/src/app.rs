@@ -547,6 +547,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::settings::read, billing::settings::update, billing::settings::set_part))
         .routes(routes!(billing::by_itself::read, billing::by_itself::set, billing::by_itself::act))
         .routes(routes!(billing::slips::confirm))
+        .routes(routes!(billing::slips::answer))
         .routes(routes!(billing::terminals::list, billing::terminals::add))
         .routes(routes!(billing::terminals::remove))
         .routes(routes!(billing::terminals::pay))

@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
-import { count, date, dayIn, hour, momentIn, money, month } from "../../format";
+import { useZone } from "../../club";
+import { count, date, dayIn, hour, many, momentIn, money, month } from "../../format";
 import { Button, Choose, Dialog, Facts, Failed, Field, LinkButton, Loading, Now, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { rightsOf, signed, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
@@ -115,6 +116,31 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
       <Wrong error={act.error ?? early.error} />
     </section>
   );
+}
+
+/** The prices of plans in a run that are far above what they cost before. One answer holds for everybody who pays the price. */
+export function PriceQuestions({ run: r }: { run: Schemas["BillingRun"] }) {
+  const can = useCan(r.club_id), zone = useZone(r.club_id);
+  const say = useDo((body: Schemas["AnswerPrice"], key) => ask(api.POST("/v1/billing/runs/{id}/prices", { params: { path: { id: r.id } }, headers: key, body })), (_, body) => toast(body.is_right ? "Confirmed. Harbor bills them by itself." : "Nobody is billed at this price. Correct it, and Harbor bills them by itself."));
+  if (r.kind !== "bill") return null;
+  return r.prices.map((p) => {
+    const price = money(p.price_minor, r.currency), send = (is_right: boolean) => () => { if (!say.isPending) say.mutate({ plan_id: p.plan_id, price_minor: p.price_minor, is_right }); };
+    const who = p.changed_by && `Changed by ${p.changed_by}${p.changed_at && zone ? ` on ${momentIn(p.changed_at, zone)}` : ""}.`;
+    return (
+      <Now key={`${p.plan_id} ${p.price_minor}`} problem title={`${p.plan} ${p.was_minor ? `went from ${money(p.was_minor, r.currency)} to ${price}` : `costs ${price}`} at ${many(p.members, "member")}. ${p.wrong_by ? "The price is wrong." : "Is that right?"}`} action={can("billing.write") && <>{!p.wrong_by && <Button busy={say.isPending} onClick={send(false)}>No</Button>}<Button kind="main" busy={say.isPending} onClick={send(true)}>{p.wrong_by ? "It is right" : "Yes"}</Button></>}>
+        <p>{p.first_day && `From ${date(p.first_day)}. `}{who}</p>
+        <p>{p.wrong_by ? `${p.wrong_by} said so. They are billed once the price is corrected.` : "They are not billed until somebody answers. Everybody else is."}</p>
+        <Wrong error={say.variables?.plan_id === p.plan_id ? say.error : null} />
+        <WhoCan to="answer" needs={["billing.write"]} club={r.club_id} />
+      </Now>
+    );
+  });
+}
+
+/** The same questions for a run that is only known by its id. */
+export function PricesOf({ id }: { id: string | undefined }) {
+  const run = useQuery({ queryKey: ["billing", "run", id], enabled: Boolean(id), queryFn: () => ask(api.GET("/v1/billing/runs/{id}", { params: { path: { id: id! } } })) }).data;
+  return run ? <PriceQuestions run={run} /> : null;
 }
 
 /** Why Harbor did not start a run, a line for each reason. */

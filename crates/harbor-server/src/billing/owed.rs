@@ -51,8 +51,10 @@ pub struct Owed {
     pub gap: bool,
     /// Another club has not billed its days before these yet.
     waits: bool,
-    /// The price it had before the one of the last of these days.
-    pub(super) was_minor: Option<i64>,
+    /// Each price it had by the last of these days, with the day it began.
+    pub(super) prices: Vec<(NaiveDate, i64)>,
+    /// The days of prices for a while, which are lower than the one under them.
+    pub(super) for_a_while: Vec<(NaiveDate, Option<NaiveDate>)>,
 }
 
 impl Owed {
@@ -265,11 +267,8 @@ fn blank(k: &Known, names: &HashMap<Uuid, String>, what: For, cadence: Cadence, 
         plans: life.terms.iter().map(|t| (t.plan_id, t.plan.clone())).collect(),
         gap: false,
         waits: false,
-        was_minor: {
-            let mut prices: Vec<_> = life.prices.iter().filter(|p| p.from <= to).map(|p| (p.from, p.amount_minor)).collect();
-            prices.sort_unstable();
-            prices.iter().rev().nth(1).map(|p| p.1)
-        },
+        prices: life.prices.iter().filter(|p| p.from <= to).map(|p| (p.from, p.amount_minor)).collect(),
+        for_a_while: life.extras.iter().map(|p| (p.from, p.to)).collect(),
     }
 }
 

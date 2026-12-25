@@ -528,7 +528,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
     for (account, f) in fees::with_payers(db, club, noted).await? {
         due.entry(ways.usual(account)).or_default().lines.push((Part::Fee, f.line(club)));
     }
-    let raised = if compare { HashMap::new() } else { slips::raised(db, club, &now, month_of(month).1).await? };
+    let raised = if compare { slips::Found::default() } else { slips::raised(db, club, &now, month_of(month).1).await? };
     let unclear: HashSet<Uuid> = corrections.unsettled.iter().map(|u| u.membership_id).collect();
     let mut was = dues(&before, &paid_before, &books, &ways, club);
     if !compare {
@@ -609,7 +609,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
             continue;
         }
         let bills = priced.total() > 0;
-        let too_high: Vec<RaisedPrice> = d.memberships.iter().filter(|m| d.of(**m, Part::Plan) > 0).filter_map(|m| raised.get(m).cloned()).collect();
+        let too_high: Vec<RaisedPrice> = d.memberships.iter().filter(|m| d.of(**m, Part::Plan) > 0).filter_map(|m| raised.open.get(m).cloned()).collect();
         let odd = [
             ("no_method", bills && p.how == "none"),
             ("expired", bills && p.expired && p.how != "invoice"),
@@ -645,10 +645,14 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
     let mut nets: Vec<i64> = items.iter().map(|i| i.net_minor).filter(|n| *n > 0).collect();
     nets.sort_unstable();
     if let Some(middle) = nets.get(nets.len() / 2).copied().filter(|_| nets.len() >= 10) {
-        let large = |i: &&mut NewItem| i.net_minor > middle * 10 && i.previous_minor * 2 < i.net_minor && !i.changes.iter().any(|c| c.kind == "yearly");
+        // A price that is asked about by itself, or was, does not make its bill large as well.
+        let known =
+            |i: &NewItem| -> i64 { i.raised.iter().map(|r| r.price_minor).chain(i.memberships.iter().filter_map(|m| raised.settled.get(m).copied())).sum() };
+        let large =
+            |i: &&mut NewItem| i.net_minor - known(i) > middle * 10 && i.previous_minor * 2 < i.net_minor && !i.changes.iter().any(|c| c.kind == "yearly");
         let mut found: Vec<&mut NewItem> = items.iter_mut().filter(large).collect();
         if !found.is_empty() {
-            let right = slips::confirmed(db, &found.iter().map(|i| i.account_id).collect::<Vec<_>>()).await?;
+            let right = slips::confirmed(db, club.id, &found.iter().map(|i| i.account_id).collect::<Vec<_>>()).await?;
             found.retain(|i| right.get(&i.account_id).is_none_or(|most| i.net_minor > *most));
         }
         found.into_iter().for_each(|i| i.odd.push("large"));
@@ -1511,6 +1515,8 @@ pub struct BillingRun {
     /// By the words on the lines, without tax. All corrections are together under `Corrections`.
     pub by_line: Vec<Tally>,
     pub corrections: RunCorrections,
+    /// Prices of a plan far above what it cost before. `answerBillingRunPrice` answers one for everybody who pays it.
+    pub prices: Vec<slips::PriceQuestion>,
 }
 
 /// Days that were billed before and cost something else now, with tax.
@@ -1557,9 +1563,22 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingRun> {
     .bind(id)
     .fetch_one(&mut *db)
     .await?;
+    let prices = slips::questions(db, id).await?;
     let mut next = tallies.into_iter();
     let mut take = || next.next().unwrap_or_default();
-    Ok(BillingRun { row, net_minor, tax_minor, previous_minor, by_state: take(), by_how: take(), by_change: take(), odd: take(), by_line: take(), corrections })
+    Ok(BillingRun {
+        row,
+        net_minor,
+        tax_minor,
+        previous_minor,
+        by_state: take(),
+        by_how: take(),
+        by_change: take(),
+        odd: take(),
+        by_line: take(),
+        corrections,
+        prices,
+    })
 }
 
 /// The newest billing run of each club.

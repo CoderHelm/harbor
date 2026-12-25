@@ -50,7 +50,7 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `settings.manage` | See keys and sign-in |
 | `health.read` | See answers about health. Only an administrator can give it to a key |
 
-**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in, start an update, approve or start a billing run, switch on monthly billing by itself, confirm an amount far above the usual, approve a write off, change the payment provider, change who pays for a membership, or go against the terms of one. The reference says so at each of these routes.
+**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in, start an update, approve or start a billing run, switch on monthly billing by itself, confirm an amount or a price far above the usual, approve a write off, change the payment provider, change who pays for a membership, or go against the terms of one. The reference says so at each of these routes.
 
 ## Repeat a request safely
 

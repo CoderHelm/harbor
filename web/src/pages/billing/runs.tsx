@@ -4,7 +4,7 @@ import api, { ask, type Schemas } from "../../api";
 import { useZone } from "../../club";
 import { count, date, many, money, month, monthName, soonIn } from "../../format";
 import { Button, type Col, Failed, Icon, LinkButton, List, Loading, Menu, Now, Page, Problem, Section } from "../../ui";
-import { hasNext, NextRun } from "./by-itself";
+import { hasNext, NextRun, PricesOf } from "./by-itself";
 import { NobodyCharges } from "./nobody";
 import { type ClubLine, OneClub, useCan, useDo, WhoCan, Wrong } from "./shared";
 
@@ -63,6 +63,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
       <WhoCan to={live ? "compare a month with another system" : `work out ${named}`} needs={["billing.write"]} club={club.id} />
       <Wrong error={look.error} />
       <NextRun plan={b.by_itself} club={club} live={live} more={more} waits={[{ n: b.debts }, ...waiting(b)].reduce((s, w) => s + w.n, 0)} />
+      <PricesOf id={(said ? live : newest)?.id} />
       {!b.has_provider && <Now title="No payment provider is switched on" action={can("settings.manage") && <LinkButton to="/billing-setup/provider">Set one up</LinkButton>}><p>Members can be billed, but no card or bank account can be charged.</p><WhoCan to="set one up" needs={["settings.manage"]} club={club.id} /></Now>}
       {b.nobody_charges && <NobodyCharges of={b.nobody_charges} />}
       {b.returns && <Now problem title={b.returns.over ? "Too many bank debits come back" : "Many bank debits come back"}><p>Of {many(b.returns.debits, "debit")} in 60 days, {count(b.returns.unauthorized)} came back because the payer did not agree, {count(b.returns.administrative)} because the account is closed or wrong, and {count(b.returns.returned)} in all. The bank network allows 0.5, 3 and 15 percent.</p></Now>}

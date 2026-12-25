@@ -388,11 +388,13 @@ const PAUSED: &str = "This billing run paused. Open it under Billing runs, read 
 const NOT_WORKED_OUT: &str =
     "This month could not be worked out, so nobody is billed yet. Harbor tries again every hour. If it goes on, look at the log of the worker.";
 const APPROVE: &str = "This billing run waits until somebody approves it. Open it under Billing runs.";
-const LEFT_OUT: &str = "A billing run left out some payers after several tries. Open Billing runs, and look at them under Needs attention.";
+const LEFT_OUT: &str = "A billing run left out some payers. Open Billing runs, and look at them under Needs attention.";
+const ASKS: &str = "A price or a bill in the next billing run is far above the usual. Open it under Billing runs, and say whether it is right. Until then nobody is charged for it.";
 const BELOW: &str = "This billing run came to far less than the month before. Open it under Billing runs, and see whether anybody is missing.";
 const FIRST: &str = "The first billing run after the move is not made yet, so nobody at this club is billed. Open Billing runs, work the month out and bill a small group first.";
 const IN_THE_WAY: &str = "The month cannot be billed, because another billing run stands paused. Open it under Billing runs, and finish it.";
 const STOOD_STILL_ALARM: &str = "The database was put back to an earlier state in the middle of a billing run, so the run paused. Compare the payments with your payment provider, and then let it go on under Billing runs.";
+const HELD_BACK: &str = "The database was put back to an earlier state, so nobody is charged what earlier billing runs held back. Compare the payments with your payment provider. The next billing run pauses and asks a person before anybody is charged.";
 const PUT_BACK: &str = "The database was put back to an earlier state, so no billing starts by itself. Compare the payments with your payment provider, and then let it go on under Billing runs.";
 
 /// Goes through every club that is billed by itself. One club's trouble does not hold up another's.
@@ -408,6 +410,17 @@ pub async fn look(app: &App) -> Result<()> {
             tracing::error!(%club, error = %e, "the billing of a club that starts by itself could not be looked at");
             failed = Some(e);
         }
+    }
+    // What is far above the usual is asked about as soon as it is worked out, so that it is answered before the hour.
+    let asks: Vec<(Uuid, String, NaiveDate, i64)> = sqlx::query_as(
+        "UPDATE billing.run r SET asked_at = now() FROM platform.club c, LATERAL (SELECT r2.id, count(*) AS n FROM billing.run r2 JOIN billing.run_item i ON i.run_id = r2.id
+             WHERE r2.club_id = c.id AND r2.by_itself AND r2.state = 'ready' AND r2.asked_at IS NULL AND r2.due_at > now() AND i.odd && '{large,raised}' AND i.confirmed_at IS NULL GROUP BY 1) f
+         WHERE r.id = f.id AND r.asked_at IS NULL RETURNING r.id, c.name, r.period_start, f.n",
+    )
+    .fetch_all(&app.pool)
+    .await?;
+    for (run, club, month, how_many) in asks {
+        Say { how_many, ..Say::new("billing_waits", &club, month, Some(run), ASKS) }.out(app);
     }
     // A run that paused because of trouble, and one that reached its end without a few payers.
     let sql = format!(
@@ -799,7 +812,9 @@ pub(super) async fn nobody_charged(app: &App, club: &Club, month: NaiveDate, mar
     let first = nothing_more(&mut tx, club.id, mark).await?;
     tx.commit().await?;
     if first {
-        Say::new("billing_stopped", &club.name, month, None, PUT_BACK).out(app);
+        let bills: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.by_itself WHERE club_id = $1 AND bills)").bind(club.id).fetch_one(&app.pool).await?;
+        Say::new("billing_stopped", &club.name, month, None, if bills { PUT_BACK } else { HELD_BACK }).out(app);
     }
     Ok(())
 }
@@ -846,7 +861,8 @@ struct Sums {
 }
 
 /// The payers of run $1 whose amount is far above the usual, with everybody who shares a membership with them.
-const ASIDE: &str = "group_no > 0 AND group_no IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND odd && '{large,raised}')";
+const ASIDE: &str =
+    "group_no > 0 AND group_no IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND odd && '{large,raised}' AND confirmed_at IS NULL)";
 
 async fn sums(db: &mut PgConnection, club: &Club, run: Uuid, approved: bool) -> Result<Sums> {
     // An approved run bills everybody in it. Otherwise whoever is set aside does not count.
