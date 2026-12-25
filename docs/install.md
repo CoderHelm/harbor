@@ -42,6 +42,8 @@ After your first sign-in, Harbor opens **Set up Harbor**. It has three parts: yo
 
 CloudFormation fetches the template from Amazon S3, at an address that holds the version. A file there is written once and never replaced. To check it before you launch, compare its hash with the one in the release on GitHub, which the release workflow signed. It needs [cosign](https://docs.sigstore.dev/cosign/system_config/installation/).
 
+Write the version you install in the first line.
+
 ```sh
 V=v1.2.3
 S3=https://harborforclubs-releases.s3.us-east-1.amazonaws.com/$V

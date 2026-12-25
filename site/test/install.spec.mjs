@@ -54,5 +54,23 @@ for (const [name, answer] of [["not there", { status: 403, body: "" }], ["not wh
     await expect(page.locator("#state")).toContainText("could not be found");
     await expect(page.getByRole("link", { name: "Launch stack" })).toHaveCount(0);
     await expect(page.locator("#terminal")).toHaveText("npx -y github:CoderHelm/harbor --region us-east-1 --name prod");
+    // No version is named and nothing leads to a release that nobody has seen.
+    await expect(page.getByRole("heading", { name: "Check the template first" })).toBeHidden();
+    expect(await page.locator("body").innerText()).not.toMatch(/\bv\d+\.\d+/);
+    expect(await page.evaluate(() => [...document.querySelectorAll("a")].map((a) => a.href).filter((to) => /harbor\.json|\/releases\/|v\d+\.\d+\.\d+/.test(to)))).toEqual([]);
   });
 }
+
+for (const width of [390, 1440, 1728]) test(`the commands wrap below their Copy button at ${width}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await open(page, released);
+  await expect(page.locator("#check code")).toContainText("v1.2.3/harbor.json");
+  for (const box of await page.locator(".other .code").all()) {
+    await expect(box.getByRole("button", { name: "Copy" })).toBeVisible();
+    expect(await box.evaluate((e) => {
+      const pre = e.querySelector("pre"), button = e.querySelector(".copy").getBoundingClientRect(), text = document.createRange();
+      text.selectNodeContents(e.querySelector("code"));
+      return { wide: pre.scrollWidth - pre.clientWidth, under: text.getBoundingClientRect().top >= button.bottom };
+    })).toEqual({ wide: 0, under: true });
+  }
+});

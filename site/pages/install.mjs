@@ -87,7 +87,7 @@ ${question("Name", "", field("stage", "Install name", "Everything Harbor makes i
 
 <section class="other"><div><h2>Install from a terminal</h2>
 <p>With Node.js 20 and the AWS CLI. It asks the same things, shows what it is about to do and waits for a yes.</p>${line("npx -y github:CoderHelm/harbor", "terminal")}</div>
-<div><h2>Check the template first</h2>
+<div id="check" hidden><h2>Check the template first</h2>
 <p>CloudFormation fetches the template from Amazon S3. This compares it with the hash in the signed release on GitHub. The two lines have to be the same.</p>
 ${line(`curl -fsSL ${ADDRESS}/VERSION/harbor.json | shasum -a 256\ncurl -fsSL https://github.com/CoderHelm/harbor/releases/download/VERSION/SHA256SUMS | grep harbor.json`)}
 <p>The template holds the hash of the program, and the install refuses any other. <a href="/docs/install/#check-the-signature">Check the signature</a></p></div></section>

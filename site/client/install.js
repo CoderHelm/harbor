@@ -95,7 +95,9 @@ function start(form) {
     off.hidden = Boolean(ready);
     if (ready) link.href = launchLink(a, releases, version); else link.removeAttribute("href");
     at("state").textContent = !looked ? "Looking for the newest release." : !version ? "The newest release could not be found, so this button is off. You can install from a terminal instead." : ready ? `Opens AWS with Harbor ${version}, in ${a.region}.` : "Answer the questions about the address and the name first.";
-    for (const out of document.querySelectorAll("[data-version]")) out.textContent = out.dataset.version.replaceAll("VERSION", version ?? "v1.2.3");
+    // Without a release there is no template to check, and no version to name.
+    at("check").hidden = !version;
+    if (version) for (const out of document.querySelectorAll("[data-version]")) out.textContent = out.dataset.version.replaceAll("VERSION", version);
     at("terminal").textContent = `npx -y github:CoderHelm/harbor --region ${a.region}${bad.stage ? "" : ` --name ${a.stage}`}`;
   }
 

@@ -26,7 +26,8 @@ try {
     await p.goto(at);
     await p.getByRole("heading", { level: 1, name: heading }).waitFor();
     await p.waitForLoadState("networkidle");
-    await p.evaluate(() => { document.activeElement?.blur?.(); scrollTo(0, 0); });
+    // The docs name no version, so the line with it is not in the picture.
+    await p.evaluate(() => { document.activeElement?.blur?.(); document.getElementById("state")?.style.setProperty("visibility", "hidden"); scrollTo(0, 0); });
     const top = size === "wide" && at.startsWith(own) ? 0 : await p.evaluate(() => Math.round(document.querySelector("main").getBoundingClientRect().top)), end = await whole(p, top + height);
     await p.setViewportSize({ width, height: end });
     await p.waitForTimeout(300);
