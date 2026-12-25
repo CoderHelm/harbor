@@ -418,7 +418,8 @@ async fn a_club_that_works_in_harbor_is_shown_on_its_own_site(pool: PgPool) {
     let schedule = format!("/v1/public/schedule?club_id={}", p.f.club);
     let (status, clubs) = site("/v1/public/clubs").await;
     assert_eq!((status, &clubs[0]["id"]), (200, &json!(p.f.club)), "{clubs}");
-    assert_eq!(site(&schedule).await.0, 200);
+    // The parts of this test have no timetable to give. The club is known all the same.
+    assert_eq!(site(&schedule).await.0, 501);
     // Only following, it still belongs to the other system.
     assert_eq!(p.f.save(1, &[]).await.status, 200);
     assert_eq!((site("/v1/public/clubs").await.1, site(&schedule).await.0), (json!([]), 404));

@@ -493,9 +493,12 @@ async fn a_visit_by_the_copy_is_shown_where_harbor_must_not_send_it(pool: PgPool
 async fn whoever_goes_away_leaves_no_place_taken(pool: PgPool) {
     let c = club(pool).await;
     let link = c.f.link().await;
-    // Gone at every moment there is: before the place is taken, while it is, and after.
-    for n in 0..60 {
-        let _ = tokio::time::timeout(Duration::from_micros(300 * n), who(&c.f.app, &link, "0042")).await;
+    let began = Instant::now();
+    assert!(matches!(who(&c.f.app, &link, "0042").await, Ended::Said(_)));
+    let whole = began.elapsed();
+    // Gone at every moment there is: before the place is taken, while it is, and just as it is given back.
+    for n in 0..90 {
+        let _ = tokio::time::timeout(whole * n / 60, who(&c.f.app, &link, "0042")).await;
     }
     tokio::time::sleep(Duration::from_secs(1)).await;
     let taken: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.connected_call WHERE until > now()").fetch_one(&c.f.pool).await.unwrap();

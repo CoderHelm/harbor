@@ -98,7 +98,8 @@ impl Turn {
 
     async fn end(mut self) {
         if let Some(pool) = self.pool.take() {
-            Self::free(pool, self.connection, self.call).await;
+            // On its own, since nobody may be left to wait for it in just this moment.
+            let _ = tokio::spawn(Self::free(pool, self.connection, self.call)).await;
         }
     }
 
