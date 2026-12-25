@@ -156,7 +156,7 @@ async fn days_that_are_corrected_later_give_no_credit_either(pool: PgPool) {
     let (w, bill) = unpaid(pool).await;
     write_off(&w, None).await;
     takes_off(&w, bill, None).await;
-    change(&w, 0, on(11), What::Freeze { until: Some(on(20)), code: "ordinary".into(), fee_minor: 0, extends: false, note: None }).await;
+    change(&w, 0, on(11), What::Freeze { until: Some(on(20)), code: "ordinary".into(), fee_minor: 0, once_on: None, extends: false, note: None }).await;
     w.billed().await;
     assert_eq!(books(&w).await, [0, 0, 0, 0]);
 }
