@@ -424,7 +424,8 @@ export const REFERENCE = [
     { slug: "exports", name: "Exports", object: "Export", about: "A copy of everything Harbor holds, as plain files.", routes: [
       ["startExport", "Create an export", "Writes everything out as a zip in the import format."],
       ["readExport", "Get an export", "Returns one export."],
-      ["downloadExport", "Download an export", "Returns the zip itself."],
+      ["downloadExport", "Download an export", "Returns the zip itself. A person needs a sign in from the last ten minutes, and every download is in the activity list."],
+      ["linkExport", "Get a link to an export", "Returns an address that a browser can download the zip from for one minute."],
     ] },
     { slug: "feeds", name: "Feeds", object: "Feed", about: "Another system that Harbor follows while both run.", routes: [
       ["listFeeds", "List feeds", "Lists the systems Harbor follows, how old their data is, and what waits."],
@@ -670,6 +671,7 @@ export const SAMPLES = {
 
   // Long lists and names to choose from
   "Choice.name": "Lena Marsh", "Choice.number": "T10042", "Choice.detail": "Coach at Tidewater North", "Choice.state": null, "Choice.problem": null, "Choice.group": "likely", "Choice.can": true, "Choice.asks_reason": false, more: false,
+  "FileLink.url": "/v1/exports/0190a000-0000-7000-8000-000000000001/file",
   "ListMark.value": "lena marsh", "ListMark.position": 420,
   "MemberRow.name": "June Harrow", "MemberRow.number": "20417", "MemberRow.status": "active", "MemberRow.plan": "One Club", "MemberRow.club": "Tidewater North", "MemberRow.owes_minor": 0, "MemberRow.age": 34, "MemberRow.needs": null, "MemberRow.company": null, joined: "2028-03-04",
   "UnpaidRow.name": "June Harrow", "UnpaidRow.number": "20417", "UnpaidRow.status": "active", "UnpaidRow.plan": "One Club", "UnpaidRow.club": "Tidewater North", "UnpaidRow.owes_minor": 12900, "UnpaidRow.age": 34, "UnpaidRow.needs": null, "UnpaidRow.company": null,

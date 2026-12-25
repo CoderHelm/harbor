@@ -147,7 +147,7 @@ test("everything can be taken out", async () => {
   await page.goto("/move");
   await page.getByRole("button", { name: "Make a copy" }).click();
   const download = page.waitForEvent("download");
-  await page.getByRole("link", { name: "Download the zip" }).click({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Download the zip" }).click({ timeout: 30_000 });
   expect((await download).suggestedFilename()).toMatch(/\.zip$/);
 });
 

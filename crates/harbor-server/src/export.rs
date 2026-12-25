@@ -182,21 +182,50 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     }))
 }
 
-/// The zip itself.
-#[utoipa::path(get, path = "/v1/exports/{id}/file", operation_id = "downloadExport", tag = "Moving data", params(("id" = Uuid, Path)),
-    responses((status = 200, content_type = "application/zip", body = Vec<u8>), (status = 303, description = "Where the zip is"), (status = 404, body = Problem)))]
-pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
+/// Where the zip lies, and what it is called, for a key or for somebody who proved who they are a moment ago.
+async fn zip(app: &App, caller: &Caller, id: Uuid) -> Result<(String, String)> {
     caller.need("export.read")?;
-    let key: Option<(String,)> = sqlx::query_as("SELECT object_key FROM platform.export WHERE id = $1 AND state = 'done' AND file_removed_at IS NULL")
+    caller.just_proved()?;
+    let key: Option<String> = sqlx::query_scalar("SELECT object_key FROM platform.export WHERE id = $1 AND state = 'done' AND file_removed_at IS NULL")
         .bind(id)
         .fetch_optional(&app.pool)
         .await?;
-    let (key,) = key.ok_or_else(|| Error::not_found("export"))?;
     let name = format!("harbor-{}-{}.zip", app.team.as_ref().map_or("export", |t| &t.address), Utc::now().format("%Y-%m-%d"));
+    Ok((key.ok_or_else(|| Error::not_found("export"))?, name))
+}
+
+/// Written down before anything is handed out.
+async fn fetched(app: &App, caller: &Caller, id: Uuid) -> Result<()> {
+    audit(&mut *app.pool.acquire().await?, &caller.actor(), "export.fetched", ("export", id), None, None, None).await
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct FileLink {
+    /// Open it at once. It is good for a minute.
+    pub url: String,
+}
+
+/// Where a browser can download the zip from.
+#[utoipa::path(get, path = "/v1/exports/{id}/link", operation_id = "linkExport", tag = "Moving data", params(("id" = Uuid, Path)),
+    responses((status = 200, body = FileLink), (status = 403, body = Problem), (status = 404, body = Problem)))]
+pub async fn link(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<FileLink>> {
+    let (key, name) = zip(&app, &caller, id).await?;
+    let Some(url) = app.files.link(&key, &name).await? else { return Ok(Json(FileLink { url: format!("/v1/exports/{id}/file") })) };
+    fetched(&app, &caller, id).await?;
+    Ok(Json(FileLink { url }))
+}
+
+/// The zip itself. A person needs a sign in from the last ten minutes.
+#[utoipa::path(get, path = "/v1/exports/{id}/file", operation_id = "downloadExport", tag = "Moving data", params(("id" = Uuid, Path)),
+    responses((status = 200, content_type = "application/zip", body = Vec<u8>), (status = 303, description = "Where the zip is"), (status = 403, body = Problem), (status = 404, body = Problem)))]
+pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
+    let (key, name) = zip(&app, &caller, id).await?;
     if let Some(url) = app.files.link(&key, &name).await? {
+        fetched(&app, &caller, id).await?;
         return Ok((StatusCode::SEE_OTHER, [(header::LOCATION, url)]).into_response());
     }
     let bytes = app.files.get(&key).await?.ok_or_else(|| Error::not_found("export"))?;
+    fetched(&app, &caller, id).await?;
     let named = format!("attachment; filename=\"{name}\"");
     Ok(([(header::CONTENT_TYPE, "application/zip".to_string()), (header::CONTENT_DISPOSITION, named)], bytes).into_response())
 }
