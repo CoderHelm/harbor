@@ -707,3 +707,20 @@ async fn what_came_back_for_cash_is_still_owed_as_it_was(pool: PgPool) {
     let lines = from_desk(&w).await;
     assert_eq!((lines.len(), lines[0].1.as_str(), lines[0].2, lines[0].3), (1, "2 x Goggles", 4_000, 320), "{lines:?}");
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn money_for_a_late_bill_does_not_go_to_what_waits(pool: PgPool) {
+    // Nobody has a way to pay, so the bill for the membership is late.
+    let w = world(app(pool), &[""]).await;
+    let s = opened(&w).await;
+    w.billed().await;
+    owe(&w.pool, w.accounts[0], 700).await;
+    s.sells(0, 1).await;
+    assert_eq!((overdue(&w, 0).await, w.owes(0).await), (PRICE + 700, PRICE + 700 + GOGGLES));
+    // Exactly what is late: the old balance and the bill.
+    s.pays_check(0, PRICE + 700).await;
+    assert_eq!((left_on_bills(&w, 0).await, overdue(&w, 0).await, w.owes(0).await, waits(&w).await), (0, 0, GOGGLES, 1));
+    w.billed().await;
+    w.sound().await;
+    assert_eq!(sums(&w).await, [bill(2_000, 160)], "all of the sale is on the next bill");
+}

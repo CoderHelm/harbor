@@ -61,7 +61,7 @@ A sale on account at the desk goes to a person: the buyer, or somebody who pays 
 
 The sale posts the money, the income and the tax. The next billing run puts it on the payer's bill, one line for each line of the sale, with the tax it was sold with. Those lines post nothing. Somebody without a membership gets a bill for it as well. It is late from the day the bill is due, and not before.
 
-Money that came in before the run pays the oldest first, so at most what is still owed is billed. A sale that was paid is never billed later. When that payment is taken back, what it paid is a balance and is owed at once. A balance from an old system is not a sale and stays a balance.
+Money that comes in before the run goes to an old balance first, then to bills, oldest first, and then to what was bought on account, so at most what is still owed is billed. Nobody who pays what is late is late afterwards because of a sale. A sale that was paid is never billed later. When that payment is taken back, what it paid is a balance and is owed at once. A balance from an old system is not a sale and stays a balance.
 
 After a run its check names what was bought on account before the preview and is still on no bill, and why.
 

@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::failures;
 use super::invoices::{Payer, hold, put, reason, use_credit};
-use super::ledger::{self, OWING, PAYER, Post, post};
+use super::ledger::{OWING, PAYER, Post, post};
 use super::payments::{Began, NOT_SAVED, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send, send_saved};
 use super::settings::{self, Club};
 use super::{harbor, stops};
@@ -694,8 +694,8 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .execute(&mut **tx)
         .await?;
     if body.approve {
-        // Something may have been paid since it was asked for.
-        let amount = amount.min(ledger::owes(tx, payer.id).await?);
+        // Something may have been paid since it was asked for. What waits for a bill is not late.
+        let amount = amount.min(overdue(tx, payer.id, club.today + Days::new(1)).await?);
         if amount <= 0 {
             return Err(Error::conflict("Nothing is owed any more."));
         }

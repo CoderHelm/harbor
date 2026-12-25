@@ -418,7 +418,7 @@ pub async fn sold_card(tx: &mut PgConnection, invoice: Uuid) -> Result<Option<(U
 }
 
 /// Puts money against what a payer owes: the chosen invoice, then what came over from an old
-/// system, then the oldest invoices. Gives back what is left over. Call before posting it.
+/// system, then the oldest invoices, then what was bought on account and waits for a bill. Gives back what is left over. Call before posting it.
 pub async fn put(tx: &mut PgConnection, account: Uuid, amount: i64, kind: &str, source: Uuid, first: Option<Uuid>) -> Result<i64> {
     let owes = ledger::owes(tx, account).await?;
     let mut open: Vec<(Uuid, i64)> =
@@ -426,7 +426,9 @@ pub async fn put(tx: &mut PgConnection, account: Uuid, amount: i64, kind: &str, 
             .bind(account)
             .fetch_all(&mut *tx)
             .await?;
-    let mut carried = (owes - open.iter().map(|i| i.1).sum::<i64>()).max(0);
+    let waiting: i64 =
+        sqlx::query_scalar("SELECT coalesce(sum(open_minor), 0)::bigint FROM billing.desk_left(ARRAY[$1])").bind(account).fetch_one(&mut *tx).await?;
+    let mut carried = (owes - open.iter().map(|i| i.1).sum::<i64>() - waiting).max(0);
     let mut left = amount;
     if let Some(at) = first.and_then(|f| open.iter().position(|i| i.0 == f)) {
         let chosen = open.remove(at);
@@ -440,7 +442,8 @@ pub async fn put(tx: &mut PgConnection, account: Uuid, amount: i64, kind: &str, 
         }
         left -= settle(tx, invoice, left.min(due), kind, Some(source)).await?;
     }
-    Ok(left)
+    // The ledger says so by itself: what is owed and on no bill gets smaller.
+    Ok(left - left.min(waiting))
 }
 
 #[derive(FromRow)]
@@ -696,14 +699,17 @@ async fn take_off(tx: &mut PgConnection, club: &Club, payer: &Payer, off: Off<'_
     let mut over = amount - open_minor;
     if is_posted && over > 0 {
         // What was written off was never paid, so it is not given back.
-        let written_off: i64 =
-            sqlx::query_scalar("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.settlement WHERE invoice_id = $1 AND kind = 'write_off'")
-                .bind(invoice)
-                .fetch_one(&mut *tx)
-                .await?;
-        let undone = over.min(written_off);
+        let written_off: Vec<(Option<Uuid>, i64)> = sqlx::query_as(
+            "SELECT source_id, sum(amount_minor)::bigint FROM billing.settlement WHERE invoice_id = $1 AND kind = 'write_off' GROUP BY 1 HAVING sum(amount_minor) > 0 ORDER BY max(created_at) DESC, 1",
+        )
+        .bind(invoice)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut undone = 0;
+        for (source, minor) in written_off {
+            undone -= settle(tx, invoice, -minor.min(over - undone), "write_off", source).await?;
+        }
         if undone > 0 {
-            settle(tx, invoice, -undone, "write_off", Some(id)).await?;
             post(tx, p("write_off", id, "Written off before, and came back"), &[("receivable", Some(payer.id), undone), ("write_offs", None, -undone)]).await?;
             over -= undone;
         }

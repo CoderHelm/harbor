@@ -42,8 +42,9 @@ async fn account(tx: &mut PgConnection, payer: Uuid, club: &Club) -> Result<Uuid
     .await?)
 }
 
-/// Holds every account that pays, in one order, so that sales and a billing run never wait for each other.
-async fn hold_payers(tx: &mut PgConnection, payments: &[PayWith], club: &Club) -> Result<()> {
+/// Holds every account that pays, in one order, so that sales and a billing run never wait for each other. For a return that is
+/// also whoever the sale was charged to, however the money goes back.
+async fn hold_payers(tx: &mut PgConnection, payments: &[PayWith], club: &Club, returns: Option<Uuid>) -> Result<()> {
     let mut payers: Vec<Uuid> = payments.iter().filter_map(payer_of).collect();
     payers.sort_unstable();
     payers.dedup();
@@ -57,12 +58,18 @@ async fn hold_payers(tx: &mut PgConnection, payments: &[PayWith], club: &Club) -
         .bind(&club.currency)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("SELECT id FROM billing.account WHERE person_id = ANY($1) AND club_id = $2 AND currency = $3 ORDER BY id FOR UPDATE")
-            .bind(&payers)
-            .bind(club.id)
-            .bind(&club.currency)
-            .execute(tx)
-            .await?;
+    }
+    if payers.len() > 1 || returns.is_some() {
+        sqlx::query(
+            "SELECT id FROM billing.account WHERE (person_id = ANY($1) AND club_id = $2 AND currency = $3) OR id IN (SELECT account_id FROM desk.sale_payment WHERE sale_id = $4 AND method = 'on_account')
+             ORDER BY id FOR UPDATE",
+        )
+        .bind(&payers)
+        .bind(club.id)
+        .bind(&club.currency)
+        .bind(returns)
+        .execute(tx)
+        .await?;
     }
     Ok(())
 }
@@ -377,7 +384,9 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
         return Err(Error::invalid("payments", format!("The payments must come to {due} {}.", sale.club.currency)));
     }
     let on: Vec<String> = methods_at(tx, sale.club.id).await?.into_iter().filter(|m| m.switched_on).map(|m| m.code).collect();
-    hold_payers(tx, payments, sale.club).await?;
+    if came.is_none() {
+        hold_payers(tx, payments, sale.club, None).await?;
+    }
     let mut out = Vec::new();
     // Accounts are held before the drawer everywhere, so two desks never wait for each other.
     let mut payments: Vec<&PayWith> = payments.iter().collect();
@@ -624,8 +633,9 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     if sold.head.kind != "sale" {
         return Err(Error::conflict("Only a sale can be returned."));
     }
-    desk_sales::unclear(tx, id).await?;
     let (club, actor) = (Club::read(tx, sold.head.club_id).await?, caller.actor());
+    hold_payers(tx, &body.payments, &club, Some(id)).await?;
+    desk_sales::unclear(tx, id).await?;
     let (mut net, mut tax, mut lines) = (0, 0, Vec::new());
     let mut incomes: BTreeMap<&str, i64> = BTreeMap::new();
     for l in &body.lines {
