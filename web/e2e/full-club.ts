@@ -91,7 +91,7 @@ export function timetable(from: string, to: string): S["Timetable"] {
   const sessions: S["ClassSession"][] = [];
   for (let w = monday(from); w <= to; w = shift(w, 7)) sessions.push(...week(w).filter((s) => s.on_date >= from && s.on_date <= to));
   return {
-    club_id: club, time_zone: zone, now_local: now, sessions, planned: 63, open_covers: 11, open_rentals: 0, uncovered: sessions.filter((s) => s.uncovered && s.state !== "cancelled" && s.starts_local > now).length,
+    club_id: club, time_zone: zone, now_local: now, sessions, planned: 63, open_covers: 11, clocks_waiting: clocks.waiting, open_rentals: 0, uncovered: sessions.filter((s) => s.uncovered && s.state !== "cancelled" && s.starts_local > now).length,
     holds: from <= "2027-01-13" && to >= "2027-01-13" ? [{ id: uid(10, 1), kind: "upkeep", kind_name: "Upkeep", minutes: 180, space: "Turf", space_id: uid(2, roomNames.indexOf("Turf")), starts_local: "2027-01-13T12:00", title: "New floor" }] : [],
     // Some are away for the day, and some teach at another club, always on days without a class here.
     busy: Array.from({ length: Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1 }, (_, n) => shift(from, n)).flatMap((day) => {
@@ -108,6 +108,8 @@ function of(id: string, from: string, to: string): S["Timetable"] {
 }
 
 const detail = { roster: Array.from({ length: 9 }, (_, n) => ({ id: uid(15, n), person_id: uid(16, n), first_name: firsts[n * 2]!, last_name: lasts[n * 2 + 1]!, state: "booked", version: 1 })), waitlist: [], spots: [], picks_spot: false, club: "Tidewater Harbour", free_until: `${now}:00-05:00`, waitlist_until: `${now}:00-05:00` };
+/** How many classes still show another hour after a time zone changed. */
+export const clocks = { waiting: 0 };
 const session = {
   id: uid(11, 1), name: "Grace Lin", email: "grace@example.com", kind: "staff", coach: false, emergency: false, notices: [], waiting_roles: [],
   permissions: Object.fromEntries(["people.read", "schedule.read", "schedule.write", "schedule.own", "bookings.write", "memberships.read", "billing.read", "settings.manage", "staff.manage"].map((p) => [p, null])),

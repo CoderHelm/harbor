@@ -206,6 +206,7 @@ export function Calendar() {
           {v.free === undefined && <Segments quiet label="Coaches" value={crew ?? "all"} options={[{ value: "all" as const, name: `Everybody ${count(persons.length)}` }, ...order.map((x) => ({ value: x, name: `${crews[x]} ${count(persons.filter((r) => crewOf(r) === x).length)}` }))]} onChange={(x) => set({ who: x === "all" ? undefined : x })} />}
           <p><span><i />Not working</span><span><i className="away" />Away or at another club</span></p>
         </div>}
+        {!!span.data?.clocks_waiting && !span.isPlaceholderData && v.by !== "club" && view !== "month" && <p className="cal-clocks" role="status">{many(span.data.clocks_waiting, "class shows", "classes show")} another hour than planned, because the time zone changed. Harbor is putting {span.data.clocks_waiting === 1 ? "it" : "them"} right.</p>}
         {body}
         {(ids.size > 0 || choosing) && <div className="cal-chosen" role="region" aria-label="Chosen classes">
           <b role="status">{many(chosen.length, "class", "classes")} chosen</b>

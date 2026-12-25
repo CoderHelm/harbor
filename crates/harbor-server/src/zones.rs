@@ -22,9 +22,14 @@ use crate::error::{Error, Result};
 /// The kind of the answer where a clock is not certain, and the name of the alarm about it.
 pub const UNSURE: &str = "zone_rules";
 
-/// So many are moved in one transaction, and so often in a row it may get nowhere.
+/// So many are moved in one transaction at most, and so often in a row it may get nowhere.
 const AT_ONCE: i32 = 200;
 const TURNS: i32 = 40;
+/// It begins with a few and takes twice as many while that is quick, because whoever books one of them waits as long as it takes.
+const FIRST: i32 = 20;
+const QUICK: Duration = Duration::from_millis(250);
+/// After this it is taken back whole and tried with fewer.
+const AT_MOST: &str = "SET LOCAL statement_timeout = '2s'";
 
 #[derive(FromRow)]
 struct Row {
@@ -96,7 +101,7 @@ pub(crate) async fn settle(pool: &PgPool, time: Duration) -> anyhow::Result<()> 
 /// the desk waits for it. What an older program plans after an update was taken back is found here as well. False when time ran short.
 pub(crate) async fn put_right(pool: &PgPool, deadline: Option<Instant>) -> anyhow::Result<bool> {
     let listed: i64 = sqlx::query_scalar("SELECT platform.list_clocks((SELECT max(release) FROM platform.zone_known))").fetch_one(pool).await?;
-    let mut idle = 0;
+    let (mut idle, mut portion) = (0, FIRST);
     if listed > 0 {
         tracing::info!(listed, "planned by other rules of a time zone, and moved to their hour now");
     }
@@ -104,7 +109,21 @@ pub(crate) async fn put_right(pool: &PgPool, deadline: Option<Instant>) -> anyho
         if deadline.is_some_and(|d| Instant::now() > d) {
             return Ok(false);
         }
-        let (picked, done): (i32, i32) = sqlx::query_as("SELECT picked, done FROM platform.mend_clocks($1)").bind(AT_ONCE).fetch_one(pool).await?;
+        let began = Instant::now();
+        let mut tx = pool.begin().await?;
+        sqlx::query(AT_MOST).execute(&mut *tx).await?;
+        let (picked, done): (i32, i32) = match sqlx::query_as("SELECT picked, done FROM platform.mend_clocks($1)").bind(portion).fetch_one(&mut *tx).await {
+            Ok(both) => {
+                tx.commit().await?;
+                both
+            }
+            Err(e) if e.as_database_error().is_some_and(|d| d.code().as_deref() == Some("57014")) => {
+                tx.rollback().await?;
+                (portion, 0)
+            }
+            Err(e) => return Err(e.into()),
+        };
+        portion = if began.elapsed() < QUICK { (portion * 2).min(AT_ONCE) } else { (portion / 4).max(1) };
         idle = if done == 0 { idle + 1 } else { 0 };
         // Somebody holds what is left. The regular work comes back to it.
         if picked == 0 || idle == TURNS {
@@ -171,8 +190,19 @@ pub const STANDS_THERE: &str = "(SELECT jsonb_build_object('id', CASE WHEN k.see
       UNION ALL SELECT h.id, p.club_id, h.title, h.starts_at FROM bookings.space_hold h JOIN bookings.space p ON p.id = h.space_id WHERE h.id = m.other_id) o
     JOIN platform.club c ON c.id = o.club_id CROSS JOIN LATERAL (SELECT $1::uuid[] IS NULL OR o.club_id = ANY($1) AS seen) k)";
 
+/// A club where some of what is planned still shows another hour than it was planned for.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct ClockWaits {
+    pub club_id: Uuid,
+    pub club: String,
+    /// How many are still to be moved. Harbor goes on with them by itself, the nearest days first.
+    pub left: i64,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct ClocksMended {
+    /// The clubs that are still being put right.
+    pub waiting: Vec<ClockWaits>,
     /// The newest 200. Those that somebody has to look at come first.
     pub items: Vec<ClockMended>,
     pub moved: i64,
@@ -211,7 +241,14 @@ pub async fn mended(State(app): State<App>, caller: Caller) -> Result<Json<Clock
         .bind(&clubs)
         .fetch_all(&mut *tx)
         .await?;
-    Ok(Json(ClocksMended { items, moved, stay }))
+    let waiting = sqlx::query_as(
+        "SELECT c.id AS club_id, c.name AS club, count(*) AS left FROM platform.clock_mended m JOIN platform.club c ON c.id = m.club_id
+         WHERE m.state = 'due' AND NOT m.copied AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) GROUP BY c.id, c.name ORDER BY c.name, c.id",
+    )
+    .bind(&clubs)
+    .fetch_all(&mut *tx)
+    .await?;
+    Ok(Json(ClocksMended { waiting, items, moved, stay }))
 }
 
 /// Reads the rules of the database when they are newer than those of the program.

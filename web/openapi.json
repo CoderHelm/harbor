@@ -24422,9 +24422,33 @@
           }
         }
       },
+      "ClockWaits": {
+        "type": "object",
+        "description": "A club where some of what is planned still shows another hour than it was planned for.",
+        "required": [
+          "club_id",
+          "club",
+          "left"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are still to be moved. Harbor goes on with them by itself, the nearest days first."
+          }
+        }
+      },
       "ClocksMended": {
         "type": "object",
         "required": [
+          "waiting",
           "items",
           "moved",
           "stay"
@@ -24444,6 +24468,13 @@
           "stay": {
             "type": "integer",
             "format": "int64"
+          },
+          "waiting": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClockWaits"
+            },
+            "description": "The clubs that are still being put right."
           }
         }
       },
@@ -47149,7 +47180,8 @@
           "uncovered",
           "planned",
           "open_covers",
-          "open_rentals"
+          "open_rentals",
+          "clocks_waiting"
         ],
         "properties": {
           "busy": {
@@ -47157,6 +47189,11 @@
             "items": {
               "$ref": "#/components/schemas/Busy"
             }
+          },
+          "clocks_waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Classes in this span that show another hour than they were planned for, because the rules of the time zone changed.\nHarbor is moving them back to it."
           },
           "club_id": {
             "type": "string",

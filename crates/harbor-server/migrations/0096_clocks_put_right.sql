@@ -77,6 +77,7 @@ CREATE TABLE platform.clock_mended (
 );
 CREATE UNIQUE INDEX clock_mended_due ON platform.clock_mended (kind, record_id, part) WHERE state = 'due';
 CREATE INDEX clock_mended_next ON platform.clock_mended (tries, place) WHERE state = 'due';
+CREATE INDEX clock_mended_club ON platform.clock_mended (club_id, was_at) WHERE state = 'due';
 CREATE INDEX clock_mended_untold ON platform.clock_mended (club_id) WHERE NOT told;
 CREATE INDEX clock_mended_coach ON platform.clock_mended (record_id) WHERE coach_id IS NOT NULL;
 CREATE INDEX clock_mended_newest ON platform.clock_mended (made_at DESC);

@@ -114,9 +114,16 @@ async fn everything_planned_stays_at_its_hour(pool: PgPool) {
 
     let before = shown(&t).await;
     by_older_rules(&t).await;
+    // Listed and not moved yet, as while the regular work is at it: a person sees where, and how many.
+    t.sql("SELECT platform.list_clocks((SELECT max(release) FROM platform.zone_known))").await.unwrap();
+    let waits = list(&t).await["waiting"].clone();
+    assert_eq!((waits.as_array().unwrap().len(), &waits[0]["club_id"], &waits[0]["left"]), (1, &json!(t.club), &json!(8)), "{waits}");
+    let span = |club: uuid::Uuid| format!("/v1/schedule?club_id={club}&from={0}&to={0}", &at(9, "")[..10]);
+    assert_eq!((&t.get(&span(t.club)).await["clocks_waiting"], &t.get(&span(t.other)).await["clocks_waiting"]), (&json!(3), &json!(0)));
     let changed = t.events("session.changed").await.len();
     migrate(&pool).await.unwrap();
     assert_eq!(shown(&t).await, before);
+    assert_eq!((&list(&t).await["waiting"], &t.get(&span(t.club)).await["clocks_waiting"]), (&json!([]), &json!(0)));
 
     assert_eq!(t.read(&over).await["starts_at"], past, "what has begun is never moved");
     assert_eq!(t.read(&elsewhere).await["version"], elsewhere["version"], "the other club has another clock");

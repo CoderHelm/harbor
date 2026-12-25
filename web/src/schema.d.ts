@@ -7164,6 +7164,17 @@ export interface components {
             /** @description What the clock would have shown if it had not been moved. While `stays` is true it shows this. */
             without_local: string;
         };
+        /** @description A club where some of what is planned still shows another hour than it was planned for. */
+        ClockWaits: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: int64
+             * @description How many are still to be moved. Harbor goes on with them by itself, the nearest days first.
+             */
+            left: number;
+        };
         ClocksMended: {
             /** @description The newest 200. Those that somebody has to look at come first. */
             items: components["schemas"]["ClockMended"][];
@@ -7171,6 +7182,8 @@ export interface components {
             moved: number;
             /** Format: int64 */
             stay: number;
+            /** @description The clubs that are still being put right. */
+            waiting: components["schemas"]["ClockWaits"][];
         };
         Club: {
             currency: string;
@@ -14868,6 +14881,12 @@ export interface components {
         };
         Timetable: {
             busy: components["schemas"]["Busy"][];
+            /**
+             * Format: int64
+             * @description Classes in this span that show another hour than they were planned for, because the rules of the time zone changed.
+             *     Harbor is moving them back to it.
+             */
+            clocks_waiting: number;
             /** Format: uuid */
             club_id: string;
             holds: components["schemas"]["Hold"][];

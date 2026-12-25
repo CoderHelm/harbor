@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Schemas } from "../src/api";
-import { openClub } from "./full-club";
+import { clocks, openClub } from "./full-club";
 
 /** The calendar at its full size, against an invented club: no server answers here. */
 type Sent = { method: string; path: string; body: Record<string, unknown> }[];
@@ -213,6 +213,16 @@ test("a coach who came off a class when a time zone changed is named, with what 
   await page.route("**/v1/schedule/uncovered?**", (route) => route.fulfill({ json: { classes: [row], total: 1 } satisfies Schemas["UncoveredClasses"] }));
   await page.getByRole("button", { name: "4 need cover, 1 no coach" }).click();
   await expect(page.getByText("Yara Oakes teaches Deep Water at Tidewater Bay then, and came off it after a time zone changed.")).toBeVisible();
+});
+
+test("the calendar says which classes still wait for their hour after a time zone changed", async ({ page }) => {
+  clocks.waiting = 214;
+  try {
+    await start(page, "/schedule");
+    await expect(page.getByText("214 classes show another hour than planned, because the time zone changed. Harbor is putting them right.")).toBeVisible();
+  } finally {
+    clocks.waiting = 0;
+  }
 });
 
 test("every class without a coach is given to the first suggestion in one step", async ({ page }) => {

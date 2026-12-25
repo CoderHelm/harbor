@@ -450,7 +450,7 @@ export function answer(method: string, address: string, body: string | null, rol
   }));
   if (path === "payroll") return ok(Array.from({ length: 640 }, (_, n) => { const t = teachers[(n % 58) * 7]!, rated = n % 58 !== 11 && !(n % 58 === 30 && n > 300); return { session_id: `s${n}`, instructor_id: t.id, instructor: t.name, minutes: of([45, 60, 60, 90], n), came: 4 + (h(n, 97) % 22), amount_minor: rated ? 3200 + (n % 5) * 400 : null, currency: rated ? "USD" : null }; }));
   if (path === "instructors") return ok(coaches.map((c) => ({ id: c.id, name: c.name, club_ids: ["club-0-3", "club-0-0"], state: "active", qualifications: [], hours: [], has_photo: false, next_week: 6, bio: null, staff_user_id: null, version: 1 })));
-  if (path === "schedule") return ok({ club_id: q.get("club_id"), sessions: [], holds: [], busy: [], now_local: `${NOW}T17:52`, open_covers: 0, open_rentals: 0, planned: 0, time_zone: "America/New_York" });
+  if (path === "schedule") return ok({ club_id: q.get("club_id"), sessions: [], holds: [], busy: [], now_local: `${NOW}T17:52`, open_covers: 0, clocks_waiting: 0, open_rentals: 0, planned: 0, time_zone: "America/New_York" });
   if (path === "signature-rules" && method === "POST") return ok({ ...rules[0]!, ...sent(), id: "rule-1", state: "draft", signed: 0, changed_by: who.name, changed_at: `${NOW}T22:52:00Z`, version: 1 }, 201);
   const rule = rules.find((r) => path === `signature-rules/${r.id}` || path.startsWith(`signature-rules/${r.id}/`));
   if (rule && path.endsWith("/history")) return ok([

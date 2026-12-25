@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api, { ask, type Schemas } from "../api";
-import { ago, date, hour, many } from "../format";
+import { ago, count, date, hour, many } from "../format";
 import { teachesThen } from "./schedule/settle";
 import { Button, Facts, Failed, List, Loading, Now, Page, Section } from "../ui";
 
@@ -21,20 +21,23 @@ function why(c: Kept) {
 
 /** What was planned ahead when the rules of a time zone changed. There is nothing to say most of the time. */
 function PutRight() {
-  const q = useQuery({ queryKey: ["updates", "clocks"], queryFn: () => ask(api.GET("/v1/updates/clocks")) });
+  const q = useQuery({ queryKey: ["updates", "clocks"], queryFn: () => ask(api.GET("/v1/updates/clocks")), refetchInterval: (query) => (query.state.data?.waiting.length ? 10_000 : false) });
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
-  if (!q.data?.items.length) return null;
-  const { items, moved, stay } = q.data;
+  if (!q.data || !(q.data.items.length || q.data.waiting.length)) return null;
+  const { items, moved, stay, waiting } = q.data, left = waiting.reduce((n, w) => n + w.left, 0);
   return (
-    <Section title="After a time zone changed">
-      <p className="quiet">{moved > 0 && `${many(moved, "class or other plan", "classes and other plans")} kept the hour ${moved === 1 ? "it was" : "they were"} planned for. `}{stay > 0 && `${many(stay, "plan")} could not be moved, because something else is there. Change ${stay === 1 ? "it" : "them"} by hand.`}</p>
-      <List headed short={(c) => why(c) || undefined} label="Plans after a time zone changed" first="Plan" rows={items} id={(c) => c.id} name={(c) => c.name} sub={(c) => [kinds[c.kind] ?? c.kind, c.club].join(", ")} to={(c) => (c.kind === "session" ? `/schedule?day=${c.at_local.slice(0, 10)}&class=${c.record_id}` : "/schedule")} columns={[
-        { name: "Planned for", cell: (c) => at(c.at_local) },
-        { name: "Status", phone: true, cell: (c) => (c.stays ? <span className="stands">Now at {at(c.without_local)}</span> : c.needs_coach ? <span className="stands">Needs a coach</span> : "Kept its hour") },
-        ...(items.some((c) => why(c)) ? [{ name: "Why", cell: why }] : []),
-      ]} />
-      {items.length < moved + stay && <p className="quiet">These are the newest {items.length}.</p>}
-    </Section>
+    <>
+      {left > 0 && <Now title={`${many(left, "class or other plan is", "classes and other plans are")} still being put right`}><p role="status">The rules of a time zone changed. Until it is done, these clubs show some hours other than planned: {some(waiting.map((w) => `${w.club} (${count(w.left)})`))}. Harbor goes on by itself, the nearest days first.</p></Now>}
+      {items.length > 0 && <Section title="After a time zone changed">
+        <p className="quiet">{moved > 0 && `${many(moved, "class or other plan", "classes and other plans")} kept the hour ${moved === 1 ? "it was" : "they were"} planned for. `}{stay > 0 && `${many(stay, "plan")} could not be moved, because something else is there. Change ${stay === 1 ? "it" : "them"} by hand.`}</p>
+        <List headed short={(c) => why(c) || undefined} label="Plans after a time zone changed" first="Plan" rows={items} id={(c) => c.id} name={(c) => c.name} sub={(c) => [kinds[c.kind] ?? c.kind, c.club].join(", ")} to={(c) => (c.kind === "session" ? `/schedule?day=${c.at_local.slice(0, 10)}&class=${c.record_id}` : "/schedule")} columns={[
+          { name: "Planned for", cell: (c) => at(c.at_local) },
+          { name: "Status", phone: true, cell: (c) => (c.stays ? <span className="stands">Now at {at(c.without_local)}</span> : c.needs_coach ? <span className="stands">Needs a coach</span> : "Kept its hour") },
+          ...(items.some((c) => why(c)) ? [{ name: "Why", cell: why }] : []),
+        ]} />
+        {items.length < moved + stay && <p className="quiet">These are the newest {items.length}.</p>}
+      </Section>}
+    </>
   );
 }
 

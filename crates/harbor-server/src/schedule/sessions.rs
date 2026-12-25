@@ -769,6 +769,9 @@ pub struct Timetable {
     pub planned: i64,
     pub open_covers: i64,
     pub open_rentals: i64,
+    /// Classes in this span that show another hour than they were planned for, because the rules of the time zone changed.
+    /// Harbor is moving them back to it.
+    pub clocks_waiting: i64,
 }
 
 /// A club's timetable for a span of days, 45 at most.
@@ -819,6 +822,14 @@ pub async fn timetable(State(app): State<App>, caller: Caller, Query(q): Query<S
     .bind(q.club_id)
     .fetch_one(&mut *db)
     .await?;
+    let clocks_waiting = sqlx::query_scalar(
+        "SELECT count(*) FROM platform.clock_mended WHERE club_id = $1 AND state = 'due' AND kind = 'session' AND NOT copied AND was_at >= $2 AND was_at < $3",
+    )
+    .bind(q.club_id)
+    .bind(from)
+    .bind(to)
+    .fetch_one(&mut *db)
+    .await?;
     let now = Utc::now();
     let uncovered = sessions.iter().filter(|s| s.uncovered && s.starts_at > now).count() as i64;
     Ok(Json(Timetable {
@@ -831,6 +842,7 @@ pub async fn timetable(State(app): State<App>, caller: Caller, Query(q): Query<S
         uncovered,
         planned,
         open_covers,
+        clocks_waiting,
         open_rentals,
     }))
 }

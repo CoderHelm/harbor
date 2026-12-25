@@ -49,7 +49,7 @@ export const useSetup = () => useQuery(setupQuery);
 export const useInstructors = () => useQuery({ queryKey: ["schedule", "instructors"], queryFn: () => ask(api.GET("/v1/instructors")), staleTime: slow });
 export const spanKey = (club: string, from: string, to: string) => ["schedule", "span", club, from, to];
 export const useSpan = (club: string, from: string, to: string) =>
-  useQuery({ queryKey: spanKey(club, from, to), queryFn: () => ask(api.GET("/v1/schedule", { params: { query: { club_id: club, from, to } } })), enabled: club !== "", placeholderData: (before) => (before?.club_id === club ? before : undefined) });
+  useQuery({ queryKey: spanKey(club, from, to), queryFn: () => ask(api.GET("/v1/schedule", { params: { query: { club_id: club, from, to } } })), enabled: club !== "", refetchInterval: (query) => (query.state.data?.clocks_waiting ? 10_000 : false), placeholderData: (before) => (before?.club_id === club ? before : undefined) });
 
 /** The rooms, coaches and activities of one club, and the names of all of them. */
 export function useLists(club: string) {
