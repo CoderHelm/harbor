@@ -4,7 +4,7 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 import { harbor } from "./sign-in";
 
 /** `harbor serve` with an empty database of its own, beside the one the other tests use. */
-const base = process.env.HARBOR_NEW_URL ?? "http://127.0.0.1:4637";
+const base = process.env.HARBOR_NEW_URL ?? "http://127.0.0.1:4647";
 const env = { ...process.env, DATABASE_URL: process.env.HARBOR_NEW_DATABASE ?? process.env.DATABASE_URL };
 const trouble: string[] = [];
 let ada: Page, ben: Page;

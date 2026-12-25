@@ -243,6 +243,56 @@ async fn staff_sign_in_is_done_when_a_provider_is_on(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_guide_says_who_can_come_in_when_staff_need_the_directory(pool: PgPool) {
+    let app = app(pool.clone());
+    let ada = administrator(&app, "Ada").await;
+    let okta = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO platform.sign_in_provider (id, kind, name, issuer, client_id, address, domains, checked_at, tried_at, on_at)
+         VALUES ($1, 'okta', 'Okta', 'https://id.example.com', 'x', 'https://harbor.example.com', '{example.com}', now(), now(), now())",
+    )
+    .bind(okta)
+    .execute(&pool)
+    .await
+    .unwrap();
+    is(&ada, "sign_in", "done", "Staff can sign in with Okta.").await;
+    sqlx::query("UPDATE platform.sign_in_provider SET problem = 'The secret has run out.'").execute(&pool).await.unwrap();
+    assert_eq!(step(&ada, "sign_in").await["mend"], "Correct it under Sign in. Whoever has a password can still sign in with it.");
+
+    // Whoever is invited to the directory gets no email, so the guide does not send anybody to look for one.
+    administrator(&app, "Ben").await;
+    sqlx::query("UPDATE platform.staff_user SET last_sign_in_at = NULL, invited_to = $1 WHERE email = 'ben@example.com'")
+        .bind(okta.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let ben = step(&ada, "administrator").await;
+    assert_eq!(ben["state"], "waiting", "{ben}");
+    assert!(ben["mend"].as_str().unwrap().contains("sign in with Okta. No email goes out"), "{ben}");
+
+    // Somebody who signs in with the directory, now that it is asked of everybody.
+    sqlx::query(
+        "WITH way AS (INSERT INTO platform.staff_identity (id, staff_user_id, provider_id, issuer, subject, email) SELECT gen_random_uuid(), id, $1, 'https://id.example.com', 'ada', email FROM platform.staff_user WHERE email = 'ada@example.com' RETURNING id)
+         UPDATE platform.staff_session SET identity_id = way.id FROM way WHERE staff_user_id = (SELECT id FROM platform.staff_user WHERE email = 'ada@example.com')",
+    )
+    .bind(okta)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE platform.sign_in_setting SET directory_only = true, emergency_id = (SELECT id FROM platform.staff_user WHERE email = 'ada@example.com')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let broken = step(&ada, "sign_in").await;
+    assert_eq!(broken["state"], "wrong", "{broken}");
+    assert_eq!(broken["mend"], "Correct it under Sign in. Staff may be locked out until it works. ada can come in without it and repair it.");
+    sqlx::query("UPDATE platform.sign_in_provider SET problem = NULL").execute(&pool).await.unwrap();
+    is(&ada, "sign_in", "done", "Staff sign in with Okta only. ada can come in without it if it does not work.").await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_club_has_hours_and_a_plan_with_a_price(pool: PgPool) {
     let app = app(pool.clone());
     let (ada, ben) = (administrator(&app, "Ada").await, administrator(&app, "Ben").await);
