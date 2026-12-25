@@ -145,7 +145,7 @@ A run made to compare works out a month as if Harbor had billed all along, and c
 
 Whoever presses a button has an answer within ten seconds. When the provider takes longer, it is `sent`, and Harbor goes on asking without them, about the same payment under the same key. Meanwhile the payer is held, so pressing again takes nothing, and the page shows the end when it comes. The same goes for refunds, pages to pay on, card readers and storing a card.
 
-When a Harbor server is told to stop, it asks nothing new and waits up to 50 seconds for the answers that are still open. If it is cut off before that, the hourly work asks what became of them.
+When a Harbor server is told to stop, it asks nothing new and waits up to 50 seconds for the answers that are still open. If it is cut off before that, the hourly work asks what became of them. On AWS and with many teams it starts by itself, and beside a plain `harbor serve` it is `harbor tidy`.
 
 A provider remembers a charge's key only for some days. A charge or refund older than 20 hours is therefore only ever looked up, and never sent again.
 

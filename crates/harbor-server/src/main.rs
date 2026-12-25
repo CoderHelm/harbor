@@ -411,14 +411,15 @@ async fn told_to_stop() {
 }
 
 /// Waits for what payment providers still have to say, so that it is written down before the program ends. What is cut off
-/// here is asked again by the regular work. Whoever says stop once more does not wait.
+/// here is asked about by the hourly work, which a server without teams does not start by itself. Whoever says stop once more does
+/// not wait.
 async fn end(asking: Asking) {
     if asking.open() > 0 {
         tracing::info!("Harbor waits for {} answers of payment providers, for {} seconds at most.", asking.open(), ENDS_WITHIN.as_secs());
     }
     tokio::select! {
         left = asking.end(ENDS_WITHIN) => if left > 0 {
-            tracing::warn!(left, "stopped before a payment provider had answered. Harbor asks again when it runs");
+            tracing::warn!(left, "stopped before a payment provider had answered. The next hourly work asks what became of it. Without a clock for that, run harbor tidy");
         },
         () = told_to_stop() => (),
     }
