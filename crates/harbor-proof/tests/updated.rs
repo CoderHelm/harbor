@@ -281,21 +281,17 @@ async fn one_refusal_is_unread() -> Result<World> {
 
 #[tokio::test]
 async fn a_bill_waits_until_an_earlier_refusal_is_read_and_is_then_charged_once() -> Result<()> {
+    // One request wants to write down why, and hears no as well.
     causes("a request failed", 1)?;
-    // Every command says it.
-    causes_between("could not be read", 1, 40)?;
     let mut w = one_refusal_is_unread().await?;
-    // Every command reads what is unread, also the one that signs somebody in for the run. So it is kept
-    // from being written down until the run is over.
+    // It is kept from being written down until the run is over, whoever wants to read it.
     w.refuses(Saving::Cause, 1).await?;
-    w.grumbles = &["could not be read"];
     let asked = w.now()?;
     w.bill().await?;
     assert_eq!(w.ended_since(0, asked).await?, [(State::Taken, PRICE)]);
     assert_eq!(w.ended_since(1, asked).await?, [], "the card was charged before anybody read why it was refused");
     ensure!(!w.lists_with(1).await?.is_empty(), "the bill waits, and nobody is told");
     w.refuses_nothing().await?;
-    w.grumbles = &[];
     w.days(1).await?;
     assert_eq!(w.ended_since(1, asked).await?, [(State::Taken, PRICE)], "it was read, and the bill was not charged by itself");
     w.days(9).await?;
