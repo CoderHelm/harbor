@@ -166,11 +166,11 @@ async fn a_card_that_is_gone_ends_at_both_clubs() -> Result<()> {
         p.bills(club).await?;
     }
     p.each_was_taken_once(&[0, 1]).await?;
-    p.card_is_gone(theirs[0]).await?;
+    let before = p.card_is_gone(theirs[0]).await?;
     p.w.days(30).await?;
     let april = [p.bills(0).await?, p.bills(1).await?];
     p.w.days(8).await?;
-    p.nobody_asks_for_what_is_gone().await?;
+    p.nobody_asks_for_what_is_gone(theirs[0], before).await?;
     for club in [0, 1] {
         p.has_paid(theirs[club], 1).await?;
         p.is_left_over(theirs[club], &april[club]).await?;
