@@ -1,6 +1,7 @@
 //! Several clubs at one Harbor, each with bills, a provider and a currency of its own, and people who pay at more than
-//! one. Harbor keeps a stored card of the provider for one club only, so the provider has one of each payer for each club. The other stories know one club, so what has to hold is counted here by itself: every bill
-//! is taken once, from the right card, in its own currency.
+//! one. A card that the provider has stored works at every club that collects through the same account there, and for
+//! nobody but its payer. The other stories know one club, so what has to hold is counted here by itself: every bill is
+//! taken once, from the right card, in its own currency.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -37,8 +38,10 @@ impl Club {
 enum Card {
     /// A card of this payer that is stored for this club alone.
     Own,
-    /// The one that is stored for the first club, named a second time. Harbor refuses that line and says so.
+    /// The one that pays at the first club.
     Same,
+    /// The one of this other person. Harbor refuses that line and says so.
+    Of(usize),
     Nothing,
 }
 
@@ -67,6 +70,14 @@ impl Month {
         Self { card: Card::Same, ..self }
     }
 
+    pub fn with_the_card_of(self, person: usize) -> Self {
+        Self { card: Card::Of(person), ..self }
+    }
+
+    fn has_a_card(&self) -> bool {
+        matches!(self.card, Card::Own | Card::Same)
+    }
+
     fn stored_at(&self, merchant: &str) -> Stored {
         Stored {
             merchant: merchant.into(),
@@ -78,8 +89,21 @@ impl Month {
     }
 
     fn token(&self) -> String {
-        if self.card == Card::Own { format!("{}AT{}", token(self.person), self.club) } else { token(self.person) }
+        match self.card {
+            Card::Own => format!("{}AT{}", token(self.person), self.club),
+            Card::Of(another) => token(another),
+            Card::Same | Card::Nothing => token(self.person),
+        }
     }
+}
+
+/// A charge as the provider has it.
+#[derive(Debug)]
+struct Charged {
+    psp: String,
+    amount: i64,
+    state: State,
+    shopper: String,
 }
 
 pub struct Places {
@@ -142,16 +166,12 @@ impl Places {
         // A card that did not come in would look like a club that does not charge.
         let problems = w.get(&format!("{path}/problems?file=payment_methods")).await?;
         for m in more.iter().filter(|m| m.club != FIRST && m.card != Card::Nothing) {
-            let (there,): (i64,) =
-                sqlx::query_as("SELECT count(*) FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id JOIN platform.club c ON c.id = a.club_id WHERE p.token_ref = $1 AND c.name = $2")
-                    .bind(m.token())
-                    .bind(others[m.club - 1].name)
-                    .fetch_one(&w.pool)
-                    .await?;
-            ensure!((there == 1) == (m.card == Card::Own), "{there} cards came in for {m:?}: {problems}");
             let line = format!("T{}-{}", m.person, m.club - 1);
             let refused = list(&problems).iter().any(|p| p["old_id"] == line && p["severity"] == "refused");
-            ensure!(refused == (m.card == Card::Same), "the check of the files has to say which card it leaves out, and no other: {line} in {problems}");
+            ensure!(
+                refused != m.has_a_card(),
+                "a card is good for its payer at every club of this account, and for nobody else: {line} of {m:?} in {problems}"
+            );
         }
         sqlx::query("DELETE FROM platform.run_by").execute(&w.pool).await.context("making the clubs Harbor's own")?;
 
@@ -268,8 +288,8 @@ impl Places {
             let taken = whose.remove(&m.account).unwrap_or_default();
             let account = self.w.get(&format!("/v1/billing/accounts/{}", m.account)).await?;
             ensure!(account["currency"] == m.currency, "a bill in {} is kept in another currency: {account}", m.currency);
-            if clubs.contains(&m.club) && m.card != Card::Own {
-                ensure!(taken.is_empty(), "no card came for {m:?}, and this was taken: {taken:?}");
+            if clubs.contains(&m.club) && !m.has_a_card() {
+                ensure!(taken.is_empty(), "{m:?} has no card there, and this was taken: {taken:?}");
                 ensure!(number(&account, "/owes_minor") == m.amount, "{m:?} was billed and not paid, and Harbor says they owe something else: {account}");
                 self.waits_for_a_person(m).await?;
             } else if clubs.contains(&m.club) {
@@ -285,6 +305,49 @@ impl Places {
             }
         }
         ensure!(whose.is_empty(), "money was taken from accounts that owe nothing: {whose:?}");
+        Ok(())
+    }
+
+    /// What was ever asked of the provider for the account of a month, whatever became of it.
+    async fn asked_for(&self, m: &Month) -> Result<Vec<Charged>> {
+        let mut all = Vec::new();
+        for c in self.w.book().await?.charges {
+            let payment = self.w.get(&format!("/v1/payments/{}", c.reference)).await.context("the provider has a charge that Harbor does not know")?;
+            if payment["account_id"] == m.account {
+                all.push(Charged { psp: c.psp, amount: c.amount, state: c.state, shopper: c.shopper });
+            }
+        }
+        Ok(all)
+    }
+
+    /// The payer of a month tells their bank that they never made this payment, and Harbor hears of it.
+    pub async fn is_disputed(&self, month: usize) -> Result<()> {
+        let asked = self.asked_for(&self.months[month]).await?;
+        let [paid] = asked.as_slice() else { bail!("one payment was to be disputed, and there are {asked:?}") };
+        self.w.bank(Event::Chargeback { payment: paid.psp.clone(), reason: "10.4 Other fraud".into() }).await?;
+        self.w.deliver().await?;
+        let open = self.w.get(&format!("/v1/payments/{}", string(&self.payment_of(month).await?, "/id"))).await?;
+        ensure!(list(&open["disputes"]).iter().any(|d| d["state"] == "open"), "the bank said that it is disputed, and Harbor does not show it: {open}");
+        Ok(())
+    }
+
+    /// So many months were taken for this one, each once, in full and from its payer, and nothing else was asked for.
+    pub async fn has_paid(&self, month: usize, times: usize) -> Result<()> {
+        let m = &self.months[month];
+        let asked = self.asked_for(m).await?;
+        let right = |c: &Charged| c.amount == m.amount && c.state == State::Taken && c.shopper == m.shopper;
+        ensure!(asked.len() == times && asked.iter().all(right), "{m:?} has to be taken {times} times, and the provider was asked for {asked:?}");
+        Ok(())
+    }
+
+    /// The bill of a month is not paid, and the check after this run and the list of debts both name it.
+    pub async fn is_left_over(&self, month: usize, run: &str) -> Result<()> {
+        let m = &self.months[month];
+        let check = self.w.get(&format!("/v1/billing/runs/{run}/check")).await?;
+        let named = list(&check["listed"]).iter().any(|l| l["account_id"] == m.account && l["reason"] == "not_paid" && number(l, "/amount_minor") == m.amount);
+        ensure!(named, "NOBODY IS TOLD: the check after the run does not name {m:?}: {check}");
+        let debts = self.w.get(&format!("/v1/billing/debts?club_id={}&limit=200", self.clubs[m.club])).await?;
+        ensure!(list(&debts["debts"]).iter().any(|d| d["account_id"] == m.account), "NOBODY IS TOLD: {m:?} is on no list of debts: {debts}");
         Ok(())
     }
 
