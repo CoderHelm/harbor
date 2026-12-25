@@ -2467,7 +2467,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The drawers of a club: those open now, then the last ones counted. */
+        /** The drawers: those open now, then the last ones counted. Without the right to read billing only those you opened. */
         get: operations["listDrawers"];
         put?: never;
         /** Open the cash drawer at a desk. */
@@ -2488,7 +2488,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Count the drawer and close it. A difference is posted to the ledger with its note.
+         * Count the drawer and close it. A difference is posted to the ledger with its note, and what it should be is said only after that.
+         *     Whoever opened it counts it, or somebody who may read the billing of the club.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["countDrawer"];
@@ -2783,7 +2784,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Desk sales, returns and payments, newest first. */
+        /**
+         * Desk sales and returns, newest first. Payments toward a balance are there for one person, or with the right to read the
+         *     billing of the club.
+         */
         get: operations["listSales"];
         put?: never;
         /**
@@ -2821,7 +2825,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A page of the sales, returns and payments at the desks. */
+        /** A page of the sales and returns at the desks, and with the right to read billing the payments too. */
         get: operations["pageSales"];
         put?: never;
         post?: never;
@@ -7489,6 +7493,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/roles/{id}/directory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Say whether a role needs the company directory. Someone who came in another way keeps their other roles. */
+        put: operations["changeRoleDirectory"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/run-by": {
         parameters: {
             query?: never;
@@ -7923,6 +7944,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sign-in/emergency/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark what happened with the emergency account as read, up to this one. Other administrators still see it. */
+        post: operations["readEmergencyNotices"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sign-in/providers": {
         parameters: {
             query?: never;
@@ -7993,6 +8031,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sign-in/providers/{id}/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once. */
+        post: operations["inviteToDirectory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sign-in/providers/{id}/off": {
         parameters: {
             query?: never;
@@ -8021,6 +8076,24 @@ export interface paths {
         put?: never;
         /** Put it on the sign-in page. It has to have signed an administrator in first. */
         post: operations["switchProviderOn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/rule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who has to sign in with the company directory, and who can still come in when it does not work. */
+        get: operations["readSignInRule"];
+        /** Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago. */
+        put: operations["saveSignInRule"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9342,7 +9415,7 @@ export interface components {
             /** Format: uuid */
             person_id?: string | null;
             po_number?: string | null;
-            /** @description The provider that new ways to pay are stored with. Empty when none is switched on. */
+            /** @description The provider that new ways to pay are stored with. Empty when none is switched on, or without `billing.read` at the club. */
             provider?: string | null;
             splits: components["schemas"]["SplitRow"][];
             /** Format: int32 */
@@ -9937,6 +10010,11 @@ export interface components {
         };
         /** @description The billing of one club as the pages over many clubs show it. */
         ClubBillingRow: {
+            /**
+             * Format: int64
+             * @description Of the payments that wait for a decision, the ones the bank takes an answer for during less than three more days.
+             */
+            answer_soon: number;
             currency: string;
             /**
              * Format: int64
@@ -11145,6 +11223,8 @@ export interface components {
             id: string;
             /** @description `cash`, `check` or `wire`. */
             kind: string;
+            /** @description What whoever matched this has to know now. Only in the answer to matching it. */
+            note?: string | null;
             /** Format: int64 */
             payments: number;
             /** Format: date */
@@ -11321,6 +11401,16 @@ export interface components {
             /** Format: int64 */
             there_minor: number;
         };
+        DirectoryInvitations: {
+            /** @description Left out for everyone who has no way in with a directory. */
+            staff?: string[] | null;
+        };
+        DirectoryInvited: {
+            /** Format: int64 */
+            invited: number;
+            /** @description Whether there are more. Send the same again with a new key. */
+            more: boolean;
+        };
         DisputeRow: {
             /** Format: int64 */
             amount_minor: number;
@@ -11381,6 +11471,9 @@ export interface components {
             /** Format: date-time */
             closed_at?: string | null;
             closed_by?: string | null;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
             /** Format: int64 */
             counted_minor?: number | null;
             currency: string;
@@ -11399,9 +11492,11 @@ export interface components {
             point_id: string;
             /**
              * Format: int64
-             * @description Cash taken less cash given back since it was opened.
+             * @description Cash taken less cash given back since it was opened. Null until it is counted, so that the count is a real one.
              */
-            taken_minor: number;
+            taken_minor?: number | null;
+            /** @description Of the club, so the time can be read as its clock shows it. */
+            time_zone: string;
         };
         /** @description Exactly what a change would do. */
         Effect: {
@@ -11447,6 +11542,33 @@ export interface components {
             agreed: boolean;
             /** @description The words that were read, as the page gave them. */
             text: string;
+        };
+        /** @description Something about the emergency account that every administrator should know. */
+        EmergencyNotice: {
+            /** Format: date-time */
+            at: string;
+            /** @description Who did it. */
+            by: string;
+            /** Format: uuid */
+            id: string;
+            /** @description The emergency administrator. */
+            name: string;
+            /** @description Whether it was you. */
+            own: boolean;
+            /**
+             * Format: int64
+             * @description How often this account signed in for an emergency before.
+             */
+            used_before: number;
+            /** @description `signed_in`, `second_step_reset` or `rule_off`. */
+            what: string;
+        };
+        EmergencyRead: {
+            /**
+             * Format: uuid
+             * @description The newest one that was on the page.
+             */
+            id: string;
         };
         Employee: {
             /** Format: date */
@@ -11787,6 +11909,7 @@ export interface components {
             cause: string;
             /** Format: uuid */
             club_id: string;
+            /** @description The provider's own code, or the same as `cause` without `billing.read` at the club. */
             code: string;
             /**
              * Format: date-time
@@ -11801,6 +11924,11 @@ export interface components {
             /** @description `declined`, `returned`, `inquiry`, `fraud_report`, `incoming` or `dispute`. */
             kind: string;
             method?: string | null;
+            /**
+             * Format: date-time
+             * @description Since when the provider waits for money it had paid out already.
+             */
+            missing_since?: string | null;
             /** @description `again`, `nobodys_fault`, `link`, `rest`, `person`, `another` or `stop`. */
             next: string;
             payer?: string | null;
@@ -11808,6 +11936,8 @@ export interface components {
             payment_id: string;
             /** Format: uuid */
             person_id?: string | null;
+            /** @description Whether the bank waits for an answer. Without `answer_by`, the provider has not said until when. */
+            to_answer: boolean;
             /** @description What the payer can be told. */
             to_say: string;
         };
@@ -14076,7 +14206,8 @@ export interface components {
             label?: string | null;
             /** @description The bank says that the account has new details, so the payer has to store it again. */
             new_details: boolean;
-            provider: string;
+            /** @description Only with `billing.read` at the club. */
+            provider?: string | null;
         };
         MethodAction: {
             /** @description `use` to make it the usual one, or `remove`. */
@@ -16159,6 +16290,8 @@ export interface components {
              * @description The day it reached the bank, once it is known.
              */
             in_bank_on?: string | null;
+            /** @description What whoever recorded this has to know now. Only in the answer to recording it. */
+            note?: string | null;
             paid: components["schemas"]["Paid"][];
             refunds: components["schemas"]["RefundRow"][];
             /**
@@ -16210,8 +16343,13 @@ export interface components {
             /** Format: uuid */
             id: string;
             label?: string | null;
-            /** @description Why a person should look at it. */
+            /** @description What happened that a person should look at. Without `billing.write` at its club, whether they may pay another way now. */
             look?: string | null;
+            /**
+             * Format: date-time
+             * @description Since when the provider waits for money it had paid out already. It can still come, and somebody has to decide.
+             */
+            missing_since?: string | null;
             payer?: string | null;
             /** Format: uuid */
             person_id?: string | null;
@@ -16226,6 +16364,8 @@ export interface components {
             state: string;
             /** Format: int64 */
             taken_minor?: number | null;
+            /** @description What a person has to do about a payment nobody knows the end of. Only with `billing.write` at its club. */
+            to_do?: string | null;
             /** Format: int32 */
             version: number;
         };
@@ -16749,6 +16889,8 @@ export interface components {
         };
         ProviderKind: {
             code: string;
+            /** @description What to choose for the address that takes the notices, by the provider's own names. Empty when its guide says more. */
+            events: string[];
             name: string;
             settings: components["schemas"]["ProviderField"][];
         };
@@ -17964,6 +18106,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description Whether it counts only for someone who signed in with the company directory. */
+            needs_directory: boolean;
             /** @description New permissions Harbor suggests for it. Saving the role answers them, whether they are taken or not. */
             offered: string[];
             /** @description Permissions Harbor suggests to take from it. The same answer settles these. */
@@ -17976,9 +18120,18 @@ export interface components {
             permissions: string[];
             /** Format: int32 */
             version: number;
+            /**
+             * Format: int64
+             * @description How many of those who hold it by name have no way in with a directory.
+             */
+            without_directory: number;
         };
         RoleChange: {
             role: string;
+        };
+        RoleDirectory: {
+            /** @description True makes the role count only for someone who signed in with the company directory. */
+            needs_directory: boolean;
         };
         RoleHeld: {
             /** @description Whether it comes from a directory group. */
@@ -17993,6 +18146,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description Whether it waits, because it needs the company directory and they have not signed in with it. */
+            waits: boolean;
         };
         RoleTerms: {
             about?: string;
@@ -18547,6 +18702,8 @@ export interface components {
             /** @description Whether this person teaches, so that they have a day of their own. */
             coach: boolean;
             email: string;
+            /** @description Whether this is the emergency administrator, who can only repair how staff sign in. */
+            emergency: boolean;
             /** Format: date-time */
             expires_at?: string | null;
             /** Format: uuid */
@@ -18559,6 +18716,8 @@ export interface components {
             /** @description `staff` or `key`. */
             kind: string;
             name: string;
+            /** @description What happened with the emergency account since this administrator last read it. */
+            notices: components["schemas"]["EmergencyNotice"][];
             /** @description Each permission held, with the clubs it is held at. Null is every club. */
             permissions: {
                 [key: string]: string[] | null;
@@ -18570,6 +18729,8 @@ export interface components {
             proved_until?: string | null;
             /** @description The name of the team, on a server that holds many. */
             team?: string | null;
+            /** @description Roles this person holds that count only after a sign in with the company directory. */
+            waiting_roles: string[];
             way?: components["schemas"]["Way"] | null;
         };
         /** @description Only the fields you send are changed. Send an empty text to clear one. */
@@ -18941,12 +19102,42 @@ export interface components {
             code: string;
         };
         SignInOptions: {
+            /** @description How the emergency administrator comes in, where staff use the company directory only: `password` or `link`. */
+            emergency?: string | null;
             /** @description Whether one time links are used here. */
             links: boolean;
+            /** @description The names of directories that do not answer at the moment. */
+            not_answering: string[];
             /** @description The name of the team, on a server that holds many. */
             team?: string | null;
             /** @description The ways that are on, in the order to show them. */
             ways: components["schemas"]["Way"][];
+        };
+        SignInRule: {
+            /** @description Administrators who could be that one: each has signed in with a password before. */
+            can_be_emergency: components["schemas"]["StaffName"][];
+            /** @description Whether staff come in with the company directory only. */
+            directory_only: boolean;
+            emergency?: components["schemas"]["StaffName"] | null;
+            /** @description Whether a directory is on. */
+            has_directory: boolean;
+            /**
+             * Format: int64
+             * @description How many people could not sign in under the rule, the emergency administrator left out. The staff list names them with
+             *     `where=only_password:is:yes`.
+             */
+            left_out: number;
+            /** @description Whether an emergency administrator has to stay named, because of this rule or because the role that can do everything needs the directory. */
+            needs_emergency: boolean;
+        };
+        SignInRuleChange: {
+            /** @description True lets staff come in with the company directory only, and signs everybody out who came in another way. */
+            directory_only: boolean;
+            /**
+             * Format: uuid
+             * @description The administrator who can still come in with a password.
+             */
+            emergency_id?: string | null;
         };
         SignInSettings: {
             /**
@@ -19199,6 +19390,8 @@ export interface components {
             email: string;
             /** @description Roles that come from directory groups. */
             group_roles: components["schemas"]["Grant"][];
+            /** @description Whether one of these is a company directory that is on. A role that needs one waits without it. */
+            has_directory: boolean;
             /** Format: uuid */
             id: string;
             /**
@@ -19227,6 +19420,12 @@ export interface components {
             /** Format: int32 */
             version: number;
             ways: components["schemas"]["StaffWay"][];
+        };
+        StaffName: {
+            email: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         StaffPage: components["schemas"]["ListPlace"] & {
             rows: components["schemas"]["StaffRow"][];
@@ -19260,6 +19459,8 @@ export interface components {
             two_step?: boolean | null;
             /** Format: int32 */
             version: number;
+            /** @description The ways they have signed in, the first one first. */
+            ways: components["schemas"]["StaffWay"][];
         };
         StaffWay: {
             email: string;
@@ -19881,8 +20082,9 @@ export interface components {
             received_at: string;
             /**
              * @description `not_ours` when nobody here is known to have made the payment, `several` when more than
-             *     one payer fits, `other_club` for a payment of a club with keys of its own, or `waiting`
-             *     for a payment that was never heard of. Money that left is listed at once, anything else after a day.
+             *     one payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when
+             *     Harbor does not know what it means, or `waiting` for a payment that was never heard of.
+             *     Money that left is listed at once, anything else after a day.
              */
             why: string;
         };
@@ -20072,6 +20274,11 @@ export interface components {
             version: number;
         };
         Waits: {
+            /**
+             * Format: int64
+             * @description Of these, the ones the bank takes an answer for during less than three more days.
+             */
+            answer_soon: number;
             /**
              * Format: int64
              * @description Taken this month, less what was given back.
@@ -28939,8 +29146,11 @@ export interface operations {
     };
     listDrawers: {
         parameters: {
-            query: {
-                club_id: string;
+            query?: {
+                /** @description Every club you may see when it is left out. */
+                club_id?: string;
+                /** @description Only those that did not hold what they should have when they were counted. */
+                differs?: boolean;
             };
             header?: never;
             path?: never;
@@ -46678,6 +46888,70 @@ export interface operations {
             };
         };
     };
+    changeRoleDirectory: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleDirectory"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listRunBy: {
         parameters: {
             query?: {
@@ -48219,6 +48493,55 @@ export interface operations {
             };
         };
     };
+    readEmergencyNotices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmergencyRead"];
+            };
+        };
+        responses: {
+            /** @description Done, with nothing to say */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listProviders: {
         parameters: {
             query?: never;
@@ -48504,6 +48827,59 @@ export interface operations {
             };
         };
     };
+    inviteToDirectory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectoryInvitations"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryInvited"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     switchProviderOff: {
         parameters: {
             query?: never;
@@ -48593,6 +48969,106 @@ export interface operations {
             };
             /** @description It does not fit with how things are now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSignInRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInRule"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveSignInRule: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInRuleChange"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInRule"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
