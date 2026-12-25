@@ -1085,6 +1085,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1200,6 +1209,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -3929,6 +3947,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4044,6 +4071,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -4229,6 +4265,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4344,6 +4389,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -5649,6 +5703,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5764,6 +5827,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -6697,6 +6769,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6812,6 +6893,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -9964,6 +10054,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10079,6 +10178,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -10714,6 +10822,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10829,6 +10946,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -15237,6 +15363,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -15352,6 +15487,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -16388,6 +16532,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -16503,6 +16656,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -20465,6 +20627,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -20580,6 +20751,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -21181,6 +21361,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -21296,6 +21485,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -32102,6 +32300,9 @@
       },
       "ListPlace": {
         "type": "object",
+        "required": [
+          "sums_later"
+        ],
         "properties": {
           "next": {
             "type": [
@@ -32132,6 +32333,10 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "sums_later": {
+            "type": "boolean",
+            "description": "The sums or the exact count take longer than the page. Ask the same question with `only=sums` for both."
           },
           "total": {
             "oneOf": [
