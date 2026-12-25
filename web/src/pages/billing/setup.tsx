@@ -93,7 +93,6 @@ function EditGeneral({ all, onClose }: Shown & { onClose: () => void }) {
 function Providers({ all }: Shown) {
   const [editing, setEditing] = useState<Schemas["ProviderAccount"] | "new">(), sets = useCan(all.club_id)("settings.manage");
   const nameOf = (code: string) => all.provider_kinds.find((k) => k.code === code)?.name ?? code;
-  const eventsOf = (code: string) => all.provider_kinds.find((k) => k.code === code)?.events ?? [];
   return (
     <>
       {all.providers.map((p) => (
@@ -101,7 +100,6 @@ function Providers({ all }: Shown) {
           <Facts rows={[
             ["Status", p.state === "on" ? "On" : "Off"], ["Provider", nameOf(p.provider)], ["Takes", p.kinds.map((k) => ({ card: "Cards", bank: "Bank debits" })[k] ?? k).join(" and ").replace(" Bank", " bank")], ["Name of the keys", p.key_name],
             ["Last notice", p.last_notice_at ? ago(p.last_notice_at) : p.provider === "demo" ? null : <Problem>None yet</Problem>], ["Send notices to", p.provider !== "demo" && <code>{`${window.location.origin}/v1/payments/notices/${p.id}`}</code>],
-            [`Events to choose at ${nameOf(p.provider)}`, eventsOf(p.provider).length > 0 && eventsOf(p.provider).map((e) => <div key={e}><code>{e}</code></div>)],
           ]} />
         </Section>
       ))}
