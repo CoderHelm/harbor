@@ -467,8 +467,13 @@ async fn the_front_desk_sees_its_own_drawers_and_no_payments_of_the_club(pool: P
     }
     let off = manager.get("/v1/desk/drawers?differs=true").await.body;
     assert_eq!((&off[0]["id"], &off[0]["note"], &off[0]["club"]), (&second["id"], &json!("Gave too much change"), &json!("Tidewater North")));
-    let log = books.get("/v1/audit-log").await.body;
-    let line = log["entries"].as_array().unwrap().iter().find(|e| e["action"] == "drawer.closed").unwrap().clone();
+    let elsewhere = Browser::staff(&c.app, "omar@example.com", &[("Finance", Some(vec![c.south]))]).await;
+    let closed = async |who: &Browser| {
+        let log = who.get("/v1/audit-log").await.body;
+        log["entries"].as_array().unwrap().iter().filter(|e| e["action"] == "drawer.closed").cloned().collect::<Vec<_>>()
+    };
+    assert_eq!((closed(&books).await.len(), closed(&manager).await.len(), closed(&elsewhere).await.len()), (2, 2, 0));
+    let line = &closed(&books).await[0];
     assert_eq!(
         (&line["before"]["amount_minor"], &line["after"]["amount_minor"], &line["after"]["reason"]),
         (&json!(1_000), &json!(900), &json!("Gave too much change"))
