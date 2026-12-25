@@ -110,6 +110,7 @@ function MemberNow({ card, answer, club, point, stray, onAssigned, onRead, onOpe
       {settle.dialogs}
       <Facts rows={[
         ["Note", card.todos.some((t) => t.code === "note") && <>{card.todos.filter((t) => t.code === "note").map((t) => <span key={t.about_id} className="desk-note">{t.text} <TextButton disabled={done.busy} onClick={() => done.go(t.about_id!)}>Done</TextButton></span>)}</>],
+        ["Clock", card.todos.find((t) => t.code === "clock")?.text],
         ["To sign", !papers && card.todos.some((t) => t.code === "sign") && <>{card.todos.filter((t) => t.code === "sign").map((t) => t.text).join(" ")} {settle.sign(false)}</>],
         ["To pay", debt && !owing && (debt.overdue_since ? `${sum}, due since ${date(debt.overdue_since)}` : sum)],
         ["Booked today", card.classes.length ? card.classes.map((c) => `${c.name}, ${clockOf(c.starts_local)}${c.state === "waiting" ? ", wait list" : ""}`).join("; ") : "Nothing"],

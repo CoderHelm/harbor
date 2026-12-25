@@ -5,8 +5,9 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 use harbor_core::access::EntryDecision;
+use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -21,6 +22,7 @@ use crate::change::{self, Answer, audit, begin_change, event};
 use crate::documents;
 use crate::error::{Error, Problem, Result};
 use crate::people::{self, age, like};
+use crate::schedule::time;
 use crate::stock::{self, Shelf};
 
 /// A second scan this soon is the same visit.
@@ -29,7 +31,7 @@ const SAME_VISIT_SECONDS: i64 = 60;
 /// Something to do about the person at the desk.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct Todo {
-    /// `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`.
+    /// `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, or `clock` while the clock of the club is not certain.
     pub code: String,
     pub text: String,
     /// The note or the account it is about.
@@ -212,7 +214,7 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
          FROM people.person p LEFT JOIN billing.account own ON own.person_id = p.id AND own.club_id = $2 AND own.currency = $3
          LEFT JOIN LATERAL (SELECT pm.id, coalesce(pm.label, CASE pm.kind WHEN 'card' THEN 'the card on file' ELSE 'the bank account on file' END) AS label
            FROM billing.payment_method pm WHERE pm.account_id = own.id AND pm.is_default AND pm.ended_at IS NULL AND (pm.expires_on IS NULL OR pm.expires_on >= $4)) w ON true
-         LEFT JOIN LATERAL (SELECT x.* FROM (SELECT (y.created_at AT TIME ZONE $5)::date AS on_day, y.decline_text AS why, y.state FROM billing.payment y WHERE y.account_id = own.id
+         LEFT JOIN LATERAL (SELECT x.* FROM (SELECT platform.local(y.created_at, c.zone_moments, c.zone_offsets)::date AS on_day, y.decline_text AS why, y.state FROM billing.payment y JOIN platform.club c ON c.id = y.club_id WHERE y.account_id = own.id
            ORDER BY y.created_at DESC LIMIT 1) x WHERE x.state = 'declined') t ON true
          WHERE p.id IN (SELECT unnest(ids) FROM (SELECT desk.payers($1, $4) AS ids) x) ORDER BY (p.id = $1) DESC, p.id",
     )
@@ -220,7 +222,6 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     .bind(club.id)
     .bind(&club.currency)
     .bind(today)
-    .bind(&club.time_zone)
     .fetch_all(&mut *db)
     .await?;
 
@@ -231,15 +232,21 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         }
     }
 
-    let todos = todos(&mut *db, person, club, today, &who.first_name, who.birth_date, &payers, &decision).await?;
+    let mut todos = todos(&mut *db, person, club, today, &who.first_name, who.birth_date, &payers, &decision).await?;
+    if facts.get(&person).is_some_and(|f| f.clock_unsure) {
+        let text = format!(
+            "Harbor is not certain of the clock at {}, so nobody is refused because of a day, an hour or a late payment. Whoever looks after Harbor sees it under Updates.",
+            club.name
+        );
+        todos.insert(0, Todo { code: "clock".into(), text, about_id: None, amount_minor: None, currency: None });
+    }
     let month = today.with_day(1).unwrap_or(today);
     let (last_in, visits): (Option<DateTime<Utc>>, i64) = sqlx::query_as(
-        "SELECT max(happened_at) FILTER (WHERE happened_at < $4), count(DISTINCT (happened_at AT TIME ZONE $3)::date) FILTER (WHERE happened_at >= $2)
-         FROM access.entry e WHERE person_id = $1 AND club_id = $5 AND let_in AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)",
+        "SELECT max(happened_at) FILTER (WHERE happened_at < $3), count(DISTINCT platform.local(happened_at, c.zone_moments, c.zone_offsets)::date) FILTER (WHERE happened_at >= $2)
+         FROM access.entry e JOIN platform.club c ON c.id = e.club_id WHERE person_id = $1 AND club_id = $4 AND let_in AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)",
     )
     .bind(person)
     .bind(day_start(club, month))
-    .bind(&club.time_zone)
     .bind(now)
     .bind(club.id)
     .fetch_one(&mut *db)
@@ -257,14 +264,13 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         .fetch_all(&mut *db)
         .await?;
     let classes = sqlx::query_as(
-        "SELECT b.id AS booking_id, b.session_id, coalesce(s.title, o.name, a.name) AS name, sp.name AS space, to_char(s.starts_at AT TIME ZONE $3, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, b.state
-         FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.space sp ON sp.id = s.space_id
+        "SELECT b.id AS booking_id, b.session_id, coalesce(s.title, o.name, a.name) AS name, sp.name AS space, to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, b.state
+         FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN platform.club c ON c.id = s.club_id JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.space sp ON sp.id = s.space_id
          LEFT JOIN bookings.offering o ON o.id = s.offering_id WHERE b.person_id = $1 AND s.club_id = $2 AND s.state = 'published' AND b.state IN ('booked', 'waiting', 'attended')
-           AND s.starts_at >= $4 AND s.starts_at < $5 AND s.ends_at > $6 ORDER BY s.starts_at, b.id",
+           AND s.starts_at >= $3 AND s.starts_at < $4 AND s.ends_at > $5 ORDER BY s.starts_at, b.id",
     )
     .bind(person)
     .bind(club.id)
-    .bind(&club.time_zone)
     .bind(day_start(club, today))
     .bind(day_start(club, today.succ_opt().unwrap_or(today)))
     .bind(now)
@@ -294,10 +300,7 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
 
 /// The moment a day began at the club.
 pub fn day_start(club: &Club, day: NaiveDate) -> DateTime<Utc> {
-    let zone: chrono_tz::Tz = club.time_zone.parse().unwrap_or(chrono_tz::UTC);
-    // Where clocks skip midnight, the day starts at one.
-    let start = |hour| day.and_hms_opt(hour, 0, 0).and_then(|t| t.and_local_timezone(zone).earliest());
-    start(0).or_else(|| start(1)).map_or_else(Utc::now, |t| t.with_timezone(&Utc))
+    time::moment(Zone::of_club(&club.time_zone), day.and_time(NaiveTime::MIN))
 }
 
 #[allow(clippy::too_many_arguments)]

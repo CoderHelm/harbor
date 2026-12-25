@@ -8,6 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use harbor_core::access::{self as rules, EntryDecision, Facts, Hold, Hours};
+use harbor_core::zone::Zone;
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,8 @@ use crate::change::{Answer, audit, begin_change, event, expected_version, refuse
 use crate::documents;
 use crate::error::{Error, Problem, Result};
 use crate::people;
+use crate::schedule::time;
+use crate::zones;
 
 /// A club, and the clock its business dates are read from.
 #[derive(Clone, FromRow)]
@@ -42,8 +45,7 @@ impl Club {
             .ok_or_else(|| Error::not_found("club"))
     }
     pub fn clock(&self, when: DateTime<Utc>) -> chrono::NaiveDateTime {
-        let zone: chrono_tz::Tz = self.time_zone.parse().unwrap_or(chrono_tz::UTC);
-        when.with_timezone(&zone).naive_local()
+        time::local(Zone::of_club(&self.time_zone), when)
     }
     pub fn today(&self) -> NaiveDate {
         self.clock(Utc::now()).date()
@@ -96,12 +98,13 @@ pub async fn may_enter(db: &mut PgConnection, person: Uuid, club: Uuid, when: Da
 /// What the decision rests on, for many people at once.
 pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: DateTime<Utc>) -> Result<HashMap<Uuid, Facts>> {
     let today = club.clock(when).date();
+    let clock_unsure = clock_unsure(&mut *db, club.id).await?;
     let mut out: HashMap<Uuid, Facts> = sqlx::query_as("SELECT id, status = 'closed' FROM people.person WHERE id = ANY($1)")
         .bind(people)
         .fetch_all(&mut *db)
         .await?
         .into_iter()
-        .map(|(id, closed)| (id, Facts { closed, ..Default::default() }))
+        .map(|(id, closed)| (id, Facts { closed, clock_unsure, ..Default::default() }))
         .collect();
     for (person, why) in blocked(&mut *db, club.id, people, "enter", today).await? {
         if let Some(f) = out.get_mut(&person) {
@@ -178,7 +181,8 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
     .fetch_all(&mut *db)
     .await?;
     // A club without a limit asks only about those whose steps came to the door.
-    let accounts: Vec<Uuid> = rows.iter().filter(|r| r.3 || limit.is_some()).map(|r| r.1).collect();
+    // Whether something is late depends on the day, so nobody is asked while that is not certain.
+    let accounts: Vec<Uuid> = rows.iter().filter(|r| !clock_unsure && (r.3 || limit.is_some())).map(|r| r.1).collect();
     let overdue: HashMap<Uuid, Overdue> = debts::overdue_of(&mut *db, club.id, &accounts, today).await?.into_iter().map(|l| (l.account_id, l)).collect();
     let mut most: HashMap<Uuid, i64> = HashMap::new();
     for (person, account, currency, asked) in rows {
@@ -193,10 +197,20 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
     }
     for (person, papers) in documents::needed(&mut *db, club, people, None, today).await? {
         if let Some(f) = out.get_mut(&person) {
-            f.unsigned = papers.into_iter().filter(|p| p.stops_entry).map(|p| p.title).collect();
+            let counts = |why: &str| !clock_unsure || matches!(why, "never" | "taken_back");
+            f.unsigned = papers.into_iter().filter(|p| p.stops_entry && counts(&p.why)).map(|p| p.title).collect();
         }
     }
     Ok(out)
+}
+
+/// Whether the program and the database disagree about the clock of this club.
+async fn clock_unsure(db: &mut PgConnection, club: Uuid) -> Result<bool> {
+    match zones::certain(db, club).await {
+        Ok(()) => Ok(false),
+        Err(Error::Told(p)) if p.kind == zones::UNSURE => Ok(true),
+        Err(e) => Err(e),
+    }
 }
 
 /// Who is stopped from this at the club on this day, and why.

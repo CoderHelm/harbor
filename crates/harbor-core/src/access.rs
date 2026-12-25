@@ -1,12 +1,14 @@
 //! Who may come in. The server and a door that has lost its link both decide here,
 //! so the two can never disagree about the same facts.
 
-use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Timelike, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, Timelike, Utc};
 use ring::signature::{ED25519, Ed25519KeyPair, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 use uuid::Uuid;
+
+use crate::zone::Zone;
 
 /// Days and hours a plan opens the door, by the club's own clock.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -44,6 +46,8 @@ pub struct Facts {
     /// Papers that must be signed before coming in.
     pub unsigned: Vec<String>,
     pub holds: Vec<Hold>,
+    /// The clock of the club is not certain, so nobody is refused by a day or an hour that may be another one.
+    pub clock_unsure: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -73,8 +77,16 @@ fn clock(minute: u32) -> String {
     format!("{:02}:{:02}", minute / 60, minute % 60)
 }
 
-/// `at` is the club's own clock.
+/// `at` is the club's own clock. While that is not certain, a plan that is good at any hour within a day of it is good now.
 pub fn decide(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
+    let now = decide_at(facts, at);
+    if now.allowed || !facts.clock_unsure {
+        return now;
+    }
+    (-24..=24).map(|h| decide_at(facts, at + Duration::hours(h))).find(|d| d.allowed).unwrap_or(now)
+}
+
+fn decide_at(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
     if facts.closed {
         return EntryDecision::no("closed", "This record is closed.");
     }
@@ -288,9 +300,10 @@ pub fn decide_offline(list: &AllowList, public_key: &[u8], text: &str, now: Date
     match found {
         Err(person) => (person, EntryDecision::no("not_on_list", "Not on the list this door has. Ask at the desk.")),
         Ok(p) => {
-            let zone: chrono_tz::Tz = list.time_zone.parse().unwrap_or(chrono_tz::UTC);
-            let facts = Facts { holds: p.holds.clone(), ..Default::default() };
-            (Some(p.id), decide(&facts, now.with_timezone(&zone).naive_local()))
+            // A machine that does not know this zone yet has no clock to refuse anybody by.
+            let zone: Option<Zone> = list.time_zone.parse().ok();
+            let facts = Facts { holds: p.holds.clone(), clock_unsure: zone.is_none(), ..Default::default() };
+            (Some(p.id), decide(&facts, zone.map_or(now.naive_utc(), |z| now.with_timezone(&z).naive_local())))
         }
     }
 }
@@ -378,6 +391,23 @@ mod tests {
     }
     fn key() -> Ed25519KeyPair {
         Ed25519KeyPair::from_pkcs8(Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap().as_ref()).unwrap()
+    }
+
+    #[test]
+    fn a_clock_that_is_not_certain_refuses_nobody_for_a_day_or_an_hour() {
+        let noon = at("2030-06-05T12:00:00");
+        let says = |facts: Facts| decide(&Facts { clock_unsure: true, ..facts }, noon).reason;
+        let holds = |h: Hold| Facts { holds: vec![h], ..Default::default() };
+        let good = hold("2030-01-01", None);
+        assert_eq!(says(holds(hold("2030-01-01", Some("2030-06-04")))), "ok");
+        assert_eq!(says(holds(hold("2030-06-06", None))), "ok");
+        assert_eq!(says(holds(Hold { hours: vec![Hours { days: vec![3], opens: 780, closes: 1440 }], ..good.clone() })), "ok");
+        assert_eq!(says(holds(Hold { freezes: vec![(day("2030-06-05"), Some(day("2030-06-30")))], ..good.clone() })), "ok");
+        // What no clock changes stays as it is.
+        assert_eq!(says(holds(hold("2030-01-01", Some("2030-06-02")))), "ended");
+        assert_eq!(says(holds(Hold { hours: vec![], ..good.clone() })), "other_club");
+        assert_eq!(says(Facts { blocked: Some("Took a towel.".into()), ..holds(good.clone()) }), "blocked");
+        assert_eq!(says(Facts::default()), "no_membership");
     }
 
     #[test]

@@ -848,6 +848,38 @@ async fn the_desk_is_told_what_to_do(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_is_refused_by_a_clock_that_is_not_certain(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    harbor::db::migrate(db).await.unwrap();
+    let m = member(db, p.ada, &[p.ada], p.club, p.plan, "active").await;
+    let rule = json!({ "club_id": p.club, "owes_limit_minor": 0, "code_seconds": 30, "allow_list_hours": 24, "guest_passes_month": 2, "version": 0 });
+    assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule)).await.status, 200);
+    let a = account(db, p.ada, p.club).await;
+    bill(db, a, 12_900, -30).await;
+    let read = async || p.staff.get(&format!("/v1/desk/people/{}?club_id={}", p.ada, p.club)).await.body;
+    let told = |card: &Value| card["todos"].as_array().unwrap().iter().any(|t| t["code"] == "clock");
+    let card = read().await;
+    assert_eq!((card["decision"]["reason"].as_str(), told(&card)), (Some("owes"), false), "{card}");
+
+    let shift =
+        "UPDATE platform.zone SET offsets = ARRAY(SELECT o + 3600 FROM unnest(offsets) WITH ORDINALITY x(o, n) ORDER BY n) WHERE name = 'America/New_York'";
+    sqlx::query(shift).execute(db).await.unwrap();
+    let card = read().await;
+    assert_eq!((card["decision"]["reason"].as_str(), told(&card)), (Some("ok"), true), "{card}");
+    assert!(card["todos"].as_array().unwrap().iter().any(|t| t["code"] == "owes"), "what they owe is still said: {card}");
+    // A membership that ended long ago is over by any clock.
+    sqlx::query("UPDATE memberships.membership SET ends_on = current_date - 10 WHERE id = $1").bind(m).execute(db).await.unwrap();
+    assert_eq!(read().await["decision"]["reason"], "ended");
+
+    // An update brings the rules together again.
+    sqlx::query("UPDATE memberships.membership SET ends_on = NULL WHERE id = $1").bind(m).execute(db).await.unwrap();
+    harbor::db::migrate(db).await.unwrap();
+    let card = read().await;
+    assert_eq!((card["decision"]["reason"].as_str(), told(&card)), (Some("owes"), false));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_is_said_about_what_is_not_there(pool: PgPool) {
     let p = place(pool).await;
     let none = Uuid::now_v7();

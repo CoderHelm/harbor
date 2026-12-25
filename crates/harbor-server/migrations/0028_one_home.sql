@@ -31,9 +31,12 @@ CREATE TRIGGER text_called_off_only_added_to BEFORE UPDATE OR DELETE OR TRUNCATE
   FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to();
 
 -- The latest day it is at any club. From then on a text that begins that day may have been signed or sent.
+-- What it calls may come with a later step, so it is looked up when it runs.
+SET LOCAL check_function_bodies = off;
 CREATE FUNCTION platform.last_today() RETURNS date LANGUAGE sql STABLE AS $$
-  SELECT coalesce(max((now() AT TIME ZONE c.time_zone)::date), current_date) FROM platform.club c
+  SELECT coalesce(max(platform.local(now(), c.zone_moments, c.zone_offsets)::date), (now() AT TIME ZONE 'UTC')::date) FROM platform.club c
 $$;
+SET LOCAL check_function_bodies = on;
 
 -- The version of a paper that is in effect on a day.
 CREATE FUNCTION documents.live_version(of_template uuid, on_day date) RETURNS uuid LANGUAGE sql STABLE AS $$

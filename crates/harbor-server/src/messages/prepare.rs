@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, Utc};
+use harbor_core::zone::Zone;
 use serde_json::Value;
 use sqlx::types::Json;
 use sqlx::{FromRow, PgConnection};
@@ -16,6 +17,7 @@ use super::{ClubRule, after_quiet, agreed, club_rule, reader};
 use crate::access::Club;
 use crate::auth;
 use crate::error::{Error, Result};
+use crate::schedule::time;
 
 /// A kind of message as it is set up here.
 #[derive(Clone)]
@@ -531,12 +533,11 @@ async fn over_the_limit(db: &mut PgConnection, person: Option<Uuid>, club: &Club
     one_at_a_time(db, person).await?;
     let (sent,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM messages.message WHERE person_id = $1 AND channel = 'email' AND NOT test AND state IN ('waiting', 'sending', 'sent', 'unsure', 'kept', 'would_send') AND NOT kind = ANY($2)
-           AND (created_at AT TIME ZONE $3)::date = ($4 AT TIME ZONE $3)::date",
+           AND created_at >= $3",
     )
     .bind(person)
     .bind(urgent)
-    .bind(&club.time_zone)
-    .bind(now)
+    .bind(crate::desk::day_start(club, club.clock(now).date()))
     .fetch_one(db)
     .await?;
     Ok(sent >= i64::from(rule.most_a_day))
@@ -544,9 +545,8 @@ async fn over_the_limit(db: &mut PgConnection, person: Option<Uuid>, club: &Club
 
 /// When the quiet hours end tomorrow.
 fn next_morning(rule: &ClubRule, club: &Club, now: DateTime<Utc>) -> DateTime<Utc> {
-    let zone: chrono_tz::Tz = club.time_zone.parse().unwrap_or(chrono_tz::UTC);
     let day = club.clock(now).date() + chrono::Days::new(1);
-    day.and_time(rule.quiet_until).and_local_timezone(zone).earliest().map_or(now + Duration::hours(12), |t| t.with_timezone(&Utc))
+    time::moment(Zone::of_club(&club.time_zone), day.and_time(rule.quiet_until))
 }
 
 /// Puts what was kept for a person into one message, once its morning has come.
@@ -651,12 +651,10 @@ pub async fn still(db: &mut PgConnection, holds: Option<&Value>) -> Result<bool>
         .await?);
     }
     if let Some(account) = id("owing") {
-        let late: i64 = sqlx::query_scalar(
-            "SELECT billing.overdue(a.id, (now() AT TIME ZONE c.time_zone)::date + 1) FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1",
-        )
-        .bind(account)
-        .fetch_one(db)
-        .await?;
+        let late: i64 = sqlx::query_scalar("SELECT billing.overdue(a.id, platform.today(a.club_id) + 1) FROM billing.account a WHERE a.id = $1")
+            .bind(account)
+            .fetch_one(db)
+            .await?;
         return Ok(Some(late) == h["minor"].as_i64());
     }
     Ok(true)

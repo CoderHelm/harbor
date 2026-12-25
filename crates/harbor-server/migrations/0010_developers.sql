@@ -94,10 +94,16 @@ CREATE FUNCTION people.adult_on(born date) RETURNS date LANGUAGE sql IMMUTABLE
   RETURN (born - 1 + interval '18 years')::date + 1;
 -- A birthday begins at midnight in the club. For somebody without a home club it begins when the day has come at every
 -- club, so nobody is taken for an adult too early.
-CREATE FUNCTION people.last_zone() RETURNS text LANGUAGE sql STABLE
-  RETURN coalesce((SELECT c.time_zone FROM platform.club c ORDER BY now() AT TIME ZONE c.time_zone LIMIT 1), 'UTC');
-CREATE FUNCTION people.of_age(born date) RETURNS boolean LANGUAGE sql STABLE
-  RETURN people.adult_on(born) <= (now() AT TIME ZONE people.last_zone())::date;
+-- What these call may come with a later step, so it is looked up when they run.
+SET LOCAL check_function_bodies = off;
+-- The day it is at a club. For no club in particular it is the earliest day at any of them.
+CREATE FUNCTION members.day(at_club uuid) RETURNS date LANGUAGE sql STABLE AS $$ SELECT platform.today(at_club) $$;
+CREATE FUNCTION people.of_age(born date) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT people.adult_on(born) <= platform.today(NULL) $$;
+-- The moment a day begins at a club. For no club in particular it is when it has begun at every one.
+CREATE FUNCTION members.day_begins(day date, at_club uuid) RETURNS timestamptz LANGUAGE sql STABLE AS $$
+  SELECT coalesce(max(platform.moment(day::timestamp, c.zone_moments, c.zone_offsets)), day::timestamp AT TIME ZONE 'UTC') FROM platform.club c WHERE at_club IS NULL OR c.id = at_club
+$$;
+SET LOCAL check_function_bodies = on;
 
 -- What staff say about somebody without a birth date. Who said it, when and how they know is in the audit log.
 ALTER TABLE people.person ADD COLUMN adult_said boolean;
@@ -108,22 +114,17 @@ ALTER TABLE people.person ADD COLUMN adult_said boolean;
 -- The rule is written here only: as a view, so counting a whole club is one pass, and as a function for one person.
 CREATE VIEW people.adult_now AS
   SELECT p.id AS person_id,
-    CASE WHEN p.birth_date IS NOT NULL THEN people.adult_on(p.birth_date) <= (now() AT TIME ZONE z.zone)::date
+    CASE WHEN p.birth_date IS NOT NULL THEN people.adult_on(p.birth_date) <= members.day(p.home_club_id)
       WHEN p.adult_said IS NOT NULL THEN p.adult_said
       ELSE NOT EXISTS (SELECT 1 FROM people.relationship r WHERE r.to_person_id = p.id AND r.kind IN ('guardian', 'caregiver'))
        AND NOT EXISTS (SELECT 1 FROM people.household_member h WHERE h.person_id = p.id AND h.role = 'child')
        AND (p.category IS NULL OR p.category !~* '\m(child|children|kids?|juniors?|youths?|teens?|minors?|infants?|bab(y|ies)|toddlers?)\M')
     END AS adult,
     -- the moment the birthday begins, when there is a birth date
-    people.adult_on(p.birth_date)::timestamp AT TIME ZONE z.zone AS adult_from
-  FROM people.person p LEFT JOIN platform.club h ON h.id = p.home_club_id
-    CROSS JOIN LATERAL (SELECT coalesce(h.time_zone, (SELECT people.last_zone())) AS zone) z;
+    members.day_begins(people.adult_on(p.birth_date), p.home_club_id) AS adult_from
+  FROM people.person p;
 CREATE FUNCTION people.is_adult(who people.person) RETURNS boolean LANGUAGE sql STABLE
   RETURN (SELECT a.adult FROM people.adult_now a WHERE a.person_id = (who).id);
-
--- The day it is at a club. For no club in particular it is the earliest day at any of them.
-CREATE FUNCTION members.day(at_club uuid) RETURNS date LANGUAGE sql STABLE
-  RETURN (SELECT coalesce(min((now() AT TIME ZONE c.time_zone)::date), current_date) FROM platform.club c WHERE at_club IS NULL OR c.id = at_club);
 
 -- Whether staff have stopped this person from signing in. There is one sign-in for every club, so one club is enough.
 CREATE FUNCTION people.kept_out(who uuid) RETURNS boolean LANGUAGE sql STABLE

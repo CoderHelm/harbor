@@ -523,14 +523,14 @@ pub async fn needed(db: &mut PgConnection, club: &Club, people: &[Uuid], activit
            CASE WHEN last.day IS NULL THEN coalesce(lost.why, 'never') WHEN last.day + make_interval(months => r.renew_months) <= $3 THEN 'ran_out' ELSE 'new_text' END AS why
          FROM documents.requirement r JOIN documents.template t ON t.id = r.template_id
          JOIN documents.template_version v ON v.id = documents.live_version(t.id, $3)
-         JOIN people.person p ON p.id = ANY($1)
-         LEFT JOIN LATERAL (SELECT (d.created_at AT TIME ZONE $4)::date AS day, d.template_version_id FROM documents.document d
+         JOIN people.person p ON p.id = ANY($1) JOIN platform.club z ON z.id = $2
+         LEFT JOIN LATERAL (SELECT platform.local(d.created_at, z.zone_moments, z.zone_offsets)::date AS day, d.template_version_id FROM documents.document d
            WHERE d.person_id = p.id AND d.template_id = t.id AND d.signed_name IS NOT NULL AND NOT (d.signed_as = 'guardian' AND coalesce(people.of_age(p.birth_date), false))
              AND NOT EXISTS (SELECT 1 FROM documents.withdrawal w WHERE w.document_id = d.id) ORDER BY d.created_at DESC LIMIT 1) last ON true
-         LEFT JOIN LATERAL (SELECT (d.created_at AT TIME ZONE $4)::date AS day, CASE WHEN w.document_id IS NOT NULL THEN 'taken_back' ELSE 'grown_up' END AS why
+         LEFT JOIN LATERAL (SELECT platform.local(d.created_at, z.zone_moments, z.zone_offsets)::date AS day, CASE WHEN w.document_id IS NOT NULL THEN 'taken_back' ELSE 'grown_up' END AS why
            FROM documents.document d LEFT JOIN documents.withdrawal w ON w.document_id = d.id WHERE d.person_id = p.id AND d.template_id = t.id AND d.signed_name IS NOT NULL
            ORDER BY d.created_at DESC LIMIT 1) lost ON true
-         WHERE r.ended_at IS NULL AND (r.club_id IS NULL OR r.club_id = $2) AND (r.activity IS NULL OR lower(r.activity) = lower($5))
+         WHERE r.ended_at IS NULL AND (r.club_id IS NULL OR r.club_id = $2) AND (r.activity IS NULL OR lower(r.activity) = lower($4))
            AND (r.age_from IS NULL OR p.birth_date <= $3::date - make_interval(years => r.age_from))
            AND (r.age_to IS NULL OR p.birth_date > $3::date - make_interval(years => r.age_to + 1))
            AND (r.plan_id IS NULL OR EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
@@ -541,7 +541,6 @@ pub async fn needed(db: &mut PgConnection, club: &Club, people: &[Uuid], activit
     .bind(people)
     .bind(club.id)
     .bind(today)
-    .bind(&club.time_zone)
     .bind(activity)
     .fetch_all(db)
     .await?;

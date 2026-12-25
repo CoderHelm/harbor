@@ -28,9 +28,9 @@ pub struct DeskMoney {
     pub days: i32,
 }
 
-const WAITING: &str = "SELECT x.id, x.desk, x.number, x.how, x.reference, x.amount_minor, x.currency, x.taken_on, (now() AT TIME ZONE c.time_zone)::date - x.taken_on AS days
+const WAITING: &str = "SELECT x.id, x.desk, x.number, x.how, x.reference, x.amount_minor, x.currency, x.taken_on, platform.local(now(), c.zone_moments, c.zone_offsets)::date - x.taken_on AS days
   FROM (SELECT d.id, d.club_id, p.name AS desk, NULL::bigint AS number, 'cash' AS how, NULL::text AS reference, d.counted_minor - d.float_minor AS amount_minor, d.currency::text AS currency,
-      (d.closed_at AT TIME ZONE z.time_zone)::date AS taken_on
+      platform.local(d.closed_at, z.zone_moments, z.zone_offsets)::date AS taken_on
     FROM desk.drawer d JOIN access.point p ON p.id = d.point_id JOIN platform.club z ON z.id = d.club_id WHERE d.closed_at IS NOT NULL AND d.counted_minor <> d.float_minor
     UNION ALL
     SELECT sp.id, s.club_id, p.name, s.number, sp.method, sp.reference, sp.amount_minor, s.currency::text, s.sold_on

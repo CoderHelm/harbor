@@ -132,7 +132,7 @@ pub async fn told(db: &mut PgConnection, run: Uuid, today: NaiveDate) -> Result<
     .await?)
 }
 
-pub(super) const SENDING: &str = "WITH sending AS (SELECT r.club_id, r.sends_from, r.price_days, r.old_prices, r.old_prices_at, (now() AT TIME ZONE c.time_zone)::date AS today, (r.sends_from AT TIME ZONE c.time_zone)::date AS since
+pub(super) const SENDING: &str = "WITH sending AS (SELECT r.club_id, r.sends_from, r.price_days, r.old_prices, r.old_prices_at, platform.local(now(), c.zone_moments, c.zone_offsets)::date AS today, platform.local(r.sends_from, c.zone_moments, c.zone_offsets)::date AS since
    FROM messages.club_rule r JOIN platform.club c ON c.id = r.club_id WHERE r.sends_from <= now())";
 
 /// Looks at everything that comes up. Safe to run at any time and twice at once.

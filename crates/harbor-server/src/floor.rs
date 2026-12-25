@@ -148,15 +148,14 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtDes
            b.class, b.class_starts_local, e.machine_id IS NULL AND e.happened_at > now() - interval '9 minutes' AS fresh
          FROM page e LEFT JOIN people.person p ON p.id = e.person_id LEFT JOIN access.guest_pass g ON g.id = e.guest_pass_id
          LEFT JOIN people.person_photo ph ON ph.person_id = e.person_id
-         LEFT JOIN LATERAL (SELECT coalesce(s.title, o.name, a.name) AS class, to_char(s.starts_at AT TIME ZONE $3, 'YYYY-MM-DD\"T\"HH24:MI') AS class_starts_local
-           FROM bookings.booking k JOIN bookings.session s ON s.id = k.session_id JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
+         LEFT JOIN LATERAL (SELECT coalesce(s.title, o.name, a.name) AS class, to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS class_starts_local
+           FROM bookings.booking k JOIN bookings.session s ON s.id = k.session_id JOIN platform.club c ON c.id = s.club_id JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
            WHERE k.person_id = e.person_id AND s.club_id = $1 AND s.state = 'published' AND k.state IN ('booked', 'attended')
              AND s.starts_at BETWEEN e.happened_at - interval '30 minutes' AND e.happened_at + interval '3 hours' ORDER BY s.starts_at LIMIT 1) b ON true
          ORDER BY e.happened_at DESC, e.id DESC",
     )
     .bind(club.id)
     .bind(start)
-    .bind(&club.time_zone)
     .fetch_all(&mut *db)
     .await?;
     let in_today = sqlx::query_scalar(

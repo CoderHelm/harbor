@@ -3,7 +3,8 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Duration, NaiveTime, Utc};
+use chrono::{DateTime, NaiveTime, Utc};
+use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{FromRow, PgConnection};
@@ -17,6 +18,7 @@ use crate::change::{Answer, Secret, audit, begin_change, event, expected_version
 use crate::error::{Error, Problem, Result};
 use crate::outside::check_url;
 use crate::people;
+use crate::schedule::time;
 
 pub mod editor;
 pub mod facts;
@@ -317,8 +319,7 @@ fn after_quiet(q: &ClubRule, club: &Club, now: DateTime<Utc>) -> DateTime<Utc> {
         return now;
     }
     let day = if t < until { clock.date() } else { clock.date() + chrono::Days::new(1) };
-    let zone: chrono_tz::Tz = club.time_zone.parse().unwrap_or(chrono_tz::UTC);
-    day.and_time(until).and_local_timezone(zone).earliest().map_or(now + Duration::hours(1), |t| t.with_timezone(&Utc))
+    time::moment(Zone::of_club(&club.time_zone), day.and_time(until))
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]

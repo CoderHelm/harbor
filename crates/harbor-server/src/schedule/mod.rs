@@ -24,7 +24,7 @@ use std::time::Instant;
 
 use axum::http::StatusCode;
 use chrono::NaiveDate;
-use chrono_tz::Tz;
+use harbor_core::zone::Zone;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -171,7 +171,7 @@ pub async fn event(tx: &mut PgConnection, by: &By, kind: &str, subject: (&str, U
 pub struct Site {
     pub id: Uuid,
     pub name: String,
-    pub zone: Tz,
+    pub zone: Zone,
     pub currency: String,
 }
 

@@ -81,3 +81,4 @@ pub mod updates;
 pub mod watch;
 pub mod web;
 pub mod webhooks;
+pub mod zones;

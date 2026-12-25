@@ -661,9 +661,12 @@ $$;
 
 -- The day something was made, by the clock of its club. Without a club it is the latest day at any of them, so
 -- that nothing is ever deleted a day early.
+-- What it calls may come with a later step, so it is looked up when it runs.
+SET LOCAL check_function_bodies = off;
 CREATE FUNCTION documents.day_of(made timestamptz, club uuid) RETURNS date LANGUAGE sql STABLE AS $$
-  SELECT coalesce(max((made AT TIME ZONE c.time_zone)::date), made::date) FROM platform.club c WHERE club IS NULL OR c.id = club
+  SELECT coalesce(max(platform.local(made, c.zone_moments, c.zone_offsets)::date), (made AT TIME ZONE 'UTC')::date) FROM platform.club c WHERE club IS NULL OR c.id = club
 $$;
+SET LOCAL check_function_bodies = on;
 
 -- The first day a paper may be deleted. Empty while a membership goes on or something holds it.
 CREATE FUNCTION documents.kept_until(who uuid, what text, day date) RETURNS date LANGUAGE sql STABLE AS $$
@@ -1030,13 +1033,16 @@ BEGIN
 END $$;
 
 -- Whom a desk knows: the people of its own clubs, whoever was there in the last day, and those whose plan opens every club.
+-- What it calls may come with a later step, so it is looked up when it runs.
+SET LOCAL check_function_bodies = off;
 CREATE FUNCTION access.at_desk(who uuid, known uuid[], desks uuid[]) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT people.at_clubs(who, known)
     OR EXISTS (SELECT 1 FROM access.entry WHERE person_id = who AND (desks IS NULL OR club_id = ANY(desks)) AND happened_at > now() - interval '1 day')
     OR (cardinality(desks) IS DISTINCT FROM 0 AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
          JOIN access.plan_access a ON a.plan_id = m.plan_id AND a.every_club WHERE mp.person_id = who AND m.state = 'active' AND (mp.ends_on IS NULL
-           OR mp.ends_on >= (SELECT (now() AT TIME ZONE c.time_zone)::date FROM platform.club c WHERE c.id = m.club_id))))
+           OR mp.ends_on >= platform.today(m.club_id))))
 $$;
+SET LOCAL check_function_bodies = on;
 
 -- Which staff may do something at a club, by a role of their own or through a group. Without a club it is those who may at every one.
 CREATE FUNCTION platform.staff_who_may(needed text, club uuid) RETURNS SETOF uuid LANGUAGE sql STABLE AS $$
