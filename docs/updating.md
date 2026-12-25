@@ -54,7 +54,7 @@ Countries change their clocks, sometimes with a few weeks' notice. Harbor carrie
 
 Until an install is updated, both go on with the rules they have. If your country announces a change, install the newest release before the day it takes effect. Otherwise Harbor is off by the difference from that day on: days begin at the wrong time, and so do bills and classes.
 
-Once an hour Harbor compares the clock of every club in the program and in the database. If they do not agree, the page shows the clubs, you get the alarm `zone_rules`, and nothing is billed at those clubs until they do. Installing the newest update brings them together again. If it does not, [open an issue](https://github.com/CoderHelm/harbor/issues).
+Once an hour Harbor compares the clock of every club in the program and in the database. If they do not agree, the page names them, you get the alarm `zone_rules`, and nothing is billed at those clubs until they do. Installing the newest update brings them together again. If there is none, [open an issue](https://github.com/CoderHelm/harbor/issues).
 
 ## Failed updates
 

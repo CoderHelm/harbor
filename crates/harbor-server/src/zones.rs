@@ -100,7 +100,7 @@ pub async fn certain(db: &mut PgConnection, club: Uuid) -> Result<()> {
         409,
         UNSURE,
         format!(
-            "Harbor and its database do not agree on the clock at {name}, so nothing is billed there. Install the newest update. If this stays, open an issue."
+            "Harbor and its database do not agree on the clock at {name}, so nothing is billed there. Install the newest update. If there is none, open an issue."
         ),
     ))
 }
