@@ -15,6 +15,7 @@ use crate::app::App;
 use crate::auth::{Caller, overlap};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
+use crate::emails;
 use crate::error::{Error, Problem, Result};
 use crate::lists;
 use crate::people_find;
@@ -250,6 +251,9 @@ pub struct Contact {
     pub postal_code: Option<String>,
     pub country: Option<String>,
     pub is_primary: bool,
+    /// Whether a person at the club decided that this email is theirs. Until then they act for nobody new with it, and for
+    /// nobody at all when a key, a feed or the member brought it. Null for what is no email.
+    pub decided: Option<bool>,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -275,6 +279,8 @@ pub struct Relation {
     /// Whether this person holds the rights, or the other one does.
     pub holds: bool,
     pub ends_on: Option<NaiveDate>,
+    /// Nobody at the club has confirmed these rights yet. Do not act on them, such as when a child is picked up.
+    pub unconfirmed: bool,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -362,6 +368,10 @@ pub struct Profile {
     pub last_name: String,
     pub preferred_name: Option<String>,
     pub birth_date: Option<NaiveDate>,
+    /// What staff said when there is no birth date. Null when nobody said anything.
+    pub adult_said: Option<bool>,
+    /// Whether they count as an adult today: by the birth date, else by what staff said, else by the rest of the record.
+    pub adult: bool,
     pub category: Option<String>,
     pub home_club_id: Option<Uuid>,
     pub home_club: Option<String>,
@@ -390,9 +400,9 @@ pub async fn now(db: &mut PgConnection, id: Uuid) -> Result<Uuid> {
     row.map(|r| r.0).ok_or_else(|| Error::not_found("person"))
 }
 
-async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile> {
+pub(crate) async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile> {
     let sql = format!(
-        "SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.category, p.home_club_id,
+        "SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.adult_said, people.is_adult(p) AS adult, p.category, p.home_club_id,
            (SELECT name FROM platform.club WHERE id = p.home_club_id) AS home_club, p.status, p.joined_on, p.version
          FROM people.person p WHERE p.id = $1 {}",
         if lock { "FOR UPDATE" } else { "" }
@@ -429,7 +439,8 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let id = known_at(&mut db, id, &mine).await?;
     let profile = profile(&mut db, id, false).await?;
     let contacts: Vec<Contact> = sqlx::query_as(
-        "SELECT id, kind, value, label, line1, line2, city, region, postal_code, country::text AS country, is_primary
+        "SELECT id, kind, value, label, line1, line2, city, region, postal_code, country::text AS country, is_primary,
+           CASE WHEN kind = 'email' THEN lower(value) <> ALL(people.undecided_emails($1)) END AS decided
          FROM people.person_contact WHERE person_id = $1 AND ended_at IS NULL
          ORDER BY array_position(ARRAY['email', 'phone', 'address'], kind), is_primary DESC, id",
     )
@@ -448,11 +459,11 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     .fetch_all(&mut *db)
     .await?;
     let relationships: Vec<Relation> = sqlx::query_as(
-        "SELECT r.id, k.name AS reads, p.id AS person_id, p.first_name, p.last_name, r.rights, true AS holds, r.ends_on
+        "SELECT r.id, k.name AS reads, p.id AS person_id, p.first_name, p.last_name, r.rights, true AS holds, r.ends_on, NOT r.confirmed AND r.rights <> '{}' AS unconfirmed
          FROM people.relationship r JOIN people.relationship_kind k ON k.code = r.kind JOIN people.person p ON p.id = r.to_person_id
          WHERE r.from_person_id = $1 AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL))
          UNION ALL
-         SELECT r.id, k.inverse_name, p.id, p.first_name, p.last_name, r.rights, false, r.ends_on
+         SELECT r.id, k.inverse_name, p.id, p.first_name, p.last_name, r.rights, false, r.ends_on, NOT r.confirmed AND r.rights <> '{}'
          FROM people.relationship r JOIN people.relationship_kind k ON k.code = r.kind JOIN people.person p ON p.id = r.from_person_id
          WHERE r.to_person_id = $1 AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL))
          ORDER BY holds DESC, first_name, id",
@@ -526,9 +537,11 @@ fn flags(who: &Profile, memberships: &[Membership], accounts: &[Account], ties: 
         let amount = harbor_core::money::format(a.owes_minor, &a.currency);
         add("stop", "owes", format!("Owes {amount} {} at {}.", a.currency, a.club));
     }
-    let child = who.birth_date.and_then(|b| age(b, today)).is_some_and(|a| a < 18);
-    if child && !ties.iter().any(|t| !t.holds && t.rights.iter().any(|r| r == "sign_for")) {
-        add("warn", "no_guardian", "Under 18 with nobody recorded who can sign for them.".into());
+    let signs: Vec<&Relation> = ties.iter().filter(|t| !t.holds && t.rights.iter().any(|r| r == "sign_for")).collect();
+    if !who.adult && signs.iter().all(|t| t.unconfirmed) {
+        let says =
+            if signs.is_empty() { "A child with nobody recorded who can sign for them." } else { "Nobody has confirmed yet who can sign for this child." };
+        add("warn", "no_guardian", says.into());
     }
     for m in memberships.iter().map(|m| (&m.terms, &m.freezes)) {
         let (t, freezes) = m;
@@ -611,7 +624,7 @@ async fn club_exists(db: &mut PgConnection, club: Option<Uuid>) -> Result<()> {
     Ok(())
 }
 
-/// Add a person.
+/// Add a person. Their email counts as decided only when somebody adds them who signed in within the last ten minutes.
 #[utoipa::path(post, path = "/v1/people", operation_id = "addPerson", tag = "People", request_body = NewPerson,
     responses((status = 201, body = Profile), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPerson>) -> Result<Answer> {
@@ -660,10 +673,52 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     }
     let made = profile(tx, id, false).await?;
     let actor = caller.actor();
+    // Without a fresh sign-in the record is made all the same, and the email opens nothing for others until it is confirmed.
+    if caller.proved_person().is_ok() {
+        emails::keep(tx, id, email.as_slice(), &actor).await?;
+    }
     audit(tx, &actor, "person.created", ("person", id), Some(id), None, Some(serde_json::to_value(&made)?)).await?;
     event(tx, &actor, "person.created", ("person", id), made.version, json!({})).await?;
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     change.finish(&app, answer).await
+}
+
+pub(crate) async fn adult(db: &mut PgConnection, id: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT people.is_adult(p) FROM people.person p WHERE id = $1").bind(id).fetch_one(db).await?)
+}
+
+/// How somebody counts before a change that can make an adult or a child of them.
+pub(crate) struct Standing {
+    adult: bool,
+    /// They can sign in, or somebody holds rights over them, which begin to count the moment they are a child.
+    matters: bool,
+}
+
+/// In the order everybody takes them, so that two who want the same ones never wait for each other.
+pub(crate) async fn lock(db: &mut PgConnection, people: &[Uuid]) -> Result<()> {
+    sqlx::query("SELECT 1 FROM people.person WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(people).execute(db).await?;
+    Ok(())
+}
+
+/// Locked first, so that two changes cannot each see a child and make an adult together.
+pub(crate) async fn counts_as(db: &mut PgConnection, id: Uuid) -> Result<Standing> {
+    lock(db, &[id]).await?;
+    let (adult, matters) =
+        sqlx::query_as("SELECT people.is_adult(p), people.could_sign_in(p) OR people.held_by(p.id) <> '{}' FROM people.person p WHERE id = $1")
+            .bind(id)
+            .fetch_one(db)
+            .await?;
+    Ok(Standing { adult, matters })
+}
+
+/// An adult signs in alone, and nobody acts for them any more. So whatever makes a child an adult asks for somebody who
+/// just signed in, and whatever makes a child of somebody who can sign in, or whom somebody holds rights over, asks for a person.
+pub(crate) async fn turned(db: &mut PgConnection, caller: &Caller, id: Uuid, was: &Standing) -> Result<()> {
+    match (was.adult, adult(db, id).await?) {
+        (false, true) => caller.proved_person(),
+        (true, false) if was.matters => caller.person().map(|_| ()),
+        _ => Ok(()),
+    }
 }
 
 /// Only the fields you send are changed. Send an empty text to clear one.
@@ -678,9 +733,11 @@ pub struct PersonChange {
     pub home_club_id: Option<Uuid>,
 }
 
-/// Change a person. Needs `If-Match` with the version you read.
+/// Change a person. Needs `If-Match` with the version you read. Another birth date than the one that is there, and anything
+/// that makes an adult of somebody who counts as a child, takes a person who signed in within the last ten minutes. What
+/// makes a child of somebody who can sign in, or whom somebody holds rights over, takes a person.
 #[utoipa::path(patch, path = "/v1/people/{id}", operation_id = "changePerson", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = PersonChange,
-    responses((status = 200, body = Profile), (status = 412, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 200, body = Profile), (status = 403, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<PersonChange>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
     let expected = change::expected_version(&headers)?;
@@ -714,6 +771,10 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         Some(v) => Some(v.parse().map_err(|_| Error::invalid("birth_date", "This is not a date like 2030-01-31."))?),
     };
     birth(birth_date)?;
+    if before.birth_date.is_some() && birth_date != before.birth_date {
+        caller.proved_person()?;
+    }
+    let was = counts_as(tx, id).await?;
     club_exists(tx, body.home_club_id).await?;
     sqlx::query(
         "UPDATE people.person SET first_name = $2, last_name = $3, preferred_name = $4, birth_date = $5, category = $6,
@@ -728,6 +789,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     .bind(body.home_club_id.or(before.home_club_id))
     .execute(&mut **tx)
     .await?;
+    turned(tx, &caller, id, &was).await?;
     let after = profile(tx, id, false).await?;
     let (old, new) = differences(&before, &after)?;
     if new.is_empty() {
@@ -750,7 +812,7 @@ fn differences(before: &Profile, after: &Profile) -> Result<(Fields, Fields)> {
     let (Value::Object(a), Value::Object(b)) = (serde_json::to_value(before)?, serde_json::to_value(after)?) else {
         return Ok(Default::default());
     };
-    let differs = |k: &String| k != "version" && k != "home_club_id" && a.get(k) != b.get(k);
+    let differs = |k: &String| !["version", "home_club_id", "adult"].contains(&k.as_str()) && a.get(k) != b.get(k);
     let pick = |m: &Fields| m.iter().filter(|(k, _)| differs(k)).map(|(k, v)| (k.clone(), v.clone())).collect::<Fields>();
     Ok((pick(&a), pick(&b)))
 }
