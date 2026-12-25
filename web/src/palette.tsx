@@ -15,11 +15,11 @@ export function Palette({ onClose }: { onClose: () => void }) {
   const search = useDeferredValue(text.trim());
   const go = useNavigate();
   const list = useId();
-  const session = useSession().data;
+  const session = useSession().data, members = may(session, ["people.read"]);
   const people = useQuery({
     queryKey: ["people", "find", search],
     queryFn: () => ask(api.GET("/v1/people", { params: { query: { search, limit: 8 } } })),
-    enabled: search.length > 1 && may(session, ["people.read"]),
+    enabled: search.length > 1 && members,
     placeholderData: keepPreviousData,
   });
   // Before the page is taken away, so focus goes back to where it was.
@@ -42,8 +42,8 @@ export function Palette({ onClose }: { onClose: () => void }) {
   return (
     <dialog ref={box} className="palette" aria-label="Search" onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => e.target === box.current && onClose()}>
       <input
-        autoFocus role="combobox" aria-expanded="true" aria-controls={list} aria-activedescendant={all.length ? `${list}-${chosen}` : undefined} aria-label="Find a member or a page"
-        placeholder="Name, email, phone or card number" value={text} autoComplete="off" spellCheck={false}
+        autoFocus role="combobox" aria-expanded="true" aria-controls={list} aria-activedescendant={all.length ? `${list}-${chosen}` : undefined} aria-label={members ? "Find a member or a page" : "Find a page"}
+        placeholder={members ? "Name, email, phone or card number" : "Name of a page"} value={text} autoComplete="off" spellCheck={false}
         onChange={(e) => { setText(e.target.value); setAt(0); }} onKeyDown={press}
       />
       <ul id={list} role="listbox" aria-label="Results">{all.map(option)}</ul>

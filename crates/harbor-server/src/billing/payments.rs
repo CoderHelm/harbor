@@ -20,6 +20,7 @@ use sqlx::{Connection, FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::desk::Sight;
 use super::failures::{COLLECTS_UNTIL, MISSING_SINCE};
 use super::invoices::{self, Payer, hold, limit, put, reason, settle};
 use super::ledger::{self, PAYER, Post, post};
@@ -28,7 +29,7 @@ use super::provider::{
     RefundOutcome, What,
 };
 use super::settings::{self, Club};
-use super::{debts, failures, harbor, matching, pay_links, provider_said, stops, terminals};
+use super::{accounts, debts, failures, harbor, matching, pay_links, provider_said, stops, terminals};
 use crate::app::{App, Job, Work};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, event};
@@ -2408,9 +2409,9 @@ pub struct PaymentRow {
     pub cause: String,
     pub decline_text: Option<String>,
     pub reference: Option<String>,
-    /// What happened that a person should look at.
+    /// What happened that a person should look at. Without `billing.write` at its club, whether they may pay another way now.
     pub look: Option<String>,
-    /// What a person has to do about a payment nobody knows the end of.
+    /// What a person has to do about a payment nobody knows the end of. Only with `billing.write` at its club.
     #[sqlx(skip)]
     pub to_do: Option<String>,
     /// The provider's number for it, from somebody who found it there while Harbor waits for the notice.
@@ -2436,6 +2437,15 @@ pub struct PaymentRow {
     pub asked_at: Option<String>,
     #[serde(skip)]
     pub asked_with: Option<String>,
+    #[serde(skip)]
+    pub decline_code: Option<String>,
+    /// Somebody let go of it, and nobody knows how it ended.
+    #[serde(skip)]
+    pub let_go: bool,
+    #[serde(skip)]
+    pub disputed: bool,
+    #[serde(skip)]
+    pub taken_back: bool,
 }
 
 impl PaymentRow {
@@ -2520,7 +2530,10 @@ fn rows() -> String {
         "SELECT p.id, p.club_id, p.account_id, a.person_id, {PAYER} AS payer, p.how, m.label, p.amount_minor, p.taken_minor,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state <> 'failed') AS refunded_minor,
            p.currency::text AS currency, p.state, p.cause, p.decline_text, p.reference, p.look, p.found_ref, {COLLECTS_UNTIL} AS collects_until, {MISSING_SINCE} AS missing_since, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
-           (SELECT time_zone FROM platform.club WHERE id = p.club_id) AS time_zone, {late} AS late, p.terminal_id, {asked_at} AS asked_at, {asked_with} AS asked_with
+           (SELECT time_zone FROM platform.club WHERE id = p.club_id) AS time_zone, {late} AS late, p.terminal_id, {asked_at} AS asked_at, {asked_with} AS asked_with, p.decline_code,
+           EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id AND f.code = 'let_go') AND p.state <> 'paid' AS let_go,
+           EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open') AS disputed,
+           EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'lost' AND d.counted_minor > 0) AS taken_back
          FROM billing.payment p JOIN billing.account a ON a.id = p.account_id LEFT JOIN billing.payment_method m ON m.id = p.method_id"
     )
 }
@@ -2531,10 +2544,14 @@ pub struct PaymentPage {
     pub next: Option<Uuid>,
 }
 
-/// Find payments, newest first.
+/// Find payments, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.
 #[utoipa::path(get, path = "/v1/payments", operation_id = "findPayments", tag = "Billing", params(PaymentFind), responses((status = 200, body = PaymentPage)))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<PaymentFind>) -> Result<Json<PaymentPage>> {
-    let clubs = caller.clubs("billing.read")?;
+    let right = match q.account_id {
+        Some(account) => accounts::shown_by(&mut *app.pool.acquire().await?, account).await?,
+        None => "billing.read",
+    };
+    let clubs = caller.clubs(right)?;
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let states = match q.state.as_deref() {
         None | Some("" | "look") => None,
@@ -2563,8 +2580,8 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Paymen
     let more = payments.len() as i64 > limit;
     payments.truncate(limit as usize);
     let next = payments.last().filter(|_| more).map(|p| p.id);
-    let now = Utc::now();
-    Ok(Json(PaymentPage { payments: payments.into_iter().map(|p| p.told_at(now)).collect(), next }))
+    let (now, sight) = (Utc::now(), Sight::of(&caller));
+    Ok(Json(PaymentPage { payments: payments.into_iter().map(|p| sight.row(p.told_at(now))).collect(), next }))
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -2653,10 +2670,11 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Payment> {
 /// One payment, with what it paid for and what was given back.
 #[utoipa::path(get, path = "/v1/payments/{id}", operation_id = "readPayment", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Payment), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Payment>> {
-    caller.need_any(&["billing.read"])?;
-    let payment = one(&mut *app.pool.acquire().await?, id).await?;
-    caller.need_of("billing.read", payment.row.club_id, "payment")?;
-    Ok(Json(payment))
+    caller.need_any(&["accounts.read"])?;
+    let mut db = app.pool.acquire().await?;
+    let payment = one(&mut db, id).await?;
+    caller.need_of(accounts::shown_by(&mut db, payment.row.account_id).await?, payment.row.club_id, "payment")?;
+    Ok(Json(Sight::of(&caller).payment(payment)))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

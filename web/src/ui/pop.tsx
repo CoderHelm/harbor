@@ -10,10 +10,15 @@ export function Pop({ at, end, onClose, children, className = "", ...rest }: HTM
   useLayoutEffect(() => {
     const pop = box.current!;
     pop.showPopover();
+    let over: boolean | undefined;
     const place = () => {
       const a = at.current?.getBoundingClientRect(), p = pop.getBoundingClientRect();
       if (!a) return;
-      const over = a.bottom + 4 + p.height > window.innerHeight - 8 && a.top - 4 - p.height > 8;
+      const below = window.innerHeight - a.bottom - 12, above = a.top - 12;
+      // A list grows and shrinks while one types, so it keeps the side it opened on.
+      over ??= (pop.classList.contains("finder") ? 400 : p.height) > below && above > below;
+      pop.style.setProperty("--room", `${Math.max(120, over ? above : below)}px`);
+      pop.classList.toggle("above", over);
       pop.style.top = `${over ? a.top - 4 - p.height : a.bottom + 4}px`;
       pop.style.left = `${Math.max(8, Math.min(end ? a.right - p.width : a.left, window.innerWidth - p.width - 8))}px`;
     };
@@ -29,7 +34,7 @@ export function Pop({ at, end, onClose, children, className = "", ...rest }: HTM
   return <div {...rest} ref={box} popover="manual" className={`pop ${className}`}>{children}</div>;
 }
 
-export type Action = { name: string; do?: () => void; to?: string; /** Starts a new group. */ line?: boolean; /** For a menu that chooses one of several. */ on?: boolean; /** A second line. */ note?: string };
+export type Action = { name: string; do?: () => void; to?: string; /** Starts a new group. */ line?: boolean; /** The same, with a name over it. */ group?: string; /** For a menu that chooses one of several. */ on?: boolean; /** A second line. */ note?: string };
 
 /** A button with a menu. Arrows move, typing jumps, Escape goes back to the button. `look` is the class of the button, and `label` its name when `words` are not enough. */
 export function Menu({ label, words, look = "button plain", items, end = true }: { label?: string; words: ReactNode; look?: string; items: Action[]; end?: boolean }) {
@@ -69,7 +74,7 @@ export function Menu({ label, words, look = "button plain", items, end = true }:
             const inside = <>{i.note ? <span>{i.name}<small>{i.note}</small></span> : i.name}{i.on && <Icon name="check" size={16} />}</>;
             return (
               <Fragment key={i.name}>
-                {i.line && <hr />}
+                {i.group ? <p role="presentation">{i.group}</p> : i.line && <hr />}
                 {i.to ? <Link {...said} to={i.to} onClick={() => setOpen(false)}>{inside}</Link> : <button type="button" {...said} onClick={() => { close(); i.do?.(); }}>{inside}</button>}
               </Fragment>
             );
@@ -95,9 +100,9 @@ export function useOptions(length: number, choose: (n: number) => void) {
 export type Option = { value: string; name: string; note?: string };
 
 /** A list to choose one thing from, with a field to type in when it is long. */
-export function Options({ at, end, label, options, value, onChoose, onClose }: { at: RefObject<HTMLElement | null>; end?: boolean; label: string; options: Option[]; value?: string; onChoose: (value: string) => void; onClose: () => void }) {
+export function Options({ at, end, label, options, find, value, onChoose, onClose }: { at: RefObject<HTMLElement | null>; end?: boolean; label: string; options: Option[]; /** The field is there also when the list is short, since it grows. */ find?: boolean; value?: string; onChoose: (value: string) => void; onClose: () => void }) {
   const [text, setText] = useState("");
-  const long = options.length > 8;
+  const long = find || options.length > 8;
   const shown = options.filter((o) => o.name.toLowerCase().includes(text.trim().toLowerCase()));
   const o = useOptions(shown.length, (n) => { onClose(); onChoose(shown[n]!.value); });
   const id = useId();

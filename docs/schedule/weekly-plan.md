@@ -12,13 +12,13 @@ You set the time of a class once. Harbor puts it on the schedule each week, and 
 
 ## Add a weekly class
 
-1. Open **Schedule**, **Weekly plan** and press **Add a weekly class**.
+1. Open **Calendar**, **Edit the usual week** and press **Add a weekly class**.
 2. Choose the class, the days of the week and the time.
 3. Choose the first day and, if there is one, the last.
 4. Choose the room and the coach.
 5. Press **Add every week**.
 
-![Weekly classes, each with its day, time, room and the dates it runs](../images/weekly-light.webp)
+![The usual week, each with its day, time, room and the dates it runs](../images/weekly-light.webp)
 
 The time is the one on the club's own clock. It stays the same when the clocks change.
 
@@ -26,7 +26,7 @@ The time is the one on the club's own clock. It stays the same when the clocks c
 
 New dates are **planned**. Only staff see them. To open them:
 
-1. Open **Schedule** and press **Publish**.
+1. Open **Calendar** and press **Publish**.
 2. Choose the days, and everything or one kind of class.
 3. Read the list. What needs a look, such as a class without a coach, comes first.
 4. Press **Publish**.
@@ -38,4 +38,4 @@ If you want each date to be open at once, tick **People can see and book each on
 ## Change or end a weekly class
 
 - **Change the time, the room or the coach:** open one of its classes in the timetable, press **Change** and choose **This one and all that follow**.
-- **End it:** open **Weekly plan**, press **End it**, and give a last day and a reason. People who are booked can read the reason.
+- **End it:** open **Edit the usual week**, press **End it**, and give a last day and a reason. People who are booked can read the reason.

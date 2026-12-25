@@ -51,5 +51,5 @@ AWS describes the same steps in [its own guide](https://docs.aws.amazon.com/AWSS
 
 1. In SQS, the holding queue and the queue without `-holding` both show 0 **Messages available**. Give it a few minutes. If the holding queue fills up again, the cause is still there.
 2. In CloudWatch, under **Alarms**, the alarm is back to **OK**. No email says so.
-3. In Harbor, open **Billing**, **Setup**. If a notice was among the work, **Last notice** at your provider says that one came in just now.
-4. Open **Billing**, **Owed**, **To decide**. A dispute, or money that did not come, stands there now, and so does news that fits no payment.
+3. In Harbor, open **Settings**, **Billing setup**. If a notice was among the work, **Last notice** at your provider says that one came in just now.
+4. Open **Billing**, **Unpaid**, **To decide**. A dispute, or money that did not come, stands there now, and so does news that fits no payment.

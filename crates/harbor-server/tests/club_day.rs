@@ -44,6 +44,8 @@ on_both_sides! {
     a_pack_can_be_used_to_the_end_of_its_last_day
     a_program_called_off_ends_the_day_before
     a_payer_is_asked_about_to_the_end_of_their_last_day
+    an_instructor_is_qualified_to_the_end_of_the_last_day
+    a_membership_ends_soon_until_its_last_day_is_over
 }
 
 fn today(zone: &str) -> NaiveDate {
@@ -315,6 +317,56 @@ async fn a_payer_is_asked_about_to_the_end_of_their_last_day(pool: PgPool, zone:
     assert!(!left.contains(&ben) && left.contains(&ADA.parse().unwrap()));
 }
 
+async fn an_instructor_is_qualified_to_the_end_of_the_last_day(pool: PgPool, zone: &str) {
+    let (c, day) = there(pool, zone).await;
+    let desk = common::with_key(&c.app, &["schedule.read"]).await;
+    let (kind, class) = (Uuid::now_v7(), Uuid::now_v7());
+    sql(&c, format!(
+        "INSERT INTO bookings.qualification_kind (id, name) VALUES ('{kind}', 'Ride');
+         WITH g AS (INSERT INTO bookings.activity_group (id, name) VALUES (gen_random_uuid(), 'Riding') RETURNING id),
+           r AS (INSERT INTO bookings.booking_rule (id, name) VALUES (gen_random_uuid(), 'Riding') RETURNING id)
+         INSERT INTO bookings.activity (id, group_id, rule_id, kind, name, minutes, capacity, qualification_id) SELECT '{class}', g.id, r.id, 'class', 'Ride 45', 45, 9, '{kind}' FROM g, r;
+         INSERT INTO bookings.instructor (id, name) VALUES ('{class}', 'Maya');
+         INSERT INTO bookings.instructor_club (instructor_id, club_id) VALUES ('{class}', '{NORTH}');
+         INSERT INTO bookings.instructor_qualification (id, instructor_id, qualification_id, expires_on) VALUES (gen_random_uuid(), '{class}', '{kind}', '{day}')"
+    ))
+    .await;
+    // At North, and wherever: the picker, and both filters of the list.
+    let found = async || {
+        let mut all = Vec::new();
+        for club in [Some(NORTH), None] {
+            let (at, scope) = (club.map(|c| format!("&club_id={c}")).unwrap_or_default(), club.map(|c| format!("&scope=club:{c}")).unwrap_or_default());
+            let rows = desk.get(&format!("/v1/find/coaches?activity_id={class}{at}")).await.body["rows"].clone();
+            all.push(rows[0]["group"] == "likely");
+            for asked in [format!("qualification_id:any:{kind}"), format!("activity_id:any:{class}")] {
+                let rows = desk.get(&format!("/v1/instructors/page?where={asked}{scope}")).await.body["rows"].clone();
+                all.push(rows.as_array().unwrap().len() == 1);
+            }
+        }
+        all
+    };
+    assert_eq!(found().await, [true; 6]);
+    // Next door, on the other side of the day line, changes nothing for North.
+    let other = if zone == AHEAD { BEHIND } else { AHEAD };
+    sql(&c, format!("UPDATE platform.club SET time_zone = '{other}' WHERE id = '{SOUTH}'")).await;
+    assert_eq!(found().await, [true; 6]);
+    sql(&c, format!("UPDATE platform.club SET time_zone = '{zone}'; UPDATE bookings.instructor_qualification SET expires_on = '{}'", day - Days::new(1))).await;
+    assert_eq!(found().await, [false; 6]);
+}
+
+async fn a_membership_ends_soon_until_its_last_day_is_over(pool: PgPool, zone: &str) {
+    let (c, day) = there(pool, zone).await;
+    sql(&c, format!("UPDATE people.person SET home_club_id = '{NORTH}' WHERE id = '{ADA}'")).await;
+    let held = c.old(SOLO, ADA, 4900, -400, None).await;
+    for (ends, soon) in [(day, true), (day - Days::new(1), false), (day + Days::new(30), true), (day + Days::new(31), false)] {
+        sql(&c, format!("UPDATE memberships.membership SET ends_on = '{ends}' WHERE id = '{held}'")).await;
+        for club in ["", format!("&club_id={NORTH}").as_str()] {
+            let found = c.desk.get(&format!("/v1/people?standing=ending_soon{club}")).await.body.to_string();
+            assert_eq!(found.contains(ADA), soon, "{ends} {club} {found}");
+        }
+    }
+}
+
 #[sqlx::test]
 async fn money_goes_by_its_own_club_and_never_by_the_earliest(pool: PgPool) {
     let (mut c, day) = there(pool, AHEAD).await;
@@ -353,14 +405,21 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/billing/provider/demo.rs", &[]),
     ("src/billing/provider/stripe.rs", &["DateTime::from_timestamp("]),
     ("src/companies.rs", &[") AS shares", ") AS agreements", ") AS used_by", "JOIN memberships.membership_share s ON s.membership_id = ms.id"]),
+    ("src/demo_large.sql", &[]),
     ("src/demo_memberships.rs", &[]),
     ("src/hosted/front.rs", &["demo::old_system("]),
     ("src/hosted/keeper.rs", &[]),
     ("src/main.rs", &["moving::example("]),
     ("src/moves/demo.rs", &[]),
     ("src/overview.rs", &[]),
-    ("src/people.rs", &["$5 = 'no_guardian'", "to_person_id = p.id AND 'sign_for'", "$5 = 'ending_soon'", "Duration::hours(14)"]),
+    ("src/people.rs", &["Duration::hours(14)"]),
     ("src/plans.rs", &["LEFT JOIN memberships.membership_price_line l"]),
+    // Days that are over everywhere with room to spare, and a day for when there is no club at all.
+    ("src/reports/mend.rs", &["let today = now.date_naive();"]),
+    ("src/reports/overview.rs", &["c.today).max().unwrap_or_else("]),
+    ("src/reports/span.rs", &["let over = today.unwrap_or_else("]),
+    ("src/reports/staying.rs", &["c.1).min().unwrap_or_else("]),
+    ("src/reports/sums.rs", &["let today = now.date_naive();"]),
     ("src/schedule/demo.rs", &[]),
     ("src/schedule/instructors.rs", &["SET warned_at = now()"]),
     ("migrations/0026_club_day.sql", &["platform.club c WHERE at_club IS NULL"]),

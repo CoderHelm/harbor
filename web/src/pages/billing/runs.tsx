@@ -81,5 +81,5 @@ function waiting(b: Schemas["Waits"] & { currency: string; left_out: Schemas["Le
 function Waiting({ overview: b }: { overview: Schemas["BillingOverview"] }) {
   const rows = waiting(b).filter((r) => r.n > 0);
   if (!rows.length) return <p className="quiet">Nothing right now.</p>;
-  return <List label="Needs attention" rows={rows} id={(r) => r.say} name={(r) => r.say} to={(r) => r.to} columns={[{ name: "Amount", right: true, phone: true, cell: (r) => r.more ?? <span className="link" aria-hidden="true">View</span> }]} />;
+  return <List label="Needs attention" rows={rows} id={(r) => r.say} name={(r) => r.say} to={(r) => r.to} columns={[{ name: "Amount", right: true, phone: true, cell: (r) => r.more }]} />;
 }

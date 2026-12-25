@@ -12,7 +12,7 @@ The two records become one, with everything both of them hold: memberships, bala
 > [!WARNING]
 > This cannot be undone. Be sure that it is one person.
 
-1. Open the record you want to keep and choose **More**, **Make two records one**.
+1. Open the record you want to keep and press the three dots at the top, then **Make two records one**.
 2. Find the other record. Harbor puts both side by side.
 3. Where they differ, choose which one is right.
 4. Read **What happens**.

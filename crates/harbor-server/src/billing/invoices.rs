@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::ledger::{self, PAYER, Post, post};
 use super::settings::{self, Club, Rates};
-use super::{debts, stops};
+use super::{accounts, debts, stops};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
@@ -718,10 +718,14 @@ const ROWS: &str = "
   FROM billing.invoice i JOIN platform.club c ON c.id = i.club_id JOIN billing.account a ON a.id = i.account_id LEFT JOIN billing.invoice_standing s ON s.id = i.id
   WHERE ($1::uuid[] IS NULL OR i.club_id = ANY($1)) AND ($2::uuid IS NULL OR i.club_id = $2) AND ($3::uuid IS NULL OR i.account_id = $3)";
 
-/// Find invoices and credit notes, newest first.
+/// Find invoices and credit notes, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.
 #[utoipa::path(get, path = "/v1/invoices", operation_id = "findInvoices", tag = "Billing", params(InvoiceFind), responses((status = 200, body = InvoicePage)))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<InvoiceFind>) -> Result<Json<InvoicePage>> {
-    let clubs = caller.clubs("billing.read")?;
+    let right = match q.account_id {
+        Some(account) => accounts::shown_by(&mut *app.pool.acquire().await?, account).await?,
+        None => "billing.read",
+    };
+    let clubs = caller.clubs(right)?;
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let state = match q.state.as_deref() {
         None | Some("") => None,
@@ -912,9 +916,10 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Invoice> {
 /// One invoice or credit note, with every line and everything put against it.
 #[utoipa::path(get, path = "/v1/invoices/{id}", operation_id = "readInvoice", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Invoice), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Invoice>> {
-    caller.need_any(&["billing.read"])?;
-    let invoice = one(&mut *app.pool.acquire().await?, id).await?;
-    caller.need_of("billing.read", invoice.club_id, "invoice")?;
+    caller.need_any(&["accounts.read"])?;
+    let mut db = app.pool.acquire().await?;
+    let invoice = one(&mut db, id).await?;
+    caller.need_of(accounts::shown_by(&mut db, invoice.row.account_id).await?, invoice.club_id, "invoice")?;
     Ok(Json(invoice))
 }
 

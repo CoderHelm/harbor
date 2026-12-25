@@ -8,6 +8,7 @@ pub mod compare;
 pub mod corrections;
 pub mod debts;
 pub mod demo;
+pub(crate) mod desk;
 pub mod elsewhere;
 pub mod failures;
 pub mod fees;

@@ -1,7 +1,7 @@
 ---
 description: Add an employer, what it pays and for whom, and start its part on a membership.
 order: 40
-who: A role that can edit members at every club, and for the last part one that can change memberships
+who: A role that can edit members and change memberships at every club, and for the last part one that can change memberships at the club
 also: corporate employer business discount subsidy agreement sponsor
 ---
 

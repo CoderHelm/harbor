@@ -14,7 +14,7 @@ A program has one sign up for all its dates. Programs run in a season, such as a
 
 ## Enroll a member
 
-1. Open **Schedule**, **Programs** and open the program.
+1. Open **Calendar**, **Programs** and open the program.
 2. Press **Enroll someone** and find the person.
 3. If the program has parts, such as morning and afternoon, choose which.
 4. Press **Enroll**.
