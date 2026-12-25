@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, change, club, missed, on, send, world};
 use common::{app, with_person};
 use harbor::app::App;
-use harbor::billing::provider::{About, RefundOutcome};
+use harbor::billing::provider::{About, Outcome, RefundOutcome};
 use harbor_core::membership::What;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -348,6 +348,7 @@ async fn a_write_off_saved_without_the_sum_is_counted(pool: PgPool) {
     for (minor, sum) in [(4_000, 4_000), (1_500, 5_500), (-2_000, 3_500)] {
         sqlx::query(put).bind(bill).bind(minor).execute(&w.pool).await.unwrap();
         assert_eq!(w.number("SELECT written_off_minor FROM billing.invoice WHERE club_id = $1").await, sum);
+        assert_eq!(kept_open(&w, bill).await, PRICE - sum);
     }
 }
 
@@ -359,7 +360,145 @@ async fn two_credit_notes_at_once_both_lower_what_was_written_off(pool: PgPool) 
     let (one, two) = tokio::join!(w.ask("POST", &path, body(3_000)), w.ask("POST", &path, body(2_000)));
     assert_eq!((one.status, two.status), (StatusCode::CREATED, StatusCode::CREATED), "{} {}", one.body, two.body);
     assert_eq!(books(&w).await, [0, 0, PRICE - 5_000, PRICE - 5_000]);
+    assert_eq!(kept_open(&w, bill).await, 0);
     assert_eq!(stands(&w, bill).await, ("written_off".into(), 0));
+}
+
+/// What the lists take as open on it. It has to be what the settlements leave.
+async fn kept_open(w: &World, bill: Uuid) -> i64 {
+    assert_eq!(w.number("SELECT count(*) FROM billing.mend_open($1)").await, 0, "nothing had to be put right");
+    sqlx::query_scalar("SELECT coalesce((SELECT open_minor FROM billing.open_invoice WHERE invoice_id = $1), 0)").bind(bill).fetch_one(&w.pool).await.unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_is_kept_as_open_follows_every_change_and_mends_itself(pool: PgPool) {
+    let (w, bill) = unpaid(pool).await;
+    assert_eq!(kept_open(&w, bill).await, PRICE);
+    // An update of a filled install writes the same rows.
+    let step = include_str!("../migrations/0090_written_off.sql");
+    let fill = &step[step.find("INSERT INTO billing.open_invoice\n").unwrap()..];
+    let fill: String = fill[..fill.find(';').unwrap()].into();
+    let filled = async || {
+        let mut tx = w.pool.begin().await.unwrap();
+        let before: Vec<(Uuid, i64)> = sqlx::query_as("DELETE FROM billing.open_invoice RETURNING invoice_id, open_minor").fetch_all(&mut *tx).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(fill.clone())).execute(&mut *tx).await.unwrap();
+        let after: Vec<(Uuid, i64)> = sqlx::query_as("SELECT invoice_id, open_minor FROM billing.open_invoice").fetch_all(&mut *tx).await.unwrap();
+        assert_eq!(before, after);
+    };
+    filled().await;
+    pays(&w, Some(bill), PAID).await;
+    assert_eq!(kept_open(&w, bill).await, PRICE - PAID);
+    takes_off(&w, bill, Some(1_000)).await;
+    assert_eq!(kept_open(&w, bill).await, PRICE - PAID - 1_000);
+    filled().await;
+    for wrong in ["UPDATE billing.open_invoice SET open_minor = 1", "DELETE FROM billing.open_invoice"] {
+        sqlx::query(wrong).execute(&w.pool).await.unwrap();
+        assert_eq!(w.number("SELECT count(*) FROM billing.mend_open($1)").await, 1);
+        assert_eq!(kept_open(&w, bill).await, PRICE - PAID - 1_000);
+    }
+    pays(&w, Some(bill), PRICE - PAID - 1_000).await;
+    assert_eq!(kept_open(&w, bill).await, 0);
+    filled().await;
+}
+
+/// The whole table against a fresh count, without putting anything right, and what it says of one payer.
+async fn open_of(w: &World, n: usize) -> i64 {
+    let differ = "SELECT count(*) FROM ((SELECT id, open_minor FROM billing.invoice_standing WHERE open_minor > 0 EXCEPT TABLE billing.open_invoice)
+        UNION ALL (TABLE billing.open_invoice EXCEPT SELECT id, open_minor FROM billing.invoice_standing)) x";
+    assert_eq!(sqlx::query_scalar::<_, i64>(differ).fetch_one(&w.pool).await.unwrap(), 0);
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(o.open_minor), 0)::bigint FROM billing.open_invoice o JOIN billing.invoice i ON i.id = o.invoice_id WHERE i.account_id = $1",
+    )
+    .bind(w.accounts[n])
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, w.owes(n).await, "payer {n}");
+    kept
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_is_open_is_kept_through_refunds_returned_money_and_joined_people(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good", "stolen", "stolen"]).await;
+    w.billed().await;
+    let mut now = Vec::new();
+    for n in 0..5 {
+        now.push(open_of(&w, n).await);
+    }
+    assert_eq!(now, [0, 0, 0, PRICE, PRICE], "paid, or billed and not paid");
+
+    let paid = async |n: usize| w.last(n).await.0;
+    let refund = json!({ "amount_minor": PAID, "reason": "Moved away", "owes_less": false });
+    w.done("POST", &format!("/v1/payments/{}/refunds", paid(0).await), refund).await;
+    open_of(&w, 0).await;
+    let payment = paid(1).await;
+    let returned = Outcome::Declined { provider_ref: Some(format!("demo_{}", payment.simple())), code: "R01".into(), text: "Not enough money.".into() };
+    let about = About::Charge { reference: Some(payment), provider_ref: format!("demo_{}", payment.simple()), outcome: returned };
+    assert_eq!(w.notice(about, "returned").await, StatusCode::OK);
+    assert_eq!(open_of(&w, 1).await, PRICE, "a debit that came back");
+    let payment = paid(2).await;
+    for (state, open) in [("open", None), ("lost", Some(PRICE))] {
+        taken_back(&w, payment, "dispute", PRICE, state).await;
+        let is = open_of(&w, 2).await;
+        assert_eq!(open.unwrap_or(is), is, "a dispute that is {state}");
+    }
+    for (amount, left) in [(PAID, PRICE - PAID), (PRICE - PAID, 0)] {
+        let body = json!({ "account_id": w.accounts[3], "amount_minor": amount, "how": "cash" });
+        w.done("POST", "/v1/payments", body).await;
+        assert_eq!(open_of(&w, 3).await, left);
+    }
+
+    let people: Vec<Uuid> = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = ANY($1) ORDER BY array_position($1, id)")
+        .bind(&w.accounts)
+        .fetch_all(&w.pool)
+        .await
+        .unwrap();
+    let editor = with_person(&w.app, &["people.read", "people.write"]).await;
+    let both = editor.get(&format!("/v1/people/{}/merge/{}", people[3], people[4])).await.body;
+    let body = json!({ "other_id": people[4], "other_version": both["other"]["version"], "reason": "Same birth date and address" });
+    let joined = send(&editor, "POST", &format!("/v1/people/{}/merge", people[3]), body, both["keep"]["version"].as_i64()).await;
+    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    assert_eq!(open_of(&w, 3).await + open_of(&w, 4).await, PRICE);
+    w.sound().await;
+}
+
+/// Everybody waits for the invoice when they save, at the same moment, and nobody is refused for it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_changes_to_one_bill_at_once_both_go_through(pool: PgPool) {
+    let app = app(pool);
+    for (n, other) in ["payment", "credit", "run"].iter().cycle().take(9).enumerate() {
+        let w = club(app.clone(), &format!("c{n}"), &["stolen"]).await;
+        w.billed().await;
+        let bill: Uuid = sqlx::query_scalar("SELECT id FROM billing.invoice WHERE account_id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
+        let run = if *other == "run" {
+            change(&w, 0, on(11), What::Freeze { until: Some(on(20)), code: "ordinary".into(), fee_minor: 0, extends: false, note: None }).await;
+            Some(w.started().await)
+        } else {
+            None
+        };
+        let mut held = w.pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM billing.invoice WHERE id = $1 FOR UPDATE").bind(bill).execute(&mut *held).await.unwrap();
+        let pay = |minor: i64| {
+            let body = json!({ "account_id": w.accounts[0], "amount_minor": minor, "how": "cash", "invoice_id": bill, "again": true });
+            async { w.ask("POST", "/v1/payments", body).await.status }
+        };
+        let second = async {
+            match *other {
+                "payment" => assert_eq!(pay(2_000).await, StatusCode::CREATED),
+                "credit" => {
+                    takes_off(&w, bill, Some(2_000)).await;
+                }
+                _ => assert!(harbor::billing::runs::bill(&common::program(&w.app).await, run.unwrap(), None).await.unwrap()),
+            }
+        };
+        let (first, (), ()) = tokio::join!(pay(PAID), second, async {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            held.rollback().await.unwrap();
+        });
+        assert_eq!(first, StatusCode::CREATED, "{other}");
+        assert!(open_of(&w, 0).await <= PRICE - PAID, "{other}");
+        w.sound().await;
+    }
 }
 
 /// What the check of the billing run says of the only membership in it.
