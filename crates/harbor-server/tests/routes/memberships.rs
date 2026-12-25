@@ -25,7 +25,11 @@ pub fn routes() -> Vec<Route> {
         ("draftPriceIncrease", May("memberships.write", Named), rise),
         // These need memberships.read as well, which everyone in the test holds.
         ("listPriceIncreases", Any(money), none()),
+        ("pagePriceIncreases", Any(money), none()),
+        ("markPriceIncreases", Any(money), none()),
         ("listUpcomingChanges", Any(money), none()),
+        ("pageUpcomingChanges", Any(money), none()),
+        ("markUpcomingChanges", Any(money), none()),
         ("readPriceIncrease", Any(money), none()),
         ("listPriceIncreaseMembers", Any(money), none()),
         ("leaveOutOfPriceIncrease", May("memberships.write", Its), json!({ "membership_id": NOBODY, "left_out": true })),

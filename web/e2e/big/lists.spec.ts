@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect as soon, type Page, test } from "@playwright/test";
 import { problems } from "../readable";
 import { world } from "./open";
+import { answer } from "./world";
 
 // The app with an organization of 250 clubs and a million members. The answers are invented, so only the pages are tried here.
 test.setTimeout(150_000);
@@ -88,7 +89,10 @@ test("a million rows scroll to the last, and a letter is found", async ({ page }
 
 test("a server that cannot do things to many shows no button for it", async ({ page }) => {
   await world(page);
-  for (const missing of ["**/v1/bulk", "**/v1/views?*"]) await page.route(missing, (r) => r.fulfill({ status: 404, contentType: "application/json", body: "{}" }));
+  // One that says nothing of them is not asked for them either.
+  const asked: string[] = [];
+  page.on("request", (r) => { if (/\/v1\/(bulk|views)/.test(r.url())) asked.push(r.url()); });
+  await page.route("**/v1/session", (r) => { const { has: _, ...body } = answer("GET", r.request().url(), null).body as { has: unknown }; return r.fulfill({ json: body }); });
   await page.goto("/owed?own=1&search=mateo");
   await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
   await expect(page.locator(".pick")).toHaveCount(0);
@@ -96,6 +100,7 @@ test("a server that cannot do things to many shows no button for it", async ({ p
   await page.getByRole("button", { name: "More", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Print these rows" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(0);
+  expect(asked).toEqual([]);
 });
 
 test("one of 6,000 staff is found by name, and who waits for a role is one view", async ({ page }) => {

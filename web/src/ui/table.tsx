@@ -4,7 +4,7 @@ import { count, money } from "../format";
 import type { List } from "../lists";
 import { Icon } from "./icon";
 import { useKeys } from "./keys";
-import { Pop } from "./pop";
+import { type Action, Menu, Pop } from "./pop";
 
 export type Col<T> = {
   key: string; name: string; width: number; cell: (row: T) => ReactNode;
@@ -63,8 +63,8 @@ function useNatural(name: string, box: RefObject<HTMLDivElement | null>, about: 
     for (const cell of el.querySelectorAll<HTMLElement>("[data-col]")) {
       const k = cell.dataset.col!;
       let own = 0;
-      // The words of a part count, also where its end is cut now. A button counts with its edges.
-      for (const part of cell.childNodes) if ((part as Element).className !== "edge") { range.selectNodeContents(part); own += Math.max(range.getBoundingClientRect().width, (part as Element).matches?.(".button") ? (part as HTMLElement).offsetWidth : 0); }
+      // The words of a part count, also where its end is cut now. A button counts with its edges, and a status with its shape.
+      for (const part of cell.childNodes) if ((part as Element).className !== "edge") { range.selectNodeContents(part); own += Math.max(range.getBoundingClientRect().width, (part as Element).matches?.(".button, .status") ? (part as HTMLElement).offsetWidth : 0); }
       next[k] = Math.max(next[k] ?? 0, Math.ceil(own));
     }
     el.classList.remove("measured");
@@ -92,6 +92,7 @@ type Its<T> = {
   selected?: Selected; onSelected?: (next: Selected) => void;
   /** What the sums below are the sums of, with how many rows there are. */ foot?: (n: string) => string;
   /** What is done most often to one row. */ acts?: { name: string; key: string; run: (row: T) => void }[];
+  /** All that can be done to one row. */ menu?: (row: T) => Action[];
   /** The row in the panel. */ current?: string; onOpen?: (row: T) => void; to: (row: T) => string;
 };
 
@@ -99,7 +100,7 @@ type Its<T> = {
  * The table of every list. It draws only the rows in sight, so a million are as quick as ten, and the scroll bar says where one is.
  * Up and down walk through the rows and the panel follows. Enter opens the page, x chooses, Shift with a press chooses all between.
  */
-export function Table<T extends { id: string }>({ label, list, first, columns: every, layout, onLayout, sort, onSort, selected, onSelected, acts, current, onOpen, to, foot = (n) => `Sum of ${n}` }: Its<T>) {
+export function Table<T extends { id: string }>({ label, list, first, columns: every, layout, onLayout, sort, onSort, selected, onSelected, acts, menu, current, onOpen, to, foot = (n) => `Sum of ${n}` }: Its<T>) {
   const phone = usePhone(), id = useId();
   const box = useRef<HTMLDivElement>(null), [room, setRoom] = useState(0);
   const columns = phone ? every : every.filter((c) => !layout.away.includes(c.key));
@@ -193,8 +194,9 @@ export function Table<T extends { id: string }>({ label, list, first, columns: e
   const lead = layout.widths["*first"] ?? natural["*first"] ?? first.width, choose = Boolean(selected && onSelected && !phone);
   // A width somebody pulled stays as it is, and so does the place of the buttons.
   const fixed = (c: Col<T>) => c.key === "do" || layout.widths[c.key] !== undefined;
-  const track = `${choose ? "44px " : ""}${lead}px ${columns.map((c) => (fixed(c) ? `${wide(c)}px` : `minmax(${wide(c)}px, ${wide(c)}fr)`)).join(" ")} ${columns.every(fixed) ? "minmax(16px, 1fr)" : "16px"}`;
-  const widthOf = (some: Col<T>[]) => (choose ? 44 : 0) + lead + some.reduce((n, c) => n + wide(c), 0) + 16, width = widthOf(columns);
+  const rest = menu ? 48 : 16;
+  const track = `${choose ? "44px " : ""}${lead}px ${columns.map((c) => (fixed(c) ? `${wide(c)}px` : `minmax(${wide(c)}px, ${wide(c)}fr)`)).join(" ")} ${columns.every(fixed) ? `minmax(${rest}px, 1fr)` : `${rest}px`}`;
+  const widthOf = (some: Col<T>[]) => (choose ? 44 : 0) + lead + some.reduce((n, c) => n + wide(c), 0) + rest, width = widthOf(columns);
   const by = sort?.split(",")[0]?.replace("-", ""), spare = every.filter((c) => c.spare && c.sort !== by).sort((a, b) => a.spare! - b.spare!);
   let left = every;
   if (room && !phone && !layout.mine) for (const c of spare) if (widthOf(left) > room) left = left.filter((x) => x !== c);
@@ -245,6 +247,7 @@ export function Table<T extends { id: string }>({ label, list, first, columns: e
                 <span role="gridcell" className="lead" data-col="*first"><Link to={to(r)} tabIndex={-1} title={name} onClick={(e) => { if ((onOpen || (e.shiftKey && choose)) && !e.metaKey && !e.ctrlKey && !full_.current) e.preventDefault(); }}>{name}</Link>{also && !phone && <small>{also}</small>}</span>
                 {phone ? <>{right && <span role="gridcell" className="right">{(right.small ?? right.cell)(r)}</span>}<span role="gridcell" className="below">{also && <span>{also}</span>}{below.map((c) => <span key={c.key}>{(c.small ?? c.cell)(r)}</span>)}</span></>
                   : columns.map((c) => <span key={c.key} role="gridcell" data-col={c.key} className={c.right ? "right" : undefined}>{c.cell(r)}</span>)}
+                {!phone && menu && <span role="gridcell" className="its-menu">{menu(r).length > 0 && <Menu tab={-1} label={`More for ${name}`} look="icon-button" words={<Icon name="more" size={16} />} items={menu(r)} />}</span>}
                 {!phone && acts?.length ? <span role="gridcell" className="acts">{acts.map((a) => <button key={a.key} type="button" tabIndex={-1} onClick={() => a.run(r)}>{a.name}<kbd>{a.key.toUpperCase()}</kbd></button>)}</span> : null}
               </div>
             );

@@ -588,6 +588,24 @@ pub struct Ahead {
     pub limit: Option<i64>,
 }
 
+/// Planned changes in words, in the order they are given in: the id of each, and the membership it is for.
+pub(super) async fn told(db: &mut PgConnection, wanted: &[(Uuid, Uuid)]) -> Result<Vec<Upcoming>> {
+    let mut ids: Vec<Uuid> = wanted.iter().map(|w| w.1).collect();
+    ids.sort();
+    ids.dedup();
+    let records = store::load(db, &ids, Utc::now()).await?;
+    let names = Names::load(db, &records).await?;
+    let mut by_id = std::collections::HashMap::new();
+    for r in &records {
+        let life = r.built()?.life;
+        for entry in entries(r, &names)? {
+            let person_id = holder(r, &life.trimmed());
+            by_id.insert(entry.id, Upcoming { entry, person_id, person: person_id.map(|p| names.of(p).into()), club: names.of(r.row.club_id).into() });
+        }
+    }
+    Ok(wanted.iter().filter_map(|w| by_id.remove(&w.0)).collect())
+}
+
 /// Every planned change, soonest first.
 #[utoipa::path(get, path = "/v1/membership-changes", operation_id = "listUpcomingChanges", tag = "Memberships", params(Ahead), responses((status = 200, body = UpcomingPage)))]
 pub async fn upcoming(State(app): State<App>, caller: Caller, Query(q): Query<Ahead>) -> Result<Json<UpcomingPage>> {
@@ -616,19 +634,7 @@ pub async fn upcoming(State(app): State<App>, caller: Caller, Query(q): Query<Ah
     let more = found.len() as i64 > limit;
     found.truncate(limit as usize);
     let next = found.last().filter(|_| more).map(|f| format!("{}_{}", f.1, f.0));
-    let mut ids: Vec<Uuid> = found.iter().map(|f| f.2).collect();
-    ids.sort();
-    ids.dedup();
-    let records = store::load(&mut db, &ids, Utc::now()).await?;
-    let names = Names::load(&mut db, &records).await?;
-    let mut by_id = std::collections::HashMap::new();
-    for r in &records {
-        let life = r.built()?.life;
-        for entry in entries(r, &names)? {
-            let person_id = holder(r, &life.trimmed());
-            by_id.insert(entry.id, Upcoming { entry, person_id, person: person_id.map(|p| names.of(p).into()), club: names.of(r.row.club_id).into() });
-        }
-    }
+    let changes = told(&mut db, &found.iter().map(|f| (f.0, f.2)).collect::<Vec<_>>()).await?;
     let kinds = sqlx::query_as(
         "SELECT c.kind, count(*) AS count FROM memberships.membership_change c JOIN memberships.membership m ON m.id = c.membership_id
          WHERE c.state = 'scheduled' AND m.state <> 'ended' AND ($1::uuid IS NULL OR m.club_id = $1) AND ($2::uuid[] IS NULL OR m.club_id = ANY($2)) GROUP BY c.kind ORDER BY count DESC, c.kind",
@@ -637,7 +643,6 @@ pub async fn upcoming(State(app): State<App>, caller: Caller, Query(q): Query<Ah
     .bind(&clubs)
     .fetch_all(&mut *db)
     .await?;
-    let changes = found.iter().filter_map(|f| by_id.remove(&f.0)).collect();
     Ok(Json(UpcomingPage { changes, next, kinds }))
 }
 

@@ -22,7 +22,7 @@ export const seen = (id: string, version: number) => ({ path: { id }, header: { 
 /** Everything that shows people or memberships is read again. */
 export function useFresh() {
   const client = useQueryClient();
-  return () => { for (const key of ["person", "people", "held", "family", "timeline", "coming", "audit", "overview", "increases", "companies", "preview"]) void client.invalidateQueries({ queryKey: [key] }); };
+  return () => { for (const key of ["person", "people", "held", "family", "timeline", "coming", "audit", "overview", "increases", "companies", "preview", "list"]) void client.invalidateQueries({ queryKey: [key] }); };
 }
 
 export function useUndo() {
@@ -33,15 +33,17 @@ export function useUndo() {
   };
 }
 
-/** Takes back a planned change from a list, and says so. */
+/** Takes back a planned change from a list, and says so. Whether it worked. */
 export function useTakeBack() {
   const undo = useUndo();
   return async (e: Entry) => {
     try {
       await undo({ id: e.id, version: e.version! });
       toast(`${e.title} on ${date(e.on)} will not happen.`);
+      return true;
     } catch (error) {
       toast(error instanceof Error ? error.message : "That could not be undone.");
+      return false;
     }
   };
 }

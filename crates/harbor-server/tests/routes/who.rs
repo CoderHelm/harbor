@@ -249,6 +249,8 @@ pub const WHO: &[(&[&str], &[&str])] = &[
         &["Club manager", "Member services", "Finance"],
         &[
             "listUpcomingChanges",
+            "pageUpcomingChanges",
+            "markUpcomingChanges",
             "openAccount",
             "changeAccount",
             "changeCompanyBilling",
@@ -282,6 +284,8 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "pretendToPay",
             "addMoveReason",
             "listPriceIncreases",
+            "pagePriceIncreases",
+            "markPriceIncreases",
             "readPriceIncrease",
             "listPriceIncreaseMembers",
             "listCompanies",
