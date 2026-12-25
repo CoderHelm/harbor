@@ -364,6 +364,10 @@ export const REFERENCE = [
       ["markPrices", "Get places in the price list", "Returns about a hundred places spread over the list of prices, to jump to."],
       ["listProductPrices", "List the prices of a product", "Returns what a product costs at each club that sells it. Clubs without a price come first."],
     ] },
+    { slug: "rules", name: "Rules", object: "RuleRow", about: "The rules for freezes, leaving, changing plan and exceptions, and the kinds of freeze and the reasons they name.", routes: [
+      ["pageRules", "List rules by page", "Returns one page of the rules with what each says, with the filters and the order you ask for."],
+      ["markRules", "Get places in the list of rules", "Returns about a hundred places spread over the rules, to jump to."],
+    ] },
     { slug: "club-hours", name: "Club hours", object: "ClubHoursRow", about: "When each club is open.", routes: [
       ["pageClubHours", "List club hours by page", "Returns one page of the clubs with when each is open, with the filters and the order you ask for."],
       ["markClubHours", "Get places in the list of club hours", "Returns about a hundred places spread over the clubs, to jump to."],
@@ -646,6 +650,7 @@ export const SAMPLES = {
   // Content
   "ContentKind.code": "plan", "ContentKind.name": "Plan", "ContentKind.plural": "Plans", "ContentKind.about": "What a member can join.", "ContentKind.section": "Memberships", "ContentKind.title_from": "name", "ContentKind.summary_from": "cadence",
   "RecordRow.kind": "plan", "RecordRow.name": "One Club", "RecordRow.where": "Tidewater Harbour", "RecordRow.state": "live", "RecordRow.draft": null, "RecordRow.every": "monthly", "RecordRow.members": 1840,
+  "RuleRow.kind": "freeze_policy", "RuleRow.name": "Ordinary freeze", "RuleRow.where": "Every club", "RuleRow.state": "live", "RuleRow.draft": null, "RuleRow.asked_at": null, "RuleRow.says": { "freeze_kind": "Ordinary", "days_a_year": "60 days", "monthly_fee": "15.00 USD" }, "RuleRow.changed_by": "Petra Novak",
   "PricedRow.kind": "plan", "PricedRow.name": "One Club", "PricedRow.where": "Every club", "PricedRow.every": "monthly", "PricedRow.currencies": 1, "PricedRow.prices": 4, "PricedRow.clubs": 4, "PricedRow.missing": 0,
   "ClubHoursRow.name": "Tidewater Harbour", "ClubHoursRow.live": true, "ClubHoursRow.draft": false, "OpenFor.opens": "06:00", "OpenFor.closes": "22:00", "WeekHours.opens": "06:00", "WeekHours.closes": "22:00",
   "ListedCompany.name": "Saltmarsh Boats", "ListedCompany.people": 48, "ListedCompany.memberships": 31, "ClubRow.name": "Tidewater Harbour", "ClubRow.state": "open", "ClubRow.active": 1840, "ClubRow.frozen": 36, "ClubRow.owing": 64, "ClubRow.overdue_minor": 512000, "ClubRow.no_way_to_pay": 12, "ClubRow.monthly_minor": 21400000,
