@@ -42058,6 +42058,17 @@
             "format": "date-time",
             "description": "Until when the most serious actions need no new sign in."
           },
+          "setup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SetupLeft",
+                "description": "How far this Harbor is set up, only for somebody who may do it. Null also until it is known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "team": {
             "type": [
               "string",
@@ -42077,17 +42088,6 @@
               {
                 "$ref": "#/components/schemas/Way",
                 "description": "How this person signed in. Null for a one time link."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "setup": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/SetupLeft",
-                "description": "How far this Harbor is set up, only for somebody who may do it. Null also until it is known."
               },
               {
                 "type": "null"
