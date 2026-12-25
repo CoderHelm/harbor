@@ -466,7 +466,7 @@ async fn ask_now(app: App, ask: Ask) -> Result<Taken> {
     };
     stops::here().await;
     let h = Heard { ask, said };
-    let taken = record(app, Heard { ask: h.ask.clone(), said: h.said.clone() }).await?;
+    let taken = record(app.clone(), Heard { ask: h.ask.clone(), said: h.said.clone() }).await?;
     gate.recorded(&h.ask.what, &h.said).await;
     if let Err(e) = provider::over(&files, &h.ask, &h.said).await {
         tracing::warn!(error = %e, "a note about a finished payment could not be removed");
