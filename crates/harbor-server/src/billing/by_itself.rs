@@ -565,7 +565,7 @@ async fn rest(tx: &mut PgConnection, club: &Club, plan: &Kept, zone: Tz) -> Resu
     }
     let month = month_of(club.today).0;
     let of: Option<(Uuid, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT id, finished_at FROM billing.run r WHERE club_id = $1 AND kind = 'bill' AND state = 'done' AND period_start = $2 AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state = 'held') ORDER BY finished_at DESC, id DESC LIMIT 1",
+        "SELECT coalesce(rest_of, id), finished_at FROM billing.run r WHERE club_id = $1 AND kind = 'bill' AND state = 'done' AND period_start = $2 AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state = 'held') ORDER BY finished_at DESC, id DESC LIMIT 1",
     )
     .bind(club.id)
     .bind(month)

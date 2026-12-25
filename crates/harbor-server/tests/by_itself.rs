@@ -5,11 +5,12 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{EVERYTHING, World, club, membership, month, send, world};
+use billing_help::{EVERYTHING, World, change, club, membership, month, send, world};
 use chrono::{Duration, Months, NaiveDate, Utc};
 use common::{app, program, with_key};
 use harbor::app::Job;
 use harbor::billing::{by_itself, runs, stops};
+use harbor_core::membership::What;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -110,6 +111,13 @@ async fn price(w: &World, n: usize, minor: i64) {
         .execute(&w.pool)
         .await
         .unwrap();
+}
+
+/// The first member pays another price from this month on.
+async fn new_price(w: &World, amount_minor: i64) {
+    let plan_id = sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE id = $1").bind(membership(w, 0).await).fetch_one(&w.pool).await.unwrap();
+    let what = What::Price { plan_id, amount_minor, reason: "list_price".into(), note: None, approved_by: None, until: None };
+    change(w, 0, month().0, what).await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -423,27 +431,25 @@ async fn a_difference_without_a_reason_stops_the_whole_run(pool: PgPool) {
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn far_above_last_month_it_waits_and_within_the_limit_it_goes(pool: PgPool) {
-    let w = world(app(pool), &["good", "good", "good"]).await;
+    let app = app(pool);
+    let w = club(app.clone(), "a", &["good", "good", "good"]).await;
     on_and_due(&w).await;
     // Three zeros too many, from this month on.
-    let sql = "UPDATE memberships.membership_price_line SET ends_on = $2::date - 1 WHERE membership_id = $1";
-    let who = membership(&w, 0).await;
-    sqlx::query(sql).bind(who).bind(month().0).execute(&w.pool).await.unwrap();
-    sqlx::query(
-        "INSERT INTO memberships.membership_price_line SELECT (jsonb_populate_record(p, jsonb_build_object('id', gen_random_uuid(), 'amount_minor', 12900000, 'starts_on', $2::date, 'ends_on', NULL, 'reason', 'list_price'))).*
-         FROM memberships.membership_price_line p WHERE membership_id = $1",
-    )
-    .bind(who)
-    .bind(month().0)
-    .execute(&w.pool)
-    .await
-    .unwrap();
+    new_price(&w, PRICE * 1000).await;
     work(&w).await;
     let run = all(&w).await[0].clone();
     assert_eq!(run["state"], "ready", "{run}");
     let why = run["stopped"].as_str().unwrap();
     assert!(why.starts_with("It comes to 128871.00 USD more than last month, 33300 percent") && why.ends_with("The limit is 25 percent."), "{why}");
     nobody_billed(&w).await;
+
+    let w = club(app, "b", &["good", "good", "good"]).await;
+    on_and_due(&w).await;
+    new_price(&w, PRICE + 1_000).await;
+    work(&w).await;
+    let run = all(&w).await[0].clone();
+    assert_eq!((run["state"].as_str(), &run["stopped"], w.provider_took().await), (Some("done"), &Value::Null, PRICE * 3 + 1_000), "{run}");
+    w.sound().await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
