@@ -5,7 +5,7 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{EVERYTHING, World, change, club, missed, on, send, world};
+use billing_help::{EVERYTHING, World, change, club, missed, on, paid, send, world};
 use common::{app, with_person};
 use harbor::app::App;
 use harbor::billing::provider::{About, Outcome, RefundOutcome};
@@ -419,24 +419,27 @@ async fn open_of(w: &World, n: usize) -> i64 {
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_is_open_is_kept_through_refunds_returned_money_and_joined_people(pool: PgPool) {
-    let w = world(app(pool), &["good", "good", "good", "stolen", "stolen"]).await;
+    let w = world(app(pool), &["good", "pending", "good", "stolen", "stolen"]).await;
+    sqlx::query("UPDATE billing.payment_method SET kind = 'bank' WHERE account_id = $1").bind(w.accounts[1]).execute(&w.pool).await.unwrap();
     w.billed().await;
+    assert_eq!(open_of(&w, 1).await, PRICE, "the debit is on its way");
+    assert_eq!(w.notice(paid(w.last(1).await.0, PRICE), "cleared").await, StatusCode::OK);
     let mut now = Vec::new();
     for n in 0..5 {
         now.push(open_of(&w, n).await);
     }
     assert_eq!(now, [0, 0, 0, PRICE, PRICE], "paid, or billed and not paid");
 
-    let paid = async |n: usize| w.last(n).await.0;
+    let payment_of = async |n: usize| w.last(n).await.0;
     let refund = json!({ "amount_minor": PAID, "reason": "Moved away", "owes_less": false });
-    w.done("POST", &format!("/v1/payments/{}/refunds", paid(0).await), refund).await;
+    w.done("POST", &format!("/v1/payments/{}/refunds", payment_of(0).await), refund).await;
     open_of(&w, 0).await;
-    let payment = paid(1).await;
+    let payment = payment_of(1).await;
     let returned = Outcome::Declined { provider_ref: Some(format!("demo_{}", payment.simple())), code: "R01".into(), text: "Not enough money.".into() };
     let about = About::Charge { reference: Some(payment), provider_ref: format!("demo_{}", payment.simple()), outcome: returned };
     assert_eq!(w.notice(about, "returned").await, StatusCode::OK);
     assert_eq!(open_of(&w, 1).await, PRICE, "a debit that came back");
-    let payment = paid(2).await;
+    let payment = payment_of(2).await;
     for (state, open) in [("open", None), ("lost", Some(PRICE))] {
         taken_back(&w, payment, "dispute", PRICE, state).await;
         let is = open_of(&w, 2).await;

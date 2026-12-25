@@ -812,7 +812,7 @@ async fn sums_that_take_long_come_by_themselves(pool: PgPool) {
     assert_eq!((quick["sums"]["open_minor"].is_array(), &quick["sums_later"]), (true, &json!(false)), "{}", quick["sums"]);
 
     let mut held = pool.begin().await.unwrap();
-    sqlx::query("LOCK billing.settlement IN ACCESS EXCLUSIVE MODE").execute(&mut *held).await.unwrap();
+    sqlx::query("LOCK billing.open_invoice IN ACCESS EXCLUSIVE MODE").execute(&mut *held).await.unwrap();
     let (slow, ()) = tokio::join!(page(&boss, "invoices", ""), async {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         held.rollback().await.unwrap();
