@@ -171,7 +171,8 @@ async fn the_release_before_still_confirms_a_switch_and_shares_a_bill(pool: PgPo
     .await
     .unwrap();
     sqlx::query("UPDATE platform.move_turn SET confirmed_by = $2, confirmed_at = now() WHERE id = $1").bind(turn).bind(&who).execute(&pool).await.unwrap();
-    let read = w.desk.get(&format!("/v1/moves/{moving}")).await;
+    let ada = Browser::staff(&w.app, "ada@example.com", &[("Administrator", None)]).await;
+    let read = ada.get(&format!("/v1/moves/{moving}")).await;
     assert_eq!((read.status.as_u16(), &read.body["turns"][0]["off_by"]), (200, &json!("Ada Moss")), "{}", read.body);
     assert_eq!(read.body["turns"][0]["off_at"], read.body["turns"][0]["confirmed_at"]);
 
