@@ -1925,6 +1925,7 @@ async fn a_charge_that_fits_two_clubs_holds_both_until_a_person_says_whose_it_wa
         sqlx::query(sql).bind(far.club).execute(&m.pool).await.unwrap();
     }
     m.fake.switch_on(&m.pool, far.club, ACCOUNT, &["card"]).await;
+    m.fake.holds(ACCOUNT, "SHOP1", "tok_good_b0", "2002");
     let near = m.account(1).await;
     for _ in 0..2 {
         assert_eq!(m.notice(&[there(1, "NEW1", chrono::Utc::now())]).await, StatusCode::OK);
