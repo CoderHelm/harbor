@@ -541,11 +541,6 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "sell",
             "returnSale",
             "takeDeskPayment",
-            "listSales",
-            "pageSales",
-            "markSales",
-            "readSale",
-            "listDrawers",
             "openDrawer",
             "countDrawer",
             "listStock",
@@ -555,6 +550,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "moveStock",
         ],
     ),
+    (&["Club manager", "Front desk", "Finance"], &["listSales", "pageSales", "markSales", "readSale", "listDrawers"]),
     (
         &["Club manager", "Front desk", "Member services", "Finance", "Content approver", "Read only"],
         &[
