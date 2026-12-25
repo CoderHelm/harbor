@@ -157,7 +157,7 @@ async fn it_can_be_looked_at_before_and_is_worked_out_again_at_its_hour(pool: Pg
     nobody_billed(&w).await;
 
     price(&w, 0, PRICE + 100).await;
-    due(&w, Duration::minutes(1)).await;
+    due(&w, Duration::zero()).await;
     work(&w).await;
     assert_eq!(w.provider_took().await, PRICE * 2 + 100, "what changed since is in it");
     assert_eq!(w.text("SELECT state FROM billing.run WHERE club_id = $1 ORDER BY created_at, id").await, ["dropped", "done"]);
@@ -238,6 +238,8 @@ async fn killed_at_any_step_it_bills_everybody_once(pool: PgPool) {
             break;
         }
         steps += 1;
+        // Each look goes through every club, so a finished one would add places to stop at.
+        sqlx::query("DELETE FROM billing.by_itself WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
     }
     assert!(steps > 15, "it was killed at only {steps} places");
 }
@@ -423,7 +425,7 @@ async fn far_above_last_month_it_waits_and_within_the_limit_it_goes(pool: PgPool
     let who = membership(&w, 0).await;
     sqlx::query(sql).bind(who).bind(month().0).execute(&w.pool).await.unwrap();
     sqlx::query(
-        "INSERT INTO memberships.membership_price_line SELECT (jsonb_populate_record(p, jsonb_build_object('id', gen_random_uuid(), 'amount_minor', 12900000, 'starts_on', $2::date, 'ends_on', NULL))).*
+        "INSERT INTO memberships.membership_price_line SELECT (jsonb_populate_record(p, jsonb_build_object('id', gen_random_uuid(), 'amount_minor', 12900000, 'starts_on', $2::date, 'ends_on', NULL, 'reason', 'list_price'))).*
          FROM memberships.membership_price_line p WHERE membership_id = $1",
     )
     .bind(who)
@@ -515,7 +517,8 @@ async fn trouble_with_one_payer_sets_only_that_one_aside_and_they_are_billed_lat
     for days in 1..=5 {
         a_day_later(&w).await;
         work(&w).await;
-        assert_eq!(all(&w).await.len(), 1 + days.min(3), "on day {days}");
+        let runs = all(&w).await;
+        assert_eq!(runs.len(), 1 + days.min(3), "on day {days}: {runs:#?}");
     }
     assert_eq!(w.get(&billing).await["left_out"][0]["payers"], 1, "they stay in the list");
     let payer = format!("/v1/billing/accounts/{}", w.accounts[2]);
