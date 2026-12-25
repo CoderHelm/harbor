@@ -13,6 +13,15 @@ ALTER TABLE billing.split
 UPDATE billing.split SET rest = true WHERE share_ppm = 1000000;
 ALTER TABLE billing.split
   ADD CONSTRAINT split_one_rest EXCLUDE USING gist (membership_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&) WHERE (rest);
+-- The release before writes the whole and does not know the rest. An import says itself which of the two it is.
+CREATE FUNCTION billing.whole_is_rest() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF coalesce(current_setting('harbor.follows', true), '') <> 'on' THEN
+    NEW.rest := NEW.share_ppm IS NOT DISTINCT FROM 1000000;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER whole_is_rest BEFORE INSERT OR UPDATE OF share_ppm ON billing.split FOR EACH ROW EXECUTE FUNCTION billing.whole_is_rest();
 
 -- Everyone who pays for a membership, now that its own payer can have a part and somebody else the rest.
 -- The own payer has one row, with the part of today when there is one.

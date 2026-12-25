@@ -59,7 +59,7 @@ pub struct Turn {
 }
 
 const TURN: &str = "SELECT t.id, t.what, t.name, t.rehearsal, t.activities, t.state, t.failure, platform.stands_still(t) AS stands_still, t.started_by ->> 'name' AS started_by, t.started_at, t.switched_at,
-      t.off_by ->> 'name' AS off_by, t.off_at, t.confirmed_by ->> 'name' AS confirmed_by, t.confirmed_at, t.why_back, t.returned_at, (SELECT count(*) FROM platform.person_here h WHERE h.turn_id = t.id) AS people,
+      coalesce(t.off_by, t.confirmed_by) ->> 'name' AS off_by, coalesce(t.off_at, t.confirmed_at) AS off_at, t.confirmed_by ->> 'name' AS confirmed_by, t.confirmed_at, t.why_back, t.returned_at, (SELECT count(*) FROM platform.person_here h WHERE h.turn_id = t.id) AS people,
       (SELECT count(*) FROM platform.move_change c WHERE c.turn_id = t.id AND c.state = 'open') AS open_changes FROM platform.move_turn t";
 
 pub(crate) async fn of(db: &mut PgConnection, move_id: Uuid) -> Result<Vec<Turn>> {

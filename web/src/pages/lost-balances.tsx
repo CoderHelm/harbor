@@ -34,8 +34,8 @@ export function LostBalances({ import: i }: { import: Schemas["Import"] }) {
         {causes.map(([cause, of]) => (
           <div key={cause}>
             <h3>{plainly(cause)}</h3>
-            <List headed label={plainly(cause)} first="Who" rows={of} id={(b) => b.id} name={(b) => (b.person_id ? <Link to={`/members/${b.person_id}`}>{b.payer}</Link> : b.payer)} sub={(b) => [b.club ?? "Its club is not in Harbor", where(b)].join(", ")} columns={[
-              { name: "In the file", phone: true, wraps: true, cell: said },
+            <List headed label={plainly(cause)} first="Who" rows={of} id={(b) => b.id} name={(b) => (b.person_id ? <Link to={`/members/${b.person_id}`}>{b.payer}</Link> : b.payer)} sub={(b) => <>{[b.club ?? "Its club is not in Harbor", where(b)].join(", ")}<span className="on-phone">In the file: {said(b)}</span></>} columns={[
+              { name: "In the file", wraps: true, cell: said },
               { name: "In Harbor", wraps: true, cell: (b) => (b.harbor_minor == null ? "Nothing" : b.harbor_minor === 0 ? money(0, b.club_currency ?? b.currency) : amount(b.harbor_minor, b.club_currency ?? b.currency)) },
               { name: "Decision", phone: true, wraps: true, cell: (b) => (
                 <>
