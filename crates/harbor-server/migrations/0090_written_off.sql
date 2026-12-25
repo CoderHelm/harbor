@@ -1,5 +1,9 @@
 -- What was written off of an invoice stands on it, so that those invoices are found among all without reading every write off
 -- there ever was. It only shows: what is open is still worked out from the settlements.
+-- Whoever is changing a bill now is waited for, and nobody else begins until every row below is written. In the order the program takes them.
+LOCK TABLE billing.invoice IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE billing.settlement IN SHARE ROW EXCLUSIVE MODE;
+
 ALTER TABLE billing.invoice ADD COLUMN written_off_minor bigint NOT NULL DEFAULT 0;
 
 -- Filled in before the new watch begins, which would look at every write off once more. Nobody else can write here meanwhile.
