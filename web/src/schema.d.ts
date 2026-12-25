@@ -8743,7 +8743,7 @@ export interface components {
             happened_at: string;
             /** @description Whether charging by itself is held back until somebody decides. */
             held: boolean;
-            /** @description `declined`, `returned`, `inquiry`, `fraud_report`, `incoming` or `dispute`. */
+            /** @description `declined`, `returned`, `inquiry`, `fraud_report`, `incoming`, `dispute`, or `news` for something the provider said that Harbor could not act on. */
             kind: string;
             method?: string | null;
             /**
@@ -12380,6 +12380,11 @@ export interface components {
             return_address: string;
         };
         ProviderAccount: {
+            /**
+             * Format: int64
+             * @description What Harbor found that way in the last 30 days, and that had never arrived.
+             */
+            found: number;
             /** Format: uuid */
             id: string;
             key_name: string;
@@ -12389,11 +12394,25 @@ export interface components {
              * @description When it last sent word.
              */
             last_notice_at?: string | null;
+            /**
+             * Format: int64
+             * @description All notices so far about payments that Harbor did not take. Nothing follows from them.
+             */
+            left_out: number;
+            /** @description Why that did not work the last time. */
+            look_failed?: string | null;
+            /**
+             * Format: date-time
+             * @description When Harbor last read the provider's own list, or its report of disputes, for what never arrived.
+             */
+            looked_at?: string | null;
             name?: string | null;
             provider: string;
             settings: {
                 [key: string]: string;
             };
+            /** @description Whether nothing has arrived for three days since Harbor took a payment with it. Then its notices do not reach Harbor. */
+            silent: boolean;
             state: string;
             /** Format: int32 */
             version: number;
