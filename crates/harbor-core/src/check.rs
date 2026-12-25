@@ -600,12 +600,8 @@ impl FileCheck<'_> {
                         wrong.push((column, "seems to hold a card number. Harbor never takes one. Use your payment provider's reference".into()));
                     }
                 }
-                // One payer can have the same card at several clubs that collect in one account.
-                let card = format!("token\n{}\n{}", get("provider"), get("token_ref"));
-                let payer = format!("{card}\n{}", get("payer_person_id"));
-                let (any, own, here) = (first(card), first(payer.clone()), first(format!("{payer}\n{}", get("club_id"))));
-                if any != own || here != line {
-                    let earlier = if any != own { any } else { here };
+                let earlier = first(format!("token\n{}\n{}", get("provider"), get("token_ref")));
+                if earlier != line {
                     wrong.push(("token_ref", said("is already used in line {}", earlier, "is already used in another line")));
                     self.doubled.push((earlier, line));
                 }
@@ -846,16 +842,6 @@ mod tests {
         assert!(!format!("{:?}", c.problems).contains("4111"));
         assert!(!holds_card_number("order 1234567890123 of 2030"));
         assert!(holds_card_number("card is 5555-5555-5555-4444 thanks"));
-    }
-
-    #[test]
-    fn one_card_is_listed_once_for_each_club_of_one_payer() {
-        let clubs = ("clubs", "id,name,time_zone,currency,country\nC1,Tidewater North,America/New_York,USD,US\nC2,Tidewater South,America/New_York,USD,US\n");
-        let people = ("people", "id,first_name,last_name\nP1,Ada,Moss\nP2,Ben,Moss\n");
-        for (second, refused) in [("P1,C2", 0), ("P1,C1", 2), ("P2,C2", 2), ("P2,C1", 2)] {
-            let list = format!("id,payer_person_id,club_id,provider,token_ref,kind\nM1,P1,C1,adyen,tok_8421,card\nM2,{second},adyen,tok_8421,card\n");
-            assert_eq!(run(&[clubs, people, ("payment_methods", &list)]).refused(), refused, "{second}");
-        }
     }
 
     #[test]
