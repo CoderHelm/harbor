@@ -40,7 +40,7 @@ export const clockThere = (text: string, zone?: string) => inZone(zone, { timeSt
 /** A time of today is a time, and any other has its day. */
 export const when = (text: string, zone?: string) => (dayThere(text, zone) === todayThere(zone) ? clockThere(text, zone) : zone ? momentIn(text, zone) : moment(text));
 
-const zoneOf = (text: string, zone: string) => new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName: "short" }).formatToParts(new Date(text)).find((p) => p.type === "timeZoneName")?.value ?? "";
+const zoneOf = (text: string, zone: string) => new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName: "short" }).formatToParts(new Date(text)).find((p) => p.type === "timeZoneName")?.value.replace(/^GMT\+0$/, "GMT") ?? "";
 /** Each club has its own clock. With clubs of more than one time zone in sight, a time says which one it is of. */
 export function useWhen() {
   const { clubs } = useScope();

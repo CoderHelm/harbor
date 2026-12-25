@@ -31,7 +31,7 @@ test("check-ins have a column for each fact, and are found by day, answer and re
   await page.goto(`/entries?own=1&where=${encodeURIComponent("reason:any:owes")}&where=${encodeURIComponent(`happened_at:from:${NOW}`)}`);
   await expect(rows(page).first()).toContainText("Overdue");
   await rows(page).first().click();
-  await expect(page.getByRole("complementary").getByText("Overdue: $89.00.")).toBeVisible();
+  await expect(page.getByRole("complementary").getByText("Overdue: $89.00", { exact: true })).toBeVisible();
   await shot(page, "check-ins-open");
   expect(await problems(page)).toEqual([]);
 });
