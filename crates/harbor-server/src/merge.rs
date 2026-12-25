@@ -426,7 +426,6 @@ async fn accounts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, acto
     .fetch_all(&mut *db)
     .await?;
     let columns = pointing_at(db, "billing.account").await?;
-    let mut both = Vec::new();
     for (old, kept) in list {
         let Some(kept) = kept else {
             sqlx::query("UPDATE billing.account SET person_id = $1 WHERE id = $2").bind(id).bind(old).execute(&mut *db).await?;
@@ -438,21 +437,6 @@ async fn accounts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, acto
             .bind(old)
             .execute(&mut *db)
             .await?;
-        both.push((old, kept));
-    }
-    // One card can be at several clubs and never with two payers, so these change hands together.
-    let (old, kept): (Vec<Uuid>, Vec<Uuid>) = both.iter().copied().unzip();
-    let ways =
-        sqlx::query("UPDATE billing.payment_method m SET account_id = x.kept FROM unnest($1::uuid[], $2::uuid[]) x (old, kept) WHERE m.account_id = x.old")
-            .bind(old)
-            .bind(kept)
-            .execute(&mut *db)
-            .await?
-            .rows_affected();
-    if ways > 0 {
-        *moved.entry("billing.payment_method".into()).or_default() += ways;
-    }
-    for (old, kept) in both {
         for (table, column) in &columns {
             // The ledger is only added to, an opening balance belongs to its entry, and a billing run keeps who was in it.
             if !["billing.account", "billing.ledger_entry", "billing.opening_balance", "billing.run_item"].contains(&table.as_str()) {
