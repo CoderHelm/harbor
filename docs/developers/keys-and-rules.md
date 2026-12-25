@@ -57,7 +57,7 @@ A key stands for a program, never for a person. So it cannot do what a member or
 - **Taking money.** Charging a card or bank account on file, charging a debt, a card reader, paying with a gift card, installments, and which payment method is charged. Marking a payment as reviewed.
 - **Giving money back.** Refunds, credit, credit notes, gift cards as a present, and waiving a fee.
 - **What somebody owes.** Billing a booking fee, merging two people, companies with their agreements and lists, tax and the other billing settings, and who shares a bill.
-- **The club itself.** Staff, roles, keys, sign in, updates, billing runs, write offs and the payment provider.
+- **The club itself.** Staff, roles, keys, how staff sign in, the emergency administrator, updates, billing runs, write offs and the payment provider.
 
 A key can preview a sale or a change, and record a payment that was taken elsewhere.
 
@@ -67,8 +67,6 @@ Where it depends on the account, the answer is `403` too, and says why:
 - **A gift card.** The same goes for one that is put on a bill. An account with credit needs a person, because the credit would pay for the card.
 - **A promise to pay.** On an account that is charged automatically, a key can give more time and not less.
 - **A way to pay.** A key can start storing a card. For a bank account, send the payer a link, so that they agree to it themselves.
-
-The reference says at each route whether it is only for a person.
 
 What `memberships.sell`, `memberships.write`, `memberships.except` and `billing.refund` are for takes a person, so no key can be given them. Neither can `schedule.own`, which shows a coach their own classes.
 
