@@ -8,7 +8,7 @@ type Payment = NonNullable<Outlook["next_payment"]>;
 
 /** The next sum, and what it is made of when that is more than one plain price. */
 export function NextPayment({ of: p, currency }: { of: Payment; currency: string }) {
-  const plain = p.parts.length === 1 && !p.parts[0]!.days && !p.parts[0]!.company_minor;
+  const plain = p.parts.length === 1 && p.parts[0]!.from != null && !p.parts[0]!.days && !p.parts[0]!.company_minor;
   return (
     <>
       {money(p.amount_minor, currency)} on {date(p.on)}
@@ -17,6 +17,7 @@ export function NextPayment({ of: p, currency }: { of: Payment; currency: string
           {local(x.text)}{x.days ? `, ${count(x.days)} of ${count(x.of_days!)} days` : ""}: {money(x.amount_minor, currency)}{x.company_minor > 0 && `, the company pays ${money(x.company_minor, currency)}`}
         </small>
       ))}
+      {p.on_account && <small>and what is on the account</small>}
       {p.tax_included_minor != null && <small>Includes {money(p.tax_included_minor, currency)} tax</small>}
     </>
   );

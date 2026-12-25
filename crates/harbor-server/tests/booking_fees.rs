@@ -51,7 +51,7 @@ async fn a_fee_comes_with_the_next_bill_once(pool: PgPool) {
     let told = {
         let mut db = w.pool.acquire().await.unwrap();
         let k = known(&mut db, &[m]).await.unwrap().remove(0);
-        ahead::of(&mut db, &k).await.unwrap().next.unwrap().amount_minor
+        ahead::of(&mut db, &k, None).await.unwrap().next.unwrap().amount_minor
     };
     assert_eq!(told, PRICE + 1_700, "the desk is told the same as the run bills");
 

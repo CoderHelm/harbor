@@ -67,6 +67,7 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
     <>
       <Now label="Balance" problem={a.owes_minor > 0} title={a.owes_minor > 0 ? `Owes ${money(a.owes_minor, c)}` : a.credit_minor > 0 ? `${money(a.credit_minor, c)} in credit` : "Nothing due"} action={actions}>
         {many && <p>{a.club}</p>}
+        {a.on_account_minor > 0 && <p>Bought on account: {money(a.on_account_minor, c)}. It comes on the next bill.</p>}
         {a.debt && <p>{a.debt.in_flight ? "A payment is on its way." : a.debt.last_text ?? `Since ${date(a.debt.opened_on!)}.`}{a.debt.promised_on ? ` Promised for ${date(a.debt.promised_on)}.` : a.debt.next_action === "retry" && a.debt.next_on ? ` The next try is on ${date(a.debt.next_on)}.` : ""}</p>}
         {a.debt?.to_say && !a.debt.in_flight && <p>What to tell them: {a.debt.to_say}</p>}
         {a.blocked_since && <p>Asked about this at the door since {date(a.blocked_since)}.</p>}

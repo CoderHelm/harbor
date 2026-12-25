@@ -318,7 +318,8 @@ fn by_itself(r: &Record, planned: &[MembershipEntry]) -> Result<Vec<MembershipEn
     Ok(out)
 }
 
-async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembership>> {
+/// `about` is the person looked at, when it is one.
+async fn held(db: &mut PgConnection, records: &[Record], about: Option<Uuid>) -> Result<Vec<HeldMembership>> {
     let names = Names::load(db, records).await?;
     let mut out = Vec::with_capacity(records.len());
     for r in records {
@@ -343,7 +344,7 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
             _ => r.row.starts_on,
         };
         let cool_off = bought + chrono::Duration::days(allows.cool_off_days);
-        let next = ahead::of(db, &r.known_as(&built.life)).await?.next;
+        let next = ahead::of(db, &r.known_as(&built.life), about).await?.next;
         let price = |p: &harbor_core::membership::Price, for_a_while: bool| HeldPrice {
             from: p.from,
             to: p.to,
@@ -442,7 +443,7 @@ pub async fn person(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mut db = app.pool.acquire().await?;
     let id = people::seen(&mut db, &caller, "memberships.read", id).await?;
     let records = of_person(&mut db, id, clubs).await?;
-    Ok(Json(held(&mut db, &records).await?))
+    Ok(Json(held(&mut db, &records, Some(id)).await?))
 }
 
 /// One membership.
@@ -454,7 +455,7 @@ pub async fn one(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -
     let records = store::load(&mut db, &[id], Utc::now()).await?;
     let r = records.first().ok_or_else(|| Error::not_found("membership"))?;
     caller.need_of("memberships.read", r.row.club_id, "membership")?;
-    held(&mut db, &records).await?.pop().map(Json).ok_or_else(|| Error::not_found("membership"))
+    held(&mut db, &records, None).await?.pop().map(Json).ok_or_else(|| Error::not_found("membership"))
 }
 
 #[derive(Serialize, ToSchema)]

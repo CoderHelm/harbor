@@ -197,9 +197,9 @@ pub(super) async fn left_out(db: &mut PgConnection, club: Uuid) -> Result<Vec<Le
     let mut out = Vec::new();
     let mut seen: HashSet<Uuid> = HashSet::new();
     for (run_id, month) in runs {
-        let items: Vec<(Uuid, Vec<Uuid>, Vec<Uuid>, bool)> = sqlx::query_as(
+        let items: Vec<(Uuid, Vec<Uuid>, Vec<Uuid>, Vec<Uuid>)> = sqlx::query_as(
             "SELECT account_id, memberships, ARRAY(SELECT (l ->> 'booking_id')::uuid FROM jsonb_array_elements(lines) l WHERE l ->> 'booking_id' IS NOT NULL),
-               EXISTS (SELECT 1 FROM jsonb_array_elements(lines) l JOIN billing.desk_open(ARRAY[account_id]) o ON o.sale_payment_id = (l ->> 'sale_payment_id')::uuid)
+               ARRAY(SELECT DISTINCT o.sale_payment_id FROM jsonb_array_elements(lines) l JOIN billing.desk_left(ARRAY[account_id]) o ON o.sale_payment_id = (l ->> 'sale_payment_id')::uuid AND o.open_minor > 0)
              FROM billing.run_item WHERE run_id = $1 AND state = 'held' AND tries > 0",
         )
         .bind(run_id)
@@ -207,11 +207,13 @@ pub(super) async fn left_out(db: &mut PgConnection, club: Uuid) -> Result<Vec<Le
         .await?;
         let memberships: Vec<Uuid> = items.iter().flat_map(|i| &i.1).copied().filter(|m| !seen.contains(m)).collect();
         let bookings: Vec<Uuid> = items.iter().flat_map(|i| &i.2).copied().filter(|b| !seen.contains(b)).collect();
-        seen.extend(memberships.iter().chain(&bookings));
+        let sales: HashSet<Uuid> = items.iter().flat_map(|i| &i.3).copied().filter(|s| !seen.contains(s)).collect();
+        seen.extend(memberships.iter().chain(&bookings).chain(&sales));
         let owes = owed(db, club, month, Since::LastBilled, Some(&memberships)).await?;
         let mut open: HashSet<Uuid> = owes.iter().filter(|o| o.amount() != 0).map(|o| o.membership_id).collect();
         open.extend(fees::open(db, club, Which { bookings: Some(&bookings), ..Which::default() }).await?.iter().map(|f| f.booking_id));
-        let payers: HashSet<Uuid> = items.iter().filter(|i| i.3 || i.1.iter().chain(&i.2).any(|x| open.contains(x))).map(|i| i.0).collect();
+        open.extend(sales);
+        let payers: HashSet<Uuid> = items.iter().filter(|i| i.1.iter().chain(&i.2).chain(&i.3).any(|x| open.contains(x))).map(|i| i.0).collect();
         if !payers.is_empty() {
             out.push(LeftOutOfRun { run_id, month, payers: payers.len() as i64 });
         }

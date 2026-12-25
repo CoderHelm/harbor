@@ -183,13 +183,17 @@ function Progress({ run: r }: { run: Run }) {
   );
 }
 
+const onAccountWords: Record<string, string> = {
+  not_billed: "On no bill yet", other_system: "Another system charges this payer", other_currency: "Sold in another currency",
+};
+
 /** Every membership of the month: billed, excused, or to look at. */
 function Check({ run: r }: { run: Run }) {
   const [asking, setAsking] = useState<Schemas["LeftOver"]>(), [waiving, setWaiving] = useState<Schemas["BookingFee"]>(), can = useCan(r.club_id);
   const q = useQuery({ queryKey: ["billing", "check", r.id], queryFn: () => ask(api.GET("/v1/billing/runs/{id}/check", { params: { path: { id: r.id } } })) });
   if (q.error) return <Section title="Was anybody missed?"><Failed error={q.error} again={() => q.refetch()} /></Section>;
   if (!q.data) return <Section title="Was anybody missed?"><Loading rows={2} /></Section>;
-  const c = q.data, below = c.credit_left.length + c.old_days.length + c.booking_fees.length;
+  const c = q.data, below = c.credit_left.length + c.old_days.length + c.booking_fees.length + c.on_account.length;
   return (
     <>
       <Section title="Was anybody missed?">
@@ -233,6 +237,15 @@ function Check({ run: r }: { run: Run }) {
           ]} />
           {!settles(can) && <WhoCan to="settle a fee" needs={["billing.write"]} club={r.club_id} />}
           {c.booking_fees.length > 100 && <p className="quiet">The first 100 of {count(c.booking_fees.length)}.</p>}
+        </Section>
+      )}
+      {c.on_account.length > 0 && (
+        <Section title="Bought on account and on no bill">
+          <p className="quiet">{money(c.on_account_minor, r.currency)} was bought at the desk before the preview.</p>
+          <List label="Bought on account and on no bill" rows={c.on_account.slice(0, 100)} id={(o) => `${o.sale_id} ${o.account_id}`} name={(o) => o.payer ?? "Somebody"} sub={(o) => `Receipt ${o.number}, ${date(o.on)}`} columns={[
+            { name: "Why", cell: (o) => <Problem>{onAccountWords[o.reason]}</Problem> }, { name: "Amount", right: true, phone: true, cell: (o) => money(o.amount_minor, r.currency) },
+          ]} />
+          {c.on_account.length > 100 && <p className="quiet">The first 100 of {count(c.on_account.length)}.</p>}
         </Section>
       )}
       {waiving && <SettleFee fee={waiving} club={r.club_id} currency={r.currency} onClose={() => setWaiving(undefined)} />}

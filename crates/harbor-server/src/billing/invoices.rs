@@ -209,7 +209,7 @@ pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'
         tx,
         club,
         payer,
-        Written { id, kind: "invoice", credits: None, reason: None, due_on, period: new.period, run_id: new.run_id, actor: new.actor },
+        Written { id, kind: "invoice", credits: None, reason: None, due_on, period: new.period, run_id: new.run_id, actor: new.actor, rates: Some(&rates) },
         &new.lines,
         &priced,
     )
@@ -255,6 +255,8 @@ struct Written<'a> {
     period: Option<(NaiveDate, NaiveDate)>,
     run_id: Option<Uuid>,
     actor: &'a Value,
+    /// The rates its lines were taxed with. A credit note goes by those of the invoice.
+    rates: Option<&'a Rates>,
 }
 
 async fn write(tx: &mut PgConnection, club: &Club, payer: &Payer, w: Written<'_>, lines: &[Line], priced: &Priced) -> Result<()> {
@@ -303,8 +305,8 @@ async fn write(tx: &mut PgConnection, club: &Club, payer: &Payer, w: Written<'_>
     stops::here().await;
     for (n, (l, (net, tax))) in lines.iter().zip(&priced.lines).enumerate() {
         sqlx::query(
-            "INSERT INTO billing.invoice_line (id, invoice_id, position, description, detail, net_minor, tax_minor, tax_category, ledger_code, membership_id, plan_id, person_id, period_start, period_end, billed_days_id, once_key, correction_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+            "INSERT INTO billing.invoice_line (id, invoice_id, position, description, detail, net_minor, tax_minor, tax_category, ledger_code, membership_id, plan_id, person_id, period_start, period_end, billed_days_id, once_key, correction_id, taxes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
         )
         .bind(Uuid::now_v7())
         .bind(w.id)
@@ -323,6 +325,7 @@ async fn write(tx: &mut PgConnection, club: &Club, payer: &Payer, w: Written<'_>
         .bind(l.days)
         .bind(&l.once_key)
         .bind(l.fixed.as_ref().and_then(|f| f.correction_id))
+        .bind(w.rates.map(|rates| sqlx::types::Json(l.fixed.as_ref().map(|f| f.rates.clone()).or_else(|| rates.get(l.tax_category.as_str()).cloned()).unwrap_or_default())))
         .execute(&mut *tx)
         .await?;
         stops::here().await;
@@ -370,6 +373,36 @@ pub async fn use_credit(tx: &mut PgConnection, club: &Club, payer: &Payer, actor
     let p = Post { club: club.id, kind: "credit_used", source, on: club.today, currency: &payer.currency, memo: "Account credit used", actor };
     post(tx, p, &[("credit", Some(payer.id), amount), ("receivable", Some(payer.id), -amount)]).await?;
     Ok(amount)
+}
+
+/// Puts what was paid ahead against open invoices, oldest first. Up to `to_credit` of the rest becomes account credit. The payer must be held.
+pub(super) async fn use_ahead(tx: &mut PgConnection, club: &Club, payer: &Payer, to_credit: i64, actor: &Value) -> Result<()> {
+    let mut ahead = paid_ahead(tx, payer.id).await?;
+    if ahead == 0 {
+        return Ok(());
+    }
+    let open: Vec<(Uuid, i64)> =
+        sqlx::query_as("SELECT id, open_minor FROM billing.invoice_standing WHERE account_id = $1 AND open_minor > 0 ORDER BY due_on, number")
+            .bind(payer.id)
+            .fetch_all(&mut *tx)
+            .await?;
+    for (invoice, due) in open {
+        ahead -= settle(tx, invoice, ahead.min(due), "balance", None).await?;
+    }
+    let over = ahead.min(to_credit);
+    if over > 0 {
+        let p = Post {
+            club: club.id,
+            kind: "overpaid",
+            source: Uuid::now_v7(),
+            on: club.today,
+            currency: &payer.currency,
+            memo: "Paid already, kept as account credit",
+            actor,
+        };
+        post(tx, p, &[("receivable", Some(payer.id), over), ("credit", Some(payer.id), -over)]).await?;
+    }
+    Ok(())
 }
 
 /// The gift card an invoice was for and what is left on it. The card stays held.
@@ -432,6 +465,8 @@ pub(super) struct Billed {
     plan_id: Option<Uuid>,
     person_id: Option<Uuid>,
     pub(super) once_key: Option<String>,
+    /// The name and the rate of each tax. Empty for a line of an older release.
+    taxes: Option<sqlx::types::Json<Vec<(String, i32)>>>,
 }
 
 impl Billed {
@@ -455,7 +490,7 @@ impl Billed {
 }
 
 const LINES: &str =
-    "SELECT description, detail, net_minor, tax_minor, tax_category, ledger_code, membership_id, plan_id, person_id, once_key FROM billing.invoice_line";
+    "SELECT description, detail, net_minor, tax_minor, tax_category, ledger_code, membership_id, plan_id, person_id, once_key, taxes FROM billing.invoice_line";
 
 /// What a credit note says and comes to.
 struct Off<'a> {
@@ -513,14 +548,16 @@ pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invo
     let (mut total, mut all_tax, mut before) = (i.total_minor, i.tax_minor, i.credited_minor);
     for b in &backs {
         let of = b.once_key.as_deref().and_then(taken_off);
+        let mut taxed = tax_of(&rates, b, b.taxes.as_ref());
         if let Some(l) = lines.iter_mut().find(|l| l.once_key.is_some() && l.once_key == of) {
             l.net_minor -= b.net_minor;
             l.tax_minor -= b.tax_minor;
+            taxed = tax_of(&rates, b, l.taxes.as_ref());
         }
         total -= b.net_minor + b.tax_minor;
         all_tax -= b.tax_minor;
         before -= b.net_minor + b.tax_minor;
-        for t in tax_of(&rates, b) {
+        for t in taxed {
             if let Some(r) = rates.iter_mut().find(|r| (&r.category, &r.name, r.rate_ppm) == (&t.category, &t.name, t.rate_ppm)) {
                 r.base_minor -= t.base_minor;
                 r.tax_minor -= t.tax_minor;
@@ -556,8 +593,9 @@ pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invo
 }
 
 /// The taxes in one line of an invoice, by the rates the invoice has for its category.
-fn tax_of(rates: &[TaxLine], l: &Billed) -> Vec<TaxLine> {
-    let own: Vec<&TaxLine> = rates.iter().filter(|r| r.category == l.tax_category).collect();
+fn tax_of(rates: &[TaxLine], l: &Billed, with: Option<&sqlx::types::Json<Vec<(String, i32)>>>) -> Vec<TaxLine> {
+    let has = |r: &TaxLine| with.is_none_or(|w| w.iter().any(|(name, rate)| (name, *rate) == (&r.name, r.rate_ppm)));
+    let own: Vec<&TaxLine> = rates.iter().filter(|r| r.category == l.tax_category && has(r)).collect();
     let weights: Vec<i64> = own.iter().map(|r| i64::from(r.rate_ppm)).collect();
     own.into_iter().zip(spread(l.tax_minor, &weights)).map(|(r, tax_minor)| TaxLine { base_minor: l.net_minor, tax_minor, ..r.clone() }).collect()
 }
@@ -585,7 +623,7 @@ pub async fn fee_back(tx: &mut PgConnection, club: &Club, payer: &Payer, invoice
             .fetch_all(&mut *tx)
             .await?;
     let (net, tax) = (line.net_minor, line.tax_minor);
-    let priced = Priced { lines: vec![(net, tax)], taxes: tax_of(&rates, &line), net, tax };
+    let priced = Priced { lines: vec![(net, tax)], taxes: tax_of(&rates, &line, line.taxes.as_ref()), net, tax };
     let lines = vec![line.copy(Some(format!("booking-back:{booking}")))];
     take_off(tx, club, payer, Off { invoice, open_minor, lines, priced, reason, posted: false }, actor).await
 }
@@ -609,7 +647,7 @@ pub(super) async fn sale_back(
     let (mut priced, mut lines) = (Priced::default(), Vec::new());
     for (mut line, (net, tax), key) in off {
         (line.net_minor, line.tax_minor) = (net, tax);
-        for t in tax_of(&rates, &line) {
+        for t in tax_of(&rates, &line, line.taxes.as_ref()) {
             match priced.taxes.iter_mut().find(|p| (&p.category, &p.name, p.rate_ppm) == (&t.category, &t.name, t.rate_ppm)) {
                 Some(p) => {
                     p.base_minor += t.base_minor;
@@ -643,7 +681,7 @@ async fn take_off(tx: &mut PgConnection, club: &Club, payer: &Payer, off: Off<'_
         tx,
         club,
         payer,
-        Written { id, kind: "credit_note", credits: Some(invoice), reason: Some(reason), due_on: club.today, period: None, run_id: None, actor },
+        Written { id, kind: "credit_note", credits: Some(invoice), reason: Some(reason), due_on: club.today, period: None, run_id: None, actor, rates: None },
         &lines,
         &priced,
     )
@@ -655,7 +693,21 @@ async fn take_off(tx: &mut PgConnection, club: &Club, payer: &Payer, off: Off<'_
         posted.extend(income.iter().map(|(code, net)| (*code, None, *net)));
         post(tx, p("credit_note", id, "Credit note"), &posted).await?;
     }
-    let over = amount - open_minor;
+    let mut over = amount - open_minor;
+    if is_posted && over > 0 {
+        // What was written off was never paid, so it is not given back.
+        let written_off: i64 =
+            sqlx::query_scalar("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.settlement WHERE invoice_id = $1 AND kind = 'write_off'")
+                .bind(invoice)
+                .fetch_one(&mut *tx)
+                .await?;
+        let undone = over.min(written_off);
+        if undone > 0 {
+            settle(tx, invoice, -undone, "write_off", Some(id)).await?;
+            post(tx, p("write_off", id, "Written off before, and came back"), &[("receivable", Some(payer.id), undone), ("write_offs", None, -undone)]).await?;
+            over -= undone;
+        }
+    }
     if over > 0 {
         settle(tx, invoice, -over, "to_credit", Some(id)).await?;
         post(tx, p("overpaid", id, "Paid already, kept as account credit"), &[("receivable", Some(payer.id), over), ("credit", Some(payer.id), -over)]).await?;

@@ -20,7 +20,7 @@ use super::invoices::{self, Line, New, Payer, hold, limit, put, reason};
 use super::ledger::{self, PAYER, Post, post};
 use super::payments::{self, ByHand, by_hand, question, send};
 use super::provider::{About, Ask, Notice, StorePage, What};
-use super::{agreements, settings};
+use super::{agreements, desk_sales, settings};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, Secret, audit, begin_change, event, expected_version};
@@ -114,6 +114,8 @@ pub struct BillingAccount {
     /// What they owe. Below zero when they have paid ahead.
     pub owes_minor: i64,
     pub credit_minor: i64,
+    /// Bought on account and still to be paid, which comes on the next bill.
+    pub on_account_minor: i64,
     pub methods: Vec<Method>,
     /// `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`.
     pub way_to_pay: String,
@@ -166,6 +168,8 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         Some(_) => "none_chosen",
         None => "none_stored",
     };
+    let club = settings::as_it_is(db, b.club_id).await?;
+    let on_account = desk_sales::on_next_bill(db, &club, id).await?;
     Ok(BillingAccount {
         id: b.id,
         club_id: b.club_id,
@@ -180,6 +184,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         blocked_since: b.blocked_since,
         owes_minor: ledger::owes(db, id).await?,
         credit_minor: ledger::credit(db, id).await?,
+        on_account_minor: desk_sales::sum(&on_account),
         way_to_pay: way_to_pay.into(),
         methods,
         splits,

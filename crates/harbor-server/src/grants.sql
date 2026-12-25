@@ -21,6 +21,8 @@ GRANT UPDATE (account_id) ON desk.sale_payment TO harbor_app;
 GRANT USAGE ON SCHEMA members TO harbor_app;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA members TO harbor_app;
 GRANT DELETE ON members.attempt, members.session, members.token, members.rate TO harbor_app;
+-- What waits for a bill leaves the list when it is billed or paid.
+GRANT DELETE ON billing.desk_waiting TO harbor_app;
 -- The history of a pack is only added to.
 REVOKE UPDATE ON bookings.pack_line FROM harbor_app;
 GRANT DELETE ON bookings.pack_club TO harbor_app;

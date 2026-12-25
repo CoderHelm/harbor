@@ -672,7 +672,7 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     // Dropped at the end, with anything it had to make on the way.
     let mut tx = app.pool.begin().await?;
     let p = prepare(&mut tx, &caller, id, &body).await?;
-    let ahead = (ahead::of(&mut tx, &p.record.known_as(&p.before.life)).await?, ahead::of(&mut tx, &p.record.known_as(&p.after.life)).await?);
+    let ahead = (ahead::of(&mut tx, &p.record.known_as(&p.before.life), None).await?, ahead::of(&mut tx, &p.record.known_as(&p.after.life), None).await?);
     Ok(Json(effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says, ahead)))
 }
 

@@ -167,7 +167,7 @@ pub(super) struct Ways {
 }
 
 impl Ways {
-    async fn read(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -> Result<Self> {
+    pub(super) async fn read(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -> Result<Self> {
         let named: Vec<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
             "SELECT m.id, m.account_id, w.method_id FROM memberships.membership m CROSS JOIN LATERAL billing.pays_with(m.id) w WHERE m.id = ANY($1)",
         )
@@ -189,7 +189,7 @@ impl Ways {
         })
     }
 
-    fn of(&self, membership: Uuid, account: Uuid) -> Key {
+    pub(super) fn of(&self, membership: Uuid, account: Uuid) -> Key {
         match self.named.get(&membership) {
             Some((payer, method)) if *payer == account && !self.invoice.contains(&account) => (account, *method),
             _ => self.usual(account),
@@ -197,7 +197,7 @@ impl Ways {
     }
 
     /// For what belongs to no membership.
-    fn usual(&self, account: Uuid) -> Key {
+    pub(super) fn usual(&self, account: Uuid) -> Key {
         (account, self.usual.get(&account).copied().filter(|_| !self.invoice.contains(&account)))
     }
 }
@@ -1312,7 +1312,7 @@ impl Run<'_> {
                 let why = match not_ours.get(&key.0) {
                     Some(why) => ("held", *why),
                     None if still.contains(payment) => ("held", CHANGED),
-                    None => ("gone", "It was paid or taken back after the preview."),
+                    None => ("gone", "What was bought on account is not owed on this account any more."),
                 };
                 waived.insert(*key, why);
             }
@@ -1415,6 +1415,8 @@ impl Run<'_> {
         .await?;
         let Some((invoice, method)) = row else { return Ok(()) };
         let actor = harbor();
+        // Never more than they owe.
+        invoices::use_ahead(&mut tx, self.club, &payer, 0, &actor).await?;
         use_credit(&mut tx, self.club, &payer, &actor).await?;
         let open: i64 = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1").bind(invoice).fetch_one(&mut *tx).await?;
         let mut ask = None;

@@ -39,6 +39,9 @@ pub struct ExpectedPayment {
     pub parts: Vec<ExpectedPart>,
     /// Tax that is in the sum already, where prices contain it. None when it is a line of its own, or when credit pays a part.
     pub tax_included_minor: Option<i64>,
+    /// The payer also bought something on account that the next billing run takes, and it is not in this sum. Their billing account
+    /// says how much. False when the person looked at is not the payer.
+    pub on_account: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]

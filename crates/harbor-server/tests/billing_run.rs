@@ -618,7 +618,7 @@ async fn the_days_and_the_tax_said_are_the_ones_billed(pool: PgPool) {
         let said = {
             let mut db = w.pool.acquire().await.unwrap();
             let known = harbor::memberships::known(&mut db, &[m]).await.unwrap().remove(0);
-            harbor::billing::ahead::of(&mut db, &known).await.unwrap().next.unwrap()
+            harbor::billing::ahead::of(&mut db, &known, None).await.unwrap().next.unwrap()
         };
         w.billed().await;
         let (from, to): (chrono::NaiveDate, chrono::NaiveDate) =

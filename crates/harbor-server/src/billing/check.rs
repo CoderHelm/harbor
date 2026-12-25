@@ -49,6 +49,24 @@ pub struct RunCheck {
     pub booking_fees: Vec<BookingFee>,
     /// What the ones on no bill come to.
     pub booking_fees_minor: i64,
+    /// Bought on account at the desk before the preview, and still on no bill.
+    pub on_account: Vec<OnAccount>,
+    /// What those come to.
+    pub on_account_minor: i64,
+}
+
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct OnAccount {
+    pub sale_id: Uuid,
+    /// The receipt.
+    pub number: i64,
+    pub on: NaiveDate,
+    pub account_id: Uuid,
+    pub person_id: Option<Uuid>,
+    pub payer: Option<String>,
+    pub amount_minor: i64,
+    /// `not_billed`, `other_system` when Harbor does not charge this payer, or `other_currency`.
+    pub reason: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -82,7 +100,7 @@ pub struct LeftOver {
 impl RunCheck {
     /// How many somebody has to look at.
     pub fn left_over(&self) -> usize {
-        self.listed.len() + self.credit_left.len() + self.old_days.len() + self.booking_fees.len()
+        self.listed.len() + self.credit_left.len() + self.old_days.len() + self.booking_fees.len() + self.on_account.len()
     }
 }
 
@@ -146,6 +164,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
     let mut abouts: HashMap<Uuid, About> = abouts.into_iter().map(|a| (a.id, a)).collect();
     let mut by: HashMap<Uuid, Vec<Stretch>> = HashMap::new();
     let booking_fees = fees::to_do(db, club, Which { until: previewed_at, ..Which::default() }).await?;
+    let on_account = on_account(db, club, previewed_at).await?;
     let mut out = RunCheck {
         memberships: 0,
         billed: Vec::new(),
@@ -157,6 +176,8 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
         old_days: Vec::new(),
         booking_fees_minor: booking_fees.iter().filter(|f| f.reason != "give_back").map(|f| f.amount_minor).sum(),
         booking_fees,
+        on_account_minor: on_account.iter().map(|o| o.amount_minor).sum(),
+        on_account,
     };
     let the_club = settings::club(db, club).await?;
     let mut bills: HashMap<Uuid, Vec<(Uuid, i64)>> = HashMap::new();
@@ -289,6 +310,18 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
     out.billed = listed(billed);
     out.excused = listed(excused);
     Ok(out)
+}
+
+/// What was bought on account up to a moment and no run has billed.
+async fn on_account(db: &mut PgConnection, club: Uuid, until: Option<DateTime<Utc>>) -> Result<Vec<OnAccount>> {
+    let sql = format!(
+        "SELECT s.id AS sale_id, s.number, s.sold_on AS on, a.id AS account_id, a.person_id, {PAYER} AS payer, o.open_minor AS amount_minor,
+           CASE WHEN a.currency <> c.currency THEN 'other_currency' WHEN NOT platform.may_charge(a.club_id, a.person_id) THEN 'other_system' ELSE 'not_billed' END AS reason
+         FROM billing.desk_left(ARRAY(SELECT sp.account_id FROM billing.desk_waiting w JOIN desk.sale_payment sp ON sp.id = w.sale_payment_id JOIN billing.account x ON x.id = sp.account_id WHERE x.club_id = $1)) o
+         JOIN desk.sale s ON s.id = o.sale_id JOIN billing.account a ON a.id = o.account_id JOIN platform.club c ON c.id = a.club_id
+         WHERE o.open_minor > 0 AND ($2::timestamptz IS NULL OR s.created_at <= $2) ORDER BY payer, s.created_at, o.sale_payment_id"
+    );
+    Ok(sqlx::query_as(fixed(sql)).bind(club).bind(until).fetch_all(db).await?)
 }
 
 /// Payers at a club with credit from a correction, and no membership that goes on after a day.
