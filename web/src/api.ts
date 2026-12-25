@@ -1,11 +1,12 @@
 import { QueryClient } from "@tanstack/react-query";
 import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
+import { fetch } from "./release";
 import { unused } from "./use";
 
 export type Schemas = components["schemas"];
 
-const client = createClient<paths>({ baseUrl: window.location.origin, headers: { "x-harbor-request": "1" } });
+const client = createClient<paths>({ baseUrl: window.location.origin, fetch, headers: { "x-harbor-request": "1" } });
 // A page that loads by itself does not count as someone using it, or a forgotten screen would never lock.
 client.use({ onRequest: ({ request }) => { if (unused() > 60_000) request.headers.set("x-harbor-quiet", "1"); } });
 export default client;

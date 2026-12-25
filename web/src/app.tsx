@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { type ComponentType, type ReactNode, useEffect, useRef } from "react";
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { Failure } from "./api";
@@ -15,9 +16,28 @@ import { Profile } from "./pages/settings/profile";
 import { SignIn } from "./pages/sign-in";
 import { TeamBar } from "./pages/team";
 import { keepSession, type Session, useSession } from "./session";
-import { Empty, Failed, LinkButton, Loading, Offline, Page } from "./ui";
+import { renew } from "./release";
+import { Empty, Failed, Guard, LinkButton, Loading, Logo, Offline, Page, PageBroken, speaking } from "./ui";
 
+/** A view is a part of its page, so going to one is no change of page. */
+const pageOf = (pathname: string) => pathname.split("/").slice(0, 3).join("/");
+
+/** Under every page is a net, so nobody is left with an empty screen, before the sign in as well as after it. */
 export function App() {
+  const { key, pathname } = useLocation();
+  const client = useQueryClient();
+  const page = pageOf(pathname), last = useRef(page);
+  useEffect(() => {
+    if (last.current === page) return;
+    last.current = page;
+    // The page that was left first gets to send what it still has to save.
+    const t = setTimeout(() => renew(speaking() || client.isMutating() > 0), 0);
+    return () => clearTimeout(t);
+  }, [page, client]);
+  return <Guard turn={key} broken={() => <div className="sign-in"><header className="bar"><div className="wide"><Logo /></div></header><main><PageBroken /></main></div>}><Which /></Guard>;
+}
+
+function Which() {
   const { pathname } = useLocation();
   if (HOSTING === "front") return <Front />;
   if (HOSTING && !HOSTED) return <NoTeam />;
@@ -57,13 +77,12 @@ function WithClubs({ children }: { children: ReactNode }) {
 }
 
 function Shell({ session, above }: { session: Session; above?: ReactNode }) {
-  const { pathname } = useLocation();
+  const { key, pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
   const fresh = useRef(true);
   const here = placeOf(pathname);
   const areas = areasFor(session), first = firstOf(session);
-  // A view is a part of its page, so going to one moves nothing.
-  const page = pathname.split("/").slice(0, 3).join("/");
+  const page = pageOf(pathname);
   useEffect(() => {
     window.scrollTo(0, 0);
     // A new page starts at its heading for someone using a screen reader.
@@ -74,18 +93,20 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
     <Frame session={session} above={above} alone={here?.alone}>
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />
-        {here?.area === "Billing" && <WhoCharges />}
-        <WithClubs>
-          <Routes>
-            {places.flatMap((p) => [
-              <Route key={p.to} path={p.to} element={p.to === "/" && first && first !== "/" ? <Navigate to={first} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,
-              ...Object.entries(p.inner ?? {}).map(([path, inner]) => <Route key={p.to + path} path={`${p.to}/${path}`} element={<Needs session={session} any={p.below?.[path] ?? p.needs}><Fresh page={inner} /></Needs>} />),
-            ])}
-            <Route path="/account" element={<Profile />} />
-            <Route path="/settings" element={<Navigate to={areas.find((a) => a.name === "Settings")?.pages[0]?.to ?? "/account"} replace />} />
-            <Route path="*" element={<Page title="Not found"><Empty title="There is nothing at this address" action={<LinkButton to="/">Go to the overview</LinkButton>} /></Page>} />
-          </Routes>
-        </WithClubs>
+        <Guard turn={key} broken={() => <PageBroken />}>
+          {here?.area === "Billing" && <WhoCharges />}
+          <WithClubs>
+            <Routes>
+              {places.flatMap((p) => [
+                <Route key={p.to} path={p.to} element={p.to === "/" && first && first !== "/" ? <Navigate to={first} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,
+                ...Object.entries(p.inner ?? {}).map(([path, inner]) => <Route key={p.to + path} path={`${p.to}/${path}`} element={<Needs session={session} any={p.below?.[path] ?? p.needs}><Fresh page={inner} /></Needs>} />),
+              ])}
+              <Route path="/account" element={<Profile />} />
+              <Route path="/settings" element={<Navigate to={areas.find((a) => a.name === "Settings")?.pages[0]?.to ?? "/account"} replace />} />
+              <Route path="*" element={<Page title="Not found"><Empty title="There is nothing at this address" action={<LinkButton to="/">Go to the overview</LinkButton>} /></Page>} />
+            </Routes>
+          </WithClubs>
+        </Guard>
       </main>
     </Frame>
   );
