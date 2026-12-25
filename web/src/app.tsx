@@ -12,7 +12,7 @@ import { Front, NoTeam } from "./pages/front";
 import { Closed, Door } from "./pages/settings/door";
 import { Needs, NoRole } from "./pages/settings/entry";
 import { Profile } from "./pages/settings/profile";
-import { SettingUp } from "./pages/set-up";
+import { EmergencyBar, EmergencyNotices, RoleWaits } from "./pages/settings/rule";
 import { SignIn } from "./pages/sign-in";
 import { TeamBar } from "./pages/team";
 import { keepSession, type Session, useSession } from "./session";
@@ -40,8 +40,9 @@ function SignedIn() {
   if (session.error) return <main className="wide"><Failed error={session.error} again={() => session.refetch()} /></main>;
   if (session.data) { localStorage.setItem("harbor-in", "yes"); keepSession(session.data); }
   if (!session.data) return DEMO ? <Asleep>{null}</Asleep> : <Blank />;
-  if (!Object.keys(session.data.permissions).length) return <NoRole session={session.data} />;
-  return <><Shell session={session.data} above={DEMO ? <DemoBar name={session.data.name} /> : HOSTED && <TeamBar />} /><Door session={session.data} /></>;
+  if (!Object.keys(session.data.permissions).length) return session.data.waiting_roles?.length ? <RoleWaits session={session.data} /> : <NoRole session={session.data} />;
+  const told = session.data.emergency ? <EmergencyBar session={session.data} /> : <EmergencyNotices session={session.data} />;
+  return <><Shell session={session.data} above={DEMO ? <DemoBar name={session.data.name} /> : <>{told}{HOSTED && <TeamBar />}</>} /><Door session={session.data} /></>;
 }
 
 /** One person after another is a new page, and not the same one with old answers in it. */
@@ -72,7 +73,7 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
     else main.current?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
   }, [page]);
   return (
-    <Frame session={session} above={<>{above}<SettingUp /></>} alone={here?.alone}>
+    <Frame session={session} above={above} alone={here?.alone}>
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />
         {here?.area === "Billing" && <WhoCharges />}

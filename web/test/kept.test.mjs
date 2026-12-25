@@ -17,9 +17,7 @@ const WITHOUT = [
   "POST /v1/content/releases/{id}/publish", "PATCH /v1/content/images/{id}", "PATCH /v1/people/{id}", "PATCH /v1/household-people/{id}", "POST /v1/household-people/{id}/leave", "POST /v1/households/{id}/people",
   // Sets something to what it is already, or takes away what is gone.
   "POST /v1/schedule/sessions/{id}/attendance", "PUT /v1/imports/{id}/mapping", "POST /v1/content/{id}/draft", "POST /v1/content/{id}/call-off", "POST /v1/content/{id}/restore", "POST /v1/content/images/{id}/finish", "POST /v1/imports/{id}/arrivals",
-  "DELETE /v1/moves/{id}/gates/{gate}/pass", "DELETE /v1/switch-exceptions/{id}", "DELETE /v1/terminals/{id}", "DELETE /v1/session", "DELETE /v1/session/open/{id}", "POST /v1/session/lock",
-  // Asks AWS to look, which the server passes on once a minute however often it is sent.
-  "POST /v1/setup/look",
+  "DELETE /v1/moves/{id}/gates/{gate}/pass", "DELETE /v1/switch-exceptions/{id}", "DELETE /v1/terminals/{id}", "DELETE /v1/session", "DELETE /v1/session/open/{id}", "POST /v1/session/lock", "POST /v1/sign-in/emergency/read",
   // Refused while the first one is under way.
   "POST /v1/imports/{id}/check", "POST /v1/imports/{id}/load", "POST /v1/updates",
   // The answer holds an address that is given out once, so a repeat has to make a new one. What was begun before stays empty.
