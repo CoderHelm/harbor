@@ -61,11 +61,8 @@ const main = (p) => p.locator("main");
 /** The Monday ahead, so that no class in the pictures is over. */
 const monday = (() => { const d = new Date(); d.setUTCDate(d.getUTCDate() + ((8 - d.getUTCDay()) % 7 || 7)); return d.toISOString().slice(0, 10); })();
 
-/** Opens the class with the fewest people, from four up, so that all of them fit beside the day. */
-const smallest = async (p) => {
-  const rows = main(p).getByRole("row"), booked = (await rows.allInnerTexts()).map((words, n) => [Number(/(\d+) of \d+/.exec(words)?.[1] ?? 0), n]).filter(([people]) => people >= 4);
-  await rows.nth(booked.toSorted(([a], [b]) => a - b)[0][1]).getByRole("button").first().click();
-};
+/** The class with the fewest people, from four up, so that all of them fit beside the day. */
+const smallest = (await get(`/v1/schedule?club_id=${harbour}&from=${monday}&to=${monday}`)).sessions.filter((s) => s.state === "published" && s.taken >= 4).toSorted((a, b) => a.taken - b.taken)[0];
 
 /** Shows when people joined in place of their email, so that the last column is not cut. A phone has no columns. */
 const fitting = async (p) => {
@@ -83,13 +80,13 @@ const fitting = async (p) => {
  * `every` shows all clubs and not one. A `phone` is a picture of the same page on a phone, to that height.
  */
 const SHOTS = {
-  week: { at: `/schedule?view=week&day=${monday}`, show: (p) => downTo(p.getByRole("row", { name: /^9 AM/ }), 1344, 0), wide: 1344, tall: 1200, phone: 860 },
+  week: { at: `/schedule?view=week&day=${monday}`, wide: 1344, high: 860, phone: 860 },
   members: { at: "/members", every: true, go: fitting, wide: 1344, high: 800, phone: 700 },
   member: { at: `/members/${family.id}`, show: (p) => downTo(main(p).getByText("Commitment", { exact: true }).first().locator("xpath=.."), 904, 1), wide: 904, tall: 1200, phone: 700 },
   freeze: { at: `/members/${family.id}`, go: async (p) => { await p.getByRole("button", { name: "Freeze" }).first().click(); await box(p).getByLabel("Reason").fill("Working abroad"); }, show: (p) => between(heading(p, "What changes"), box(p).getByText("Terms", { exact: true }).locator("xpath=.."), 20, 10), wide: 600, tall: 1300, phone: 1300 },
   run: { at: run, show: (p) => downTo(main(p).getByText("This month", { exact: true }).first().locator("xpath=.."), 860), wide: 860, tall: 1400, phone: 700 },
-  day: { at: `/schedule?day=${monday}`, go: smallest, wide: 1344, high: 860 },
-  "day-list": { at: `/schedule?day=${monday}`, phone: 700 },
+  day: { at: `/schedule?view=day&day=${monday}&class=${smallest.id}`, wide: 1344, high: 860 },
+  "day-list": { at: `/schedule?view=day&day=${monday}`, phone: 700 },
   steps: { at: moves, show: (p) => between(heading(p, "The ten steps"), main(p).getByText("10. Close", { exact: true }).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]"), 18), wide: 1490, tall: 1400, phone: 610 },
 };
 

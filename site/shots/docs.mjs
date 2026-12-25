@@ -122,7 +122,7 @@ const SHOTS = {
   increase: { at: "/price-increases", go: async (p) => { await button(p, "New price increase").click(); await box(p).getByLabel("Plan").selectOption({ index: 1 }); await box(p).getByLabel("New price").fill("139"); await box(p).getByRole("button", { name: /^Feb|^Mar/ }).first().click(); await box(p).getByLabel("Reason").fill("Yearly change"); }, show: box },
   prices: { at: "/prices", every: true, high: 560, phone: 560 },
   unpaid: { at: "/owed", high: 620, phone: 620 },
-  schedule: { at: `/schedule?day=${day(0)}`, high: 700, phone: 760 },
+  schedule: { at: `/schedule?view=day&day=${day(0)}`, high: 700, phone: 760 },
   week: { at: `/schedule?view=week&day=${day(0)}`, wide: 1180, high: 700, phone: 700 },
   class: { at: opened, show: (p) => p.locator(".drawer"), small: 860 },
   book: { at: opened, go: async (p) => { await button(p, "Book someone").click(); await pick(p, "Person", free[0]); }, show: box },
