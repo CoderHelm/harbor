@@ -385,12 +385,20 @@ async fn entries(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
 
 async fn sales(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
     let drawer = Uuid::now_v7();
+    // Whoever works at this desk opened it, so they can count it as well.
+    let opener: Option<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('kind', 'staff', 'id', u.id, 'name', u.name) FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id
+         JOIN platform.staff_user u ON u.id = g.staff_user_id WHERE r.name = 'Front desk' AND $1 = ANY(g.clubs) ORDER BY u.name LIMIT 1",
+    )
+    .bind(club.id)
+    .fetch_optional(db)
+    .await?;
     sqlx::query("INSERT INTO desk.drawer (id, club_id, point_id, currency, float_minor, opened_by, opened_at) VALUES ($1, $2, $3, $4, 15000, $5, now() - interval '3 hours')")
         .bind(drawer)
         .bind(club.id)
         .bind(desk)
         .bind(&club.currency)
-        .bind(staff())
+        .bind(opener.unwrap_or_else(staff))
         .execute(db)
         .await?;
     let items: Vec<(Uuid, String, i64, i32, bool)> =
