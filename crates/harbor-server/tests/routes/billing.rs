@@ -77,6 +77,8 @@ pub fn routes() -> Vec<Route> {
         // The club is named in the path.
         ("readBillingSettings", May("billing.read", Named), none()),
         ("changeBillingSettings", person(May("settings.manage", Named)), none()),
+        ("listRunsToGoOn", Bills(Named), none()),
+        ("chargeAgain", person(Bills(Named)), none()),
         // Its other parts are open to a key as well.
         ("setBillingPart", person(May("settings.manage", Named)), json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } })),
     ]

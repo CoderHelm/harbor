@@ -66,8 +66,8 @@ const paidThere: Schemas["PaidThere"][] = [
   ] },
 ];
 const failures: Schemas["Failure"][] = [
-  { ...payer(2), payment_id: id(910), club_id: id(1), amount_minor: 12_900, currency: "USD", kind: "dispute", code: "10.4", cause: "disputed", next: "stop", happened_at: "2030-02-03T09:00:00Z", answer_by: "2030-02-17T09:00:00Z", to_answer: true, held: true, to_say: "The bank asked for the money back.", method: "Visa ending 4242" },
-  { ...payer(3), payment_id: id(911), club_id: id(1), amount_minor: 12_900, currency: "USD", kind: "returned", code: "R10", cause: "no_permission", next: "stop", happened_at: "2030-02-04T09:00:00Z", to_answer: false, held: true, to_say: "The bank took the payment back.", method: "Bank account ending 6789" },
+  { ...payer(2), payment_id: id(910), club_id: id(1), amount_minor: 12_900, currency: "USD", kind: "dispute", code: "10.4", cause: "disputed", next: "stop", happened_at: "2030-02-03T09:00:00Z", answer_by: "2030-02-17T09:00:00Z", to_answer: true, held: true, waits_long: false, to_say: "The bank asked for the money back.", method: "Visa ending 4242" },
+  { ...payer(3), payment_id: id(911), club_id: id(1), amount_minor: 12_900, currency: "USD", kind: "returned", code: "R10", cause: "no_permission", next: "stop", happened_at: "2030-02-04T09:00:00Z", to_answer: false, held: true, waits_long: false, to_say: "The bank took the payment back.", method: "Bank account ending 6789" },
 ];
 
 /** What Harbor answers, by the end of the address. No club in the demo has all of this at once. */
