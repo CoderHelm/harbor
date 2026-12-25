@@ -16,6 +16,8 @@ Open the member and press **Payments**. The balance says why the last payment di
 
 **Billing**, **Unpaid** lists everybody who owes, the largest amount first, with the days, the reason, the way to pay and the last reminder. Press a row to take a payment, note a promise or ask for a write off beside the list. Above it are those to call, those who promised to pay, those who are blocked, and the write offs that wait for a second person.
 
+![The list of who owes: how much, why, how often it was tried, and when they were last reminded](../images/unpaid-wide-light.webp)
+
 ## What to do
 
 | What you see | What Harbor does | What you do |
