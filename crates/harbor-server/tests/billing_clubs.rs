@@ -186,5 +186,9 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
     here.done("POST", "/v1/payments", cash).await;
     sqlx::query("UPDATE billing.club_settings SET address = NULL WHERE club_id = $1").bind(here.club).execute(&app.pool).await.unwrap();
     let line = desk.get("/v1/billing/clubs").await.body[0].clone();
-    assert_eq!((line["to_deposit"].as_i64(), line["to_deposit_minor"].as_i64(), &line["missing"]), (Some(1), Some(700), &json!(["address"])), "{line}");
+    assert_eq!(
+        (line["to_deposit"].as_i64(), line["to_deposit_minor"].as_i64(), &line["missing"]),
+        (Some(1), Some(700), &json!(["address", "by_itself"])),
+        "{line}"
+    );
 }

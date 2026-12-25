@@ -27,7 +27,8 @@ WITH usual AS MATERIALIZED (
            (SELECT max(o.arrived_on) FROM billing.payout o JOIN billing.provider_account v ON v.id = o.provider_account_id WHERE v.club_id = c.id) AS last_payout_on,
            array_remove(ARRAY[
              CASE WHEN NOT EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = c.id AND state = 'on') THEN 'provider' END,
-             CASE WHEN s.address IS NULL THEN 'address' END], NULL) AS missing
+             CASE WHEN s.address IS NULL THEN 'address' END,
+             CASE WHEN NOT EXISTS (SELECT 1 FROM billing.by_itself WHERE club_id = c.id) AND NOT EXISTS (SELECT 1 FROM platform.run_by WHERE club_id = c.id AND area = 'payments' AND runner = 'there') THEN 'by_itself' END], NULL) AS missing
          FROM platform.club c LEFT JOIN billing.club_settings s ON s.club_id = c.id LEFT JOIN owing o ON o.club_id = c.id
          CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) t
          CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE billing.needs_person(debt_case)) AS needs_person

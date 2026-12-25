@@ -31,7 +31,7 @@ use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
 use super::payments::{self, Began, NOT_OURS, NOT_SAVED, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club, Rates};
-use super::{check, debts, harbor, stops, tries};
+use super::{by_itself, check, debts, harbor, stops, tries};
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
@@ -468,11 +468,11 @@ pub(crate) struct NewItem {
     id: Uuid,
     pub(crate) account_id: Uuid,
     pub(crate) method_id: Option<Uuid>,
-    group_no: i32,
+    pub(super) group_no: i32,
     memberships: Vec<Uuid>,
-    net_minor: i64,
+    pub(super) net_minor: i64,
     tax_minor: i64,
-    total_minor: i64,
+    pub(super) total_minor: i64,
     credit_minor: i64,
     previous_minor: i64,
     currency: String,
@@ -672,14 +672,18 @@ fn groups(due: &BTreeMap<Key, Due>) -> HashMap<Key, i32> {
 /// Fills in a run that was asked for. Doing it twice changes nothing.
 pub async fn preview(app: &App, id: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
-    let row: Option<(Uuid, NaiveDate, String)> =
-        sqlx::query_as("SELECT club_id, period_start, kind FROM billing.run WHERE id = $1 AND state = 'previewing' FOR UPDATE")
+    let row: Option<(Uuid, NaiveDate, String, Option<Uuid>)> =
+        sqlx::query_as("SELECT club_id, period_start, kind, rest_of FROM billing.run WHERE id = $1 AND state = 'previewing' FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
-    let Some((club, month, kind)) = row else { return Ok(()) };
+    let Some((club, month, kind, rest_of)) = row else { return Ok(()) };
     let club = settings::club(&mut tx, club).await?;
-    let items = match Box::pin(work_out(&mut tx, &club, month, kind == "compare", NewPayers::Made)).await {
+    let found = async {
+        let items = Box::pin(work_out(&mut tx, &club, month, kind == "compare", NewPayers::Made)).await?;
+        if rest_of.is_some() { by_itself::only_the_rest(&mut tx, &club, month, items).await } else { Ok(items) }
+    };
+    let items = match found.await {
         Ok(items) => items,
         Err(e) => {
             tx.rollback().await?;
@@ -755,6 +759,8 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
         .fetch_optional(&app.pool)
         .await?;
     let Some((club, month, actor)) = row else { return Ok(Pass::Through) };
+    // Who decided that Harbor starts it stands on the run, and not on every bill.
+    let actor = if actor["kind"] == "harbor" { harbor() } else { actor };
     let club = {
         let mut db = app.pool.acquire().await?;
         settings::club(&mut db, club).await?
@@ -1034,11 +1040,20 @@ impl Run<'_> {
     }
 
     /// Writes down at the payer what went wrong. A payer it goes wrong with again after somebody looked
-    /// at it is left out, so that one payer does not hold up the month. None when they are.
+    /// at it is left out, so that one payer does not hold up the month. None when they are. Nobody looks at a run that
+    /// started by itself, so there a few payers are left out after the last try, as long as others went through.
     /// A charge that may have been sent stays as it is, and only the provider says what became of it.
     async fn missed(&self, m: &Miss) -> Option<tries::Missed> {
         tracing::error!(run = %self.id, group = m.group, item = ?m.item, error = %m.why, "something went wrong at a payer of a billing run");
         let why = tries::words(&m.why);
+        let a_few: sqlx::Result<bool> = sqlx::query_scalar(
+            "SELECT r.by_itself AND x.open <= greatest(5, x.all / 20) AND (x.open < x.all OR r.rest_of IS NOT NULL) FROM billing.run r
+             CROSS JOIN LATERAL (SELECT count(*) AS all, count(*) FILTER (WHERE state IN ('new', 'invoiced', 'charging')) AS open FROM billing.run_item WHERE run_id = r.id) x WHERE r.id = $1",
+        )
+        .bind(self.id)
+        .fetch_one(&self.app.pool)
+        .await;
+        let most = if a_few.unwrap_or(false) { tries::MOST - 1 } else { tries::MOST };
         let kept: sqlx::Result<Vec<(i32, String)>> = sqlx::query_as(
             "UPDATE billing.run_item SET note = $4, tries = tries + 1, updated_at = now(), held_back = held_back OR (state = 'invoiced' AND tries >= $5),
                state = CASE WHEN tries < $5 OR state = 'charging' THEN state WHEN state = 'new' THEN 'held' ELSE 'declined' END
@@ -1048,7 +1063,7 @@ impl Run<'_> {
         .bind(m.group)
         .bind(m.item)
         .bind(why)
-        .bind(tries::MOST)
+        .bind(most)
         .fetch_all(&self.app.pool)
         .await;
         match kept {
@@ -1413,8 +1428,19 @@ pub struct RunRow {
     pub needs_approval: bool,
     pub approved_by: Option<String>,
     pub started_by: Option<String>,
+    /// Who decided that Harbor bills this club by itself, when Harbor started it.
+    pub decided_by: Option<String>,
     /// It is billing the first group, and pauses after them.
     pub first_only: bool,
+    /// Harbor made it, and starts it at `due_at` when nothing speaks against it.
+    pub by_itself: bool,
+    pub due_at: Option<DateTime<Utc>>,
+    /// The run whose payers it bills, because they were set aside then.
+    pub rest_of: Option<Uuid>,
+    /// Why Harbor did not start it at its hour, a line for each reason. A person decides.
+    pub stopped: Option<String>,
+    /// Harbor started it, and it came to far less than last month.
+    pub far_below: Option<String>,
     /// How many things somebody has to look at when it ended: who was not billed or did not pay, credit nobody uses, days that changed and booking fees. `checkBillingRun` lists them.
     pub left_over: Option<i32>,
     pub previewed_at: Option<DateTime<Utc>>,
@@ -1425,7 +1451,7 @@ pub struct RunRow {
 }
 
 const ROWS: &str = "SELECT r.id, r.club_id, c.name AS club, r.kind, r.period_start, r.period_end, r.state, r.failure, c.currency::text AS currency,
-    coalesce(t.total, 0)::bigint AS total_minor, coalesce(t.payers, 0) AS payers, r.needs_approval, r.approved_by ->> 'name' AS approved_by, r.started_by ->> 'name' AS started_by, r.first_only, r.left_over, r.previewed_at, r.started_at, r.finished_at, r.created_at, r.version
+    coalesce(t.total, 0)::bigint AS total_minor, coalesce(t.payers, 0) AS payers, r.needs_approval, r.approved_by ->> 'name' AS approved_by, r.started_by ->> 'name' AS started_by, r.started_by -> 'decided_by' ->> 'name' AS decided_by, r.first_only, r.by_itself, r.due_at, r.rest_of, r.stopped, r.far_below, r.left_over, r.previewed_at, r.started_at, r.finished_at, r.created_at, r.version
   FROM billing.run r JOIN platform.club c ON c.id = r.club_id
   LEFT JOIN LATERAL (SELECT sum(total_minor) AS total, count(*) FILTER (WHERE total_minor > 0) AS payers FROM billing.run_item WHERE run_id = r.id) t ON true";
 
@@ -1544,6 +1570,91 @@ pub struct NewRun {
     pub needs_approval: bool,
 }
 
+/// A run that is to be made.
+pub(super) struct NewMonth {
+    /// Its first day.
+    pub month: NaiveDate,
+    pub compare: bool,
+    pub needs_approval: bool,
+    /// Nobody asked for it.
+    pub by_itself: Option<Planned>,
+}
+
+pub(super) struct Planned {
+    pub due_at: DateTime<Utc>,
+    /// The run whose payers it bills, because they were set aside.
+    pub rest_of: Option<Uuid>,
+    /// Somebody heard already that this month waits.
+    pub told_at: Option<DateTime<Utc>>,
+}
+
+/// Makes a run that is still to be worked out. A preview nobody started is dropped for it.
+pub(super) async fn begin(tx: &mut PgConnection, club: &Club, new: &NewMonth, actor: &Value) -> Result<Uuid> {
+    if !new.compare {
+        // Two who ask at once take turns here.
+        sqlx::query("SELECT club_id FROM billing.club_settings WHERE club_id = $1 FOR UPDATE").bind(club.id).execute(&mut *tx).await?;
+        let live: Option<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, state FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state IN ('previewing', 'ready', 'running', 'paused') FOR UPDATE",
+        )
+        .bind(club.id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        match live {
+            Some((_, state)) if state == "running" || state == "paused" => {
+                return Err(Error::conflict("A run has started and is not finished. Finish it before looking at another month."));
+            }
+            Some((old, _)) => {
+                sqlx::query("UPDATE billing.run SET state = 'dropped', updated_at = now(), version = version + 1 WHERE id = $1")
+                    .bind(old)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            None => {}
+        }
+    }
+    let id = Uuid::now_v7();
+    let planned = new.by_itself.as_ref();
+    sqlx::query(
+        "INSERT INTO billing.run (id, club_id, kind, period_start, period_end, created_by, needs_approval, by_itself, due_at, rest_of, told_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+    )
+    .bind(id)
+    .bind(club.id)
+    .bind(if new.compare { "compare" } else { "bill" })
+    .bind(new.month)
+    .bind(month_of(new.month).1)
+    .bind(actor)
+    .bind(!new.compare && (new.needs_approval || club.settings.approve_runs))
+    .bind(planned.is_some())
+    .bind(planned.map(|p| p.due_at))
+    .bind(planned.and_then(|p| p.rest_of))
+    .bind(planned.and_then(|p| p.told_at))
+    .execute(&mut *tx)
+    .await?;
+    audit(tx, actor, "billing_run.previewed", ("billing_run", id), None, None, Some(json!({ "month": new.month }))).await?;
+    Ok(id)
+}
+
+/// Says what a run does from now on, who said so and when. Whoever calls this holds the run and has looked whether it may.
+pub(super) async fn goes_to(tx: &mut PgConnection, id: Uuid, to: &str, done: &str, actor: &Value, detail: Option<Value>) -> Result<()> {
+    let by_harbor = harbor();
+    let version: i32 = sqlx::query_scalar(
+        "UPDATE billing.run SET state = $2, started_by = CASE WHEN $2 = 'running' THEN coalesce(started_by, $3) ELSE started_by END,
+           started_at = CASE WHEN $2 = 'running' THEN coalesce(started_at, now()) ELSE started_at END, failure = CASE WHEN $2 = 'running' THEN NULL ELSE failure END,
+           stopped = CASE WHEN $2 = 'running' THEN NULL ELSE stopped END, told_at = CASE WHEN $2 = 'running' THEN NULL ELSE told_at END, updated_at = now(), version = version + 1 WHERE id = $1 RETURNING version",
+    )
+    .bind(id)
+    .bind(to)
+    .bind(actor)
+    .fetch_one(&mut *tx)
+    .await?;
+    if to == "running" {
+        sqlx::query("UPDATE billing.run_work SET tries = 0, updated_at = now() WHERE run_id = $1").bind(id).execute(&mut *tx).await?;
+    }
+    audit(tx, actor, done, ("billing_run", id), None, None, detail).await?;
+    // An event names nobody, and what Harbor starts carries who decided that it may.
+    event(tx, if actor["kind"] == "harbor" { &by_harbor } else { actor }, done, ("billing_run", id), version, json!({})).await
+}
+
 /// Work out a month without billing anyone. A preview nobody started is dropped for the new one.
 #[utoipa::path(post, path = "/v1/billing/runs", operation_id = "previewBillingRun", tag = "Billing", request_body = NewRun,
     responses((status = 202, body = BillingRun), (status = 409, body = Problem), (status = 422, body = Problem)))]
@@ -1554,7 +1665,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/runs");
     let tx = &mut change.tx;
     let club = settings::club(tx, body.club_id).await?;
-    let (first, last) = month_of(body.month);
+    let first = month_of(body.month).0;
     let this = month_of(club.today).0;
     let older = first < this - Months::new(if body.compare { 12 } else { 1 });
     // Whoever a run left out can still be billed for their month later on.
@@ -1563,40 +1674,8 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         return Err(Error::invalid("month", "Choose this month, the one before or the next one."));
     }
     let actor = caller.actor();
-    if !body.compare {
-        // Two people asking at once take turns here.
-        sqlx::query("SELECT club_id FROM billing.club_settings WHERE club_id = $1 FOR UPDATE").bind(club.id).execute(&mut **tx).await?;
-        let live: Option<(Uuid, String)> = sqlx::query_as(
-            "SELECT id, state FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state IN ('previewing', 'ready', 'running', 'paused') FOR UPDATE",
-        )
-        .bind(club.id)
-        .fetch_optional(&mut **tx)
-        .await?;
-        match live {
-            Some((_, state)) if state == "running" || state == "paused" => {
-                return Err(Error::conflict("A run has started and is not finished. Finish it before looking at another month."));
-            }
-            Some((old, _)) => {
-                sqlx::query("UPDATE billing.run SET state = 'dropped', updated_at = now(), version = version + 1 WHERE id = $1")
-                    .bind(old)
-                    .execute(&mut **tx)
-                    .await?;
-            }
-            None => {}
-        }
-    }
-    let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO billing.run (id, club_id, kind, period_start, period_end, created_by, needs_approval) VALUES ($1, $2, $3, $4, $5, $6, $7)")
-        .bind(id)
-        .bind(club.id)
-        .bind(if body.compare { "compare" } else { "bill" })
-        .bind(first)
-        .bind(last)
-        .bind(&actor)
-        .bind(!body.compare && (body.needs_approval || club.settings.approve_runs))
-        .execute(&mut **tx)
-        .await?;
-    audit(tx, &actor, "billing_run.previewed", ("billing_run", id), None, None, Some(json!({ "month": first }))).await?;
+    let new = NewMonth { month: first, compare: body.compare, needs_approval: body.needs_approval, by_itself: None };
+    let id = begin(tx, &club, &new, &actor).await?;
     let run = one(tx, id).await?;
     let answer = Answer::new(StatusCode::ACCEPTED, run.row.version, &run)?;
     let answer = change.finish(&app, answer).await?;
@@ -1814,21 +1893,8 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     if done == "billing_run.approved" {
         sqlx::query("UPDATE billing.run SET approved_by = $2 WHERE id = $1").bind(id).bind(&actor).execute(&mut **tx).await?;
     }
-    sqlx::query(
-        "UPDATE billing.run SET state = $2, started_by = CASE WHEN $2 = 'running' THEN coalesce(started_by, $3) ELSE started_by END,
-           started_at = CASE WHEN $2 = 'running' THEN coalesce(started_at, now()) ELSE started_at END, failure = CASE WHEN $2 = 'running' THEN NULL ELSE failure END, updated_at = now(), version = version + 1 WHERE id = $1",
-    )
-    .bind(id)
-    .bind(to)
-    .bind(&actor)
-    .execute(&mut **tx)
-    .await?;
-    if to == "running" {
-        sqlx::query("UPDATE billing.run_work SET tries = 0, updated_at = now() WHERE run_id = $1").bind(id).execute(&mut **tx).await?;
-    }
     let detail = few.then(|| json!({ "first": body.first, "first_accounts": body.first_accounts }));
-    audit(tx, &actor, done, ("billing_run", id), None, None, detail).await?;
-    event(tx, &actor, done, ("billing_run", id), version + 1, json!({})).await?;
+    goes_to(tx, id, to, done, &actor, detail).await?;
     let run = one(tx, id).await?;
     let answer = Answer::new(StatusCode::OK, run.row.version, &run)?;
     let answer = change.finish(&app, answer).await?;

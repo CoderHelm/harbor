@@ -266,6 +266,16 @@ impl World {
             "the parts of all payers come to the whole, once"
         );
         assert_eq!(self.unnamed().await, 0, "everybody is billed, excused or listed");
+        assert_eq!(
+            self.number(
+                "SELECT count(*) FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1 AND r.kind = 'bill' AND NOT i.changes @> '[{\"kind\": \"left_out\"}]'
+                   AND i.previous_minor + (SELECT coalesce(sum((x ->> 'amount_minor')::bigint), 0) FROM jsonb_array_elements(i.changes) x)
+                     <> (SELECT coalesce(sum((l ->> 'amount_minor')::bigint) FILTER (WHERE NOT coalesce((l ->> 'to_credit')::boolean, false)), 0) FROM jsonb_array_elements(i.lines) l)"
+            )
+            .await,
+            0,
+            "last month and all reasons come to this month, for every payer"
+        );
         assert_eq!(self.number("SELECT count(*) FROM billing.owing_off($1)").await, 0, "the list of who owes is what the ledger says");
         // Invoice numbers run from one without a hole.
         assert_eq!(
