@@ -399,6 +399,12 @@ test("every table of the overview has rows of one height", async ({ page }) => {
     const high = await page.locator(".with-clubs :is(.row, tbody tr)").evaluateAll((all) => [...new Set(all.map((r) => Math.round(r.getBoundingClientRect().height)))]);
     expect(high, `at ${width}`).toEqual([36]);
   }
+  // The view of one club has the changes alone.
+  await page.evaluate(() => localStorage.setItem("harbor-club", "club-0-3"));
+  await page.reload();
+  await expect(page.locator(".log tbody tr")).toHaveCount(3);
+  await expect(page.getByRole("grid", { name: "Clubs" })).toHaveCount(0);
+  expect(await page.locator(".log tbody tr").evaluateAll((all) => [...new Set(all.map((r) => Math.round(r.getBoundingClientRect().height)))])).toEqual([36]);
 });
 
 test("the overview says what is overdue at each club, and each row opens that club", async ({ page }) => {
