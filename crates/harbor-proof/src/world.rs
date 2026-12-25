@@ -376,24 +376,45 @@ fn payment_keys() -> Value {
 
 /// Starts a Harbor and waits until it says these words. Gives what comes after them in that line.
 pub(crate) async fn begun(harbor: &mut Command, says: &str) -> Result<(Child, String)> {
-    let mut child = harbor.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().context("Harbor did not start")?;
-    let mut said = BufReader::new(child.stderr.take().context("Harbor says nothing")?).lines();
+    let mut said = listens(harbor)?;
+    let child = harbor.stdout(Stdio::null()).spawn().context("Harbor did not start")?;
+    // Only the child still holds the end it writes to, so its end is heard.
+    harbor.stderr(Stdio::null());
     let mut before = Vec::new();
     let after = loop {
-        let line = tokio::time::timeout(Duration::from_secs(180), said.next_line()).await.context("Harbor did not start in time")??;
+        let line = tokio::time::timeout(Duration::from_secs(180), said.recv()).await.context("Harbor did not start in time")?;
         let Some(line) = line else { bail!("Harbor stopped while starting: {}", before.join("\n")) };
         if let Some((_, after)) = line.split_once(says) {
             break after.trim().to_string();
         }
         before.push(line);
     };
-    // What it says later is shown when a test fails.
-    tokio::spawn(async move {
-        while let Ok(Some(line)) = said.next_line().await {
-            eprintln!("{line}");
-        }
-    });
     Ok((child, after))
+}
+
+/// Hears what a program of Harbor's says, line by line, until it ends. All of it is shown when the story fails, and an
+/// error is written down beside the name of the story, for errors.py. A program that works goes on when it logs one, so
+/// nothing else would tell. The thread belongs to no story's runtime: what is said last is heard as well.
+pub(crate) fn listens(harbor: &mut Command) -> Result<tokio::sync::mpsc::UnboundedReceiver<String>> {
+    use std::io::{BufRead, Write};
+    let (hears, says) = std::io::pipe().context("making a pipe for what Harbor says")?;
+    harbor.stderr(says);
+    let mut errors = std::fs::File::options().append(true).open(setting("PROOF_ERRORS")?).context("the file for Harbor's errors cannot be written")?;
+    let story = std::thread::current().name().unwrap_or("a story without a name").to_string();
+    let (tell, told) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::Builder::new()
+        .name(story.clone())
+        .spawn(move || {
+            for line in std::io::BufReader::new(hears).lines().map_while(Result::ok) {
+                eprintln!("{line}");
+                if line.contains("ERROR") && errors.write_all(format!("{story}\t{line}\n").as_bytes()).is_err() {
+                    std::process::abort();
+                }
+                let _ = tell.send(line);
+            }
+        })
+        .context("listening to Harbor")?;
+    Ok(told)
 }
 
 impl World {

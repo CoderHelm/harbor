@@ -86,6 +86,9 @@ done
 
 export PROOF_HARBOR PROOF_PROVIDER="$target/debug/proof-provider" PROOF_SHIFT="$work/shift" PROOF_CLOCK="$work/clock/shift" PROOF_CA="$work/clock/ca.pem"
 export PROOF_BEFORE="${PROOF_BEFORE:-}" PROOF_STRIPE_CERT="$work/stripe.crt" PROOF_STRIPE_KEY="$work/stripe.key"
+# Harbor goes on after an error it logs, and so would the story.
+export PROOF_ERRORS="$work/errors"
+: > "$PROOF_ERRORS"
 export PROOF_DATABASE="postgres://harbor:harbor@127.0.0.1:$port"
 
 # Each file is built and run by itself, so that one that does not compile hides no other, and one
@@ -149,5 +152,6 @@ prove steps "$@"
 prove billed_again "$@"
 # Harbor tries again after two of its transactions waited for each other, so no story fails of it. The database says who they were.
 docker logs "$name" 2>&1 | "$here/waits.py"
+"$here/errors.py" "$PROOF_ERRORS" || said="$said errors: FAILED."
 echo "==$said"
 case "$said" in *FAILED* | *"DID NOT START"*) exit 1 ;; '') echo "There is no such part: $parts"; exit 1 ;; esac
