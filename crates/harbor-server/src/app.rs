@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use axum::routing::get;
@@ -992,8 +992,6 @@ pub(crate) fn dress(routes: Router, may_call: &[String]) -> Router {
     // Around the whole router: a route adds the methods it has to an answer after everything that is laid on it.
     Router::new()
         .fallback_service(routes)
-        // Before what is closed gets its address, so that the answer there carries what any other does.
-        .layer(axum::middleware::from_fn(move |request: Request, next: Next| says_version(version.clone(), request, next)))
         .layer(axum::middleware::from_fn(developer::open::stand))
         .layer(kept_nowhere())
         // The sign-in pages of members set their own, stricter one.
@@ -1002,15 +1000,17 @@ pub(crate) fn dress(routes: Router, may_call: &[String]) -> Router {
         .layer(fixed(header::REFERRER_POLICY, "same-origin"))
         .layer(fixed(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"))
         .layer(fixed(header::HeaderName::from_static("cross-origin-opener-policy"), "same-origin"))
+        .layer(axum::middleware::from_fn(move |request: Request, next: Next| says_version(version.clone(), request, next)))
         .layer(CompressionLayer::new())
 }
 
-/// Says to the app which release answers. Not where other websites and their caches read.
+/// Says to the app which release answers. Not where other websites and their caches read, and not where nothing is
+/// found: a route that is switched off must not differ from an address Harbor does not have.
 async fn says_version(version: Option<HeaderValue>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
     let ours = path.starts_with("/v1/") && !["public", "published", "me", "oauth"].contains(&path[4..].split('/').next().unwrap_or_default());
     let mut answer = next.run(request).await;
-    if let Some(version) = version.filter(|_| ours) {
+    if let Some(version) = version.filter(|_| ours && answer.status() != StatusCode::NOT_FOUND) {
         answer.headers_mut().insert("x-harbor-version", version);
     }
     answer
