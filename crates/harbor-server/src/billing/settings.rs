@@ -219,7 +219,7 @@ pub struct ProviderAccount {
     pub look_failed: Option<String>,
     /// What Harbor found that way in the last 30 days, and that had never arrived.
     pub found: i64,
-    /// What it left out because it is about payments that Harbor did not take.
+    /// All notices so far about payments that Harbor did not take. Nothing follows from them.
     pub left_out: i64,
 }
 
@@ -290,8 +290,8 @@ async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettin
            billing.silent(p.id) AS silent, coalesce(l.worked_at, (SELECT max(r.received_at) FROM billing.provider_account b JOIN billing.provider_notice r ON r.provider_account_id = b.id
              WHERE r.kind = 'DISPUTE_REPORT' AND b.provider = p.provider AND b.key_name = p.key_name AND b.settings ->> 'merchant_account' IS NOT DISTINCT FROM p.settings ->> 'merchant_account')) AS looked_at, l.failure AS look_failed, n.found, n.left_out
          FROM billing.provider_account p LEFT JOIN billing.provider_look l USING (provider, key_name),
-         LATERAL (SELECT count(*) FILTER (WHERE outcome <> 'left_out') AS found, count(*) FILTER (WHERE outcome = 'left_out') AS left_out
-           FROM billing.provider_notice WHERE provider_account_id = p.id AND found AND received_at > now() - interval '30 days') n
+         LATERAL (SELECT (SELECT count(*) FROM billing.provider_notice WHERE provider_account_id = p.id AND found AND outcome <> 'left_out' AND received_at > now() - interval '30 days') AS found,
+           (SELECT count(*) FROM billing.provider_notice WHERE provider_account_id = p.id AND outcome IN ('not_ours', 'left_out')) AS left_out) n
          WHERE club_id = $1 ORDER BY state DESC, provider",
     )
     .bind(id)
