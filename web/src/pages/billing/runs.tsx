@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { count, date, many, money, month, monthName } from "../../format";
+import { useZone } from "../../club";
+import { count, date, many, money, month, monthName, soonIn } from "../../format";
 import { Button, type Col, Failed, Icon, LinkButton, List, Loading, Menu, Now, Page, Problem, Section } from "../../ui";
 import { hasNext, NextRun } from "./by-itself";
 import { NobodyCharges } from "./nobody";
@@ -9,6 +10,15 @@ import { type ClubLine, OneClub, useCan, useDo, WhoCan, Wrong } from "./shared";
 
 export const runWord: Record<string, string> = { previewing: "Being worked out", ready: "Ready to look at", running: "Billing now", paused: "Paused", done: "Done", failed: "Could not be worked out", dropped: "Dropped" };
 export const alive = (state: string) => ["previewing", "ready", "running", "paused"].includes(state);
+
+/** How a run stands, in a table. One that Harbor starts by itself only waits for somebody when something is wrong. `brief` keeps it to one line. */
+function Stands({ run: r, paused, brief }: { run: Schemas["RunRow"]; paused?: boolean; brief?: boolean }) {
+  const zone = useZone(r.club_id);
+  if (!r.by_itself || r.state !== "ready" || !r.due_at) return <>{runWord[r.state] ?? r.state}</>;
+  const why = r.stopped?.split("\n").join(" ") ?? (r.needs_approval && !r.approved_by ? "Somebody has to approve it." : undefined);
+  if (why) return <><Problem>Waits for you</Problem>{!brief && <small>{why}</small>}</>;
+  return paused ? <>Paused<small>Harbor does not start it</small></> : <>{zone ? `Starts ${soonIn(r.due_at, zone)}` : "Starts soon"}{!brief && <small>Automatic</small>}</>;
+}
 
 /** With all clubs chosen: what waits for somebody at each, and how its last run went. */
 const first = (c: ClubLine) => {
@@ -22,7 +32,7 @@ const newest = {
     { key: "waits", name: "Waiting", width: 90, right: true, sort: "waits", cell: (c) => (c.waits ? count(c.waits) : null) },
     { key: "first", name: "What to look at first", width: 330, cell: (c) => first(c) ?? <span className="quiet">Nothing</span>, phone: "below" },
     { key: "month", name: "Last run", width: 160, spare: 2, held: (c) => c.run, cell: ({ run }) => (run ? month(run.period_start, true) : <span className="quiet">None yet</span>) },
-    { key: "state", name: "Status", width: 180, held: (c) => c.run, cell: ({ run }) => run && <span className={run.state === "done" ? "quiet" : run.state === "failed" ? "late" : "stands"}>{runWord[run.state] ?? run.state}</span> },
+    { key: "state", name: "Status", width: 180, held: (c) => c.run, cell: ({ run }) => run && <span className={run.state === "done" ? "quiet" : run.state === "failed" ? "late" : "stands"}><Stands run={run} brief /></span> },
     { key: "payers", name: "Payers", width: 100, spare: 1, right: true, held: (c) => c.run, cell: ({ run }) => run && count(run.payers) },
     { key: "total", name: "Total", width: 150, right: true, held: (c) => c.run, cell: ({ run }) => run && money(run.total_minor, run.currency), phone: "right" },
   ] satisfies Col<ClubLine>[],
@@ -61,8 +71,8 @@ function Those({ club }: { club: Schemas["Club"] }) {
       <Section title="Needs attention"><Waiting overview={b} /></Section>
       <Section title="Runs">
         {!b.runs.length ? <p className="quiet">None yet. Working a month out bills nobody.</p> : (
-          <List headed label="Runs" first="Month" rows={b.runs} id={(r) => r.id} to={(r) => `/billing/${r.id}`} name={(r) => month(r.period_start, true)} sub={(r) => (r.kind === "compare" ? "Only to compare" : r.started_by ? `${r.rest_of ? "Payers set aside before. " : ""}Started by ${r.started_by}` : r.due_at ? "Harbor starts it" : null)} columns={[
-            { name: "Status", cell: (r) => <>{runWord[r.state] ?? r.state}{r.left_over ? <small><Problem>{count(r.left_over)} to look at</Problem></small> : null}</> },
+          <List headed label="Runs" first="Month" rows={b.runs} id={(r) => r.id} to={(r) => `/billing/${r.id}`} name={(r) => month(r.period_start, true)} sub={(r) => (r.kind === "compare" ? "Only to compare" : r.started_by ? `${r.rest_of ? "Payers set aside before. " : ""}Started by ${r.started_by}` : null)} columns={[
+            { name: "Status", cell: (r) => <><Stands run={r} paused={Boolean(b.by_itself.paused_at)} />{r.left_over ? <small><Problem>{count(r.left_over)} to look at</Problem></small> : null}</> },
             { name: "Finished", cell: (r) => r.finished_at && date(r.finished_at.slice(0, 10)) },
             { name: "Payers", right: true, cell: (r) => count(r.payers) },
             { name: "Total", right: true, phone: true, cell: (r) => money(r.total_minor, r.currency) },

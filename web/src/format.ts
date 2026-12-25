@@ -22,9 +22,9 @@ const monthAlone = new Intl.DateTimeFormat(undefined, { month: "long", timeZone:
 export const monthName = (text: string) => (text.slice(0, 4) === today().slice(0, 4) ? monthAlone : monthLong).format(day(text));
 
 /** The year is left out when it is this one, and no line breaks inside the time. */
-function sayMoment(text: string, timeZone?: string) {
+function sayMoment(text: string, timeZone?: string, soon = false) {
   const at = new Date(text), year = (d: Date) => d.toLocaleDateString("en", { year: "numeric", timeZone });
-  const parts = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, ...(year(at) !== year(new Date()) && { year: "numeric" }) }).formatToParts(at);
+  const parts = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, ...(!soon && year(at) !== year(new Date()) && { year: "numeric" }) }).formatToParts(at);
   const time = parts.findIndex((p) => p.type === "hour");
   return parts.map((p, n) => (n > time ? p.value.replace(/\s/g, "\u00a0") : p.value)).join("");
 }
@@ -32,6 +32,8 @@ function sayMoment(text: string, timeZone?: string) {
 export const moment = (text: string) => sayMoment(text);
 /** A moment by the clock of a club. */
 export const momentIn = (text: string, timeZone: string) => sayMoment(text, timeZone);
+/** The same within the next days, which needs no year. */
+export const soonIn = (text: string, timeZone: string) => sayMoment(text, timeZone, true);
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 export function ago(text: string) {
