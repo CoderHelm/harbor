@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import api, { ask, Failure, type Schemas, sure } from "../api";
 import { moment } from "../format";
@@ -31,15 +31,16 @@ function Secret({ app, now }: { app: App; now: Schemas["AppProof"] }) {
   const settled = useSettled(app);
   const [asking, setAsking] = useState(false);
   const [stop, setStop] = useState(false);
-  const make = useMutation({
-    mutationFn: () => sure(() => api.POST("/v1/apps/{id}/secret", { params: { path: { id: app.id } }, body: { stop_old: stop } })),
-    onSuccess: () => { setAsking(false); settled(); },
-  });
+  const make = useKept(
+    (_: void, key) => sure(() => api.POST("/v1/apps/{id}/secret", { params: { path: { id: app.id } }, headers: key, body: { stop_old: stop } })),
+    () => { setAsking(false); settled(); },
+  );
   const start = () => { make.reset(); setStop(false); if (now.has_secret) setAsking(true); else make.mutate(); };
   return (
     <Section title="Secret" aside={<TextButton disabled={make.isPending} onClick={start}>{now.has_secret ? "Make a new one" : "Make one"}</TextButton>}>
       <p className="quiet">For a website or app with a server of its own. Without it, nobody can use what a member's browser brings back.</p>
-      {make.data ? <div><Copy label="Secret" text={make.data.secret} hint="Copy it now. It is not shown again. Keep it on the server, never in a page or a phone app." /></div>
+      {make.data?.secret ? <div><Copy label="Secret" text={make.data.secret} hint="Copy it now. It is not shown again. Keep it on the server, never in a page or a phone app." /></div>
+        : make.data ? <p>This secret was already shown. Make a new one if nobody saved it.</p>
         : <Facts rows={[["Secret", now.has_secret ? "Made, and never shown" : "None"], ["The one before", now.old_secret_until && `Works until ${moment(now.old_secret_until)}`]]} />}
       {make.error && !asking && <Failed error={make.error} />}
       {asking && (

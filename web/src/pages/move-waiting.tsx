@@ -1,8 +1,9 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import api, { ask, once, type Schemas, sure } from "../api";
+import api, { ask, type Schemas, sure } from "../api";
 import { count, date, local, many } from "../format";
+import { useKept } from "../kept";
 import { useMay } from "../session";
 import { Button, Failed, Loading, More, Section, Tick, toast } from "../ui";
 
@@ -30,24 +31,24 @@ export function Waiting({ import: i }: { import: Schemas["Import"] }) {
   const rows = q.data?.pages.flat() ?? [], still = (r: Row) => { const was = on[r.id]; return was && shown(was) === shown(r) ? was : undefined; };
   const chosen = rows.flatMap((r) => still(r) ?? []);
   const tick = (r: Row, yes: boolean) => setOn((all) => { const { [r.id]: _, ...rest } = all; return yes ? { ...rest, [r.id]: r } : rest; });
-  const settle = useMutation({
-    mutationFn: async (allow: boolean) => {
+  const again = () => { for (const key of ["import-waiting", "import", "imports", "person", "people", "family", "audit"]) client.invalidateQueries({ queryKey: [key] }); };
+  const settle = useKept(
+    async (allow: boolean, key) => {
       const all = { settled: 0, refused: [] as Schemas["AskProblem"][] };
       for (let at = 0; at < chosen.length; at += 100) {
-        const key = once(), some = chosen.slice(at, at + 100);
+        const some = chosen.slice(at, at + 100);
+        // Its key is named after the first of them, because those before are gone from the list when this is sent again.
         // Harbor compares them with those it has by then, so nobody allows an email that was not here to read.
         const emails = some.flatMap(({ holder: h }) => (h ? [{ person_id: h.id, emails: h.emails.filter((e) => !e.decided).map((e) => e.email) }] : []));
-        const done = await sure(() => api.POST("/v1/imports/{id}/waiting", { params: path, headers: key, body: { ids: some.map((r) => r.id), allow, emails } }));
+        const done = await sure(() => api.POST("/v1/imports/{id}/waiting", { params: path, headers: { "idempotency-key": `${key["idempotency-key"]}-${allow}-${some[0]!.id}` }, body: { ids: some.map((r) => r.id), allow, emails } }));
         all.settled += done.settled;
         all.refused.push(...done.refused);
       }
       return all;
     },
-    onSuccess: (done, allow) => { if (done.settled) toast(`${count(done.settled)} ${allow ? "allowed" : "left out"}.`); },
-    onSettled: () => {
-      for (const key of ["import-waiting", "import", "imports", "person", "people", "family", "audit"]) client.invalidateQueries({ queryKey: [key] });
-    },
-  });
+    (done, allow) => { again(); if (done.settled) toast(`${count(done.settled)} ${allow ? "allowed" : "left out"}.`); },
+    again,
+  );
   const why = (id: string) => settle.data?.refused.find((r) => r.id === id)?.detail;
   const act = (allow: boolean) => { if (!settle.isPending) settle.mutate(allow); };
   return (

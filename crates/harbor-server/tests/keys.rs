@@ -240,8 +240,6 @@ const NO_SECRET: &[(&str, &str)] = &[
     // The answer with a member's tokens is never kept.
     ("Tokens", "access_token"),
     ("Tokens", "refresh_token"),
-    // Neither is the answer with a new secret for an app.
-    ("AppSecret", "secret"),
     // Whether there is one, and whether passwords are used.
     ("AppProof", "has_secret"),
     ("MemberSignInSettings", "old_password"),
@@ -323,6 +321,21 @@ async fn a_gift_card_code_is_given_once_and_not_kept(pool: PgPool) {
     assert_eq!(one.body["shown_once"], Value::Null);
     let kept: Vec<String> = sqlx::query_scalar("SELECT response::text FROM platform.request_key WHERE response IS NOT NULL").fetch_all(&w.pool).await.unwrap();
     assert!(!kept.is_empty() && kept.iter().all(|k| !k.contains(code)), "the code is in the database");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_secret_that_is_asked_for_twice_is_made_once(pool: PgPool) {
+    let app = app(pool);
+    let site = with_person(&app, harbor::auth::PERMISSIONS).await.send("POST", "/v1/apps", Some(json!({ "name": "Website" }))).await;
+    let path = format!("/v1/apps/{}/secret", site.body["id"].as_str().unwrap_or_else(|| panic!("{}", site.body)));
+    let boss = with_person(&app, harbor::auth::PERMISSIONS).await.with("idempotency-key", "secret 1");
+    let (one, two) = (boss.send("POST", &path, Some(json!({}))).await, boss.send("POST", &path, Some(json!({}))).await);
+    assert_eq!((one.status, two.status), (StatusCode::CREATED, StatusCode::CREATED), "{} {}", one.body, two.body);
+    let secret = one.body["secret"].as_str().unwrap();
+    assert_eq!((&two.body["secret"], &two.body["shown_once"]), (&Value::Null, &json!(true)));
+    // The one that was given out still counts, and none before it was put aside.
+    let now: (String, Option<String>) = sqlx::query_as("SELECT secret_hash, old_secret_hash FROM members.app").fetch_one(&app.pool).await.unwrap();
+    assert_eq!(now, (harbor::auth::hash(secret), None));
 }
 
 /// Every type an answer is made of, starting from one part of the description.

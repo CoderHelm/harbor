@@ -1,8 +1,9 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import api, { ask, once, type Schemas, sure } from "../api";
+import api, { ask, type Schemas, sure } from "../api";
 import { count, date, many } from "../format";
+import { useKept } from "../kept";
 import { useMay } from "../session";
 import { Button, Empty, Failed, Field, Loading, More, Page, Section, TextButton, Tick, toast } from "../ui";
 import { EmailChange } from "./email-change";
@@ -51,22 +52,23 @@ export function EmailsToConfirm() {
   const still = (r: One) => { const was = on[r.person_id]; return was && shown(was) === shown(r) ? was : undefined; };
   const chosen = rows.flatMap((r) => still(r) ?? []);
   const again = () => { for (const key of ["emails-to-confirm", "person", "people", "family", "audit"]) client.invalidateQueries({ queryKey: [key] }); };
-  const confirm = useMutation({
-    mutationFn: async () => {
+  const confirm = useKept(
+    async (_: void, key) => {
       const all = { confirmed: 0, refused: 0 }, names = new Map(chosen.map((r) => [r.person_id, r.name]));
       setRefused([]);
       for (let at = 0; at < chosen.length; at += 100) {
-        const key = once(), people = chosen.slice(at, at + 100).map(({ person_id, emails, rights }) => ({ person_id, emails, rights: rights.map(({ id, version }) => ({ id, version })) }));
-        const done = await sure(() => api.POST("/v1/emails-to-confirm", { headers: key, body: { people, how } }));
+        const people = chosen.slice(at, at + 100).map(({ person_id, emails, rights }) => ({ person_id, emails, rights: rights.map(({ id, version }) => ({ id, version })) }));
+        // Named after the first of them, because those before are gone from the list when this is sent again.
+        const done = await sure(() => api.POST("/v1/emails-to-confirm", { headers: { "idempotency-key": `${key["idempotency-key"]}-${people[0]!.person_id}` }, body: { people, how } }));
         all.confirmed += done.confirmed;
         all.refused += done.refused.length;
         setRefused((before) => [...before, ...done.refused.map((r) => ({ ...r, name: names.get(r.person_id) ?? "" }))]);
       }
       return all;
     },
-    onSuccess: (done) => { setAsking(false); setHow(""); if (done.confirmed) toast(`${many(done.confirmed, "person", "people")} confirmed${done.refused ? `, ${count(done.refused)} not` : ""}.`); },
-    onSettled: again,
-  });
+    (done) => { again(); setAsking(false); setHow(""); if (done.confirmed) toast(`${many(done.confirmed, "person", "people")} confirmed${done.refused ? `, ${count(done.refused)} not` : ""}.`); },
+    again,
+  );
   const tick = (r: One, yes: boolean) => setOn((all) => { const { [r.person_id]: _, ...rest } = all; return yes ? { ...rest, [r.person_id]: r } : rest; });
   const table = (title: string, some: One[]) => some.length > 0 && (
     <Section title={title}>

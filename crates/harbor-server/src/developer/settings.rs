@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::{self, Caller};
-use crate::change::{self, Answer, Begin, audit, event, expected_version};
+use crate::change::{self, Answer, Begin, Secret, audit, event, expected_version};
 use crate::emails;
 use crate::error::{Error, Problem, Result};
 
@@ -149,7 +149,7 @@ pub struct AppProofFields {
 #[derive(Serialize, ToSchema)]
 pub struct AppSecret {
     #[schema(example = "hbc_...")]
-    pub secret: String,
+    pub secret: Option<Secret>,
     /// The one before works until then. Null when there was none.
     pub old_secret_until: Option<DateTime<Utc>>,
 }
@@ -240,13 +240,16 @@ pub async fn save_app_proof(
 /// Make a secret for an app that has a server. It is shown once. The one before works for another day, unless `stop_old` is true.
 #[utoipa::path(post, path = "/v1/apps/{id}/secret", operation_id = "makeAppSecret", tag = "Developers", params(("id" = Uuid, Path)), request_body = SecretAsk,
     responses((status = 201, body = AppSecret), (status = 404, body = Problem)))]
-pub async fn make_secret(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<SecretAsk>) -> Result<(StatusCode, Json<AppSecret>)> {
+pub async fn make_secret(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SecretAsk>) -> Result<Answer> {
     caller.need("settings.manage")?;
     caller.person()?;
     caller.just_proved()?;
-    // Not kept for a repeat, since the answer has the secret in it.
-    let mut tx = app.pool.begin().await?;
-    proof(&mut tx, id).await?;
+    // Made twice, the second would end the one that is in use.
+    let mut c = match change::begin(&app, &caller, &headers, &(id, &body), "makeAppSecret").await? {
+        Begin::New(c) => c,
+        Begin::Repeat(a) => return Ok(a),
+    };
+    proof(&mut c.tx, id).await?;
     let secret = format!("hbc_{}", auth::secret());
     let old: Option<DateTime<Utc>> = sqlx::query_scalar(
         "UPDATE members.app SET old_secret_hash = CASE WHEN $3 THEN NULL ELSE secret_hash END,
@@ -256,14 +259,14 @@ pub async fn make_secret(State(app): State<App>, caller: Caller, Path(id): Path<
     .bind(id)
     .bind(auth::hash(&secret))
     .bind(body.stop_old)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut *c.tx)
     .await?;
-    audit(&mut tx, &caller.actor(), "app.secret_made", ("app", id), None, None, Some(json!({ "old_secret_until": old }))).await?;
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(AppSecret { secret, old_secret_until: old })))
+    audit(&mut c.tx, &caller.actor(), "app.secret_made", ("app", id), None, None, Some(json!({ "old_secret_until": old }))).await?;
+    let answer = Answer::unversioned(StatusCode::CREATED, &AppSecret { secret: Some(Secret(secret)), old_secret_until: old })?;
+    c.finish(&app, answer).await
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Serialize, Deserialize, ToSchema)]
 pub struct SecretAsk {
     /// True when somebody else may have the secret in use now.
     #[serde(default)]
