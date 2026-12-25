@@ -1,0 +1,408 @@
+//! One stored card at several clubs of one payer is one card, for every limit and for every reason to stop.
+#![allow(clippy::unwrap_used)]
+
+mod adyen_help;
+mod billing_help;
+mod common;
+
+use std::collections::HashMap;
+
+use adyen_help::{ACCOUNT, Fake, bring, files};
+use axum::http::StatusCode;
+use billing_help::{World, club};
+use common::{Browser, app};
+use harbor::billing::payments::{Heard, heard};
+use harbor::billing::provider::{About, Answer, Ask, Notice, Outcome, What};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+const PRICE: i64 = 12_900;
+/// Payments that a club asked for, whatever became of them.
+const ASKED: &str = "SELECT count(*) FROM billing.payment WHERE club_id = $1";
+const PAID: &str = "SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state = 'paid'";
+const NOTE: &str = "SELECT coalesce(i.note, '') FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1";
+
+struct Shared {
+    near: World,
+    far: World,
+    fake: Fake,
+    /// The provider account of the first club, where everything is told.
+    told: Uuid,
+}
+
+/// A second club for the person who is a member of the first one.
+async fn same_person(near: &World, far: &World) {
+    sqlx::query("UPDATE billing.account SET person_id = (SELECT person_id FROM billing.account WHERE id = $1) WHERE id = $2")
+        .bind(near.accounts[0])
+        .bind(far.accounts[0])
+        .execute(&near.pool)
+        .await
+        .unwrap();
+}
+
+async fn holds(w: &World, token: &str) -> sqlx::Result<()> {
+    sqlx::query("UPDATE billing.payment_method SET provider = 'adyen', token_ref = $2, payer_ref = 'SHOP1' WHERE account_id = $1")
+        .bind(w.accounts[0])
+        .bind(token)
+        .execute(&w.pool)
+        .await
+        .map(|_| ())
+}
+
+async fn collects(fake: &Fake, w: &World, account: &str) -> Uuid {
+    sqlx::query("UPDATE billing.provider_account SET state = 'off' WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+    fake.switch_on(&w.pool, w.club, account, &["card"]).await
+}
+
+async fn shared(pool: PgPool, token: &str) -> Shared {
+    let near = club(app(pool.clone()), "a", &["good"]).await;
+    let far = club(app(pool), "b", &["good"]).await;
+    same_person(&near, &far).await;
+    let fake = Fake::start().await;
+    fake.holds(ACCOUNT, "SHOP1", token, "1001");
+    let told = collects(&fake, &near, ACCOUNT).await;
+    collects(&fake, &far, ACCOUNT).await;
+    holds(&near, token).await.unwrap();
+    holds(&far, token).await.unwrap();
+    Shared { near, far, fake, told }
+}
+
+impl Shared {
+    async fn hears(&self, id: &str, about: About) {
+        let what = What::Notice { headers: HashMap::new(), body: String::new() };
+        let ask = Ask { id: Uuid::now_v7(), provider_account: self.told, provider: "adyen".into(), key_name: "pretend".into(), settings: json!({}), what };
+        let notice = Notice { id: id.into(), kind: "news".into(), about, seen: Default::default() };
+        heard(&crate::common::program(&self.near.app).await, &Heard { ask, said: Answer::Notices(vec![notice]) }).await.unwrap();
+    }
+
+    async fn reference(&self, w: &World) -> String {
+        w.last(0).await.2.unwrap()
+    }
+
+    fn taken(&self) -> usize {
+        self.fake.taken().len()
+    }
+
+    async fn sound(&self) {
+        self.near.sound().await;
+        self.far.sound().await;
+    }
+}
+
+fn disputed(payment_ref: String, state: &str) -> About {
+    About::Dispute {
+        payment_ref,
+        provider_ref: "DIS1".into(),
+        amount_minor: PRICE,
+        state: state.into(),
+        reason: None,
+        code: Some("fraudulent".into()),
+        answer_by: None,
+    }
+}
+
+async fn staff_charge(w: &World) -> common::Reply {
+    w.ask("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "stored" })).await
+}
+
+async fn yesterday(w: &World) {
+    sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '1 day', settled_at = settled_at - interval '1 day', tried_on = tried_on - 1")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn each_club_takes_its_own_month_from_one_card(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    s.near.billed().await;
+    s.far.billed().await;
+    let taken = s.fake.taken();
+    assert_eq!(taken.iter().map(|t| (t.token.as_str(), t.amount)).collect::<Vec<_>>(), [("TOK1", PRICE), ("TOK1", PRICE)]);
+    assert!(taken[0].reference != taken[1].reference, "each payment is asked for by its own number");
+    assert_eq!((s.near.number(PAID).await, s.far.number(PAID).await), (1, 1));
+    s.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn only_one_payer_in_one_place_has_the_same_card(pool: PgPool) {
+    let near = club(app(pool.clone()), "a", &["good"]).await;
+    let far = club(app(pool.clone()), "b", &["good"]).await;
+    let fake = Fake::start().await;
+    collects(&fake, &near, ACCOUNT).await;
+    holds(&near, "TOK1").await.unwrap();
+    let why = |r: sqlx::Result<()>| r.unwrap_err().as_database_error().and_then(|d| d.constraint().map(str::to_string)).unwrap_or_default();
+    assert_eq!(why(holds(&far, "TOK1").await), "one_payer_of_a_card", "it is another person");
+    same_person(&near, &far).await;
+    let other = collects(&fake, &far, "OtherShop").await;
+    assert_eq!(why(holds(&far, "TOK1").await), "one_place_of_a_card", "that club collects in another account");
+    sqlx::query("UPDATE billing.provider_account SET settings = settings || jsonb_build_object('merchant_account', $2::text) WHERE id = $1")
+        .bind(other)
+        .bind(ACCOUNT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    holds(&far, "TOK1").await.unwrap();
+    let twice =
+        sqlx::query("INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind) VALUES (gen_random_uuid(), $1, 'adyen', 'TOK1', 'card')")
+            .bind(far.accounts[0])
+            .execute(&pool)
+            .await
+            .map(|_| ());
+    assert_eq!(why(twice), "one_payer_of_a_card", "once at a club");
+    // The pretend provider has no account that clubs could share.
+    let pretend = "UPDATE billing.payment_method SET provider = 'demo'";
+    assert_eq!(why(sqlx::query(pretend).execute(&pool).await.map(|_| ())), "one_payer_of_a_card");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_people_who_store_the_same_card_at_once_do_not_both_get_it(pool: PgPool) {
+    let near = club(app(pool.clone()), "a", &["good"]).await;
+    let far = club(app(pool.clone()), "b", &["good"]).await;
+    let sql = "UPDATE billing.payment_method SET provider = 'adyen', token_ref = 'TOK1' WHERE account_id = $1";
+    let mut first = pool.begin().await.unwrap();
+    sqlx::query(sql).bind(near.accounts[0]).execute(&mut *first).await.unwrap();
+    let end = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        first.commit().await.unwrap();
+    };
+    let (second, ()) = tokio::join!(sqlx::query(sql).bind(far.accounts[0]).execute(&pool), end);
+    assert!(second.is_err(), "the second one waited and then saw the first");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_was_declined_at_one_club_waits_a_day_at_the_other(pool: PgPool) {
+    let s = shared(pool, "poor1").await;
+    s.near.billed().await;
+    assert_eq!(s.near.last(0).await.1, "declined");
+    s.far.billed().await;
+    assert_eq!(s.far.number(ASKED).await, 0, "not tried again on the same day");
+    let note = s.far.text(NOTE).await.remove(0);
+    assert!(note.contains("tried on the same day"), "{note}");
+    // Somebody who is asked by the member may still try.
+    staff_charge(&s.far).await;
+    assert_eq!(s.far.number(ASKED).await, 1);
+
+    yesterday(&s.far).await;
+    harbor::billing::daily(&crate::common::program(&s.far.app).await).await;
+    assert_eq!(s.far.number("SELECT count(*) FROM billing.payment WHERE club_id = $1 AND cause = 'run'").await, 1, "the bill is charged the day after");
+    s.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn six_declines_count_over_all_clubs(pool: PgPool) {
+    let s = shared(pool, "poor1").await;
+    for n in 0..6 {
+        staff_charge(if n % 2 == 0 { &s.near } else { &s.far }).await;
+    }
+    assert_eq!((s.near.number(ASKED).await, s.far.number(ASKED).await), (3, 3));
+    for w in [&s.near, &s.far] {
+        assert_eq!(staff_charge(w).await.status, StatusCode::CONFLICT);
+        assert_eq!(w.number(ASKED).await, 3);
+    }
+    s.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_dispute_stops_the_card_at_every_club_until_one_decision(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    s.near.billed().await;
+    s.hears("open", disputed(s.reference(&s.near).await, "open")).await;
+    s.far.billed().await;
+    assert_eq!(s.taken(), 1, "the other club does not charge it by itself");
+    let note = s.far.text(NOTE).await.remove(0);
+    assert!(note.contains("a payment at another club") && !note.contains("Tidewater"), "{note}");
+
+    // It is listed once, where it happened, and whoever works at the other club does not learn where that is.
+    let list = s.near.get("/v1/billing/failures?held=true").await;
+    assert_eq!(list.as_array().unwrap().iter().filter(|f| f["kind"] == "dispute").count(), 1);
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Books', '{billing.read,billing.write,billing.refund}')")
+        .execute(&s.near.pool)
+        .await
+        .unwrap();
+    let books = Browser::staff(&s.near.app, "bo@example.com", &[("Books", Some(vec![s.far.club]))]).await;
+    for path in ["/v1/billing/failures".to_string(), format!("/v1/billing/accounts/{}", s.far.accounts[0]), "/v1/billing/debts".into()] {
+        let said = books.get(&path).await.body.to_string();
+        assert!(!said.contains(&s.near.club.to_string()) && !said.contains("Tidewater a"), "the other club shows");
+    }
+    let payment = s.near.last(0).await.0;
+    let path = format!("/v1/billing/failures/{payment}");
+    let allow = json!({ "action": "allow", "reason": "They know the charge" });
+    assert_eq!(books.post(&path, allow.clone()).await.status, StatusCode::NOT_FOUND);
+
+    s.hears("lost", disputed(s.reference(&s.near).await, "lost")).await;
+    s.near.done("POST", &path, allow).await;
+    yesterday(&s.far).await;
+    assert_eq!(s.far.text("SELECT billing.cannot_charge(a.id, NULL, 'retry') FROM billing.account a WHERE a.club_id = $1 AND billing.cannot_charge(a.id, NULL, 'retry') IS NOT NULL").await, Vec::<String>::new());
+    assert_eq!(staff_charge(&s.far).await.status, StatusCode::CREATED);
+    assert_eq!(s.far.number(PAID).await, 1);
+    s.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_card_reported_as_stolen_ends_at_every_club(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    s.near.billed().await;
+    let (payment, _, reference) = s.near.last(0).await;
+    // The provider corrects itself: the bank turned it down because the card is stolen.
+    sqlx::query("UPDATE billing.payment SET state = 'sent', provider_ref = NULL WHERE id = $1").bind(payment).execute(&s.near.pool).await.unwrap();
+    let outcome = Outcome::Declined { provider_ref: reference.clone(), code: "5 raw:43".into(), text: "Stolen".into() };
+    s.hears("stolen", About::Charge { reference: Some(payment), provider_ref: reference.unwrap(), outcome }).await;
+    let ended = "SELECT finished FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND finished IS NOT NULL";
+    assert_eq!((s.near.text(ended).await, s.far.text(ended).await), (vec!["another".to_string()], vec!["another".to_string()]));
+    let before = s.taken();
+    s.far.billed().await;
+    assert_eq!(s.taken(), before);
+
+    // Loaded at a third club, it is as finished there.
+    let third = club(s.near.app.clone(), "c", &["good"]).await;
+    same_person(&s.near, &third).await;
+    collects(&s.fake, &third, ACCOUNT).await;
+    holds(&third, "TOK1").await.unwrap();
+    assert_eq!(third.text(ended).await, ["another"]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn news_about_the_card_reaches_every_club(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    let until = chrono::NaiveDate::from_ymd_opt(2039, 12, 31);
+    s.hears("new", About::Renewed { token: "TOK1".into(), label: Some("Visa ending 7777".into()), last_four: Some("7777".into()), expires_on: until }).await;
+    let label = "SELECT m.label FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND m.ended_at IS NULL";
+    assert_eq!((s.near.text(label).await, s.far.text(label).await), (vec!["Visa ending 7777".to_string()], vec!["Visa ending 7777".to_string()]));
+    s.hears("gone", About::Gone { token: "TOK1".into(), payer: Some("SHOP1".into()) }).await;
+    assert_eq!((s.near.text(label).await.len(), s.far.text(label).await.len()), (0, 0));
+    s.near.billed().await;
+    s.far.billed().await;
+    assert_eq!(s.taken(), 0);
+    s.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payment_without_an_answer_holds_only_its_own_club(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    s.fake.books.lock().unwrap().lose.insert("SHOP1".into());
+    s.near.billed().await;
+    s.far.billed().await;
+    let taken = s.fake.taken();
+    assert_eq!(s.far.number(PAID).await, 1);
+    let mut asked: Vec<&str> = taken.iter().map(|t| t.reference.as_str()).collect();
+    asked.sort_unstable();
+    asked.dedup();
+    assert_eq!((asked.len(), taken.len()), (2, 2), "nothing was taken twice");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn removing_it_says_where_else_it_is_and_takes_it_away_where_one_may(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    let third = club(s.near.app.clone(), "c", &["good"]).await;
+    same_person(&s.near, &third).await;
+    collects(&s.fake, &third, ACCOUNT).await;
+    holds(&third, "TOK1").await.unwrap();
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Books', '{billing.read,billing.write}')").execute(&s.near.pool).await.unwrap();
+    let books = Browser::staff(&s.near.app, "bo@example.com", &[("Books", Some(vec![s.near.club, s.far.club]))]).await;
+    let seen = books.get(&format!("/v1/billing/accounts/{}", s.near.accounts[0])).await.body;
+    assert_eq!(seen["methods"][0]["also_elsewhere"], true);
+    let live = "SELECT count(*) FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND m.ended_at IS NULL";
+    let method = seen["methods"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(books.post(&format!("/v1/billing/methods/{method}"), json!({ "action": "remove", "everywhere": true })).await.status, StatusCode::OK);
+    assert_eq!((s.near.number(live).await, s.far.number(live).await, third.number(live).await), (0, 0, 1), "not where they have no right");
+
+    // Without asking for more, only that club's goes.
+    holds(&s.near, "TOK2").await.unwrap();
+    holds(&s.far, "TOK2").await.unwrap();
+    sqlx::query("UPDATE billing.payment_method SET ended_at = NULL, is_default = true WHERE token_ref = 'TOK2'").execute(&s.near.pool).await.unwrap();
+    assert_eq!(books.post(&format!("/v1/billing/methods/{method}"), json!({ "action": "remove" })).await.status, StatusCode::OK);
+    assert_eq!((s.near.number(live).await, s.far.number(live).await), (0, 1));
+}
+
+/// The files of one club, and a second one where the same person pays with the same card.
+fn at_two_clubs(payer: &str) -> Vec<(&'static str, String)> {
+    let mut all = files(2);
+    all.push(("clubs", "id,name,time_zone,currency,country\nC1,Tidewater North,America/New_York,USD,US\nC2,Tidewater South,America/New_York,USD,US\n".into()));
+    let methods = &mut all.iter_mut().find(|f| f.0 == "payment_methods").unwrap().1;
+    *methods += &format!("T9,{payer},C2,adyen,TOK1,SHOP1,card,Visa ending 1001,1001,true,{ACCOUNT}\n");
+    all
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_file_can_name_one_card_at_two_clubs_of_one_payer(pool: PgPool) {
+    let app = app(pool.clone());
+    let done = bring(&app, &at_two_clubs("P1")).await;
+    assert_eq!(done.state, "done", "{:?}", done.failure);
+    let clubs = "SELECT count(DISTINCT a.club_id) FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE m.token_ref = 'TOK1'";
+    assert_eq!(sqlx::query_scalar::<_, i64>(clubs).fetch_one(&pool).await.unwrap(), 2);
+    // Loaded again, it stays as it is.
+    bring(&app, &at_two_clubs("P1")).await;
+    assert_eq!(sqlx::query_scalar::<_, i64>(clubs).fetch_one(&pool).await.unwrap(), 2);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_file_that_names_one_card_for_two_people_is_refused_there(pool: PgPool) {
+    let app = app(pool.clone());
+    bring(&app, &at_two_clubs("P2")).await;
+    let held = "SELECT count(*) FROM billing.payment_method WHERE token_ref = 'TOK1'";
+    assert_eq!(sqlx::query_scalar::<_, i64>(held).fetch_one(&pool).await.unwrap(), 0, "neither, since nobody knows whose it is");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_card_is_good_only_where_it_was_stored(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    s.near.billed().await;
+    // The second club turns out to collect in another account.
+    sqlx::query("UPDATE billing.provider_account SET settings = settings || '{\"merchant_account\": \"OtherShop\"}' WHERE club_id = $1 AND state = 'on'")
+        .bind(s.far.club)
+        .execute(&s.far.pool)
+        .await
+        .unwrap();
+    let why = "SELECT coalesce(billing.cannot_charge(a.id, NULL, 'run'), 'fine') FROM billing.account a WHERE a.club_id = $1";
+    assert_eq!((s.near.text(why).await, s.far.text(why).await), (vec!["fine".to_string()], vec!["elsewhere".to_string()]));
+    s.far.billed().await;
+    assert_eq!(s.taken(), 1, "it is known before a charge fails");
+    let ready: Value = s.far.get(&format!("/v1/clubs/{}/moving/ready", s.far.club)).await;
+    let named: Vec<&str> = ready["blockers"].as_array().unwrap().iter().filter_map(|b| b["problem"].as_str()).collect();
+    assert!(named.contains(&"not_here"), "{named:?}");
+    s.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_records_of_one_person_become_one_with_their_cards(pool: PgPool) {
+    let s = shared(pool.clone(), "TOK1").await;
+    // A second record of the same person at both clubs, with a card of its own at both.
+    let more = [club(s.near.app.clone(), "c", &["good"]).await, club(s.near.app.clone(), "d", &["good"]).await];
+    for (w, at) in more.iter().zip([&s.near, &s.far]) {
+        sqlx::query("UPDATE billing.payment_method SET is_default = false WHERE account_id = $1").bind(w.accounts[0]).execute(&pool).await.unwrap();
+        let made: Uuid = sqlx::query_scalar(
+            "INSERT INTO billing.account (id, person_id, club_id, currency) SELECT gen_random_uuid(), (SELECT person_id FROM billing.account WHERE id = $1), $2, 'USD' RETURNING id",
+        )
+        .bind(more[0].accounts[0])
+        .bind(at.club)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind) VALUES (gen_random_uuid(), $1, 'adyen', 'TOK2', 'card')")
+            .bind(made)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let person = async |w: &World| {
+        sqlx::query_as::<_, (Uuid, i32)>("SELECT p.id, p.version FROM people.person p JOIN billing.account a ON a.person_id = p.id WHERE a.id = $1")
+            .bind(w.accounts[0])
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let ((kept, version), (gone, other)) = (person(&s.near).await, person(&more[0]).await);
+    let body = json!({ "other_id": gone, "other_version": other, "take": [], "reason": "Same person" });
+    let done = billing_help::send(&s.near.desk, "POST", &format!("/v1/people/{kept}/merge"), body, Some(i64::from(version))).await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    let cards: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT m.token_ref, count(DISTINCT a.club_id) FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = $1 AND m.provider = 'adyen' GROUP BY 1 ORDER BY 1",
+    )
+    .bind(kept)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(cards, [("TOK1".to_string(), 2), ("TOK2".to_string(), 2)]);
+}

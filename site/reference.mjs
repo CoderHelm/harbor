@@ -725,7 +725,7 @@ export const SAMPLES = {
   "SettleUnseen.reason": "The old system took its last payment on 31 December.", "PaidThere.refunded_minor": 0, "PaidThere.fits": [], "PaidThere.fits_elsewhere": false,
   "FileRead.rows": 4, "FileRead.matched": 3, "FileRead.stored": 3, "FileRead.saved": false, "FileRead.not_in_file": ["Maya Lindqvist"], "FileRow.found": "nobody", "FileRow.line": 5, "FileRow.label": "Visa ending 4242", "FileRow.message": "Harbor does not know the number M-10977. The card may be fine.",
   "Proving.findings": [{ finding: "matched", count: 181 }, { finding: "expired", count: 1 }],
-  "Fixed.left": [], "ProvedMethod.kind": "card", "ProvedMethod.finding": "matched", "ProvedMethod.holds": [], "ProvedMethod.token_ref": "example-stored-card-0001", "Listed.token": "example-stored-card-0001", "Listed.label": "Visa ending 4242",
+  "Fixed.left": [], "Method.also_elsewhere": false, "MethodAction.everywhere": false, "ProvedMethod.kind": "card", "ProvedMethod.finding": "matched", "ProvedMethod.holds": [], "ProvedMethod.token_ref": "example-stored-card-0001", "Listed.token": "example-stored-card-0001", "Listed.label": "Visa ending 4242",
   "LinkRow.kind": "card", "LinkRow.expires_at": "2030-02-14T14:00:00Z", "PayLinkMade.expires_at": "2030-02-14T14:00:00Z", "LinkPage.kind": "card", "LinkSecret.secret": "example-link-secret", "OpenLink.secret": "example-link-secret",
   "MethodLinkMade.url": "https://harbor.tidewater.example.com/pay#example-link-secret", "PayLinkMade.url": "https://harbor.tidewater.example.com/pay#example-link-secret",
   "OldPayments.count": 1, "OldPayments.declined": 0, "OldPayments.paid_minor": 12900, "OldPayments.refunded_minor": 0, "OldPayment.refunded_minor": 0,

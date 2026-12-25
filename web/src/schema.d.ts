@@ -9696,6 +9696,8 @@ export interface components {
             reason: string;
         };
         Method: {
+            /** @description The payer has the same one at another club as well. */
+            also_elsewhere: boolean;
             expired: boolean;
             /** Format: date */
             expires_on?: string | null;
@@ -9715,6 +9717,8 @@ export interface components {
         MethodAction: {
             /** @description `use` to make it the usual one, or `remove`. */
             action: string;
+            /** @description With `remove`, also at the payer's other clubs that have it and where you may change it. Without this it stays there and is charged there. */
+            everywhere?: boolean;
             /**
              * Format: uuid
              * @description With `remove`, the one to use from now on. When the usual one is removed without this, none is chosen and nothing is charged by itself.

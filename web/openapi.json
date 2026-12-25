@@ -31409,9 +31409,14 @@
           "kind",
           "expired",
           "is_default",
-          "new_details"
+          "new_details",
+          "also_elsewhere"
         ],
         "properties": {
+          "also_elsewhere": {
+            "type": "boolean",
+            "description": "The payer has the same one at another club as well."
+          },
           "expired": {
             "type": "boolean"
           },
@@ -31468,6 +31473,10 @@
           "action": {
             "type": "string",
             "description": "`use` to make it the usual one, or `remove`."
+          },
+          "everywhere": {
+            "type": "boolean",
+            "description": "With `remove`, also at the payer's other clubs that have it and where you may change it. Without this it stays there and is charged there."
           },
           "instead": {
             "type": [

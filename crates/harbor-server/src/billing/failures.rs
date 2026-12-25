@@ -146,12 +146,12 @@ pub(super) async fn answer_until(tx: &mut PgConnection, payment: Uuid, day: Opti
     Ok(())
 }
 
-/// Ends the use of a way to pay, for every payer with the same bank account.
+/// Ends the use of a way to pay at every club that has it, and for every payer with the same bank account.
 pub(crate) async fn finish(tx: &mut PgConnection, method: Uuid, cause: Cause) -> Result<()> {
     let ended: Vec<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
         "UPDATE billing.payment_method m SET finished = CASE WHEN m.finished = 'stop' THEN 'stop' ELSE $2 END, finished_cause = CASE WHEN m.finished = 'stop' THEN m.finished_cause ELSE $3 END,
            version = version + 1, updated_at = now()
-         WHERE (m.id = $1 OR m.same_account = (SELECT same_account FROM billing.payment_method WHERE id = $1)) AND m.finished IS DISTINCT FROM 'stop' AND m.finished_cause IS DISTINCT FROM $3
+         WHERE (m.id = ANY (billing.same_card($1)) OR m.same_account = (SELECT same_account FROM billing.payment_method WHERE id = $1)) AND m.finished IS DISTINCT FROM 'stop' AND m.finished_cause IS DISTINCT FROM $3
          RETURNING m.id, m.account_id, (SELECT person_id FROM billing.account WHERE id = m.account_id)",
     )
     .bind(method)
@@ -292,6 +292,7 @@ pub(crate) fn says(why: &str) -> &'static str {
         "another" => "This way to pay cannot be used any more. Ask for another one.",
         "stop" => "The payer took back the permission to charge this way to pay. It can be used again once they agree again.",
         "person" => "Somebody has to look at the last payment first. See what needs a person.",
+        "other_club" => "This card or account is stopped because of a payment at another club. It goes on when somebody has decided about that one there.",
         "there" => payments::PAID_THERE,
         "rest" => "This card was tried too often within 30 days. Ask for another way to pay.",
         "bank_limit" => "This bank debit was sent as often as the rules allow. Ask for another way to pay.",
@@ -604,8 +605,8 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 .execute(&mut **tx)
                 .await?;
             if next == "stop" {
-                // Only this payer agreed again, and nobody else with the same account.
-                sqlx::query("UPDATE billing.payment_method SET finished = NULL, finished_cause = NULL, version = version + 1, updated_at = now() WHERE id = $1 AND finished = 'stop'")
+                // Only this payer agreed again, at whichever club, and nobody else with the same account.
+                sqlx::query("UPDATE billing.payment_method SET finished = NULL, finished_cause = NULL, version = version + 1, updated_at = now() WHERE id = ANY (billing.same_card($1)) AND finished = 'stop'")
                     .bind(pay.method_id)
                     .execute(&mut **tx)
                     .await?;
