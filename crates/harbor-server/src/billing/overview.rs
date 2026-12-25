@@ -6,15 +6,14 @@ use std::sync::LazyLock;
 use axum::Json;
 use axum::extract::{Query, State};
 use chrono::NaiveDate;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::by_itself::{self, BillingByItself};
 use super::failures::{self, COLLECTS_UNTIL, ReturnRate, TO_ANSWER};
-use super::ledger::OWING;
-use super::matching::{KEPT, LATE, MatchFind};
+use super::matching::{KEPT, LATE};
 use super::runs::{RunFind, RunRow};
 use super::tries::{self, LeftOutOfRun, StillOpen};
 use super::{owed, payments, runs, settings};
@@ -45,6 +44,11 @@ pub struct Waits {
     pub unmatched: i64,
     /// Billing runs that Harbor did not start or that paused by themselves, until a person decides.
     pub stopped: i64,
+}
+
+/// What the books say of the money. They are read for it, so it is only there for whoever asks with `sums=true`.
+#[derive(FromRow, Serialize, ToSchema)]
+pub struct BookSums {
     /// Taken this month, less what was given back.
     pub collected_minor: i64,
     /// Taken and not in the bank yet.
@@ -67,6 +71,7 @@ pub struct BillingOverview {
     pub left_out: Vec<LeftOutOfRun>,
     #[serde(flatten)]
     pub waits: Waits,
+    pub sums: Option<BookSums>,
     pub runs: Vec<RunRow>,
 }
 
@@ -140,21 +145,13 @@ const MISSING: &str = "array_remove(ARRAY[
 const LAST_PAYOUT: &str =
     "(SELECT max(o.arrived_on) FROM billing.payout o JOIN billing.provider_account v ON v.id = o.provider_account_id WHERE v.club_id = r.id)";
 
-/// All clubs in one go, or those that are named.
+/// All clubs in one go, or those that are named. The books are not read here.
 async fn glances(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<ClubBilling>> {
     let at = if clubs.is_some() { "club_id = ANY($1)" } else { "true" };
     let sql = format!(
-        // A line from before clubs had books of their own says by its payer which club it is about.
-        "WITH line AS (SELECT club_id, ledger_code, entry_date, amount_minor, txn_id FROM billing.ledger_entry WHERE {at} AND ledger_code IN ('clearing', 'undeposited', 'bank', 'unmatched')
-           UNION ALL SELECT l.club_id, l.ledger_code, l.entry_date, l.amount_minor, l.txn_id FROM billing.ledger_entry e JOIN billing.ledger_line l ON l.id = e.id
-             WHERE e.club_id IS NULL AND e.ledger_code IN ('clearing', 'undeposited', 'bank', 'unmatched')),
-         on_the_way AS (SELECT club_id, sum(amount_minor)::bigint AS minor FROM line WHERE ledger_code IN ('clearing', 'undeposited') GROUP BY club_id),
-         collected AS (SELECT l.club_id, sum(l.amount_minor)::bigint AS minor FROM line l JOIN platform.club c ON c.id = l.club_id JOIN billing.ledger_txn t ON t.id = l.txn_id
-           WHERE l.entry_date >= date_trunc('month', now() AT TIME ZONE c.time_zone)::date AND t.kind IN ('payment', 'refund') GROUP BY l.club_id),
-         owes AS (SELECT a.club_id, count(*) AS debts, sum(o.open_minor)::bigint AS minor FROM billing.account a JOIN ({OWING}) o ON o.account_id = a.id GROUP BY a.club_id)
-         SELECT r.id AS club_id, r.name AS club, r.currency::text AS currency, w.*, coalesce(o.debts, 0) AS debts, coalesce(o.minor, 0) AS debts_minor,
-           coalesce(m.minor, 0) AS collected_minor, coalesce(y.minor, 0) AS on_the_way_minor, {LAST_PAYOUT} AS last_payout_on, {MISSING} AS missing
-         FROM platform.club r JOIN ({waiting}) w ON w.club_id = r.id LEFT JOIN owes o ON o.club_id = r.id LEFT JOIN collected m ON m.club_id = r.id LEFT JOIN on_the_way y ON y.club_id = r.id
+        "WITH owes AS (SELECT club_id, count(*) AS debts, sum(open_minor)::bigint AS minor FROM billing.owing WHERE open_minor > 0 AND {at} GROUP BY club_id)
+         SELECT r.id AS club_id, r.name AS club, r.currency::text AS currency, w.*, coalesce(o.debts, 0) AS debts, coalesce(o.minor, 0) AS debts_minor, {LAST_PAYOUT} AS last_payout_on, {MISSING} AS missing
+         FROM platform.club r JOIN ({waiting}) w ON w.club_id = r.id LEFT JOIN owes o ON o.club_id = r.id
          ORDER BY r.name, r.id",
         // `left_over` is not read here.
         waiting = waiting().replace("{clubs}", "$1").replace("{found}", "NULL"),
@@ -323,9 +320,34 @@ pub async fn clubs(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Cl
     Ok(Json(clubs))
 }
 
+/// `first` is the first day of the month there. A line from before clubs had books of their own says by its payer which club it is about.
+async fn sums(db: &mut PgConnection, club: Uuid, first: NaiveDate) -> Result<BookSums> {
+    Ok(sqlx::query_as(
+        "SELECT coalesce(sum(amount_minor) FILTER (WHERE entry_date >= $2 AND kind IN ('payment', 'refund')), 0)::bigint AS collected_minor,
+           coalesce(sum(amount_minor) FILTER (WHERE ledger_code IN ('clearing', 'undeposited')), 0)::bigint AS on_the_way_minor
+         FROM (SELECT e.amount_minor, e.ledger_code, e.entry_date, t.kind FROM billing.ledger_entry e LEFT JOIN billing.ledger_txn t ON t.id = e.txn_id
+             WHERE e.club_id = $1 AND e.ledger_code IN ('clearing', 'undeposited', 'bank', 'unmatched')
+           UNION ALL SELECT l.amount_minor, l.ledger_code, l.entry_date, l.kind FROM billing.ledger_entry e JOIN billing.ledger_line l ON l.id = e.id
+             WHERE e.club_id IS NULL AND l.club_id = $1 AND e.ledger_code IN ('clearing', 'undeposited', 'bank', 'unmatched')) x",
+    )
+    .bind(club)
+    .bind(first)
+    .fetch_one(db)
+    .await?)
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Glance {
+    pub club_id: Uuid,
+    /// True for `sums` as well, which take longer the more the club has in its books.
+    #[serde(default)]
+    pub sums: bool,
+}
+
 /// A club's billing at a glance.
-#[utoipa::path(get, path = "/v1/billing", operation_id = "readBilling", tag = "Billing", params(MatchFind), responses((status = 200, body = BillingOverview)))]
-pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchFind>) -> Result<Json<BillingOverview>> {
+#[utoipa::path(get, path = "/v1/billing", operation_id = "readBilling", tag = "Billing", params(Glance), responses((status = 200, body = BillingOverview)))]
+pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<Glance>) -> Result<Json<BillingOverview>> {
     caller.need_at("billing.read", q.club_id)?;
     let mut db = app.pool.acquire().await?;
     let club = settings::club(&mut db, q.club_id).await?;
@@ -343,8 +365,9 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
     let nobody_charges = nobody::found(&mut db, Some(&[club.id])).await?.pop();
     let returns = failures::rates(&mut db, Some(&[club.id])).await?.into_iter().find(|r| r.warning);
     let left_out = tries::left_out(&mut db, club.id).await?;
+    let sums = if q.sums { Some(sums(&mut db, club.id, first).await?) } else { None };
     drop(db);
     let Json(runs) = runs::list(State(app), caller, Query(RunFind { club_id: Some(club.id), kind: Some("bill".into()) })).await?;
     let next_month = last.map_or(first, |l| l + chrono::Months::new(1)).max(first);
-    Ok(Json(BillingOverview { currency: club.currency, next_month, has_provider, nobody_charges, by_itself, returns, left_out, waits, runs }))
+    Ok(Json(BillingOverview { currency: club.currency, next_month, has_provider, nobody_charges, by_itself, returns, left_out, waits, sums, runs }))
 }

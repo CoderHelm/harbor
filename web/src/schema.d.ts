@@ -6738,6 +6738,7 @@ export interface components {
             nobody_charges?: components["schemas"]["NobodyCharges"] | null;
             returns?: components["schemas"]["ReturnRate"] | null;
             runs: components["schemas"]["RunRow"][];
+            sums?: components["schemas"]["BookSums"] | null;
         };
         BillingProof: {
             by: string;
@@ -6818,6 +6819,19 @@ export interface components {
             /** Format: int64 */
             count: number;
             problem: string;
+        };
+        /** @description What the books say of the money. They are read for it, so it is only there for whoever asks with `sums=true`. */
+        BookSums: {
+            /**
+             * Format: int64
+             * @description Taken this month, less what was given back.
+             */
+            collected_minor: number;
+            /**
+             * Format: int64
+             * @description Taken and not in the bank yet.
+             */
+            on_the_way_minor: number;
         };
         /** @description A fee for a late cancel or a no show that something is still to be done about. */
         BookingFee: {
@@ -14957,11 +14971,6 @@ export interface components {
             answer_soon: number;
             /**
              * Format: int64
-             * @description Taken this month, less what was given back.
-             */
-            collected_minor: number;
-            /**
-             * Format: int64
              * @description Accounts with something that is not paid, and all of it, with what is not due yet.
              */
             debts: number;
@@ -14982,11 +14991,6 @@ export interface components {
              * @description Debts whose steps have come to one that needs a person. After a change of the rules it takes some minutes until this is true again.
              */
             needs_person: number;
-            /**
-             * Format: int64
-             * @description Taken and not in the bank yet.
-             */
-            on_the_way_minor: number;
             /**
              * Format: int64
              * @description Billing runs that Harbor did not start or that paused by themselves, until a person decides.
@@ -15507,6 +15511,8 @@ export interface operations {
         parameters: {
             query: {
                 club_id: string;
+                /** @description True for `sums` as well, which take longer the more the club has in its books. */
+                sums?: boolean;
             };
             header?: never;
             path?: never;

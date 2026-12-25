@@ -11,14 +11,14 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
-import { copy, withoutDemoLine } from "./copy.mjs";
+import { copy, encoder, whole, withoutDemoLine } from "./copy.mjs";
 
 const OUT = join(import.meta.dirname, "../photos/app"), only = process.argv.slice(2);
 mkdirSync(OUT, { recursive: true });
 
 const browser = await chromium.launch();
 const looks = { deviceScaleFactor: 2, colorScheme: "light", reducedMotion: "reduce", locale: "en-US" };
-const { page, get, keep, base } = await copy(browser, { ...looks, viewport: { width: 1280, height: 1000 } });
+const { page, get, as, base } = await copy(browser, { ...looks, viewport: { width: 1280, height: 1000 } });
 const settled = async (p) => { await p.waitForLoadState("networkidle"); await p.waitForTimeout(500); };
 const open = async (p, at) => { await p.goto(at); await settled(p); };
 
@@ -44,7 +44,7 @@ if (!(await begun().count())) {
   await settled(page);
 }
 await open(page, "/move");
-const moves = await begun().getAttribute("href"), storageState = await keep();
+const moves = await begun().getAttribute("href"), storageState = await as("Administrator");
 
 const active = await people(harbour);
 let family;
@@ -58,15 +58,6 @@ const between = async (from, to, room = 24, above = room) => {
 };
 /** The screen from its top to the end of one thing. */
 const downTo = async (last, width, room = 28) => { const b = await last.boundingBox(); return { x: 0, y: 0, width, height: Math.round(b.y + b.height + room) }; };
-/** The last place above a height where the screen can end without cutting through a word or a button. */
-const whole = (p, high) => p.evaluate((high) => {
-  const all = [...document.querySelectorAll("main button, main a, main select")].map((e) => e.getBoundingClientRect()), words = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT), range = document.createRange();
-  while (words.nextNode()) if (words.currentNode.data.trim()) { range.selectNodeContents(words.currentNode); all.push(...range.getClientRects()); }
-  const seen = all.filter((r) => r.width > 2 && r.height > 2);
-  let y = high;
-  for (let hit; (hit = seen.find((r) => r.top - 3 < y && r.bottom + 6 > y));) y = Math.floor(hit.top - 3);
-  return y;
-}, high);
 const main = (p) => p.locator("main");
 /** The Monday ahead, so that no class in the pictures is over. */
 const monday = (() => { const d = new Date(); d.setUTCDate(d.getUTCDate() + ((8 - d.getUTCDay()) % 7 || 7)); return d.toISOString().slice(0, 10); })();
@@ -103,15 +94,7 @@ const SHOTS = {
   steps: { at: moves, show: (p) => between(heading(p, "The ten steps"), main(p).getByText("10. Close", { exact: true }).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]"), 18), wide: 1490, tall: 1400, phone: 610 },
 };
 
-const encoder = await browser.newPage();
-/** Chromium writes WebP itself, so nothing has to be installed. */
-const webp = async (png, scale = 1) => Buffer.from(await encoder.evaluate(async ([data, scale]) => {
-  const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
-  const canvas = Object.assign(document.createElement("canvas"), { width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) }), to = canvas.getContext("2d");
-  to.imageSmoothingQuality = "high";
-  to.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/webp", 0.86).split(",")[1];
-}, [png.toString("base64"), scale]), "base64");
+const webp = await encoder(browser, 0.86);
 
 let failed = 0;
 for (const [name, { at, go, show, tall, wide, high = tall, phone, every }] of Object.entries(SHOTS).filter(([n]) => !only.length || only.includes(n))) for (const [cls, width, height] of [...(wide ? [["", wide, high]] : []), ...(phone ? [["-phone", 390, phone]] : [])]) {
