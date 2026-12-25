@@ -237,7 +237,7 @@ One row for each club that is not closed.
 | Field | Operators |
 | --- | --- |
 | **`on`** | `from`, `to`: the day it was made, on the clock of its club |
-| `status` | `any`, `none`: `paid`, `declined`, `open` for ones without an answer, `look` for ones a person should look at |
+| `status` | `any`, `none`: `paid` for what is still paid, `refunded` in whole or in part, `taken_back` by the bank or disputed, `declined`, `open` for ones without an answer, `look` for ones a person should look at |
 | `club_id` | `any`, `none` |
 | `how` | `any`, `none`: `card`, `bank`, `cash`, `check`, `wire` |
 | `amount` | `over`, `under`: what was taken, or what was asked for where nothing was taken |

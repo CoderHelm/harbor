@@ -506,7 +506,7 @@ test("a payment without an answer is let go only by whoever looked at the provid
   const { payments } = await get<{ payments: { id: string }[] }>(page, "/v1/payments?state=paid&limit=1");
   const id = payments[0]!.id, paid = await get<object>(page, `/v1/payments/${id}`);
   const look = "The card reader no longer knows this payment. Look for it at the provider.";
-  await page.route(`**/v1/payments/${id}`, (route) => route.fulfill({ json: { ...paid, state: "unknown", taken_minor: null, paid: [], look } }));
+  await page.route(`**/v1/payments/${id}`, (route) => route.fulfill({ json: { ...paid, state: "unknown", standing: "unknown", taken_minor: null, paid: [], look } }));
   await page.goto(`/payments?open=${id}`);
   await page.getByRole("button", { name: "What became of it" }).click();
   const dialog = page.getByRole("dialog").last(), go = dialog.getByRole("button", { name: "Let go" });

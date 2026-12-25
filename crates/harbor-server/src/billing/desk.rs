@@ -52,7 +52,7 @@ impl Sight {
         }
         if !self.sees(p.club_id) {
             p.decline_text = p.decline_text.is_some().then(|| refusal(&p).into());
-            (p.provider, p.provider_ref, p.found_ref) = (None, None, None);
+            (p.provider, p.provider_ref, p.found_ref, p.in_short) = (None, None, None, None);
         }
         p
     }

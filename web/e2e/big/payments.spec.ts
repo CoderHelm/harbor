@@ -27,10 +27,13 @@ test("payments stand in one line each, the newest first, under the five views", 
   await expect(page.getByRole("navigation", { name: "Views" }).getByRole("link")).toHaveText(["All", "Paid", "Declined", "Without an answer", "To look at"]);
   expect(await problems(page)).toEqual([]);
 
-  for (const [view, status, says] of [["Paid", "paid", /Paid|efunded|To look at/], ["Declined", "declined", /Declined/], ["Without an answer", "open", /Being charged|On its way|To look at/], ["To look at", "look", /took this money back|no longer knows/]] as const) {
+  for (const [view, status, says] of [["Paid", "paid", /Paid/], ["Declined", "declined", /Declined/], ["Without an answer", "open", /Being charged|On its way|No answer yet/], ["To look at", "look", /Taken back by the bank|Card reader lost it/]] as const) {
     await page.getByRole("link", { name: view, exact: true }).click();
     await expect.poll(() => asked.at(-1)!.getAll("where")).toEqual([`status:any:${status}`]);
     for (const n of [1, 5]) await expect(row(page, n)).toContainText(says);
+    // Nothing is cut off, and what came back is not called paid.
+    if (status === "look") await expect.poll(() => page.locator('.row [data-col="why"] span, .row [data-col="status"] span').evaluateAll((all) => all.filter((e) => e.parentElement!.scrollWidth > e.parentElement!.clientWidth).length)).toBe(0);
+    if (status !== "paid") await expect(page.locator(".row").filter({ hasText: /\bPaid\b/ })).toHaveCount(0);
   }
   expect(await problems(page)).toEqual([]);
 });

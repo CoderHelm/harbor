@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { date, dayOf, moment, money } from "../../format";
-import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Panel, Problem, SidePanel, Sum, Tick, toast } from "../../ui";
+import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Panel, SidePanel, Sum, Tick, toast } from "../../ui";
 import { Decision } from "./decide";
 import { how, lately, paymentWord, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
@@ -108,28 +108,28 @@ export function PaymentPanel({ id, row, beside, refund, onClose }: { id: string;
   const Side = beside ? Follows : SidePanel, known = p ?? row;
   if (!p) return <Side title={known ? money(known.taken_minor ?? known.amount_minor, known.currency) : "Payment"} about={known?.payer ?? undefined} onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={4} />}</Side>;
   const late = Boolean(p.collects_until) && new Date(p.collects_until!) <= new Date();
-  const c = p.currency, left = (p.taken_minor ?? 0) - p.refunded_minor, open = ["sent", "unknown", "pending"].includes(p.state);
+  const c = p.currency, left = (p.taken_minor ?? 0) - p.refunded_minor, open = ["sent", "unknown", "pending"].includes(p.state), still = ["paid", "partly_refunded"].includes(p.standing);
   const madeOf: [ReactNode, ReactNode][] = p.paid.map((x) => [<Link key={x.invoice_id} className="link" to={`/invoices/${x.invoice_id}`}>{x.number}</Link>, money(x.amount_minor, c)]);
   if (p.to_credit_minor) madeOf.push(["Kept as credit", money(p.to_credit_minor, c)]);
   const rest = (p.taken_minor ?? 0) - p.paid.reduce((s, x) => s + x.amount_minor, 0) - p.to_credit_minor;
   if (rest > 0) madeOf.push(["Other debt", money(rest, c)]);
   return (
-    <Side title={money(p.taken_minor ?? p.amount_minor, c)} about={p.payer ?? undefined} onClose={onClose} foot={!writes ? (open || p.look || (p.state === "paid" && left > 0)) && <WhoCan to={open ? "ask the provider" : p.look && !late ? "mark this as looked at" : "give money back"} needs={["billing.write"]} club={p.club_id} /> :
+    <Side title={money(p.taken_minor ?? p.amount_minor, c)} about={p.payer ?? undefined} onClose={onClose} foot={!writes ? (open || p.look || (left > 0 && still)) && <WhoCan to={open ? "ask the provider" : p.look && !late ? "mark this as looked at" : "give money back"} needs={["billing.write"]} club={p.club_id} /> :
       <>
         {open && <Button busy={again.isPending} onClick={() => again.mutate()}>Ask the provider</Button>}
         {decides && open && p.look && <Button onClick={() => setLettingGo(true)}>What became of it</Button>}
         {p.look && !late && !open && <Button busy={looked.isPending} onClick={() => looked.mutate()}>Looked at</Button>}
-        {p.state === "paid" && left > 0 && <Button onClick={() => setRefunding(true)}>Refund</Button>}
+        {left > 0 && still && <Button onClick={() => setRefunding(true)}>Refund</Button>}
       </>
     }>
       {p.look && <p className="problem">{p.look}</p>}
       {p.to_do && <p><b>What to do.</b> {p.to_do}</p>}
       <Facts rows={[
-        ["Status", p.state === "declined" || p.state === "unknown" ? <Problem>{paymentWord[p.state]}</Problem> : paymentWord[p.state] ?? p.state],
+        ["Status", <span className={p.standing === "paid" ? undefined : p.standing === "declined" && !p.look ? "problem" : "stands"}>{paymentWord[p.standing] ?? p.standing}</span>],
         ["Why", (["declined", "unknown", "missed"].includes(p.state) || (p.cause === "link" && p.state === "sent")) && tell(p)],
         ["When", moment(p.created_at)], ["Paid with", p.label ?? how[p.how]], ["Reference", p.reference], ["Came from", causes[p.cause] ?? p.cause],
         ["Asked for", typeof p.taken_minor === "number" && p.taken_minor !== p.amount_minor && money(p.amount_minor, c)],
-        ["In the bank", p.in_bank_on ? date(p.in_bank_on) : p.state === "paid" ? "Not yet" : null],
+        ["In the bank", p.in_bank_on ? date(p.in_bank_on) : still ? "Not yet" : null],
       ]} />
       <Decision payment={p.id} />
       <Wrong error={again.error ?? looked.error} />
@@ -137,7 +137,7 @@ export function PaymentPanel({ id, row, beside, refund, onClose }: { id: string;
       {p.refunds.length > 0 && <div className="part"><h3>Given back</h3><Facts rows={p.refunds.map((r) => [date(dayOf(r.created_at)), <>{money(r.amount_minor, c)}{r.state === "failed" || r.failure ? <small className="problem">{r.failure ?? "It did not go through"}</small> : r.state !== "done" && <small>On its way</small>}<small>{r.reason}{r.by && `, ${r.by}`}</small></>])} /></div>}
       {p.disputes.length > 0 && <div className="part"><h3>{p.collects_until ? "Not collected so far" : "Disputed"}</h3><Facts rows={p.disputes.map((d) => [date(dayOf(d.created_at)), <>{money(d.amount_minor, c)}<small>{{ open: p.collects_until ? "Nobody knows yet" : "Waiting for the bank", won: "Won", lost: "Lost" }[d.state] ?? d.state}{d.reason && `, ${d.reason}`}</small></>])} /></div>}
       {lettingGo && open && <LetGo payment={p} onClose={() => setLettingGo(false)} />}
-      {refunding && writes && p.state === "paid" && left > 0 && <Refund payment={p} left={left} first={refund} onClose={() => setRefunding(false)} />}
+      {refunding && writes && left > 0 && still && <Refund payment={p} left={left} first={refund} onClose={() => setRefunding(false)} />}
     </Side>
   );
 }

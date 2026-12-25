@@ -38518,6 +38518,7 @@
           "refunded_minor",
           "currency",
           "state",
+          "standing",
           "cause",
           "created_at",
           "version"
@@ -38574,6 +38575,13 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "in_short": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same in a few words, or why it was declined or came back."
           },
           "label": {
             "type": [
@@ -38637,6 +38645,10 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "standing": {
+            "type": "string",
+            "description": "What is true of it now. For one that was paid `paid`, `partly_refunded`, `refunded`, `disputed`, `taken_back`, or `not_collected`\nwhile the provider may still collect it. For any other the same as `state`."
           },
           "state": {
             "type": "string",

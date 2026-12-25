@@ -13,7 +13,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
-use harbor_core::paying::{Next, cause};
+use harbor_core::paying::{Cause, Next, cause};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Connection, FromRow, PgConnection};
@@ -2431,12 +2431,18 @@ pub struct PaymentRow {
     pub currency: String,
     /// `sent`, `unknown`, `pending`, `paid`, `declined` or `missed`.
     pub state: String,
+    /// What is true of it now. For one that was paid `paid`, `partly_refunded`, `refunded`, `disputed`, `taken_back`, or `not_collected`
+    /// while the provider may still collect it. For any other the same as `state`.
+    pub standing: String,
     /// `run`, `retry`, `staff`, `installment`, `deposit`, `desk`, or `history` for one an old system took.
     pub cause: String,
     pub decline_text: Option<String>,
     pub reference: Option<String>,
     /// What happened that a person should look at. Without `billing.write` at its club, whether they may pay another way now.
     pub look: Option<String>,
+    /// The same in a few words, or why it was declined or came back.
+    #[sqlx(skip)]
+    pub in_short: Option<String>,
     /// What a person has to do about a payment nobody knows the end of. Only with `billing.write` at its club.
     #[sqlx(skip)]
     pub to_do: Option<String>,
@@ -2513,8 +2519,52 @@ impl PaymentRow {
         ))
     }
 
+    /// What it says on the day it is read, whole and in a few words.
+    pub(super) fn told_at(self, now: DateTime<Utc>) -> Self {
+        let mut told = self.told(now);
+        told.in_short = told.few_words().map(Into::into);
+        told
+    }
+
+    fn few_words(&self) -> Option<&'static str> {
+        let says = |what: &str| self.look.as_deref().is_some_and(|l| l.contains(what));
+        Some(match self.state.as_str() {
+            _ if self.let_go => "Somebody let go of it",
+            _ if self.missing_since.is_some() => "The money is missing",
+            _ if self.collects_until.is_some() => "Not collected yet",
+            "missed" => "Never sent",
+            "declined" => match self.decline_code.as_deref().map_or(Cause::Unknown, |code| cause(&self.how, code)) {
+                Cause::Provider => "Provider problem",
+                Cause::BankAway => "Bank not reached",
+                Cause::NoMoney => "Not enough money",
+                Cause::BankSaidNo => "The bank said no",
+                Cause::TooOften => "Tried too often",
+                Cause::NeedsPayer => "Payer has to confirm",
+                Cause::Unknown => "No reason given",
+                Cause::SuspectedFraud => "Suspected fraud",
+                Cause::Expired => "Expired",
+                Cause::WrongDetails => "Wrong number",
+                Cause::Closed => "Closed, lost or stolen",
+                Cause::Disputed => "Disputed earlier",
+                Cause::NoPermission => "Payer did not agree",
+            },
+            "unknown" if self.provider_ref.is_some() => "Another amount was taken",
+            "paid" if self.disputed && self.refunded_minor > 0 => "Refunded and disputed",
+            "paid" if self.disputed => "The bank asks for it back",
+            "paid" if self.taken_back && self.refunded_minor > 0 => "Refunded and taken back",
+            "paid" if self.taken_back => "Taken back by the bank",
+            _ if self.look.is_none() => return None,
+            "paid" if says(SURPLUS) => "Less was owed",
+            "paid" if self.taken_minor != Some(self.amount_minor) => "Another amount was taken",
+            "paid" => "To look at",
+            _ if says(READER_LOST_IT) => "Card reader lost it",
+            _ if self.late => "No answer for too long",
+            _ => "To look at",
+        })
+    }
+
     /// Says what goes for a payment that was not collected on the day it is read.
-    pub(super) fn told_at(mut self, now: DateTime<Utc>) -> Self {
+    fn told(mut self, now: DateTime<Utc>) -> Self {
         if let Some(since) = self.missing_since {
             let day = since.with_timezone(&self.time_zone.parse().unwrap_or(chrono_tz::UTC)).format("%-d %B %Y");
             self.look = Some(format!(
@@ -2546,8 +2596,20 @@ impl PaymentRow {
     }
 }
 
+/// What is true of payment `p` now. The word a list shows and the one it is filtered by are both read from this.
+pub(super) fn standing(p: &str) -> String {
+    let dispute = |which: &str| format!("EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = {p}.id AND {which})");
+    format!(
+        "CASE WHEN {p}.state <> 'paid' THEN {p}.state WHEN {} THEN 'not_collected' WHEN {} THEN 'disputed' WHEN {} THEN 'taken_back'
+           ELSE coalesce((SELECT CASE WHEN sum(f.amount_minor) >= {p}.taken_minor THEN 'refunded' ELSE 'partly_refunded' END FROM billing.refund f WHERE f.payment_id = {p}.id AND f.state <> 'failed' HAVING count(*) > 0), 'paid') END",
+        dispute("d.state = 'open' AND d.provider_ref LIKE 'capture:%'"),
+        dispute("d.state = 'open'"),
+        dispute("d.state = 'lost' AND d.counted_minor > 0")
+    )
+}
+
 pub(super) fn rows() -> String {
-    let late = late();
+    let (late, standing) = (late(), standing("p"));
     let asked = |what: &str| {
         format!("CASE WHEN p.state IN ('sent', 'unknown') THEN (SELECT {what} FROM billing.provider_ask k WHERE k.subject_id = p.id ORDER BY k.id LIMIT 1) END")
     };
@@ -2555,7 +2617,7 @@ pub(super) fn rows() -> String {
     format!(
         "SELECT p.id, p.club_id, p.account_id, a.person_id, {PAYER} AS payer, p.how, m.label, p.amount_minor, p.taken_minor,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state <> 'failed') AS refunded_minor,
-           p.currency::text AS currency, p.state, p.cause, p.decline_text, p.reference, p.look, p.found_ref, {COLLECTS_UNTIL} AS collects_until, {MISSING_SINCE} AS missing_since, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
+           p.currency::text AS currency, p.state, {standing} AS standing, p.cause, p.decline_text, p.reference, p.look, p.found_ref, {COLLECTS_UNTIL} AS collects_until, {MISSING_SINCE} AS missing_since, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
            (SELECT time_zone FROM platform.club WHERE id = p.club_id) AS time_zone, {late} AS late, p.terminal_id, {asked_at} AS asked_at, {asked_with} AS asked_with, p.decline_code,
            EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id AND f.code = 'let_go') AND p.state <> 'paid' AS let_go,
            EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open') AS disputed,

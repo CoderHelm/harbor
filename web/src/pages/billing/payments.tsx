@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Navigate, useSearchParams } from "react-router";
 import type { Schemas } from "../../api";
 import { useClub } from "../../club";
-import { date, dayIn, dayOf, money } from "../../format";
+import { date, dayIn, dayOf, money, soon } from "../../format";
 import { type Col, type FilterField, ListPage, type View } from "../../ui";
 import { club, options, useColumns, useCurrency } from "../lists/shared";
 import { PaymentPanel } from "./payment";
@@ -11,25 +11,21 @@ import { how, paymentWord } from "./shared";
 type Payment = Schemas["PaymentRow"];
 type Clubs = ReturnType<typeof useClub>["clubs"];
 const ways: Record<string, string> = Object.fromEntries(["card", "bank", "cash", "check", "wire"].map((w) => [w, how[w]!]));
-const statuses: Record<string, string> = { paid: "Paid", declined: "Declined", open: "Without an answer", look: "To look at" };
+const statuses: Record<string, string> = { paid: "Paid", declined: "Declined", open: "Without an answer", refunded: "Refunded", taken_back: "Disputed or taken back", look: "To look at" };
 
-/** Most are paid, so that is said quietly. Among those to look at, what became of each says more than that it is one. */
-function Standing({ row: p, looking }: { row: Payment; looking: boolean }) {
-  if (p.look && !looking) return <span className="stands">To look at</span>;
-  if (p.refunded_minor > 0) return <span>{p.refunded_minor >= (p.taken_minor ?? 0) ? "Refunded" : "Partly refunded"}</span>;
-  return <span className={p.state === "paid" ? "quiet" : p.state === "declined" ? "late" : "stands"}>{paymentWord[p.state] ?? p.state}</span>;
-}
-/** What needs a person, or what the bank said. */
-const said = (p: Payment) => p.look ?? p.decline_text;
+/** Most are paid, so that is said quietly. */
+const Standing = ({ row: p }: { row: Payment }) => <span className={p.standing === "paid" ? "quiet" : p.standing === "declined" ? "late" : "stands"}>{paymentWord[p.standing] ?? p.standing}</span>;
+/** What happened in a few words. The panel has the whole sentence. */
+const Short = ({ row: p }: { row: Payment }) => <span className={p.look && p.standing === "paid" ? "stands" : undefined} title={p.look ?? p.decline_text ?? undefined}>{p.in_short}</span>;
 function columnsOf(clubs: Clubs, looking: boolean): Col<Payment>[] {
   const its = (id: string) => clubs.find((c) => c.id === id), day = (p: Payment) => { const zone = its(p.club_id)?.time_zone; return zone ? dayIn(p.created_at, zone) : dayOf(p.created_at); };
   return [
     { key: "club", name: "Club", width: 190, spare: 4, cell: (p) => its(p.club_id)?.name },
-    { key: "on", name: "Date", width: 130, sort: "on", cell: (p) => date(day(p)), phone: looking ? undefined : "below" },
+    { key: "on", name: "Date", width: 130, sort: "on", cell: (p) => date(day(p)), phone: "below", small: (p) => <span className="whole">{soon(day(p))}</span> },
     { key: "how", name: "Paid with", width: 180, spare: 5, cell: (p) => p.label ?? how[p.how] },
     { key: "reference", name: "Reference", width: 170, spare: 2, cell: (p) => <span title={p.reference ?? p.provider_ref ?? undefined}>{p.reference ?? p.provider_ref}</span> },
-    { key: "status", name: "Status", width: 150, cell: (p) => <Standing row={p} looking={looking} />, phone: looking ? undefined : "below" },
-    { key: "why", name: "What happened", width: 200, spare: looking ? 6 : 1, held: said, cell: (p) => <span title={said(p) ?? undefined}>{said(p)}</span>, phone: looking ? "below" : undefined },
+    { key: "status", name: "Status", width: 150, cell: (p) => <Standing row={p} />, phone: looking ? undefined : "below" },
+    { key: "why", name: "What happened", width: 200, spare: looking ? 6 : 1, held: (p) => p.in_short, cell: (p) => <Short row={p} />, phone: looking ? "below" : undefined },
     { key: "refunded", name: "Refunded", width: 120, right: true, off: true, cell: (p) => (p.refunded_minor > 0 ? money(p.refunded_minor, p.currency) : null) },
     { key: "amount", name: "Amount", width: 130, right: true, cell: (p) => money(p.taken_minor ?? p.amount_minor, p.currency), phone: "right" },
   ];

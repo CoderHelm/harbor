@@ -12,7 +12,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::desk::Sight;
-use super::payments::{PaymentRow, rows, to_look_at};
+use super::payments::{PaymentRow, rows, standing, to_look_at};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::db::fixed;
@@ -21,15 +21,26 @@ use crate::lists::{Ask, Asked, Field, Holds, List, ListMarks, ListPlace, Own};
 use crate::people::like;
 
 const WAYS: &[&str] = &["card", "bank", "cash", "check", "wire"];
-const STATES: &[&str] = &["paid", "declined", "open", "look"];
+const STATES: &[&str] = &["paid", "refunded", "taken_back", "declined", "open", "look"];
 
 /// Written once, because how long an answer may take is part of what has to be looked at.
 static PAYMENTS: LazyLock<List> = LazyLock::new(|| {
-    let states = format!(
-        "('paid' = ANY({{}}) AND r.state = 'paid') OR ('declined' = ANY({{}}) AND r.state IN ('declined', 'missed'))
-          OR ('open' = ANY({{}}) AND r.state IN ('sent', 'unknown', 'pending')) OR ('look' = ANY({{}}) AND r.id IN ({}))",
-        to_look_at("({at}::uuid[] IS NULL OR p.club_id = ANY({at}))")
-    );
+    // Each is looked for from the side with the fewest rows, and then it is what the row says of it.
+    let now = standing("r");
+    let of = |status: &str, these: &str, words: &str| format!("('{status}' = ANY({{}}) AND {these} AND {now} IN ({words}))");
+    let among = |ids: &str| format!("r.id = ANY(ARRAY(SELECT payment_id FROM {ids}))");
+    let states = [
+        of("paid", "r.state = 'paid'", "'paid'"),
+        of("refunded", &among("billing.refund WHERE state <> 'failed'"), "'refunded', 'partly_refunded'"),
+        of("taken_back", &among("billing.dispute WHERE state <> 'won'"), "'disputed', 'taken_back'"),
+        "('declined' = ANY({}) AND r.state IN ('declined', 'missed'))".into(),
+        format!(
+            "('open' = ANY({{}}) AND (r.state IN ('sent', 'unknown', 'pending') OR {}))",
+            among("billing.dispute WHERE state = 'open' AND provider_ref LIKE 'capture:%'")
+        ),
+        format!("('look' = ANY({{}}) AND r.id = ANY(ARRAY({})))", to_look_at("({at}::uuid[] IS NULL OR p.club_id = ANY({at}))")),
+    ]
+    .join(" OR ");
     List {
         name: "payments",
         from: "billing.payment r {sample}",

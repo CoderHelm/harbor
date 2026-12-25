@@ -88,5 +88,5 @@ export function Sure({ title, children, button, busy, error, blue, onYes, onClos
 export const signed = (minor: number, currency: string) => (minor > 0 ? `+${money(minor, currency)}` : money(minor, currency));
 
 export const how: Record<string, string> = { card: "Card", bank: "Bank account", cash: "Cash", check: "Check", wire: "Wire", invoice: "Sent an invoice", none: "No way to pay" };
-export const paymentWord: Record<string, string> = { sent: "Being charged", unknown: "No answer yet", pending: "On its way", paid: "Paid", declined: "Declined", missed: "Never charged" };
+export const paymentWord: Record<string, string> = { sent: "Being charged", unknown: "No answer yet", pending: "On its way", paid: "Paid", declined: "Declined", missed: "Never charged", refunded: "Refunded", partly_refunded: "Partly refunded", disputed: "Disputed", taken_back: "Taken back", not_collected: "Not collected yet" };
 export const NothingHere = () => <Empty title="Nothing matches">Try other words, or look at all of them.</Empty>;

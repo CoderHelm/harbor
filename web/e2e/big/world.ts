@@ -230,17 +230,22 @@ function invoice(i: number): Row {
   };
 }
 
-/** Payments, the newest first. Most went through. */
+/** Payments, the newest first. Most went through. Only a reader loses a card, and only a card or a bank takes money back. */
 const PAYMENTS = 120_000;
+const lostIt = "The card reader does not know this payment. It may never have begun, or the reader was reset or exchanged since.";
 function payment(i: number): Row {
-  const p = person((i * 60_013) % PEOPLE), k = h(i, 101) % 1000, now = Date.parse(`${NOW}T22:40:00Z`), minor = 3900 + (h(i, 102) % 160) * 100, fresh = i < 40;
-  const state = fresh && i % 13 === 5 ? "sent" : i % 97 === 11 && i < 4000 ? "pending" : i % 400 === 9 ? "unknown" : k < 48 ? "declined" : "paid", n = h(i, 103) % 10;
-  const card = p.card ?? `${of(["Visa", "Mastercard", "Amex"], n)} ${String(1000 + (h(i, 104) % 9000))}`, by = state !== "paid" || n < 9 ? (card.startsWith("Bank") || n === 8 ? "bank" : "card") : of(["cash", "check", "wire"], h(i, 105)), paid = state === "paid";
-  const look = state === "unknown" ? "The card reader no longer knows this payment. Look for it at the provider." : paid && i % 640 === 21 ? "The bank took this money back." : null, back = paid && i % 83 === 7 ? minor : paid && i % 131 === 9 ? 1500 : 0;
+  const p = person((i * 60_013) % PEOPLE), now = Date.parse(`${NOW}T22:40:00Z`), minor = 3900 + (h(i, 102) % 160) * 100, n = h(i, 103) % 10;
+  const how = n < 7 ? "card" : n < 9 ? "bank" : of(["cash", "check", "wire"], h(i, 105)), card = how === "card", bank = how === "bank", electronic = card || bank;
+  const state = !electronic ? "paid" : i < 40 && i % 13 === 5 ? "sent" : bank && i < 4000 && i % 9 === 4 ? "pending" : card && i % 400 === 9 ? "unknown" : h(i, 101) % 1000 < 48 ? "declined" : "paid", paid = state === "paid";
+  const back = paid && i % 83 === 7 ? minor : paid && i % 131 === 9 ? 1500 : 0, returned = paid && !back && electronic && i % 640 === 21, asks = paid && !back && !returned && card && i % 900 === 31;
+  const standing = back ? (back === minor ? "refunded" : "partly_refunded") : returned ? "taken_back" : asks ? "disputed" : state, why = card ? of([["Not enough money", "The bank said there is not enough money."], ["Expired", "The card has expired."], ["The bank said no", "The bank did not accept it."]], h(i, 110)) : ["Not enough money", "There is not enough money in the account."];
+  const look = state === "unknown" ? lostIt : returned ? "This payment was taken back." : null, at = now - i * 97_000 - (h(i, 109) % 60) * 1000;
   return {
-    id: `pay-${i}`, club_id: p.club_id, account_id: `acc-${i}`, person_id: p.id, payer: p.name, how: by, label: by === "card" ? card : by === "bank" ? `Bank account ${1000 + (h(i, 106) % 9000)}` : null, amount_minor: minor, taken_minor: paid ? minor : null, refunded_minor: back, currency: p.currency,
-    state, cause: "run", decline_text: state === "declined" ? of(["Not enough money", "The card has expired", "The bank said no"], n) : null, reference: by === "check" ? String(1200 + (h(i, 107) % 8000)) : null, provider: ["card", "bank"].includes(by) ? "stripe" : null, provider_ref: ["card", "bank"].includes(by) ? `pi_${(h(i, 108) * 7919 + i).toString(36).toUpperCase()}` : null,
-    look, to_do: null, created_at: new Date(now - i * 97_000 - (h(i, 109) % 60) * 1000).toISOString(), version: 1, status: [paid ? "paid" : state === "declined" ? "declined" : "open", ...(look ? ["look"] : [])], on: new Date(now - i * 97_000).toISOString().slice(0, 10),
+    id: `pay-${i}`, club_id: p.club_id, account_id: `acc-${i}`, person_id: p.id, payer: p.name, how, label: card ? `${of(["Visa", "Mastercard", "Amex"], h(i, 104))} ${1000 + (h(i, 106) % 9000)}` : bank ? `Bank account ${1000 + (h(i, 106) % 9000)}` : null,
+    amount_minor: minor, taken_minor: paid ? minor : null, refunded_minor: back, currency: p.currency, state, standing, cause: state === "unknown" || !electronic ? "staff" : "run", decline_text: state === "declined" ? why[1] : null,
+    in_short: state === "declined" ? why[0] : state === "unknown" ? "Card reader lost it" : returned ? "Taken back by the bank" : asks ? "The bank asks for it back" : null, look, to_do: null,
+    reference: how === "check" ? String(1200 + (h(i, 107) % 8000)) : null, provider: electronic ? "stripe" : null, provider_ref: electronic && state !== "unknown" ? `pi_${(h(i, 108) * 7919 + i).toString(36).toUpperCase()}` : null, created_at: new Date(at).toISOString(), version: 1,
+    status: [({ paid: "paid", refunded: "refunded", partly_refunded: "refunded", taken_back: "taken_back", disputed: "taken_back", declined: "declined" } as Record<string, string>)[standing] ?? "open", ...(look ? ["look"] : [])], on: new Date(at).toISOString().slice(0, 10),
   };
 }
 
@@ -464,7 +469,7 @@ export function answer(method: string, address: string, body: string | null, rol
   const [, name = "", part] = path.match(/^([a-z/-]+)\/(page|marks)$/) ?? [];
   if (part && lists[name]) return page(name, part, q, may);
   const [, paid_] = path.match(/^payments\/pay-(\d+)$/) ?? [];
-  if (paid_) { const p = payment(Number(paid_)); return !may || may.has(p.club_id as string) ? ok({ ...p, status: undefined, on: undefined, paid: p.state === "paid" ? [{ invoice_id: "inv-1", number: "TW-84199", amount_minor: p.taken_minor }] : [], refunds: [], disputes: [], to_credit_minor: 0, in_bank_on: null }) : { status: 404, body: { error: { code: "not_found", message: "There is no such payment." } } }; }
+  if (paid_) { const p = payment(Number(paid_)); return !may || may.has(p.club_id as string) ? ok({ ...p, status: undefined, on: undefined, paid: ["paid", "partly_refunded"].includes(String(p.standing)) ? [{ invoice_id: "inv-1", number: "TW-84199", amount_minor: p.taken_minor }] : [], refunds: [], disputes: [], to_credit_minor: 0, in_bank_on: null }) : { status: 404, body: { error: { code: "not_found", message: "There is no such payment." } } }; }
   if (path === "billing/failures") return ok([]);
   if (path === "billing/debts") return debts(q, may);
   if (path === "billing/accounts") return ok([account(Number(q.get("person_id")!.slice(1)))]);
