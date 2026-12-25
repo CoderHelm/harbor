@@ -341,8 +341,8 @@ export const REFERENCE = [
     { slug: "desk-sales", name: "Desk sales", object: "Sale", about: "What is sold and paid at the desk.", routes: [
       ["sell", "Create a sale", "Sells what is in the cart. Only a person can put it on an account."],
       ["readSale", "Get a sale", "Returns a sale with its lines and payments."],
-      ["listSales", "List sales", "Lists sales, returns and payments at the desk, newest first."],
-      ["pageSales", "List sales by page", "Returns one page of the sales, returns and payments at the desks, with the filters and the order you ask for."],
+      ["listSales", "List sales", "Lists sales and returns at the desk, newest first. Payments toward a balance are listed for one person, or with `billing.read`."],
+      ["pageSales", "List sales by page", "Returns one page of the sales and returns at the desks, with the filters and the order you ask for. With `billing.read` it has the payments toward a balance too."],
       ["markSales", "Get places in the list of sales", "Returns places spread over the list, for moving through it quickly."],
       ["returnSale", "Return items", "Takes items back and gives the money back, never more than was sold. Only a person can."],
       ["takeDeskPayment", "Take a payment at the desk", "Takes money toward what a person owes, never more than they owe."],
@@ -350,8 +350,8 @@ export const REFERENCE = [
     ] },
     { slug: "drawers", name: "Cash drawers", object: "Drawer", about: "The cash at a desk, from the count in the morning to the count at night.", routes: [
       ["openDrawer", "Open a drawer", "Opens the cash drawer at a desk."],
-      ["countDrawer", "Count a drawer", "Counts the drawer and closes it. A difference needs a note, and goes to the ledger."],
-      ["listDrawers", "List drawers", "Lists the drawers that are open now, and then the last ones counted."],
+      ["countDrawer", "Count a drawer", "Counts the drawer and closes it. A difference needs a note, and goes to the ledger. What should be in it is in the answer once it is closed. Whoever opened it counts it, or somebody with `billing.read`."],
+      ["listDrawers", "List drawers", "Lists the drawers that are open now, and then the last ones counted. With `differs` only those that did not hold what they should have. Without `billing.read` only those you opened."],
       ["listPayMethods", "List ways to pay", "Lists the ways to pay, and which of them a club accepts at its desks."],
       ["choosePayMethods", "Set the ways to pay", "Sets which ways to pay a club accepts at its desks."],
     ] },
@@ -975,7 +975,7 @@ export const SAMPLES = {
   "CartLine.unit_minor": 500, "PayWith.method": "cash", "PayWith.amount_minor": 540,
   "SaleHead.net_minor": 500, "SaleHead.tax_minor": 40, "SaleHead.total_minor": 540, "SaleHead.number": 1284, "Sale.net_minor": 500, "Sale.tax_minor": 40, "Sale.total_minor": 540, "Sale.number": 1284,
   "SaleLine.name": "Tennis balls", "SaleLine.unit_minor": 500, "SaleLine.off_minor": 0, "SaleLine.tax_minor": 40, "SaleLine.returned": 0, "SalePayment.method": "cash", "SalePayment.name": "Cash", "SalePayment.amount_minor": 540, "SalePayment.left_minor": 540,
-  "Drawer.point": "Front desk", "Drawer.float_minor": 10000, "Drawer.taken_minor": 21060, "OpenDrawer.float_minor": 10000, "CountDrawer.counted_minor": 31060,
+  "Drawer.point": "Front desk", "Drawer.club": "Tidewater North", "Drawer.time_zone": "America/New_York", "Drawer.float_minor": 10000, "Drawer.taken_minor": 21060, "OpenDrawer.float_minor": 10000, "CountDrawer.counted_minor": 31060,
   "PayMethod.code": "cash", "PayMethod.name": "Cash", "PayMethodChoice.methods": ["cash", "check", "on_account"],
   "SaleLine.quantity": 1, "CartLine.quantity": 1, "ReturnLine.quantity": 1,
 
