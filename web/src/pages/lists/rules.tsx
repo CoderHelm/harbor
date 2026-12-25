@@ -87,7 +87,7 @@ function View({ code }: { code: Code }) {
     <>
       <ListPage<Rule>
         list="rules" title="Policies" noun={named?.[1] ?? ["rule", "rules"]} hint="Name" sort="name" always={always} views={views} fields={fields} actions={add} first={{ name: "Name", width: 230, sort: "name", cell: (r) => r.name || `Unnamed ${kind.name.toLowerCase()}` }}
-        columns={named ? columns.filter((c) => c.key !== "asked_at") : columns} more={uses[code]?.map((c) => ({ name: names[c]![0], do: () => void go(at(c)) }))} to={(r) => address(r.kind, r.id)} empty={{ title: named ? "None yet" : "No rules yet", children: kind.about, action: add }}
+        columns={named ? columns.filter((c) => c.key !== "asked_at") : columns} more={uses[code]?.map((c) => ({ name: names[c]![0], do: () => void go(at(c)) }))} to={(r) => address(r.kind, r.id)} empty={{ title: named ? "None yet" : "No rules yet", children: kind.about }}
         panel={(r, close) => (
           <Panel key={r.id} title={r.name} about={kind.name} to={address(r.kind, r.id)} follows onClose={close} foot={<LinkButton to={address(r.kind, r.id)}>{writes ? "Edit" : "Open"}</LinkButton>}>
             {!named && <Sentence of={r} />}
