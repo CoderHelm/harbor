@@ -13,7 +13,7 @@ use crate::auth::Caller;
 use crate::error::{Problem, Result};
 use crate::lists::{Adds, Ask, Field, Holds, List, ListMarks, ListPlace};
 
-const STATES: &[&str] = &["open", "overdue", "paid", "credited", "credit_note"];
+const STATES: &[&str] = &["open", "overdue", "paid", "written_off", "credited", "credit_note"];
 
 /// The day the next unpaid part of the invoice `s` has to be paid.
 macro_rules! due {
@@ -36,6 +36,11 @@ fn only_paid(filters: &[String]) -> bool {
     filters.iter().any(|f| f == "status:any:paid")
 }
 
+/// Whether something can still be open among what these filters find.
+fn some_open(filters: &[String]) -> bool {
+    !filters.iter().any(|f| ["status:any:paid", "status:any:written_off"].contains(&f.as_str()))
+}
+
 const INVOICES: List = List {
     name: "invoices",
     from: "billing.invoice r {sample}",
@@ -55,7 +60,10 @@ const INVOICES: List = List {
         Field::new("status", Holds::OneOf(STATES)).join(OPEN).is(
             "('open' = ANY({}) AND o.due >= {today}) OR ('overdue' = ANY({}) AND o.due < {today}) OR ('credit_note' = ANY({}) AND r.kind = 'credit_note')
               OR ('credited' = ANY({}) AND r.kind = 'invoice' AND r.total_minor = (SELECT sum(total_minor) FROM billing.invoice WHERE credits_id = r.id))
-              OR ('paid' = ANY({}) AND r.kind = 'invoice' AND o.id IS NULL AND r.total_minor > (SELECT coalesce(sum(total_minor), 0) FROM billing.invoice WHERE credits_id = r.id))",
+              OR (r.kind = 'invoice' AND o.id IS NULL AND r.total_minor <> (SELECT coalesce(sum(total_minor), 0) FROM billing.invoice WHERE credits_id = r.id) AND (
+                ('paid' = ANY({}) AND r.id IS DISTINCT FROM (SELECT invoice_id FROM billing.settlement WHERE invoice_id = r.id AND kind = 'write_off' GROUP BY invoice_id HAVING sum(amount_minor) > 0))
+                OR ('written_off' = ANY({}) AND r.id = ANY(ARRAY(SELECT s.invoice_id FROM billing.write_off w JOIN billing.settlement s ON s.source_id = w.id AND s.kind = 'write_off'
+                  GROUP BY s.invoice_id HAVING sum(s.amount_minor) > 0)))))",
         ),
         Field::new("club_id", Holds::Id).is("r.club_id = ANY({})"),
         Field::new("run_id", Holds::Id).is("r.run_id = ANY({})").empty("r.run_id IS NULL"),
@@ -66,7 +74,7 @@ const INVOICES: List = List {
     sums: &[
         Adds {
             name: "open_minor",
-            when: |filters| !only_paid(filters),
+            when: some_open,
             sql: "SELECT s.currency::text, sum(s.open_minor)::bigint FROM billing.owing w JOIN billing.invoice_standing s ON s.account_id = w.account_id
              WHERE w.open_minor > 0 AND s.open_minor > 0 AND s.id IN (SELECT r.id{from}) GROUP BY s.currency",
         },
@@ -96,10 +104,13 @@ pub struct ListedInvoice {
     pub total_minor: i64,
     /// What is still to be paid.
     pub open_minor: i64,
+    /// What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it.
+    pub paid_minor: i64,
     pub currency: String,
     /// For how many days it is overdue. 0 when it is not.
     pub late_days: i64,
-    /// `paid`, `open`, `overdue`, `credited` or `credit_note`.
+    /// `paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay
+    /// on it and at least a part of it was written off.
     pub status: String,
 }
 
@@ -118,12 +129,14 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
     let (ids, place) = asked.page(&app.pool).await?;
     let rows = sqlx::query_as(concat!(
         "SELECT i.id, i.prefix || lpad(i.number::text, 5, '0') AS number, i.club_id, c.name AS club, i.account_id, a.person_id, a.company_id, i.bill_to ->> 'name' AS payer,
-           i.issued_on, coalesce(s.due, i.due_on) AS due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, i.currency::text AS currency,
+           i.issued_on, coalesce(s.due, i.due_on) AS due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, coalesce(s.settled_minor - s.written_off_minor, 0) AS paid_minor, i.currency::text AS currency,
            CASE WHEN i.kind = 'invoice' AND s.open_minor > 0 THEN greatest(0, $2 - s.due) ELSE 0 END::bigint AS late_days,
-           CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited' WHEN s.open_minor = 0 THEN 'paid'
+           CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited'
+             WHEN s.open_minor = 0 AND s.written_off_minor > 0 THEN 'written_off' WHEN s.open_minor = 0 THEN 'paid'
              WHEN s.due < $2 THEN 'overdue' ELSE 'open' END AS status
          FROM unnest($1::uuid[]) WITH ORDINALITY x (id, n) JOIN billing.invoice i ON i.id = x.id JOIN platform.club c ON c.id = i.club_id JOIN billing.account a ON a.id = i.account_id
-         LEFT JOIN LATERAL (SELECT s.open_minor, s.credited_minor, ",
+         LEFT JOIN LATERAL (SELECT s.open_minor, s.credited_minor, s.settled_minor,
+           (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.settlement WHERE invoice_id = s.id AND kind = 'write_off') AS written_off_minor, ",
         due!(),
         " AS due FROM billing.invoice_standing s WHERE s.id = i.id) s ON true ORDER BY x.n"
     ))

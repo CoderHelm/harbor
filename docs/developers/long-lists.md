@@ -196,7 +196,7 @@ One row for each club that is not closed.
 | --- | --- |
 | **`issued_on`** | `from`, `to` |
 | **`due_on`** | `from`, `to`: when the next open part has to be paid |
-| `status` | `any`, `none`: `open`, `overdue`, `paid`, `credited`, `credit_note` |
+| `status` | `any`, `none`: `open`, `overdue`, `paid`, `written_off`, `credited`, `credit_note` |
 | `club_id` | `any`, `none` |
 | `run_id` | `any`, `none`, `empty`: the billing run that made it |
 | **`open`** | `over`, `under`, `empty`: what is still to be paid |
