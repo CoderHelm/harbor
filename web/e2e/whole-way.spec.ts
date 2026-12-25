@@ -11,7 +11,7 @@ const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().s
 const starts = `${day(2)}T15:00:00Z`;
 const people = [["W1", "Mara", "Lind"], ["W2", "Hugo", "Frost"], ["W3", "Nell", "Ashby"]] as const;
 /** What the other system exports. */
-const files = (names: Record<string, string> = {}, booked: string[] = []): Record<string, string> => ({
+const files = (names: Record<string, string> = {}, booked: string[] = [], freezes: string[] = []): Record<string, string> => ({
   "harbor.json": JSON.stringify({ format: "harbor-import", version: 1, source: "west" }),
   "clubs.csv": "id,name,time_zone,currency,country\nWE,Tidewater West,America/New_York,USD,US\n",
   "people.csv": `id,first_name,last_name,birth_date,home_club_id\n${people.map(([id, a, b]) => `${id},${names[id] ?? a},${b},1988-04-0${id[1]},WE`).join("\n")}\n`,
@@ -22,6 +22,7 @@ const files = (names: Record<string, string> = {}, booked: string[] = []): Recor
   "class_types.csv": "id,name,minutes,capacity\nR,West Rowing,45,1\nT,West Turns,45,9\n",
   "class_sessions.csv": `id,class_type_id,club_id,starts_at,capacity\nSW1,R,WE,${starts},1\nSW2,T,WE,${starts.replace("T15", "T17")},9\n`,
   ...(booked.length ? { "class_bookings.csv": `id,session_id,person_id,state,booked_at\n${booked.join("\n")}\n` } : {}),
+  ...(freezes.length ? { "freezes.csv": `id,membership_id,starts_on,ends_on\n${freezes.join("\n")}\n` } : {}),
 });
 interface There {
   people: Record<string, { details: { first_name: string }; card: string | null; cards: string[] }>;
@@ -165,7 +166,7 @@ test("bookings, the line, a freeze and new details are made there", async () => 
   expect((await inside()).people.W1!.details.first_name).toBe("Marla");
 
   const theirs = (await get<{ id: string; version: number }[]>(`/v1/people/${ids.W2}/memberships`))[0]!;
-  await post(`/v1/memberships/${theirs.id}/changes`, { kind: "freeze", freeze_kind: "medical", on: day(5), until: day(20), reason: "Asked at the desk" }, 200, { "If-Match": `"${theirs.version}"` });
+  await post(`/v1/memberships/${theirs.id}/changes`, { kind: "freeze", freeze_kind: "medical", on: day(5), until: day(20), reason: "Asked at the desk" }, 202, { "If-Match": `"${theirs.version}"` });
   expect((await inside()).memberships.MW2!.frozen).toEqual([day(5), day(20)]);
 });
 
@@ -173,7 +174,11 @@ test("a change made there arrives in Harbor", async () => {
   await tell("staff/people/change", "POST", { person: "W3", details: { first_name: "Nella" } });
   await tell("staff/bookings/new", "POST", { person: "W3", session: "SW2" });
   const booked = Object.entries((await inside()).bookings).map(([id, b]) => `${id},${b.session},${b.person},${b.state},${new Date().toISOString()}`);
-  arrive(files({ W1: "Marla", W3: "Nella" }, booked));
+  const frozen = (id: string) => get<{ freezes: { from: string; to: string | null }[] }>(`/v1/memberships/${id}`).then((m) => m.freezes);
+  const theirs = (await get<{ id: string }[]>(`/v1/people/${ids.W2}/memberships`))[0]!;
+  expect(await frozen(theirs.id), "a freeze comes with the update, since only the other system knows its id").toEqual([]);
+  arrive(files({ W1: "Marla", W3: "Nella" }, booked, [`F1,MW2,${day(5)},${day(20)}`]));
+  expect(await frozen(theirs.id)).toMatchObject([{ from: day(5), to: day(20) }]);
   expect((await get<{ first_name: string }>(`/v1/people/${ids.W3}`)).first_name).toBe("Nella");
   expect((await get<{ upcoming: unknown[] }>(`/v1/people/${ids.W3}/bookings`)).upcoming).toHaveLength(1);
 });
@@ -231,6 +236,8 @@ test("after the switch both kinds of card work and nothing goes there, and one b
   expect(await scan("WEST-0001")).toMatch(/^in/);
   await post(`/v1/people/${ids.W2}/cards`, { kind: "card", value: "HARBOR-88" }, 201);
   expect(await scan("HARBOR-88")).toMatch(/^in/);
+  const { code } = await get<{ code: string }>(`/v1/people/${ids.W3}/entry-code`);
+  expect(await scan(code)).toMatch(/^in/);
   await book("W1", "SW2");
   await page.waitForTimeout(1_500);
   expect(await inside(), "the other system heard of nothing").toEqual(before);
