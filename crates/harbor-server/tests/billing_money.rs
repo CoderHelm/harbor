@@ -273,6 +273,36 @@ async fn cash_beside_a_bank_debit_needs_a_reason(pool: PgPool) {
     w.sound().await;
 }
 
+/// What was taken beside a payment and news about it that nobody could read are both said, whichever came first.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn news_and_other_money_for_one_payment_are_both_said(pool: PgPool) {
+    let app = app(pool);
+    let a = billing_help::club(app.clone(), "a", &["pending", "pending"]).await;
+    let b = billing_help::club(app.clone(), "b", &["good"]).await;
+    sqlx::query("UPDATE billing.payment_method SET kind = 'bank'").execute(&a.pool).await.unwrap();
+    for news_first in [true, false] {
+        let n = usize::from(news_first);
+        let made = a.done("POST", "/v1/invoices", json!({ "account_id": a.accounts[n], "lines": [{ "description": "Locker", "amount_minor": 5_000 }] })).await;
+        let pay = |how: &str, why: Value| json!({ "account_id": a.accounts[n], "invoice_id": made["id"], "amount_minor": 5_000, "how": how, "even_if_open": !why.is_null(), "open_reason": why });
+        a.done("POST", "/v1/payments", pay("stored", Value::Null)).await;
+        let (debit, state, _) = a.last(n).await;
+        assert_eq!(state, "pending");
+        let news = async || assert_eq!(b.notice(dispute(debit, 5_000, "open"), &format!("news {n}")).await, StatusCode::OK);
+        if news_first {
+            news().await;
+        }
+        a.done("POST", "/v1/payments", pay("cash", json!("Their bank closed the account"))).await;
+        if !news_first {
+            news().await;
+        }
+        let look = a.get(&format!("/v1/payments/{debit}")).await["look"].as_str().unwrap().to_string();
+        assert!(look.contains("paid twice") && look.contains("could not act on"), "news first: {news_first}");
+        let no = a.ask("POST", &format!("/v1/payments/{debit}/looked"), json!({})).await;
+        assert_eq!(no.status, StatusCode::CONFLICT, "it can still be paid, news first: {news_first}");
+    }
+    a.sound().await;
+}
+
 /// The keys of a club were changed, so its news arrives where nobody can act on it.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn news_about_a_payment_is_never_left_lying_quietly(pool: PgPool) {

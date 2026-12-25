@@ -3486,9 +3486,11 @@ pub(crate) async fn go_on(
                 ),
             ));
         };
-        sqlx::query("UPDATE billing.payment SET look = $2, version = version + 1 WHERE id = $1 AND found_ref IS NULL")
+        // News about it that nobody could read yet stays.
+        sqlx::query("UPDATE billing.payment SET look = CASE WHEN strpos(look, $3) > 0 THEN $2 || ' ' || $3 ELSE $2 END, version = version + 1 WHERE id = $1 AND found_ref IS NULL")
             .bind(id)
             .bind(TAKEN_BESIDE)
+            .bind(NOT_READ)
             .execute(&mut *tx)
             .await?;
         let (kind, subject, minor) = taken;
@@ -3870,7 +3872,7 @@ pub async fn looked(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if pay.found_ref.is_some() && matches!(pay.state.as_str(), "sent" | "unknown" | "pending") {
         return Err(Error::conflict("Somebody found this at the provider. It stays listed until the provider's notice comes."));
     }
-    if before.as_deref() == Some(TAKEN_BESIDE) && matches!(pay.state.as_str(), "sent" | "unknown" | "pending") {
+    if before.as_deref().is_some_and(|b| b.contains(TAKEN_BESIDE)) && matches!(pay.state.as_str(), "sent" | "unknown" | "pending") {
         return Err(Error::conflict("Other money was taken for this, and it can still be paid. It stays listed until it has ended."));
     }
     if let Some(minor) = still_twice(&mut tx, id).await? {
