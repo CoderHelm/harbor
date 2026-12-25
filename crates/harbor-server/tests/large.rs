@@ -147,6 +147,19 @@ async fn questions(pool: &PgPool) -> Vec<String> {
             }
         }
     }
+    for (list, filter) in
+        [("people", "status:any:frozen"), ("people", "needs:any:nobody_covered"), ("unpaid", "late_days:over:60"), ("staff", "status:any:active")]
+    {
+        for body in [
+            serde_json::json!({ "list": list, "dry_run": true }),
+            serde_json::json!({ "list": list, "where": [filter], "dry_run": true }),
+            serde_json::json!({ "list": list, "scope": format!("club:{club}"), "dry_run": true }),
+        ] {
+            all.push(format!("/v1/list-exports {body}"));
+        }
+        all.push(format!("/v1/views?list={list}"));
+    }
+    all.push("/v1/jobs".into());
     for ask in [
         "staff?".into(),
         "staff?search=mo".into(),
@@ -205,6 +218,26 @@ async fn large() -> PgPool {
     pool
 }
 
+/// All members in one file, within the time that longer work has. What it takes in memory is seen from outside, with `/usr/bin/time`.
+#[tokio::test]
+#[ignore = "needs a large organization"]
+async fn a_file_of_every_member_is_written_in_time() {
+    let pool = large().await;
+    let app = app(pool.clone());
+    let who = Browser::staff(&app, "large.everywhere@example.com", &[("Administrator", None)]).await;
+    let asked = who.post("/v1/list-exports", serde_json::json!({ "list": "people", "sort": "-owes" })).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    let id: Uuid = asked.body["job_id"].as_str().unwrap().parse().unwrap();
+    let from = Instant::now();
+    app.run(harbor::app::Job::Long(id), None).await.unwrap();
+    let took = from.elapsed().as_secs();
+    let job = who.get(&format!("/v1/jobs/{id}")).await.body;
+    println!("{took} seconds: {job}");
+    let there: i64 = sqlx::query_scalar("SELECT count(*) FROM people.person WHERE merged_into IS NULL").fetch_one(&pool).await.unwrap();
+    assert_eq!((&job["state"], job["done"].as_i64()), (&serde_json::json!("done"), Some(there)));
+    assert!(took < 600, "{took} seconds");
+}
+
 #[tokio::test]
 #[ignore = "needs a large organization"]
 async fn every_list_answers_in_time() {
@@ -213,7 +246,7 @@ async fn every_list_answers_in_time() {
     let everywhere = Browser::staff(&app, "large.everywhere@example.com", &[("Administrator", None)]).await;
     let club: Uuid =
         sqlx::query_scalar("SELECT club_id FROM bookings.instructor_club WHERE live GROUP BY 1 ORDER BY count(*) DESC LIMIT 1").fetch_one(&pool).await.unwrap();
-    let one = Browser::staff(&app, "large.one@example.com", &[("Club manager", Some(vec![club]))]).await;
+    let one = Browser::staff(&app, "large.one.club@example.com", &[("Administrator", Some(vec![club]))]).await;
     let country = Browser::staff(&app, "large.country@example.com", &[]).await;
     sqlx::query(
         "INSERT INTO platform.role_over (staff_user_id, role_id, region_id) SELECT u.id, r.id, g.id FROM platform.staff_user u, platform.role r, platform.region g
@@ -229,7 +262,10 @@ async fn every_list_answers_in_time() {
             let mut took = Vec::new();
             for _ in 0..=TIMES {
                 let from = Instant::now();
-                let r = who.get(&ask).await;
+                let r = match ask.split_once(' ') {
+                    Some((path, body)) => who.post(path, serde_json::from_str(body).unwrap()).await,
+                    None => who.get(&ask).await,
+                };
                 assert_eq!(r.status, 200, "{ask}: {}", r.body);
                 took.push(from.elapsed().as_millis());
             }

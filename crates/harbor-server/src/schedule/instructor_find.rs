@@ -4,8 +4,8 @@ use axum::Json;
 use axum::extract::{Query, State};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
 use sqlx::types::Json as Stored;
+use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -21,7 +21,7 @@ const COMING: &str = "(SELECT count(*) FROM bookings.instructor_use u JOIN booki
 const AT: &str = "EXISTS (SELECT 1 FROM bookings.instructor_club WHERE instructor_id = r.id AND live AND club_id = ANY({}))";
 const RUNS_OUT: &str = "(SELECT min(expires_on) FROM bookings.instructor_qualification WHERE instructor_id = r.id AND ended_at IS NULL)";
 
-const INSTRUCTORS: List = List {
+pub(crate) static INSTRUCTORS: List = List {
     name: "instructors",
     from: "bookings.instructor r",
     mine: AT,
@@ -86,13 +86,8 @@ pub struct InstructorPage {
     pub place: ListPlace,
 }
 
-/// A page of the list of instructors.
-#[utoipa::path(get, path = "/v1/instructors/page", operation_id = "pageInstructors", tag = "Instructors", params(Ask),
-    responses((status = 200, body = InstructorPage), (status = 422, body = Problem)))]
-pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<InstructorPage>> {
-    let mine = caller.clubs("schedule.read")?;
-    let asked = INSTRUCTORS.read(&mut *app.pool.acquire().await?, &ask, mine).await?;
-    let (ids, place) = asked.page(&app.pool).await?;
+/// These rows of the list of instructors, in this order.
+pub(crate) async fn rows(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<InstructorRow>> {
     let sql = format!(
         "SELECT r.id, r.name, (SELECT number FROM platform.staff_user WHERE id = r.staff_user_id) AS number, r.photo_key IS NOT NULL AS has_photo, r.staff_user_id,
            r.state AS status, r.version, {COMING} AS next_week,
@@ -104,8 +99,17 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
              WHERE q.instructor_id = r.id AND q.ended_at IS NULL), '[]') AS qualifications
          FROM bookings.instructor r JOIN unnest($1::uuid[]) WITH ORDINALITY o (id, n) ON o.id = r.id ORDER BY o.n"
     );
-    let rows = sqlx::query_as(crate::db::fixed(sql)).bind(ids).fetch_all(&app.pool).await?;
-    Ok(Json(InstructorPage { rows, place }))
+    Ok(sqlx::query_as(crate::db::fixed(sql)).bind(ids).fetch_all(db).await?)
+}
+
+/// A page of the list of instructors.
+#[utoipa::path(get, path = "/v1/instructors/page", operation_id = "pageInstructors", tag = "Instructors", params(Ask),
+    responses((status = 200, body = InstructorPage), (status = 422, body = Problem)))]
+pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<InstructorPage>> {
+    let mine = caller.clubs("schedule.read")?;
+    let asked = INSTRUCTORS.read(&mut *app.pool.acquire().await?, &ask, mine).await?;
+    let (ids, place) = asked.page(&app.pool).await?;
+    Ok(Json(InstructorPage { rows: rows(&mut *app.pool.acquire().await?, &ids).await?, place }))
 }
 
 /// Places spread over the list of instructors, for moving through it quickly.

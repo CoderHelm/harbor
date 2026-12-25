@@ -318,7 +318,12 @@ async fn a_question_for_a_page_stops_when_nobody_waits_any_more(pool: PgPool) {
 async fn a_copy_of_everything_is_fetched_with_a_fresh_sign_in_or_a_key_and_every_fetch_is_known(pool: PgPool) {
     let app = common::app(pool);
     let boss = Browser::staff(&app, "boss@example.com", &[("Administrator", None)]).await;
-    let made = boss.post("/v1/keys", json!({ "name": "Warehouse", "permissions": ["export.read"], "clubs": null, "expires_at": "2099-01-01T00:00:00Z" })).await;
+    let made = boss
+        .post(
+            "/v1/keys",
+            json!({ "name": "Warehouse", "permissions": ["export.read"], "clubs": null, "expires_at": chrono::Utc::now() + chrono::Duration::days(30) }),
+        )
+        .await;
     assert_eq!(made.status, 201, "{}", made.body);
     let key = Client::new(&app).with("x-api-key", made.body["key"].as_str().unwrap());
     let copy = key.send("POST", "/v1/exports", None).await.body["id"].as_str().unwrap().to_string();

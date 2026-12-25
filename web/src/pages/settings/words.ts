@@ -68,6 +68,13 @@ export function detail(e: Entry): string[] {
   if (e.action === "staff.invited") return [roles(after.roles)];
   if (e.action === "staff.changed" && "roles" in after) return [`${roles(before.roles)}, now ${roles(after.roles)}`];
   if (e.action === "sign_in.rule_changed") return [`Emergency administrator: ${after.emergency ?? "nobody"}`];
+  if (e.action === "list.exported") {
+    const by = [...new Set(((after.where ?? []) as string[]).map((w) => w.split(":")[0]!.replace(/_id$/, "").replace(/_/g, " ")))];
+    return [
+      ...(by.length ? [`Filtered by ${by.join(", ")}`] : []), ...(after.searched ? ["Only what a search found"] : []),
+      ...(Number(after.clubs_left_out) ? [`Without ${after.clubs_left_out} clubs their role does not let them export`] : []),
+    ];
+  }
   if (/^(staff|group_rule)\.(gained|lost)_clubs$/.test(e.action)) {
     const what = (e.after ?? e.before) as unknown as { role: string; clubs: string[]; region: string };
     return [`${what.role} at ${what.clubs.join(", ")}, through ${what.region}`];

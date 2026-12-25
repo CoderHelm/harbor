@@ -37,6 +37,7 @@ import { Programs } from "./pages/schedule/programs";
 import { Rooms } from "./pages/schedule/rooms";
 import { ScheduleSetup } from "./pages/schedule/setup";
 import { Weekly } from "./pages/schedule/weekly";
+import { Running } from "./pages/running";
 import { Clubs, NewClub } from "./pages/settings/clubs";
 import { Help } from "./pages/settings/help";
 import { Keys, NewKey } from "./pages/settings/keys";
@@ -82,6 +83,7 @@ const oneMember = ["accounts.read"];
 export const places: Place[] = [
   { area: "Overview", name: "Overview", to: "/", page: Today, needs: ["people.read"], menu: ["billing.read"], also: "overview home start today" },
   { area: "Overview", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], when: (s) => s?.coach === true, also: "coach teach own classes" },
+  { area: "Overview", name: "Running work", to: "/running", page: Running, needs: ["export.read"], also: "jobs exports files download progress", linked: true },
   { area: "Calendar", name: "Calendar", to: "/schedule", page: Classes, needs: ["schedule.read"], also: "timetable calendar week check in classes" },
   { area: "Calendar", name: "Edit the usual week", to: "/weekly", page: Weekly, needs: ["schedule.write"], also: "pattern repeat series" },
   { area: "Calendar", name: "Programs", to: "/programs", page: Programs, needs: ["schedule.read"], menu: ["schedule.write"], inner: { ":id": Program }, also: "seasons camps leagues lessons teams" },

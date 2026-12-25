@@ -43,6 +43,7 @@ pub const OPEN: &[&str] = &[
     "blocks",
     "booking-rules",
     "bookings",
+    "bulk",
     "club-hours",
     "club-sets",
     "clubs",
@@ -66,8 +67,10 @@ pub const OPEN: &[&str] = &[
     "instructor-qualifications",
     "instructors",
     "invoices",
+    "jobs",
     "keys",
     "levels",
+    "list-exports",
     "membership-changes",
     "membership-choices",
     "memberships",
@@ -105,6 +108,7 @@ pub const OPEN: &[&str] = &[
     "teams",
     "terminals",
     "unpaid",
+    "views",
 ];
 /// Whoever runs the server updates it, for all teams at once.
 pub const CLOSED: &[&str] = &["updates"];

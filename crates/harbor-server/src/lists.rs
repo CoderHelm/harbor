@@ -11,7 +11,7 @@ use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::{Datelike, NaiveDate};
 use serde::Serialize;
 use sqlx::postgres::PgRow;
-use sqlx::{Encode, FromRow, PgConnection, PgPool, Postgres, QueryBuilder, Type};
+use sqlx::{Encode, FromRow, PgConnection, PgExecutor, PgPool, Postgres, QueryBuilder, Type};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -448,6 +448,23 @@ impl List {
         self.from.contains("{sample}")
     }
 
+    /// Whether this can be filtered by.
+    pub fn has(&self, field: &str) -> bool {
+        self.field(field).is_some_and(|f| !f.is.is_empty() || !f.empty.is_empty()) || (field == "currency" && self.has_money())
+    }
+
+    /// Whether a condition can be asked of it as it is written.
+    pub fn takes(&self, filter: &str) -> bool {
+        match filter.strip_prefix("currency:any:") {
+            Some(code) if self.has_money() => code.len() == 3 && code.bytes().all(|b| b.is_ascii_alphabetic()),
+            _ => self.test(filter, NaiveDate::default()).is_ok(),
+        }
+    }
+
+    pub fn sorts(&self, sort: &str) -> bool {
+        self.order(sort, &[]).is_ok()
+    }
+
     fn has_amounts(&self) -> bool {
         self.fields.iter().any(|f| !f.of.is_empty())
     }
@@ -675,6 +692,21 @@ impl Asked {
         self.today
     }
 
+    /// Begins to read the whole list in its order, with `go_on`. It lasts as long as the transaction.
+    pub async fn begin(&self, tx: &mut PgConnection) -> Result<()> {
+        // All of it is wanted, so what is quickest for the first rows does not count.
+        sqlx::query("SET LOCAL cursor_tuple_fraction = 1").execute(&mut *tx).await?;
+        let mut q = self.keys_after("DECLARE whole_list NO SCROLL CURSOR FOR ", "");
+        self.in_order(&mut q, false);
+        q.build().persistent(false).execute(tx).await?;
+        Ok(())
+    }
+
+    /// The next ids of a list that was begun. None at its end.
+    pub async fn go_on(tx: &mut PgConnection, many: i64) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar(crate::db::fixed(format!("FETCH {many} FROM whole_list"))).persistent(false).fetch_all(tx).await?)
+    }
+
     /// The first rows, without a word about the rest. One more than the limit says that there are others.
     pub async fn top(&self, pool: &PgPool) -> Result<Vec<Uuid>> {
         let rows = self.take(&mut *pool.acquire().await?, self.keys(), false, self.limit + 1).await?;
@@ -682,11 +714,11 @@ impl Asked {
     }
 
     /// What a page says about its rows, in their order.
-    pub async fn read<T: for<'r> FromRow<'r, PgRow> + Send + Unpin>(&self, pool: &PgPool, columns: &str, ids: &[Uuid]) -> Result<Vec<T>> {
+    pub async fn read<T: for<'r> FromRow<'r, PgRow> + Send + Unpin>(&self, db: impl PgExecutor<'_>, columns: &str, ids: &[Uuid]) -> Result<Vec<T>> {
         let mut q = QueryBuilder::new(format!("SELECT {columns} FROM "));
         self.part(&mut q, &self.list.from.replace("{sample}", ""), None::<&i64>);
         q.push(" WHERE r.id = ANY(").push_bind(ids.to_vec()).push(") ORDER BY array_position(").push_bind(ids.to_vec()).push(", r.id)");
-        Ok(q.build_query_as().persistent(false).fetch_all(pool).await?)
+        Ok(q.build_query_as().persistent(false).fetch_all(db).await?)
     }
 
     fn cursor(&self, line: &Line) -> Result<String> {
@@ -834,11 +866,15 @@ impl Asked {
 
     /// With one more column over all rows when they are found first.
     fn keys_and(&self, more: &str) -> QueryBuilder<Postgres> {
+        self.keys_after("", more)
+    }
+
+    fn keys_after(&self, start: &str, more: &str) -> QueryBuilder<Postgres> {
         let mut q = if self.few {
             let columns: String = self.columns().iter().enumerate().map(|(n, (sql, _))| format!(", {sql} AS k{n}")).collect();
-            QueryBuilder::new(format!("SELECT id, keys{more} FROM (SELECT r.id, {} AS keys{columns}", self.keys_sql()))
+            QueryBuilder::new(format!("{start}SELECT id, keys{more} FROM (SELECT r.id, {} AS keys{columns}", self.keys_sql()))
         } else {
-            QueryBuilder::new(format!("SELECT r.id, {} AS keys", self.keys_sql()))
+            QueryBuilder::new(format!("{start}SELECT r.id, {} AS keys", self.keys_sql()))
         };
         self.rows(&mut q);
         q
@@ -849,14 +885,18 @@ impl Asked {
     }
 
     async fn take_keys(&self, db: &mut PgConnection, mut q: QueryBuilder<Postgres>, up: bool, many: i64) -> Result<Vec<Key>> {
+        self.in_order(&mut q, up);
+        q.push(" LIMIT ").push_bind(many);
+        Ok(q.build_query_as().persistent(false).fetch_all(db).await?)
+    }
+
+    fn in_order(&self, q: &mut QueryBuilder<Postgres>, up: bool) {
         if self.few {
             let order: Vec<_> = self.columns().iter().enumerate().map(|(n, c)| format!("k{n}{}", if c.1 != up { " DESC" } else { "" })).collect();
             q.push(" OFFSET 0) x ORDER BY ").push(order.join(", "));
         } else {
             q.push(" ORDER BY ").push(self.order_by(up));
         }
-        q.push(" LIMIT ").push_bind(many);
-        Ok(q.build_query_as().persistent(false).fetch_all(db).await?)
     }
 
     /// The line above the first row that holds this value or a later one.
@@ -980,7 +1020,7 @@ impl Asked {
         self.rows(q);
     }
 
-    async fn total(&self, pool: &PgPool) -> Result<ListTotal> {
+    pub(crate) async fn total(&self, pool: &PgPool) -> Result<ListTotal> {
         let found = !self.words.is_empty() || !self.tests.is_empty();
         let mut tx = pool.begin().await?;
         sqlx::query(crate::db::fixed(format!("SET LOCAL statement_timeout = {}", if found { COUNTS_FOUND_FOR } else { COUNTS_FOR }))).execute(&mut *tx).await?;

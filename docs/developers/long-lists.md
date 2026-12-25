@@ -2,7 +2,7 @@
 menu: Long lists
 description: Ask for the rows you need from a list of thousands, in the order you want, and find one name while somebody types.
 order: 35
-also: filter search sort pagination cursor page picker typeahead autocomplete scope club where total count
+also: filter search sort pagination cursor page picker typeahead autocomplete scope club where total count saved view export csv job
 ---
 
 # Long lists
@@ -253,6 +253,52 @@ The first page also has `total`. Up to 10,000 rows it is always counted. For mor
 The first page of who owes and of the invoices has `sums` as well: an amount for each currency, over every row the question finds. For invoices that is what is still to be paid, and with `where=status:any:paid` their total. To add up a few rows, ask for them by id: `where=id:any:` with the ids.
 
 To draw a scroll bar, ask the same question at the address that ends in `/marks`. It gives about a hundred places, spread evenly over the list. Each has an `after` that opens the list there. For a closer look at one part, send the `after` of one place as `after` and that of the next as `until`.
+
+## Save a view
+
+A view keeps a question under a name. `query` is what stands behind the `?` of the address. Harbor keeps its `where`, `search` and `sort`.
+
+```http
+POST /v1/views
+{ "list": "people", "name": "Frozen members", "query": "where=status:any:frozen&sort=name" }
+```
+
+`GET /v1/views?list=people` gives your own views and the shared ones. To share a view, send `"shared": true`. That needs the permission `settings.manage` at every club.
+
+A shared view can ask for something that you may not see, such as a club you do not look after. Then `query` holds the rest, and `left_out` names the fields that are missing.
+
+## Write a list to a file
+
+Send the question to `/v1/list-exports` as JSON. `list` is `people`, `unpaid`, `staff`, `instructors`, `content`, `prices` or `club-hours`.
+
+```http
+POST /v1/list-exports
+{ "list": "people", "where": ["status:any:frozen"], "sort": "name", "columns": ["name", "email"] }
+```
+
+The answer is `202` with a `job_id`. Read `/v1/jobs/{job_id}` until its `state` is `done`, then open the address in `file`. Only the person who asked can open it, for a day, and it is deleted within about a day.
+
+- With `"dry_run": true` nothing is written. The answer says how many rows there are.
+- The file holds the clubs where you have both the permission of the list and `export.read`. `clubs_left_out` counts the others.
+- A column that needs a permission you do not have at all of these clubs is not in the file, such as what members owe. `columns_left_out` names it.
+- Text that a spreadsheet would run as a formula has a `'` in front of it. That includes phone numbers that start with `+`. Amounts and numbers stay numbers.
+- Harbor reads your permissions again when it writes the file and when you open it.
+- A file about people needs a sign in within the last ten minutes, once to ask for it and once to open it. Without one the answer is `403` with the type `prove_again`. `content`, `prices` and `club-hours` need none.
+- `/v1/jobs/{job_id}/link` gives an address that a browser can download the file from. It is good for one minute.
+
+Views, exports and jobs belong to a person who signed in. An API key is answered with `403`.
+
+| List | Columns |
+| --- | --- |
+| Members | `name`, `status`, `owes`, `plan`, `club`, `needs`, `phone`, `email`, `joined`, `age`, `company` |
+| Who owes | `name`, `club`, `owes`, `late_days`, `why`, `card`, `tries`, `told_on`, `phone`, `email`, `plan`, `invoices` |
+| Staff | `name`, `email`, `status`, `roles`, `last_seen`, `two_step` |
+| Coaches | `name`, `status`, `clubs`, `qualifications`, `next_week` |
+| Records | `name`, `kind`, `price`, `club`, `members`, `billed`, `starts_on`, `ends_on`, `changes_on`, `summary`, `state`, `changed_at`, `changed_by` |
+| Prices | `name`, `kind`, `club`, `lowest`, `highest`, `prices`, `clubs`, `missing`, `next_on` |
+| Club hours | `name`, `today`, `next_on`, `why`, `phone`, `changed_at`, `changed_by` |
+
+`name` brings the number of the person with it, and a column with an amount brings its currency.
 
 ## Find one while somebody types
 
