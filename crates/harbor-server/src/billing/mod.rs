@@ -76,6 +76,7 @@ pub async fn daily(app: &App) -> Vec<&'static str> {
     left.extend(part(app, "earlier payments that failed", None, || failures::read_earlier(&app.pool)).await);
     left.extend(part(app, "payment notices that wait", None, || payments::left_waiting(app)).await);
     left.extend(part(app, "news that never came", None, || news::look(app)).await);
+    left.extend(part(app, "news about a payment that could not be read", None, || payments::left_unread(app)).await);
     let sql = "SELECT id FROM platform.club WHERE state <> 'closed' ORDER BY id";
     let clubs: Vec<Uuid> = match sqlx::query_scalar(sql).fetch_all(&app.pool).await {
         Ok(clubs) => clubs,

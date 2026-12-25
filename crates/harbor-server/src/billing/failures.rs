@@ -97,8 +97,8 @@ pub(crate) async fn note(tx: &mut PgConnection, pay: &Pay, heard: Heard<'_>) -> 
     };
     // The day of an earlier question is over once another one begins.
     let goes_on = before.as_ref().is_some_and(|b| b.0 == heard.kind && !b.2);
-    // A dispute that opens again after it was won counts again.
-    let same = before.as_ref().is_some_and(|b| b.0 == heard.kind && !(b.2 && heard.kind == "dispute")) && known == Some(now);
+    // A dispute that opens again after it was won counts again, and so does more news.
+    let same = before.as_ref().is_some_and(|b| b.0 == heard.kind && !(b.2 && ["dispute", "news"].contains(&heard.kind))) && known == Some(now);
     let actor = harbor();
     sqlx::query(
         "INSERT INTO billing.payment_failure AS f (id, payment_id, account_id, method_id, kind, code, cause, next, answer_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -310,7 +310,7 @@ pub struct Failure {
     pub method: Option<String>,
     pub amount_minor: i64,
     pub currency: String,
-    /// `declined`, `returned`, `inquiry`, `fraud_report`, `incoming` or `dispute`.
+    /// `declined`, `returned`, `inquiry`, `fraud_report`, `incoming`, `dispute`, or `news` for something the provider said that Harbor could not act on.
     pub kind: String,
     /// The provider's own code, or the same as `cause` without `billing.read` at the club.
     pub code: String,
@@ -374,6 +374,8 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Failur
     for f in &mut rows {
         f.to_say = if f.code == LET_GO {
             "We could not find out whether this payment was taken. Please see whether it is on your statement before you pay again.".into()
+        } else if f.kind == "news" {
+            "We have to look at this payment with our payment provider first.".into()
         } else {
             Cause::named(&f.cause).unwrap_or(Cause::Unknown).told(f.how == "bank").into()
         };

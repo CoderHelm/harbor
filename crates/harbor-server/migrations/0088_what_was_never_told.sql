@@ -16,6 +16,12 @@ CREATE TABLE billing.provider_look (
 
 -- Harbor found it in the provider's list, and it had not arrived by itself.
 ALTER TABLE billing.provider_notice ADD COLUMN found boolean NOT NULL DEFAULT false;
+-- The payment that a notice names, although Harbor could not act on it. Its card is held until somebody has looked, once for each notice.
+ALTER TABLE billing.provider_notice ADD COLUMN payment_id uuid REFERENCES billing.payment (id);
+CREATE INDEX provider_notice_names ON billing.provider_notice (payment_id) WHERE payment_id IS NOT NULL;
+ALTER TABLE billing.payment_failure DROP CONSTRAINT payment_failure_kind_check;
+-- news: the provider said something about the payment that Harbor could not act on
+ALTER TABLE billing.payment_failure ADD CONSTRAINT payment_failure_kind_check CHECK (kind IN ('declined', 'returned', 'inquiry', 'fraud_report', 'incoming', 'dispute', 'news'));
 CREATE INDEX provider_notice_came ON billing.provider_notice (provider_account_id, received_at DESC) WHERE NOT found;
 
 -- Whether nothing has arrived for three days from an account that Harbor took payments with.
