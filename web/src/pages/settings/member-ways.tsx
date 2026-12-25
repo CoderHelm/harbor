@@ -4,9 +4,9 @@ import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, type Schemas, sure } from "../../api";
 import { many } from "../../format";
 import { useKept } from "../../kept";
-import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
+import { Addresses, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { EmailsWait } from "../emails-to-confirm";
-import { Addresses } from "./email";
+
 import { Copy, when } from "./parts";
 
 const here = "/settings/member-sign-in";
