@@ -12,10 +12,20 @@ use uuid::Uuid;
 pub static MIGRATIONS: Migrator = sqlx::migrate!();
 
 pub fn options(connections: u32) -> PgPoolOptions {
-    PgPoolOptions::new().max_connections(connections).acquire_timeout(patience(std::env::var("HARBOR_PATIENCE").ok().as_deref())).before_acquire(|_, about| {
-        let young = young_enough(&about);
-        Box::pin(async move { Ok(young) })
-    })
+    PgPoolOptions::new()
+        .max_connections(connections)
+        .acquire_timeout(patience(std::env::var("HARBOR_PATIENCE").ok().as_deref()))
+        .before_acquire(|_, about| {
+            let young = young_enough(&about);
+            Box::pin(async move { Ok(young) })
+        })
+        // A database may have newer time zones than this program, after an update was taken back.
+        .after_connect(|db, _| {
+            Box::pin(async move {
+                crate::zones::take_newer(db).await;
+                Ok(())
+            })
+        })
 }
 
 /// How long to wait for a connection. The default is long enough for a database that was asleep to wake.
@@ -68,6 +78,7 @@ pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
 pub(crate) async fn apply(changes: &Migrator, pool: &PgPool) -> anyhow::Result<()> {
     let mut changes = Migrator::with_migrations(changes.iter().cloned().collect());
     changes.set_ignore_missing(true).run(pool).await.context("the database changes could not be applied")?;
+    crate::zones::settle(pool).await.context("the time zones could not be brought into the database")?;
     // The database charges none of them until they are read, and the daily work reads them as well.
     if let Err(e) = crate::billing::failures::read_earlier(pool).await {
         tracing::error!(error = %e, "the earlier payments that failed could not be read");
