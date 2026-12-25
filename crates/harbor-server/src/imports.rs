@@ -720,10 +720,7 @@ fn refusal(e: &sqlx::Error) -> Option<String> {
     }
     Some(match e.constraint().unwrap_or_default() {
         "person_external_ref_system_value_key" => "This key already belongs to another person in Harbor.".into(),
-        "one_payer_of_a_card" => "This payment reference is already stored in Harbor under another row.".into(),
-        "one_place_of_a_card" => {
-            "This card or account is stored for the same payer at a club that collects in another account at the provider. It is good only there, so a card is needed at this club.".into()
-        }
+        "payment_method_provider_token_ref_key" => "This payment reference is already stored in Harbor under another row.".into(),
         "opening_balance_account_id_key" => "This payer already has an opening balance at this club, loaded from another row.".into(),
         "household_member_live" => "This person is already in this household in Harbor.".into(),
         "membership_person_live" => "This person is already covered by this membership in Harbor.".into(),
