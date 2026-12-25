@@ -82,7 +82,7 @@ pub(super) async fn alone(tx: &mut PgConnection) -> Result<()> {
 pub(super) async fn arrived(tx: &mut PgConnection) -> Result<usize> {
     // The row goes with the event in one transaction, so nobody else can say it again.
     let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "DELETE FROM catalog.due d USING platform.club c WHERE c.id = d.club_id AND d.starts_on <= (now() AT TIME ZONE c.time_zone)::date RETURNING d.version_id, d.club_id",
+        "DELETE FROM catalog.due d USING platform.club c WHERE c.id = d.club_id AND d.starts_on <= platform.local(now(), c.zone_moments, c.zone_offsets)::date RETURNING d.version_id, d.club_id",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -180,7 +180,7 @@ pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     covers(&caller, "content.publish", &old.clubs)?;
     // Its day may have come at one club and not yet at another. From then on it stands.
     let begun: bool = sqlx::query_scalar(
-        "SELECT v.starts_on IS NULL OR EXISTS (SELECT 1 FROM platform.club c WHERE (v.clubs = '{}' OR c.id = ANY(v.clubs)) AND v.starts_on <= (now() AT TIME ZONE c.time_zone)::date)
+        "SELECT v.starts_on IS NULL OR EXISTS (SELECT 1 FROM platform.club c WHERE (v.clubs = '{}' OR c.id = ANY(v.clubs)) AND v.starts_on <= platform.local(now(), c.zone_moments, c.zone_offsets)::date)
          FROM catalog.version v WHERE v.id = $1",
     )
     .bind(old.version_id)
