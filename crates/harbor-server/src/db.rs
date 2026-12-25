@@ -36,6 +36,11 @@ pub(crate) fn old_plan(e: &sqlx::Error) -> bool {
     old
 }
 
+/// Two transactions waited for each other, and the database ended this one. Nothing of it was written.
+pub(crate) fn gave_way(e: &sqlx::Error) -> bool {
+    e.as_database_error().is_some_and(|d| d.code().as_deref() == Some("40P01"))
+}
+
 /// Whether a connection was made after that. One that was not is closed, and a new one takes its place.
 pub(crate) fn young_enough(about: &PoolConnectionMetadata) -> bool {
     CHANGED.read().unwrap_or_else(PoisonError::into_inner).is_none_or(|at| about.age < at.elapsed())
@@ -87,7 +92,12 @@ pub async fn grant(pool: &PgPool) -> anyhow::Result<()> {
 /// From here on this transaction waits at most ten seconds for what somebody else holds, and then
 /// refuses. A request on AWS ends after half a minute, so without this nobody would hear why.
 pub(crate) async fn not_long(tx: &mut sqlx::PgConnection) -> sqlx::Result<()> {
-    sqlx::query("SET LOCAL lock_timeout = '10s'").execute(tx).await.map(drop)
+    at_most(tx, std::time::Duration::from_secs(10)).await
+}
+
+/// The same with another wait.
+pub(crate) async fn at_most(tx: &mut sqlx::PgConnection, wait: std::time::Duration) -> sqlx::Result<()> {
+    sqlx::query("SELECT set_config('lock_timeout', $1, true)").bind(format!("{}ms", wait.as_millis())).execute(tx).await.map(drop)
 }
 
 /// The same for another user, such as the one that belongs to one team. The name comes from this program.
