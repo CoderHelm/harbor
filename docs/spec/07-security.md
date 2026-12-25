@@ -14,7 +14,7 @@ The guide is [Signing in](../sign-in.md). This is what holds.
 - **Roles by club.** A role is a named list of permissions, held for every club or for named ones. A test asks every route as people with and without the permission, and as someone who has it at one club only. It fails when [a route](../routes.md) does not say what it needs.
 - **Nobody can raise their own rights,** or give anyone what they do not hold. The database refuses to lose the last administrator, also when two are removed at the same moment.
 - **Members.** A separate OpenID Connect provider. A member's login can never open the back office.
-- **Systems.** API keys with named permissions, clubs and an end date, shown once and stored as a hash. One that can change something works for a year at most. A key can never decide who comes in, change a membership, take money from somebody or give it back.
+- **Systems.** API keys with named permissions, clubs and an end date, shown once and stored as a hash. One that can change something or see something sensitive works for a year at most. A key can never decide who comes in, change a membership, take money from somebody or give it back.
 
 A staff session is a random value in a cookie that scripts cannot read, sent only to the same site, and stored as a hash. It is a new one at every sign in. It locks without use, ends after twelve hours at most, and the directory is asked about the person every hour. The most serious actions need a sign in from the last ten minutes. Changes made with a session must also carry a header that another site cannot send.
 

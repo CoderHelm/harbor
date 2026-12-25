@@ -21,7 +21,7 @@ Make one under **Settings**, **API keys**. Give it the name of the program, a da
 
 ![Making a key: its name, when it expires and the clubs](../images/key-light.webp)
 
-A key that can change something needs a last day, at most one year away. Make a new one before that day and swap it in. A key that only reads can go without. A key made before this rule keeps working until you turn it off.
+A key that can change something or see something sensitive needs a last day, at most one year away. Make a new one before that day and swap it in. Any other key can go without. The form marks what is sensitive. A key made before this rule keeps working until you turn it off, and the list shows it with **No end date**.
 
 Everything a key does is under **Activity**, with its name.
 

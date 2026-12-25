@@ -57,8 +57,8 @@ pub struct KeyPermission {
     pub name: String,
     /// Give it only to a program that needs it.
     pub sensitive: bool,
-    /// A key with it needs a last day.
-    pub changes: bool,
+    /// A key with it needs a last day, at most one year ahead.
+    pub needs_last_day: bool,
 }
 
 /// What a key can be given. What is missing here is only for people.
@@ -66,7 +66,9 @@ pub struct KeyPermission {
 pub async fn permissions(caller: Caller) -> Result<Json<Vec<KeyPermission>>> {
     caller.need("settings.manage")?;
     let for_keys = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p));
-    Ok(Json(for_keys.map(|p| KeyPermission { name: p.to_string(), sensitive: auth::SENSITIVE.contains(p), changes: auth::changes_something(p) }).collect()))
+    Ok(Json(
+        for_keys.map(|p| KeyPermission { name: p.to_string(), sensitive: auth::SENSITIVE.contains(p), needs_last_day: auth::needs_a_last_day(p) }).collect(),
+    ))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -77,7 +79,7 @@ pub struct NewKey {
     pub permissions: Vec<String>,
     /// Left out for every club.
     pub clubs: Option<Vec<Uuid>>,
-    /// Left out for a key that does not expire. A key that can change something needs it, at most one year ahead.
+    /// Left out for a key that does not expire. A key that can change something or see something sensitive needs it, at most one year ahead.
     pub expires_at: Option<DateTime<Utc>>,
 }
 

@@ -103,7 +103,7 @@ enum Command {
         #[arg(long, env = "HARBOR_URL", default_value = "http://127.0.0.1:4600")]
         url: String,
     },
-    /// Make a key another program can use. It is shown once. One that can change something works for a year.
+    /// Make a key another program can use. It is shown once. One that can change something or see something sensitive works for a year.
     ApiKey {
         #[command(flatten)]
         store: Store,

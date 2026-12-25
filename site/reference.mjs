@@ -520,7 +520,7 @@ export const REFERENCE = [
     { slug: "api-keys", name: "API keys", object: "ApiKey", about: "What other programs sign in with.", routes: [
       ["listKeys", "List API keys", "Lists the keys."],
       ["listKeyPermissions", "List what a key can do", "Lists the permissions a key can be given, and says which of them are sensitive. What is missing is only for people."],
-      ["makeKey", "Create an API key", "Creates a key. It is in this answer and nowhere else. One that can change something needs a last day, at most one year ahead."],
+      ["makeKey", "Create an API key", "Creates a key. It is in this answer and nowhere else. One that can change something or see something sensitive needs a last day, at most one year ahead."],
       ["revokeKey", "Revoke an API key", "Stops a key from working, at once and for good."],
     ] },
     { slug: "sign-in", name: "Sign-in", object: "Provider", about: "The company directories staff sign in with, and the rules of signing in.", routes: [

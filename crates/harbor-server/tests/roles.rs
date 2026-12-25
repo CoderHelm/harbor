@@ -316,8 +316,14 @@ async fn a_form_hears_from_the_server_what_is_sensitive(pool: PgPool) {
     for p in auth::PERMISSIONS {
         let lists = [auth::NEVER_FOR_A_KEY.contains(p), auth::SENSITIVE.contains(p), HARMLESS.contains(p)];
         assert_eq!(lists.iter().filter(|l| **l).count(), 1, "{p} is in one of NEVER_FOR_A_KEY, SENSITIVE and HARMLESS");
+        // What is private or reaches far ends, and so does what changes something.
+        let changes = ["content.write", "schedule.write", "bookings.write", "desk.use", "documents.write"].contains(p);
+        if !auth::NEVER_FOR_A_KEY.contains(p) {
+            assert_eq!(auth::needs_a_last_day(p), auth::SENSITIVE.contains(p) || changes, "whether a key with {p} needs a last day");
+        }
+        assert!(!(auth::SENSITIVE.contains(p) && auth::WITHOUT_A_LAST_DAY.contains(p)), "{p} is sensitive, so it is not for good");
     }
-    for p in auth::NEVER_FOR_A_KEY.iter().chain(auth::SENSITIVE).chain(&HARMLESS) {
+    for p in auth::NEVER_FOR_A_KEY.iter().chain(auth::SENSITIVE).chain(auth::WITHOUT_A_LAST_DAY).chain(&HARMLESS) {
         assert!(auth::PERMISSIONS.contains(p), "there is no {p} any more");
     }
     let app = common::app(pool);
@@ -326,6 +332,9 @@ async fn a_form_hears_from_the_server_what_is_sensitive(pool: PgPool) {
     let said: Vec<(&str, bool)> = r.body.as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap(), p["sensitive"].as_bool().unwrap())).collect();
     let all: Vec<(&str, bool)> = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| (*p, !HARMLESS.contains(p))).collect();
     assert_eq!(said, all);
+    for p in r.body.as_array().unwrap() {
+        assert_eq!(p["needs_last_day"], auth::needs_a_last_day(p["name"].as_str().unwrap()), "{p}");
+    }
 }
 
 const BUILT_IN: [&str; 9] =
@@ -590,12 +599,14 @@ async fn nobody_can_give_more_than_they_have(pool: PgPool) {
     assert_eq!(keeper.send("PUT", &format!("/v1/roles/{desk}"), Some(1), Some(less)).await.status, 403);
     assert_eq!(keeper.send("DELETE", &format!("{boss}/sessions"), None, None).await.status, 403);
     let settings = someone(app, "settings keeper", &["settings.manage", "people.read"]).await;
-    assert_eq!(settings.post("/v1/keys", json!({ "name": "K", "permissions": ["people.read", "export.read"] })).await.status, 403);
+    let until = chrono::Utc::now() + chrono::Duration::days(30);
+    let key = json!({ "name": "K", "permissions": ["people.read", "export.read"], "expires_at": until });
+    assert_eq!(settings.post("/v1/keys", key).await.status, 403);
 
     // Whoever may read about health can put it in a role. Only an administrator can give it to a key.
     let nurse = someone(app, "nurse", &["settings.manage", "staff.manage", "people.read", "health.read"]).await;
-    let ask = |permission: &str| json!({ "name": "Forms", "permissions": [permission] });
-    assert_eq!(nurse.post("/v1/roles", ask("health.read")).await.status, 201);
+    let ask = |permission: &str| json!({ "name": "Forms", "permissions": [permission], "expires_at": until });
+    assert_eq!(nurse.post("/v1/roles", json!({ "name": "Forms", "permissions": ["health.read"] })).await.status, 201);
     assert_eq!(nurse.post("/v1/keys", ask("people.read")).await.status, 201);
     let refused = nurse.post("/v1/keys", ask("health.read")).await;
     assert_eq!(refused.status, 403);

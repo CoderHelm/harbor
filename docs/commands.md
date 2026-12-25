@@ -67,7 +67,7 @@ The folder holds Harbor's own files, or another system's files with the `mapping
 harbor api-key "Reports" people.read audit.read
 ```
 
-[Keys, permissions, repeats and pages](developers/keys-and-rules.md) lists the permissions and what each allows. A key that can change something works for a year. One that only reads works until you turn it off.
+[Keys, permissions, repeats and pages](developers/keys-and-rules.md) lists the permissions and what each allows. A key that can change something or see something sensitive works for a year. Any other works until you turn it off.
 
 This needs to reach the database, so on AWS make the key on screen instead, under **Settings, API keys**. There you can also give it clubs and a last day.
 

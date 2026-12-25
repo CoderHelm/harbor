@@ -33,7 +33,7 @@ export function Keys() {
         { name: "Permissions", cell: (k) => (rights.data ?? []).filter((r) => k.permissions.includes(r.name)).map((r) => <span key={r.name} className="own-line">{rightOfKey(r.name)}{r.sensitive && <small>Sensitive</small>}</span>) },
         { name: "Clubs", cell: (k) => clubNames(k.clubs, clubs.data ?? []) },
         { name: "Last used", cell: (k) => <span title={k.last_used_at ? moment(k.last_used_at) : undefined}>{when(k.last_used_at)}</span> },
-        { name: off ? "Ended" : "Expires", phone: off, cell: (k) => (k.revoked_at ? `Turned off ${when(k.revoked_at)}` : when(k.expires_at)) },
+        { name: off ? "Ended" : "Expires", phone: off, cell: (k) => (k.revoked_at ? `Turned off ${when(k.revoked_at)}` : when(k.expires_at, "No end date")) },
         ...(off ? [] : [{ name: "Turn off", quiet: true, right: true, phone: true, cell: (k: Key) => <TextButton aria-label={`Turn off ${k.name}`} onClick={() => { revoke.reset(); setEnding(k); }}>Turn off</TextButton> }]),
       ]}
     />
@@ -69,8 +69,8 @@ export function NewKey() {
   const permissions = form.permissions ?? toStart.filter((p) => every.includes(p));
   // One club to start with. All of them is a choice somebody makes.
   const at = form.clubs === undefined ? (clubs.data ?? []).filter((c, _, all) => c.id === (here.club ?? all[0])?.id).map((c) => c.id) : form.clubs;
-  const changes = Boolean(rights.data?.some((r) => r.changes && permissions.includes(r.name)));
-  const days = form.days || (changes ? "365" : "");
+  const ends = Boolean(rights.data?.some((r) => r.needs_last_day && permissions.includes(r.name)));
+  const days = form.days || (ends ? "365" : "");
   const make = useKept(
     (_: void, key) => {
       const expires_at = days ? new Date(Date.now() + Number(days) * 86_400_000).toISOString() : null;
@@ -93,7 +93,7 @@ export function NewKey() {
     <Page title="Add a key">
       <form className="narrow" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (!make.isPending) make.mutate(); }}>
         <Field label="Name" hint="The program that uses this key" value={form.name} error={wrong("name")} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <Choose label="Expires" value={days} hint={changes ? "A key that can change something expires within a year." : undefined} error={wrong("expires_at")} onChange={(e) => setForm({ ...form, days: e.target.value })}><option value="30">In 30 days</option><option value="90">In 90 days</option><option value="365">In 1 year</option>{!changes && <option value="">Never</option>}</Choose>
+        <Choose label="Expires" value={days} hint={ends ? "A key that can change something or see something sensitive expires within a year." : undefined} error={wrong("expires_at")} onChange={(e) => setForm({ ...form, days: e.target.value })}><option value="30">In 30 days</option><option value="90">In 90 days</option><option value="365">In 1 year</option>{!ends && <option value="">No end date</option>}</Choose>
         <ClubPicker clubs={clubs.data} at={at} error={wrong("clubs")} onChange={(chosen) => setForm({ ...form, clubs: chosen })} />
         <Section title="Permissions">
           <p>A key cannot sell or change a membership, charge a card or give money back. Only a person who signed in can.</p>

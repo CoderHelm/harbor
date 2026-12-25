@@ -72,7 +72,9 @@ pub const SENSITIVE: &[&str] = &[
     "messages.send",
     "webhooks.manage",
 ];
-/// How long a key that can change something works at most: a year, also a leap year.
+/// What a key can keep for good, because it only reads what is not sensitive. Whatever is not here needs a last day.
+pub const WITHOUT_A_LAST_DAY: &[&str] = &["people.read", "content.read", "memberships.read", "schedule.read", "documents.read", "audit.read"];
+/// How long a key that needs a last day works at most: a year, also a leap year.
 pub const KEY_LASTS: Duration = Duration::days(366);
 /// How long after proving who they are someone can do the most serious things.
 pub const PROOF_LASTS: Duration = Duration::minutes(10);
@@ -604,14 +606,19 @@ pub fn fit_for_a_key(permissions: &[String], expires: Option<DateTime<Utc>>) -> 
     if let Some(p) = permissions.iter().find(|p| NEVER_FOR_A_KEY.contains(&p.as_str())) {
         return Err(Error::invalid("permissions", format!("A key cannot be given {p}. Only a person who signed in can do that.")));
     }
-    if permissions.iter().any(|p| changes_something(p)) && expires.is_none_or(|e| e > Utc::now() + KEY_LASTS) {
-        return Err(Error::invalid("expires_at", "A key that can change something needs a last day, at most one year from now."));
+    if permissions.iter().any(|p| needs_a_last_day(p)) && expires.is_none_or(|e| e > Utc::now() + KEY_LASTS) {
+        return Err(Error::invalid("expires_at", "A key that can change something or see something sensitive needs a last day, at most one year from now."));
     }
     Ok(())
 }
 
-pub fn changes_something(permission: &str) -> bool {
-    !permission.ends_with(".read") && permission != "billing.books"
+pub fn needs_a_last_day(permission: &str) -> bool {
+    SENSITIVE.contains(&permission) || !WITHOUT_A_LAST_DAY.contains(&permission)
+}
+
+/// Until when a key works that nobody chose a last day for.
+pub fn a_year_if_needed(permissions: &[String]) -> Option<DateTime<Utc>> {
+    permissions.iter().any(|p| needs_a_last_day(p)).then(|| Utc::now() + Duration::days(365))
 }
 
 /// A new key, and its id. Only its fingerprint is kept.
@@ -641,11 +648,10 @@ pub async fn make_key(
     Ok((id, key))
 }
 
-/// A key for every club, from the command line. One that can change something works for a year.
+/// A key for every club, from the command line. One that can change something or see something sensitive works for a year.
 pub async fn create_key(pool: &PgPool, name: &str, permissions: &[String]) -> Result<String> {
     let by = json!({ "kind": "command", "name": "Command line" });
-    let expires = permissions.iter().any(|p| changes_something(p)).then(|| Utc::now() + Duration::days(365));
-    Ok(make_key(&mut *pool.acquire().await?, name, permissions, None, expires, &by).await?.1)
+    Ok(make_key(&mut *pool.acquire().await?, name, permissions, None, a_year_if_needed(permissions), &by).await?.1)
 }
 
 #[cfg(test)]
