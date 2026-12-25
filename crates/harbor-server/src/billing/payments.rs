@@ -2125,14 +2125,14 @@ enum Again<'a> {
 }
 
 /// Reads every notice once more that could not be acted on and names a payment that is known. Trouble with one does not hold up the
-/// others. Those of payments nobody here made only get more, so they are left out by one question.
+/// others. Those of payments nobody here made only get more, so they are left out by one question, and after 90 days for good.
 pub async fn left_waiting(app: &App) -> Result<()> {
     let rows: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT n.provider_account_id, n.notice_id FROM billing.provider_notice n JOIN billing.provider_account a ON a.id = n.provider_account_id,
          LATERAL (SELECT coalesce(n.about #>> '{charge,provider_ref}', n.about #>> '{dispute,payment_ref}', n.about #>> '{warned,payment_ref}', n.seen ->> 'payment_ref') AS payment,
            regexp_replace(n.about #>> '{dispute,provider_ref}', '(-second)+$', '') AS dispute, n.about #>> '{refund,provider_ref}' AS refund, (n.about #>> '{refund,reference}')::uuid AS refund_id) r,
          LATERAL (SELECT coalesce((n.about #>> '{charge,reference}')::uuid, CASE WHEN r.payment ~* '^[0-9a-f]{8}(-?[0-9a-f]{4}){3}-?[0-9a-f]{12}$' THEN r.payment::uuid END) AS id) i
-         WHERE n.outcome = ANY($1) AND n.about IS NOT NULL AND (
+         WHERE n.outcome IN ('waiting', 'not_ours', 'other_club', 'unknown', 'left_out') AND (n.outcome IN ('waiting', 'other_club') OR n.received_at > now() - interval '90 days') AND n.about IS NOT NULL AND (
            EXISTS (SELECT 1 FROM billing.payment p WHERE p.provider = a.provider AND p.provider_ref = r.payment)
            OR EXISTS (SELECT 1 FROM billing.payment p WHERE p.id = i.id)
            OR r.dispute IN (SELECT provider_ref FROM billing.dispute)
@@ -2140,7 +2140,6 @@ pub async fn left_waiting(app: &App) -> Result<()> {
            OR r.refund IN (SELECT provider_ref FROM billing.refund))
          ORDER BY n.received_at, n.notice_id",
     )
-    .bind(KEPT)
     .fetch_all(&app.pool)
     .await?;
     let mut left = 0;
