@@ -17368,7 +17368,7 @@
         "tags": [
           "Administration"
         ],
-        "summary": "Say whether a role needs the company directory. Someone who came in another way keeps their other roles.",
+        "summary": "Say whether a role needs the company directory. Someone who came in another way keeps their other roles. Only a person can.",
         "operationId": "changeRoleDirectory",
         "parameters": [
           {
@@ -18722,7 +18722,7 @@
         "tags": [
           "Administration"
         ],
-        "summary": "Mark what happened with the emergency account as read, up to this one. Other administrators still see it.",
+        "summary": "Mark what happened with the emergency account as read, up to this one. Other administrators still see it. Only a person can.",
         "operationId": "readEmergencyNotices",
         "requestBody": {
           "content": {
@@ -19018,7 +19018,7 @@
         "tags": [
           "Administration"
         ],
-        "summary": "Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once.",
+        "summary": "Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once. Only a person can.",
         "operationId": "inviteToDirectory",
         "parameters": [
           {
@@ -19157,7 +19157,7 @@
         "tags": [
           "Administration"
         ],
-        "summary": "Who has to sign in with the company directory, and who can still come in when it does not work.",
+        "summary": "Who has to sign in with the company directory, and who can still come in when it does not work. Only a person can read it.",
         "operationId": "readSignInRule",
         "responses": {
           "200": {
@@ -19168,6 +19168,15 @@
                 }
               }
             }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -19175,7 +19184,7 @@
         "tags": [
           "Administration"
         ],
-        "summary": "Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago.",
+        "summary": "Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago. Only a person can.",
         "operationId": "saveSignInRule",
         "parameters": [
           {
