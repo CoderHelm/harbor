@@ -1,6 +1,6 @@
 //! Every long list and picker on a large organization, against the clock.
 //!
-//! `HARBOR_LARGE` is the address of a database filled with `src/demo_large.sql`:
+//! `HARBOR_LARGE` is the address of a database filled with `harbor demo --large`, or of an empty one, which is filled first:
 //! `cargo test --test large -- --ignored --nocapture`
 #![allow(clippy::unwrap_used)]
 
@@ -9,12 +9,14 @@ mod common;
 use std::time::Instant;
 
 use common::{Browser, app};
+use serde_json::Value;
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
-/// Nobody waits longer for a list or for names to choose from.
+/// Nobody waits longer for a list or for names to choose from, 95 times of 100.
 const AT_MOST: u128 = 300;
+const TIMES: usize = 20;
 
 /// What a page asks, for somebody at every club and somebody at one.
 async fn questions(pool: &PgPool) -> Vec<String> {
@@ -24,7 +26,11 @@ async fn questions(pool: &PgPool) -> Vec<String> {
         sqlx::query_scalar("SELECT id FROM bookings.activity WHERE qualification_id IS NOT NULL ORDER BY id LIMIT 1").fetch_one(pool).await.unwrap();
     let qualification: Uuid = sqlx::query_scalar("SELECT qualification_id FROM bookings.activity WHERE id = $1").bind(activity).fetch_one(pool).await.unwrap();
     let role: Uuid = sqlx::query_scalar("SELECT id FROM platform.role WHERE name = 'Front desk'").fetch_one(pool).await.unwrap();
+    let directory: Uuid = sqlx::query_scalar("SELECT id FROM platform.sign_in_provider WHERE on_at IS NOT NULL").fetch_one(pool).await.unwrap();
+    let long_ago = chrono::Utc::now().date_naive() - chrono::Duration::days(90);
     let hour = format!("{}T18:00", chrono::Utc::now().date_naive() + chrono::Duration::days(1));
+    let plan: Uuid = sqlx::query_scalar("SELECT id FROM catalog.plan ORDER BY id LIMIT 1").fetch_one(pool).await.unwrap();
+    let company: Uuid = sqlx::query_scalar("SELECT id FROM people.company ORDER BY id LIMIT 1").fetch_one(pool).await.unwrap();
     let mut all = Vec::new();
     for (list, asks) in [
         (
@@ -40,6 +46,12 @@ async fn questions(pool: &PgPool) -> Vec<String> {
                 format!("where=role_id:any:{role}&where=status:any:active"),
                 "where=can:any:billing.refund".into(),
                 format!("scope=club:{club}&where=can:any:bookings.write"),
+                format!("where=signs_in:any:{directory}"),
+                "where=signs_in:any:password".into(),
+                "where=waits_for_directory:is:yes".into(),
+                "where=only_password:is:yes".into(),
+                "where=status:any:invited".into(),
+                format!("where=status:any:active&where=last_seen:to:{long_ago}&sort=last_seen"),
             ],
         ),
         (
@@ -51,6 +63,62 @@ async fn questions(pool: &PgPool) -> Vec<String> {
                 "starts=m".into(),
                 format!("scope=club:{club}"),
                 format!("where=qualification_id:any:{qualification}"),
+            ],
+        ),
+        (
+            "people",
+            vec![
+                String::new(),
+                "sort=-name".into(),
+                "sort=-owes".into(),
+                "sort=-joined".into(),
+                "sort=age".into(),
+                "search=moss".into(),
+                "search=ada%20moss".into(),
+                "search=member4711%40".into(),
+                "search=555%20004%204711".into(),
+                "search=mo".into(),
+                "search=xq".into(),
+                "starts=m".into(),
+                format!("scope=club:{club}"),
+                format!("scope=club:{club}&sort=-owes"),
+                format!("scope=club:{club}&search=moss"),
+                format!("where=plan_id:any:{plan}"),
+                format!("where=company_id:any:{company}"),
+                "where=status:any:frozen".into(),
+                "where=status:any:leaving".into(),
+                "where=owes:empty:no".into(),
+                "where=owes:over:9000&where=currency:any:USD".into(),
+                "where=needs:empty:no".into(),
+                "where=needs:any:guardian".into(),
+                "where=needs:any:nobody_covered".into(),
+                "where=needs:any:no_end".into(),
+                "where=age:under:18&where=status:any:active".into(),
+                "where=joined:from:2025-01-01&where=joined:to:2025-01-31".into(),
+            ],
+        ),
+        (
+            "unpaid",
+            vec![
+                String::new(),
+                "sort=-late_days".into(),
+                "sort=club,name".into(),
+                "where=late_days:over:60".into(),
+                "where=why:any:no_method,closed".into(),
+                "search=moss".into(),
+                format!("scope=club:{club}"),
+            ],
+        ),
+        ("plans", vec![String::new(), "sort=-members".into(), "sort=-billed".into(), "search=swim".into(), format!("scope=club:{club}")]),
+        (
+            "billing/clubs",
+            vec![
+                "limit=25".into(),
+                "limit=25&sort=-to_match,name".into(),
+                "limit=25&sort=-missing,name".into(),
+                "limit=25&search=har".into(),
+                "limit=25&where=waits:empty:no".into(),
+                format!("scope=club:{club}"),
             ],
         ),
     ] {
@@ -65,6 +133,13 @@ async fn questions(pool: &PgPool) -> Vec<String> {
         "staff?".into(),
         "staff?search=mo".into(),
         format!("staff?search=mo&scope=club:{club}"),
+        "people?".into(),
+        "people?search=mo".into(),
+        "people?search=ada%20moss".into(),
+        format!("people?search=moss&scope=club:{club}"),
+        "plans?search=swim".into(),
+        "clubs?search=har".into(),
+        "companies?search=lab".into(),
         "coaches?".into(),
         "coaches?search=mo".into(),
         format!("coaches?club_id={club}"),
@@ -73,15 +148,21 @@ async fn questions(pool: &PgPool) -> Vec<String> {
     ] {
         all.push(format!("/v1/find/{ask}"));
     }
+    all.extend(["", "?search=moss", "?search=mo", "?search=555%20004%204711"].map(|ask| format!("/v1/people{ask}")));
+    for standing in
+        ["active", "frozen", "pending", "ended", "none", "owes", "ending_soon", "no_payment_method", "no_guardian", "nobody_covered", "endless_freeze"]
+    {
+        all.push(format!("/v1/people?standing={standing}"));
+        all.push(format!("/v1/people?standing={standing}&club_id={club}"));
+    }
     all
 }
 
-#[tokio::test]
-#[ignore = "needs a large organization"]
-async fn every_list_answers_in_time() {
+/// The large organization, which is filled first where there is none.
+async fn large() -> PgPool {
     let address = std::env::var("HARBOR_LARGE").expect("HARBOR_LARGE is the address of a large organization");
     // The database says the plan of whatever takes too long.
-    tracing_subscriber::fmt().with_env_filter("off,sqlx::postgres::notice=trace").with_test_writer().init();
+    let _ = tracing_subscriber::fmt().with_env_filter("off,sqlx::postgres::notice=trace").with_test_writer().try_init();
     let pool = PgPoolOptions::new()
         .after_connect(|db, _| {
             Box::pin(async move {
@@ -92,9 +173,22 @@ async fn every_list_answers_in_time() {
                 sqlx::raw_sql(sqlx::AssertSqlSafe(plans)).execute(db).await.map(|_| ())
             })
         })
-        .connect(&address)
+        .connect_with(address.parse::<PgConnectOptions>().unwrap().options(harbor::db::FOR_LISTS))
         .await
         .unwrap();
+    harbor::db::migrate(&pool).await.unwrap();
+    if !sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM platform.club)").fetch_one(&pool).await.unwrap() {
+        let from = Instant::now();
+        harbor::demo::large(&pool, 1_000_000).await.unwrap();
+        println!("filled in {} seconds", from.elapsed().as_secs());
+    }
+    pool
+}
+
+#[tokio::test]
+#[ignore = "needs a large organization"]
+async fn every_list_answers_in_time() {
+    let pool = large().await;
     let app = app(pool.clone());
     let everywhere = Browser::staff(&app, "large.everywhere@example.com", &[("Administrator", None)]).await;
     let club: Uuid =
@@ -105,17 +199,37 @@ async fn every_list_answers_in_time() {
         for ask in questions(&pool).await {
             // The first time also reads from the disk and prepares the question.
             let mut took = Vec::new();
-            for _ in 0..3 {
+            for _ in 0..=TIMES {
                 let from = Instant::now();
                 let r = who.get(&ask).await;
                 assert_eq!(r.status, 200, "{ask}: {}", r.body);
                 took.push(from.elapsed().as_millis());
             }
-            println!("{:>5} {:>5} ms  {name}  {ask}", took[0], took[2]);
-            if took[1..].iter().min().unwrap() > &AT_MOST {
-                slow.push(format!("{} ms, {name}: {ask}", took[2]));
+            let first = took.remove(0);
+            took.sort_unstable();
+            let (usual, most) = (took[TIMES / 2], took[TIMES * 95 / 100 - 1]);
+            println!("{first:>5} {most:>5} ms {usual:>5} ms  {name}  {ask}");
+            if most > AT_MOST {
+                slow.push(format!("{most} ms, {name}: {ask}"));
             }
         }
     }
     assert!(slow.is_empty(), "slower than {AT_MOST} ms:\n{}", slow.join("\n"));
+}
+
+#[tokio::test]
+#[ignore = "needs a large organization"]
+async fn the_page_over_all_clubs_says_what_every_line_of_the_books_says() {
+    let pool = large().await;
+    let app = app(pool.clone());
+    let everywhere = Browser::staff(&app, "large.everywhere@example.com", &[("Administrator", None)]).await;
+    let slow: Vec<Value> = sqlx::query_scalar(include_str!("billing_help/every_club.sql")).bind(None::<Vec<Uuid>>).fetch_all(&pool).await.unwrap();
+    let all = everywhere.get("/v1/billing/clubs").await.body;
+    let all = all.as_array().unwrap();
+    assert_eq!(all.len(), slow.len());
+    for (line, slow) in all.iter().zip(&slow) {
+        for (name, value) in slow.as_object().unwrap() {
+            assert_eq!(&line[name], value, "{name} of {}", line["club"]);
+        }
+    }
 }

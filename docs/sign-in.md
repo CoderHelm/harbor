@@ -22,6 +22,8 @@ Then connect your directory under **Settings, Sign in**, and try it before you s
 
 Keep one administrator with a password. If your directory is ever down, or its secret runs out, that is how you get back in. Harbor refuses to switch off the last way an administrator has in.
 
+To let staff in with the directory and nothing else, see [Require the company directory](#require-the-company-directory).
+
 ## Connect a directory
 
 The steps are the same for each one:
@@ -88,6 +90,43 @@ Who someone is comes from the provider's own id for them, and **never from the e
 
 Someone from an allowed domain whom nobody invited can sign in and sees a page that says they have no role yet. They can do nothing until someone gives them one.
 
+## Require the company directory
+
+You can ask it of everyone, or only of the roles that can do the most.
+
+### For everyone
+
+1. Sign in with the directory yourself. Harbor asks for a sign in from the last ten minutes.
+2. Open **Settings, Sign-in** and find **Who can sign in**.
+3. Choose **With the company directory only**.
+4. Choose the **emergency administrator**: an administrator who has signed in with a password before. It can be you.
+5. If the page says that people have only a password, press **See who**. Search for somebody and invite them to the directory, or invite all of them at once. They keep their account and their roles. Harbor sends them no email, so tell them to sign in with the directory.
+6. Press **Save changes**. Everyone who came in another way is signed out.
+
+API keys go on working.
+
+### For one role
+
+Open the role under **Settings, Roles**, tick **Needs the company directory** and press **Save role**. The role then counts only for someone who signed in with the directory, also when it comes from a directory group. Until then **Settings, Staff** shows that it waits, and the person sees what to do. Their other roles stay as they are.
+
+For the role Administrator, choose an emergency administrator first.
+
+### The emergency administrator
+
+When the directory does not answer, the sign-in page says so. The emergency administrator then chooses **Emergency sign in** there, and uses the password and second step. On your own machine they use a link from `harbor sign-in-link`.
+
+For one hour they can:
+
+- paste a new client secret for the directory, or let staff use a password again
+- sign people out, and turn off the access of anyone who is not an administrator
+- read what was done to staff, roles and sign-in under **Activity**
+
+They cannot see members or money, make keys or give roles. After they let staff use a password again, they sign in once more to get their own role back.
+
+Every administrator sees each use on top of every page until they mark it as read. On AWS the [alarm](alarms.md#trouble-that-harbor-found) `emergency_sign_in` goes off as well.
+
+While the rule is on, Harbor refuses to turn off the last directory or the emergency administrator. Choosing another one, or resetting their two step sign-in, needs an administrator who signed in with the directory.
+
 ## Roles
 
 A role is a list of things someone can do. It is given for every club or for the ones you name, to a person by name or to a directory group. Ten are there to begin with, and all but Administrator can be changed. A **Coach** sees only their own day: the classes they teach, who is booked in them, and cover they can take. Link the person to their coach page under **Coaches, Edit details**.
@@ -117,7 +156,7 @@ Everyone can see where they are signed in under their own name, and end it there
 
 Make them under **Settings, API keys**: what it is for, what it can do, for which clubs and until when. You see the key once. A key can never invite staff, change roles, make keys or change how people sign in, whatever it was given. Reading about health is marked as sensitive, and only an administrator can give it to a key.
 
-Taking payments and giving money back are two choices, off by default and marked as sensitive. Whatever a key was given, a person who just signed in has to approve, start or go on with a billing run, approve a write off, change the payment provider or who pays or shares a bill, write down what a company agreed to pay, and give back more than the limit of the club. **Activity** shows what a key did under its name, with who made it.
+Reading balances, bills and payments, taking payments, and giving money back are choices of their own, off by default and marked as sensitive. A key that may read one member at a time can read all of them, one after another. Whatever a key was given, a person who just signed in has to approve, start or go on with a billing run, approve a write off, change the payment provider or who pays or shares a bill, write down what a company agreed to pay, and give back more than the limit of the club. **Activity** shows what a key did under its name, with who made it.
 
 ## Troubleshooting
 
@@ -126,6 +165,7 @@ Taking payments and giving money back are two choices, off by default and marked
 | The provider does not accept Harbor's client ID and secret | The secret ran out or was pasted wrong. Make a new one and paste it. The provider stays on. |
 | The provider does not say that an address is verified | Microsoft: add `xms_edov`. Others: verify the address with the provider. |
 | Someone with this email already signs in another way | They sign in that way, and add this one under their own name. |
+| Your role counts only when you sign in with the company directory | Sign out, and choose the directory on the sign-in page. |
 | After a restore from a snapshot, nobody can use the directory | Secrets are not in the snapshot. Sign in with a password and paste the client secret again. |
 
 Every sign in, every refusal with its reason, and every change to staff, roles, providers and keys is under **Activity**.

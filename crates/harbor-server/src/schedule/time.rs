@@ -1,19 +1,19 @@
 //! A club's own clock. Sessions are kept as moments, and staff read and write them as the club's clock shows them.
 
 use chrono::{DateTime, Datelike, Days, Duration, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeZone, Utc};
-use chrono_tz::Tz;
+use harbor_core::zone::Zone;
 
 use crate::error::{Error, Result};
 
 const LOCAL: &str = "%Y-%m-%dT%H:%M";
 
-pub fn zone(name: &str) -> Result<Tz> {
+pub fn zone(name: &str) -> Result<Zone> {
     name.parse().map_err(|_| Error::Broken(anyhow::anyhow!("{name} is not a time zone")))
 }
 
 /// The moment a club's clock shows this time.
 /// A time the clock jumps over moves forward by the jump. A time it shows twice is the first of the two.
-pub fn moment(zone: Tz, local: NaiveDateTime) -> DateTime<Utc> {
+pub fn moment(zone: Zone, local: NaiveDateTime) -> DateTime<Utc> {
     match zone.from_local_datetime(&local) {
         LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => t.to_utc(),
         LocalResult::None => {
@@ -23,12 +23,12 @@ pub fn moment(zone: Tz, local: NaiveDateTime) -> DateTime<Utc> {
     }
 }
 
-pub fn local(zone: Tz, moment: DateTime<Utc>) -> NaiveDateTime {
+pub fn local(zone: Zone, moment: DateTime<Utc>) -> NaiveDateTime {
     moment.with_timezone(&zone).naive_local()
 }
 
 /// `2030-01-31T18:00`, as the club's clock shows it.
-pub fn write(zone: Tz, moment: DateTime<Utc>) -> String {
+pub fn write(zone: Zone, moment: DateTime<Utc>) -> String {
     local(zone, moment).format(LOCAL).to_string()
 }
 
@@ -40,7 +40,7 @@ pub fn read_clock(field: &str, text: &str) -> Result<NaiveTime> {
     NaiveTime::parse_from_str(text.trim(), "%H:%M").map_err(|_| Error::invalid(field, "This is not a time like 18:00."))
 }
 
-pub fn today(zone: Tz) -> NaiveDate {
+pub fn today(zone: Zone) -> NaiveDate {
     local(zone, Utc::now()).date()
 }
 
@@ -50,13 +50,13 @@ pub fn weekday(date: NaiveDate) -> i32 {
 }
 
 /// Midnight to midnight on the club's clock, for days from the first to the last.
-pub fn span(zone: Tz, from: NaiveDate, to: NaiveDate) -> (DateTime<Utc>, DateTime<Utc>) {
+pub fn span(zone: Zone, from: NaiveDate, to: NaiveDate) -> (DateTime<Utc>, DateTime<Utc>) {
     let start = |d: NaiveDate| moment(zone, d.and_time(NaiveTime::MIN));
     (start(from), start(to + Days::new(1)))
 }
 
 /// `18:00 to 19:00 on 2030-01-31`.
-pub fn say(zone: Tz, from: DateTime<Utc>, to: DateTime<Utc>) -> String {
+pub fn say(zone: Zone, from: DateTime<Utc>, to: DateTime<Utc>) -> String {
     let (a, b) = (local(zone, from), local(zone, to));
     if a.date() == b.date() {
         format!("{} to {} on {}", a.format("%H:%M"), b.format("%H:%M"), a.date())

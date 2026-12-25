@@ -7,10 +7,12 @@
 mod check;
 pub mod demo;
 mod draft;
+mod find;
 mod history;
 mod image;
 mod photos;
 mod preview;
+mod prices;
 mod publish;
 mod published;
 mod read;
@@ -32,9 +34,11 @@ use crate::error::{Error, Result};
 
 pub use check::*;
 pub use draft::*;
+pub use find::*;
 pub use history::*;
 pub use image::*;
 pub use preview::*;
+pub use prices::*;
 pub use publish::*;
 pub use published::*;
 pub use read::*;
@@ -267,7 +271,7 @@ async fn hold(db: &mut PgConnection, item: Uuid, expected: i32) -> Result<Stored
 /// The earliest date it is now at any of these clubs. A version starting then counts at all of them at once.
 async fn today(db: &mut PgConnection, clubs: &[Uuid]) -> Result<NaiveDate> {
     Ok(sqlx::query_scalar(
-        "SELECT coalesce(min((now() AT TIME ZONE time_zone)::date), (now() AT TIME ZONE 'UTC')::date) FROM platform.club WHERE cardinality($1::uuid[]) = 0 OR id = ANY($1)",
+        "SELECT coalesce(min(platform.local(now(), zone_moments, zone_offsets)::date), (now() AT TIME ZONE 'UTC')::date) FROM platform.club WHERE cardinality($1::uuid[]) = 0 OR id = ANY($1)",
     )
     .bind(clubs)
     .fetch_one(db)

@@ -30,7 +30,7 @@ pub struct Club {
 }
 
 pub fn day(offset: i64) -> String {
-    (chrono::Utc::now().with_timezone(&chrono_tz::America::New_York).date_naive() + chrono::Duration::days(offset)).to_string()
+    (chrono::Utc::now().with_timezone(&harbor_core::zone::Zone::of_club("America/New_York")).date_naive() + chrono::Duration::days(offset)).to_string()
 }
 
 pub async fn open(pool: PgPool) -> Club {
@@ -163,7 +163,9 @@ impl Club {
     }
 
     pub async fn settle(&self, days: i64) {
-        assert!(harbor::memberships::settle::run(&self.app, chrono::Utc::now() + chrono::Duration::days(days), None).await.unwrap());
+        assert!(
+            harbor::memberships::settle::run(&crate::common::program(&self.app).await, chrono::Utc::now() + chrono::Duration::days(days), None).await.unwrap()
+        );
     }
 
     pub async fn row(&self, id: &str) -> (String, Option<String>, i32) {

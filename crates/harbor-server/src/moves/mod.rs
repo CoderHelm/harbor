@@ -30,7 +30,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version};
-use crate::db::{fixed, lock_key, today};
+use crate::db::{fixed, lock_key, one_moment, today};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::zip_up;
 
@@ -240,7 +240,7 @@ pub(crate) async fn whole(db: &mut PgConnection, about: MoveRow) -> Result<Move>
 #[utoipa::path(get, path = "/v1/moves", operation_id = "listMoves", tag = "Moving data", responses((status = 200, body = [Move])))]
 pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Move>>> {
     caller.need("imports.run")?;
-    let mut db = app.pool.acquire().await?;
+    let mut db = one_moment(&app.pool).await?;
     let rows: Vec<MoveRow> =
         sqlx::query_as(fixed(format!("{MOVE} WHERE state <> 'dropped' ORDER BY state = 'closed', switch_on, name"))).fetch_all(&mut *db).await?;
     let mut out = Vec::with_capacity(rows.len());
@@ -252,7 +252,8 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Mov
 
 #[utoipa::path(get, path = "/v1/moves/{id}", operation_id = "readMove", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Move), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Move>> {
-    let mut db = app.pool.acquire().await?;
+    // A switch that is done in the middle of this would show its turn as switched and the club as not.
+    let mut db = one_moment(&app.pool).await?;
     let about = one(&mut db, &caller, "imports.run", id).await?;
     Ok(Json(whole(&mut db, about).await?))
 }
@@ -527,6 +528,9 @@ pub struct NewReason {
     pub about: String,
     pub key: String,
     pub reason: String,
+    /// For `refused`, how many rows were shown. The reason is not taken when there are more or fewer by now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<i64>,
 }
 
 /// Say why something may stay as it is. It counts from then on, with your name under it.
@@ -541,25 +545,53 @@ pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<U
         _ => return Err(Error::invalid("about", "Say refused, billing, payer or gone.")),
     };
     caller.need(permission)?;
+    if permission == "billing.write" {
+        caller.bills_a_club().iter().try_for_each(|p| caller.need(p))?;
+    }
     if body.reason.trim().len() < 3 {
         return Err(Error::invalid("reason", "Say why, in a few words."));
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/reasons"));
     let tx = &mut change.tx;
-    hold(tx, &caller, permission, id).await?;
-    sqlx::query("UPDATE platform.move_reason SET ended_at = now() WHERE move_id = $1 AND about = $2 AND key = $3 AND ended_at IS NULL")
+    let about = hold(tx, &caller, permission, id).await?;
+    let new = Uuid::now_v7();
+    let mut key = body.key.clone();
+    let mut seen: Option<(Vec<String>, Vec<String>)> = None;
+    if body.about == "refused" {
+        // It counts for what this club was shown. Another club has to look at its own rows.
+        let groups = steps::refused_groups(tx, &about).await?;
+        let of: Vec<_> = groups.into_iter().filter(|g| g.key == body.key).collect();
+        if of.is_empty() || body.rows.is_some_and(|n| of.iter().all(|g| g.rows != n)) {
+            return Err(Error::conflict("The refused rows changed since you looked. Look at them again."));
+        }
+        if !of.iter().any(|g| g.for_all) {
+            let (own, everywhere): (Vec<_>, Vec<_>) = of.into_iter().map(|g| g.said).unzip();
+            seen = Some((own.concat(), everywhere.concat()));
+            key = new.to_string();
+        }
+    }
+    let before: Option<(Option<Vec<String>>, Option<Vec<String>>)> = sqlx::query_as(
+        "UPDATE platform.move_reason SET ended_at = now() WHERE move_id = $1 AND about = $2 AND key = $3 AND ended_at IS NULL RETURNING seen, seen_everywhere",
+    )
+    .bind(id)
+    .bind(&body.about)
+    .bind(&body.key)
+    .fetch_optional(&mut **tx)
+    .await?;
+    // Other words for the same rows, of which some may be missing from the latest files.
+    if let (Some(seen), Some((Some(own), Some(everywhere)))) = (&mut seen, before) {
+        seen.0.extend(own);
+        seen.1.extend(everywhere);
+    }
+    sqlx::query("INSERT INTO platform.move_reason (id, move_id, about, key, reason, actor, seen, seen_everywhere) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
+        .bind(new)
         .bind(id)
         .bind(&body.about)
-        .bind(&body.key)
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query("INSERT INTO platform.move_reason (id, move_id, about, key, reason, actor) VALUES ($1, $2, $3, $4, $5, $6)")
-        .bind(Uuid::now_v7())
-        .bind(id)
-        .bind(&body.about)
-        .bind(&body.key)
+        .bind(key)
         .bind(body.reason.trim())
         .bind(caller.actor())
+        .bind(seen.as_ref().map(|s| &s.0))
+        .bind(seen.as_ref().map(|s| &s.1))
         .execute(&mut **tx)
         .await?;
     audit(tx, &caller.actor(), "move.explained", ("move", id), None, None, Some(json!(body))).await?;
@@ -567,11 +599,11 @@ pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<U
     change.finish(&app, answer).await
 }
 
-/// Reasons of all moves from the same system, by what they are about.
+/// The reasons of a move by their key. Those for records that are gone count for every move from the same system.
 pub(crate) async fn reasons(db: &mut PgConnection, about: &MoveRow, what: &str) -> Result<std::collections::HashMap<String, (String, String)>> {
     let rows: Vec<(String, String, Value)> = sqlx::query_as(
         "SELECT r.key, r.reason, r.actor FROM platform.move_reason r JOIN platform.move m ON m.id = r.move_id
-         WHERE r.about = $1 AND r.ended_at IS NULL AND (m.id = $2 OR m.source = $3 AND $1 IN ('refused', 'gone')) ORDER BY m.id = $2",
+         WHERE r.about = $1 AND r.ended_at IS NULL AND (m.id = $2 OR m.source = $3 AND $1 = 'gone') ORDER BY m.id = $2",
     )
     .bind(what)
     .bind(about.id)
@@ -602,7 +634,7 @@ pub(crate) fn csv_file(name: &str, head: &[&str], rows: impl Iterator<Item = Vec
 /// The plan of a move as a spreadsheet: every step with its dates, who does it and what proves it.
 #[utoipa::path(get, path = "/v1/moves/{id}/plan.csv", operation_id = "movePlanFile", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn plan_file(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
-    let mut db = app.pool.acquire().await?;
+    let mut db = one_moment(&app.pool).await?;
     let about = one(&mut db, &caller, "imports.run", id).await?;
     let now = whole(&mut db, about).await?;
     let rows = now.steps.iter().zip(&now.dates).map(|(s, d)| {

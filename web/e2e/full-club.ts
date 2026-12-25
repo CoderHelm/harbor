@@ -109,7 +109,7 @@ function of(id: string, from: string, to: string): S["Timetable"] {
 
 const detail = { roster: Array.from({ length: 9 }, (_, n) => ({ id: uid(15, n), person_id: uid(16, n), first_name: firsts[n * 2]!, last_name: lasts[n * 2 + 1]!, state: "booked", version: 1 })), waitlist: [], spots: [], picks_spot: false, club: "Tidewater Harbour", free_until: `${now}:00-05:00`, waitlist_until: `${now}:00-05:00` };
 const session = {
-  id: uid(11, 1), name: "Grace Lin", email: "grace@example.com", kind: "staff",
+  id: uid(11, 1), name: "Grace Lin", email: "grace@example.com", kind: "staff", coach: false, emergency: false, notices: [], waiting_roles: [],
   permissions: Object.fromEntries(["people.read", "schedule.read", "schedule.write", "schedule.own", "bookings.write", "memberships.read", "billing.read", "settings.manage", "staff.manage"].map((p) => [p, null])),
 } satisfies S["Session"];
 const setup: S["ScheduleSetup"] = {

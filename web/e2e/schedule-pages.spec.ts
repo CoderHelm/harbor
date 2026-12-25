@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
+import { problems } from "./readable";
 import { test } from "./sign-in";
 
 test.describe.configure({ mode: "parallel" });
@@ -15,6 +15,7 @@ const room = async (get: Get, club: string) => (await get<{ spaces: (Row & { clu
 const ride = async (get: Get, club: string) => (await get<{ sessions: Session[] }>(`/v1/schedule?club_id=${club}&from=${day(1)}&to=${day(7)}`)).sessions.find((s) => s.name === "Ride 45" && s.taken > 3)!;
 const member = async (get: Get, club: string) => `/members/${(await get<{ roster: { person_id: string }[] }>(`/v1/schedule/sessions/${(await ride(get, club)).id}`)).roster[0]!.person_id}/bookings`;
 const press = (name: string | RegExp) => (page: Page) => page.getByRole("button", { name }).first().click();
+const follow = (name: string) => (page: Page) => page.getByRole("link", { name, exact: true }).click();
 
 /** The page is about whoever teaches, so the one who is signed in becomes a coach first. */
 const teaching = async (get: Get, _: string, page: Page) => {
@@ -51,10 +52,10 @@ const places: Record<string, [Where, ((page: Page) => Promise<void>)?]> = {
   "schedule closures": ["/closures"],
   "schedule rentals": ["/closures/requests"],
   "schedule what is taught": ["/schedule-setup"],
-  "schedule editing what is taught": ["/schedule-setup", press("Ride 45")],
+  "schedule editing what is taught": ["/schedule-setup", follow("Ride 45")],
   "schedule rooms of a club": ["/schedule-setup/rooms"],
   "schedule booking rules": ["/schedule-setup/rules"],
-  "schedule editing a rule": ["/schedule-setup/rules", press("Popular classes")],
+  "schedule editing a rule": ["/schedule-setup/rules", follow("Popular classes")],
   "schedule levels": ["/schedule-setup/levels"],
   "schedule my day": [teaching],
   "schedule bookings of a member": [member],
@@ -113,8 +114,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         }).map((row) => row.getAttribute("aria-label")));
         if (anew) await expect.configure({ soft: true }).poll(outside, { message: `rows that hide the current page at ${width}` }).toEqual([]);
         if (width === 1024) continue;
-        const { violations } = await new AxeBuilder({ page }).analyze();
-        expect.soft(violations.map((v) => `${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+        expect.soft((await problems(page)).map((v) => `${width}: ${v}`)).toEqual([]);
       }
       expect(wrong).toEqual([]);
     });

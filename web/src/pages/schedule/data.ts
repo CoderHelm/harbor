@@ -67,7 +67,7 @@ export function useLists(club: string) {
   }, [setup.data, setup.error, all.data, all.error, club]);
 }
 
-export const fresh = (client: QueryClient) => { for (const key of ["schedule", "person", "audit"]) void client.invalidateQueries({ queryKey: [key] }); };
+export const fresh = (client: QueryClient) => { for (const key of ["schedule", "person", "list", "audit"]) void client.invalidateQueries({ queryKey: [key] }); };
 
 /** One change: sent once however often it is pressed, then said, and everything it touched is asked for again. */
 export function useChange<A, T>(send: (its: A, key: Key) => Promise<T>, done?: (made: T, its: A) => string | { says: string; undo?: () => unknown } | void) {

@@ -19,7 +19,7 @@ use super::{By, Said, begin, day, event, full, instructors, lock_instructors, lo
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit};
-use crate::db::fixed;
+use crate::db::{fixed, not_long};
 use crate::error::{Error, Problem, Result};
 use crate::people;
 
@@ -241,6 +241,13 @@ pub struct NewBooking {
     pub reason: Option<String>,
 }
 
+/// Whether somebody has the spot that is asked for. Whoever joins the waitlist gets one only later.
+async fn taken(tx: &mut PgConnection, s: &Session, wanted: Option<Uuid>) -> Result<bool> {
+    let Some(spot) = wanted.filter(|_| s.taken < s.capacity) else { return Ok(false) };
+    let sql = "SELECT EXISTS (SELECT 1 FROM bookings.booking WHERE session_id = $1 AND spot_id = $2 AND state <> 'cancelled')";
+    Ok(sqlx::query_scalar(sql).bind(s.id).bind(spot).fetch_one(tx).await?)
+}
+
 /// Gives the spot asked for, or the first free one.
 async fn spot(tx: &mut PgConnection, s: &Session, wanted: Option<Uuid>) -> Result<Option<Uuid>> {
     let Some(space) = s.space_id else { return Ok(None) };
@@ -288,8 +295,13 @@ async fn seat(tx: &mut PgConnection, booking: Uuid, s: &Session, cover: Option<C
     Ok(())
 }
 
-/// Books a place, or joins the waitlist. The caller holds the session.
-async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) -> Result<Uuid> {
+/// Whether nobody can get what is asked for, by the numbers of this session alone.
+fn gone(s: &Session, b: &NewBooking) -> bool {
+    s.taken >= s.capacity && (!b.or_wait || s.waiting >= s.waitlist_size)
+}
+
+/// Refuses somebody who may not have a place, or for whom none is left. Answers what covers them, and why staff let them in.
+async fn may(tx: &mut PgConnection, s: &Session, b: &NewBooking) -> Result<(Option<Cover>, Option<String>)> {
     let reason = optional(&b.reason);
     if let Some(holder) = b.booked_by_id {
         if reason.is_some() {
@@ -313,9 +325,8 @@ async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) ->
         let text = stop.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ");
         return Err(Error::invalid("person_id", text));
     }
-    let has_place = s.taken < s.capacity;
-    let terms = rules::terms(tx, s.activity_id, s.club_id).await?;
-    if !has_place {
+    if s.taken >= s.capacity {
+        let terms = rules::terms(tx, s.activity_id, s.club_id).await?;
         if !b.or_wait || s.waitlist_size == 0 {
             return Err(full(&format!("{} is full.", s.name)));
         }
@@ -326,6 +337,13 @@ async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) ->
             return Err(full(&format!("{} is full, and its waitlist has closed.", s.name)));
         }
     }
+    Ok((asked.cover, reason))
+}
+
+/// Books a place, or joins the waitlist. The caller holds the session.
+async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) -> Result<Uuid> {
+    let (cover, reason) = may(tx, s, b).await?;
+    let has_place = s.taken < s.capacity;
     let id = Uuid::now_v7();
     // Everyone starts out waiting. Whoever finds a place is seated in the same change.
     sqlx::query(
@@ -343,7 +361,7 @@ async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) ->
     .said()?;
     if has_place {
         // Someone let in without cover owes nothing from a pack.
-        seat(tx, id, s, asked.cover, b.spot_id).await?;
+        seat(tx, id, s, cover, b.spot_id).await?;
     }
     let kind = if has_place { "booking.made" } else { "booking.waiting" };
     event(tx, actor, kind, ("booking", id), 1, json!({ "session_id": s.id, "person_id": b.person_id })).await?;
@@ -357,11 +375,22 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     caller.need_any(&["bookings.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/bookings");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
-    caller.need_of("bookings.write", sessions::one(tx, body.session_id).await?.club_id, "session")?;
+    let now = sessions::one(tx, body.session_id).await?;
+    caller.need_of("bookings.write", now.club_id, "session")?;
     body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
     if let Some(holder) = body.booked_by_id {
         body.booked_by_id = Some(people::seen(tx, &caller, "bookings.write", holder).await?);
     }
+    // In a rush nearly everybody comes for what is gone already. They hear it at once, and only who may still get
+    // a place waits for the others.
+    if gone(&now, &body) || taken(tx, &now, body.spot_id).await? {
+        let now = sessions::changeable(tx, &actor, body.session_id).await?;
+        may(tx, &now, &body).await?;
+        if now.taken < now.capacity {
+            spot(tx, &now, body.spot_id).await?;
+        }
+    }
+    not_long(tx).await?;
     let s = sessions::held(tx, &actor, body.session_id).await?;
     let id = book(tx, &actor, &s, &body).await?;
     let made = place(tx, id).await?;
@@ -716,25 +745,30 @@ pub struct PersonBookings {
     responses((status = 200, body = PersonBookings)))]
 pub async fn of_person(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<PersonBookings>> {
     let clubs = caller.clubs("schedule.read")?;
-    const ROWS: &str = "SELECT b.id, b.session_id, coalesce(s.title, o.name, a.name) AS name, a.group_id, c.name AS club, sp.name AS space,
+    // The few to show are chosen first, from this person's bookings alone. Joined all at once, the database reads every session of every club.
+    let rows = |which: &str, order: &str, limit: u8| {
+        fixed(format!(
+            "WITH few AS MATERIALIZED (SELECT b.id FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id
+         WHERE b.person_id = $1 AND ($2::uuid[] IS NULL OR s.club_id = ANY($2)) AND {which} ORDER BY {order} LIMIT {limit})
+       SELECT b.id, b.session_id, coalesce(s.title, o.name, a.name) AS name, a.group_id, c.name AS club, sp.name AS space,
          (SELECT i.name FROM bookings.session_staff st JOIN bookings.instructor i ON i.id = st.instructor_id
           WHERE st.session_id = s.id AND st.removed_at IS NULL ORDER BY st.role = 'assistant', st.created_at LIMIT 1) AS instructor,
          s.starts_at, to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes,
          b.state, (SELECT label FROM bookings.spot WHERE id = b.spot_id) AS spot, b.enrolment_id,
          CASE WHEN b.state = 'waiting' THEN (SELECT count(*) FROM bookings.booking w WHERE w.session_id = s.id AND w.state = 'waiting' AND (w.waiting_since, w.id) <= (b.waiting_since, b.id)) END AS waitlist_position,
          b.late, b.penalty, s.starts_at - make_interval(mins => r.cancel_minutes) AS free_until
-       FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN bookings.activity_at a ON a.id = s.activity_id AND a.club_id = s.club_id
+       FROM few JOIN bookings.booking b ON b.id = few.id JOIN bookings.session s ON s.id = b.session_id
+       JOIN bookings.activity_at a ON a.id = s.activity_id AND a.club_id = s.club_id
        JOIN bookings.booking_rule r ON r.id = a.rule_id JOIN platform.club c ON c.id = s.club_id
        LEFT JOIN bookings.space sp ON sp.id = s.space_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
-       WHERE b.person_id = $1 AND ($2::uuid[] IS NULL OR s.club_id = ANY($2))";
+       ORDER BY {order}"
+        ))
+    };
     let mut db = app.pool.acquire().await?;
     let id = people::seen(&mut db, &caller, "schedule.read", id).await?;
-    let upcoming = sqlx::query_as(fixed(format!("{ROWS} AND s.ends_at > now() AND b.state <> 'cancelled' ORDER BY s.starts_at, b.id LIMIT 50")))
-        .bind(id)
-        .bind(&clubs)
-        .fetch_all(&mut *db)
-        .await?;
-    let past = sqlx::query_as(fixed(format!("{ROWS} AND (s.ends_at <= now() OR (b.state = 'cancelled' AND b.late)) ORDER BY s.starts_at DESC, b.id LIMIT 20")))
+    let upcoming =
+        sqlx::query_as(rows("s.ends_at > now() AND b.state <> 'cancelled'", "s.starts_at, b.id", 50)).bind(id).bind(&clubs).fetch_all(&mut *db).await?;
+    let past = sqlx::query_as(rows("(s.ends_at <= now() OR (b.state = 'cancelled' AND b.late))", "s.starts_at DESC, b.id", 20))
         .bind(id)
         .bind(&clubs)
         .fetch_all(&mut *db)

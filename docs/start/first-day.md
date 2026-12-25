@@ -18,7 +18,7 @@ The screen locks when nobody uses it, usually after 30 minutes. Sign in again to
 
 ## Find a member
 
-Press **Search** at the top, or `Ctrl K` (`Cmd K` on a Mac), anywhere in Harbor. Type a part of the name, an email, a phone number or a card number, and press Enter.
+Press the search field at the top, or `Ctrl K` (`Cmd K` on a Mac), anywhere in Harbor. Type a part of the name, an email, a phone number or a card number, and press Enter.
 
 Read the top of the page first. If something needs you, such as money that is owed, it is there in red. [Find somebody](../using/find-somebody.md) has more.
 
@@ -40,7 +40,7 @@ Open the person, press **Add a note** and then **Save note**. Your name and the 
 
 ## Limits of the Front desk role
 
-With the role Front desk you can [sell a membership](../memberships/sell.md) at the price of the plan and [freeze](../memberships/freeze.md) one as the terms allow. If somebody wants another plan or price, or wants to leave, ask a colleague with the role Member services or Club manager. Buttons you may not use are not shown.
+With the role Front desk you can [sell a membership](../memberships/sell.md) at the price of the plan and [freeze](../memberships/freeze.md) one as the terms allow. If somebody wants another plan or price, or wants to leave, ask a colleague with the role Member services or Club manager. You see what one member owes, their bills and their payments, and not the money of the whole club. Buttons you may not use are not shown.
 
 Your administrator can give a role more. [Roles and permissions](../staff/roles.md) has the list.
 

@@ -9,7 +9,7 @@ import "./moving-payments.css";
 
 /** One line for each club whose members Harbor does not charge yet. Without it, a month that looks calm could be one nobody was billed for. */
 export function WhoCharges() {
-  const { clubs, id } = useClub(), enabled = useMay("billing.read", "people.read");
+  const { clubs, id } = useClub(), enabled = useMay("billing.read");
   const nobody = useQuery({ queryKey: ["nobody-charges"], enabled, queryFn: () => ask(api.GET("/v1/billing/nobody-charges")), staleTime: 60_000 });
   const q = useQuery({ queryKey: ["run-by"], enabled, queryFn: () => ask(api.GET("/v1/run-by")), staleTime: 60_000 });
   const at = (club: string) => !id || club === id;

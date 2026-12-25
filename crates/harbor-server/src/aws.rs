@@ -18,6 +18,7 @@ use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::sync::Mutex;
 
 use crate::app::{App, Job, Work, router};
+use crate::asking::Asking;
 use crate::db;
 use crate::directory::{Accounts, Directory, Keep, Kept};
 use crate::error::Error;
@@ -151,7 +152,7 @@ impl Database {
             "api" => "5min",
             _ => "0",
         };
-        Ok(PgConnectOptions::new()
+        let options = PgConnectOptions::new()
             .options([("idle_session_timeout", quiet)])
             .host(host)
             .username(user)
@@ -159,7 +160,8 @@ impl Database {
             .database("harbor")
             .ssl_mode(PgSslMode::VerifyFull)
             .ssl_root_cert(var("HARBOR_DB_CA")?)
-            .application_name("harbor"))
+            .application_name("harbor");
+        Ok(db::within(&var("HARBOR_ROLE")?, options))
     }
 
     async fn open(config: aws_config::SdkConfig, connections: u32) -> anyhow::Result<Self> {
@@ -197,6 +199,7 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
         directory: None,
         may_call: Arc::new(var("HARBOR_MAY_CALL").unwrap_or_default().split_whitespace().map(Into::into).collect()),
         address: var("HARBOR_URL").ok().map(Into::into),
+        asking: Asking::default(),
         place: None,
         team: None,
     })
@@ -205,13 +208,15 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
 async fn api() -> Result<(), lambda_http::Error> {
     let (database, app) = open(2).await?;
     let edge = var("HARBOR_EDGE_KEY")?;
+    // The name stands in one of the two, by whether many teams use this server.
+    let install: Arc<str> = [var("HARBOR_ALARMS"), var("HARBOR_INSTALL")].into_iter().flatten().find(|name| !name.is_empty()).unwrap_or_default().into();
     let routes = match base()? {
         Some(base) => teams::front::router(teams(&database, app, base, 2, 8, false)?),
         None if is_demo() => front::router(Demo::new(app, Limits::default(), 2, 2)),
         None => router(app),
     };
     let service = routes.layer(axum::middleware::from_fn(move |mut request: Request, next: Next| {
-        let database = database.clone();
+        let (database, install) = (database.clone(), install.clone());
         let through_the_edge = request.headers().get("x-harbor-edge").is_some_and(|key| key.as_bytes() == edge.as_bytes());
         async move {
             if !through_the_edge {
@@ -225,7 +230,11 @@ async fn api() -> Result<(), lambda_http::Error> {
             request.extensions_mut().insert(Address(from));
             let host = request.headers().get("x-harbor-host").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
             request.extensions_mut().insert(Hostname(host));
-            next.run(request).await
+            let answer = next.run(request).await;
+            if let Some(line) = crate::watch::failed(&install, answer.status()) {
+                println!("{line}");
+            }
+            answer
         }
     }));
     lambda_http::run(service).await
@@ -432,12 +441,14 @@ async fn payments() -> Result<(), lambda_runtime::Error> {
     let (secrets, name) = (aws_sdk_secretsmanager::Client::new(&config), var("HARBOR_PAYMENT_SECRET")?);
     let (files, secrets, name) = (&files, &secrets, &name);
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
+        let left = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default();
+        let until = tokio::time::Instant::now() + left;
         // Read each time, so a changed key counts at once.
         let secret = secrets.get_secret_value().secret_id(name).send().await?;
         let provider_keys = serde_json::from_str(secret.secret_string().unwrap_or("{}"))
             .map_err(|_| anyhow::anyhow!("the secret with the payment keys is not in the shape the docs show"))?;
         for key in keys(&event.payload)? {
-            crate::billing::payments::tell(files, &provider_keys, &key).await?;
+            crate::billing::payments::tell_until(files, &provider_keys, &key, until).await?;
         }
         Ok::<_, lambda_runtime::Error>(json!({}))
     }))

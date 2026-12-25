@@ -9,6 +9,9 @@ export const REFERENCE = [
   { name: "Members and families", resources: [
     { slug: "people", name: "People", object: "Person", about: "Everyone a club knows: members, their family, and people who only pay for others.", routes: [
       ["findPeople", "List people", "Lists people by name, or finds them by name, email, phone or card number."],
+      ["pagePeople", "List members by page", "Returns one page of the members, with the filters and the order you ask for."],
+      ["markPeople", "Get places in the member list", "Returns about a hundred places spread over the member list, to jump to."],
+      ["findPerson", "Find a person to choose", "Returns the few people who match what was typed, for a field where one is chosen."],
       ["readPerson", "Get a person", "Returns one person with their contacts, household, memberships, accounts and notes."],
       ["addPerson", "Create a person", "Creates a person without a membership."],
       ["changePerson", "Update a person", "Changes the fields you send and leaves the others as they are."],
@@ -38,6 +41,7 @@ export const REFERENCE = [
   { name: "Plans and memberships", resources: [
     { slug: "plans", name: "Plans", object: "Plan", about: "What a club sells, with its prices.", routes: [
       ["listPlans", "List plans", "Lists every plan with its prices at each club."],
+      ["findPlan", "Find a plan to choose", "Returns the few plans that match what was typed, for a field where one is chosen."],
     ] },
     { slug: "memberships", name: "Memberships", object: "HeldMembership", about: "A plan that one person holds and one person pays for, who can be the same.", routes: [
       ["readPersonMemberships", "List a person's memberships", "Lists every membership of a person, with what is planned for each."],
@@ -64,7 +68,11 @@ export const REFERENCE = [
     ] },
     { slug: "companies", name: "Companies", object: "Company", about: "Employers that pay a part of a membership for their people.", routes: [
       ["listCompanies", "List companies", "Lists companies, or finds them by name."],
+      ["pageCompanies", "List companies by page", "Returns one page of the companies with what was agreed and for how many people, with the filters and the order you ask for."],
+      ["markCompanies", "Get places in the list of companies", "Returns about a hundred places spread over the list of companies, to jump to."],
+      ["findCompany", "Find a company to choose", "Returns the few companies that match what was typed, for a field where one is chosen."],
       ["readCompany", "Get a company", "Returns one company with its agreements and its people."],
+      ["listCompanyAgreements", "List agreements for a person", "Returns the agreements that may pay a part of a membership for one person, through their own work or that of somebody in their household."],
       ["addCompany", "Create a company", "Creates a company."],
       ["changeCompany", "Update a company", "Changes the name of a company or its contact."],
       ["addAgreement", "Create an agreement", "Records what a company agreed to pay, and for whom. Takes a person who has just signed in."],
@@ -209,6 +217,8 @@ export const REFERENCE = [
     ] },
     { slug: "invoices", name: "Invoices", object: "Invoice", about: "What was billed, and the credit notes that take it back.", routes: [
       ["findInvoices", "List invoices", "Lists invoices and credit notes, newest first."],
+      ["pageInvoices", "List invoices by page", "Returns one page of the invoices and credit notes, with the filters and the order you ask for, and what is still to be paid on all that match."],
+      ["markInvoices", "Get places in the list of invoices", "Returns places spread over the list, for moving through it quickly."],
       ["readInvoice", "Get an invoice", "Returns one invoice or credit note, with every line and everything put against it."],
       ["createInvoice", "Create an invoice", "Bills an account for something that is not a membership."],
       ["creditInvoice", "Credit an invoice", "Takes an amount off an invoice with a credit note. What was already paid for it becomes account credit."],
@@ -234,6 +244,8 @@ export const REFERENCE = [
     { slug: "billing", name: "Billing settings", object: "BillingSettings", about: "What a club decided about its billing, and how it stands today.", routes: [
       ["readBilling", "Get the billing overview", "Returns a club's billing at a glance."],
       ["listBillingClubs", "List the billing of every club", "Returns a line for each club, with its newest billing run and what waits there."],
+      ["pageBillingClubs", "List the billing of clubs by page", "Returns one page of the clubs, those where something waits for somebody first, with the filters and the order you ask for."],
+      ["markBillingClubs", "Get places in the list of clubs", "Returns about a hundred places spread over the billing of the clubs, to jump to."],
       ["readBillingSettings", "Get billing settings", "Returns everything a club decided about its billing."],
       ["changeBillingSettings", "Update billing settings", "Changes a club's billing settings."],
       ["setBillingPart", "Set one part of the settings", "Adds or replaces one part of a club's billing settings. Only a person can change the payment provider."],
@@ -279,6 +291,8 @@ export const REFERENCE = [
     ] },
     { slug: "debts", name: "Debts", object: "DebtNow", about: "What is due and not paid, and the steps taken to collect it.", routes: [
       ["findDebts", "List debts", "Lists every account with something that is not paid, and why nothing is done about it yet when Harbor does not collect it."],
+      ["pageUnpaid", "List who owes by page", "Returns one page of the people who owe, with how long, why, and what was done. The first page adds up what the rows owe."],
+      ["markUnpaid", "Get places in the list of who owes", "Returns about a hundred places spread over the list of who owes, to jump to."],
       ["chargeDebt", "Charge a debt", "Charges what is due now to the usual payment method."],
       ["promiseToPay", "Record a promise to pay", "Records that the payer promised to pay. No step is taken until that day has passed."],
       ["askToWriteOff", "Request a write off", "Asks to give up on a debt. Another person has to approve it."],
@@ -302,8 +316,21 @@ export const REFERENCE = [
   { name: "Clubs and activity", resources: [
     { slug: "clubs", name: "Clubs", object: "Club", about: "The clubs of an install.", routes: [
       ["listClubs", "List clubs", "Lists the clubs."],
+      ["pageClubs", "List clubs by page", "Returns one page of the clubs with how each of them stands, with the filters and the order you ask for."],
+      ["markClubs", "Get places in the list of clubs", "Returns about a hundred places spread over the list of clubs, to jump to."],
+      ["findClub", "Find a club to choose", "Returns the few clubs that match what was typed, for a field where one is chosen."],
       ["addClub", "Create a club", "Creates a club. The first one is how a new Harbor begins when nothing is brought from another system."],
       ["readOverview", "Get today's overview", "Returns how the clubs stand today."],
+    ] },
+    { slug: "reports", name: "Reports", object: "ReportOverview", about: "What happened on a day, at every club, against a week and a year before.", routes: [
+      ["listReportNumbers", "List the numbers", "Lists the numbers you may see, and what each of them means."],
+      ["readReportOverview", "Get a day", "Returns each number for a day, for all clubs together and for each club, beside the same weekday a week and a year before."],
+      ["listReportUnusual", "List what is unusual", "Lists the numbers of a day that lie outside of what the twelve months before had."],
+      ["readReportAttendance", "Get the attendance of a span", "Returns who came to the classes of up to 52 weeks, by class, coach, room, hour, weekday or club, beside an earlier span."],
+      ["readReportMembers", "Get the members of a span", "Returns how many members there were, who joined and who left in up to 52 weeks, by plan or club, beside an earlier span."],
+      ["readReportStaying", "Get how long members stay", "Returns, for each of the last 26 months, how many memberships began in it and how many of them still went on 1, 3, 6, 12 and 24 months later."],
+      ["readReportCoaches", "Get what coaches taught", "Returns the classes, hours in class, pay and cover of up to 52 weeks, by coach or club, beside an earlier span."],
+      ["listReportRows", "List the rows behind a number", "Lists the memberships or classes that a number counts on a day or over several."],
     ] },
     { slug: "activity-log", name: "Activity log", object: "AuditPage", about: "Who did what, and when.", routes: [
       ["readAuditLog", "List activity", "Lists who did what, newest first."],
@@ -312,6 +339,8 @@ export const REFERENCE = [
   { name: "Content", resources: [
     { slug: "content", name: "Content", object: "Content", about: "Records with drafts and versions, for what members see.", routes: [
       ["listContent", "List content", "Lists records by name."],
+      ["pageContent", "List records by page", "Returns one page of the records, with the filters and the order you ask for."],
+      ["markContent", "Get places in the record list", "Returns about a hundred places spread over the list of records, to jump to."],
       ["readContent", "Get a record", "Returns one record: its draft, what members see now, what comes later, and what refers to it."],
       ["listContentKinds", "List the kinds of record", "Lists every kind of record with its fields. Forms are made from this."],
       ["addContent", "Create a record", "Starts a new record. Nothing is published."],
@@ -325,6 +354,15 @@ export const REFERENCE = [
       ["readContentHistory", "List the versions of a record", "Lists every version of a record, newest first, each with what differs from the one before."],
       ["restoreContent", "Restore a version", "Brings an earlier version back as a new draft. Nothing is published by this."],
       ["readContentCalendar", "Get the content calendar", "Returns what changes for members between two days."],
+    ] },
+    { slug: "prices", name: "Prices", object: "PricedRow", about: "What each product costs, and where.", routes: [
+      ["pagePrices", "List prices by page", "Returns one page of the products with what they cost, with the filters and the order you ask for."],
+      ["markPrices", "Get places in the price list", "Returns about a hundred places spread over the list of prices, to jump to."],
+      ["listProductPrices", "List the prices of a product", "Returns what a product costs at each club that sells it. Clubs without a price come first."],
+    ] },
+    { slug: "club-hours", name: "Club hours", object: "ClubHoursRow", about: "When each club is open.", routes: [
+      ["pageClubHours", "List club hours by page", "Returns one page of the clubs with when each is open, with the filters and the order you ask for."],
+      ["markClubHours", "Get places in the list of club hours", "Returns about a hundred places spread over the clubs, to jump to."],
     ] },
     { slug: "content-reviews", name: "Content reviews", object: "ContentWaiting", about: "A second person who looks at a draft before it is published.", routes: [
       ["listContentReviews", "List drafts to review", "Lists drafts that wait for a second person, the longest wait first."],
@@ -475,6 +513,7 @@ export const REFERENCE = [
   { name: "Administration", resources: [
     { slug: "staff", name: "Staff", object: "StaffMember", about: "Who can sign in, and what they may do.", routes: [
       ["listStaff", "List staff", "Lists everyone who can sign in, or could."],
+      ["readStaff", "Get a staff member", "Returns one member of the staff with their roles, how they sign in and where they are signed in."],
       ["pageStaff", "List staff by page", "Returns one page of the staff, with the filters and the order you ask for."],
       ["markStaff", "Get places in the staff list", "Returns about a hundred places spread over the staff list, to jump to."],
       ["findStaff", "Find staff to choose", "Returns the few staff members who match what was typed, for a field where one is chosen."],
@@ -487,6 +526,7 @@ export const REFERENCE = [
       ["listRoles", "List roles", "Lists the roles."],
       ["addRole", "Create a role", "Creates a role."],
       ["changeRole", "Update a role", "Changes a role. It holds for everyone who has it from their next request on."],
+      ["changeRoleDirectory", "Require the directory for a role", "Sets whether a role counts only for people who signed in with the company directory."],
       ["removeRole", "Delete a role", "Deletes a role that is not in use."],
     ] },
     { slug: "api-keys", name: "API keys", object: "ApiKey", about: "What other programs sign in with.", routes: [
@@ -503,6 +543,10 @@ export const REFERENCE = [
       ["removeProvider", "Delete a sign-in provider", "Deletes a provider and its secret."],
       ["addGroupRule", "Give a directory group a role", "Gives everyone in a directory group a role."],
       ["removeGroupRule", "Remove a group's role"],
+      ["inviteToDirectory", "Invite staff to a provider", "Lets staff who have only a password come in with a company directory, with the account they have."],
+      ["readSignInRule", "Get who can sign in", "Returns whether staff need the company directory, who the emergency administrator is, and who could not sign in with the directory."],
+      ["saveSignInRule", "Update who can sign in", "Sets whether staff need the company directory, and names the emergency administrator."],
+      ["readEmergencyNotices", "Mark emergency notices as read", "Marks what you were told about the emergency administrator as read, up to the notice you name."],
       ["readSignInSettings", "Get sign-in settings", "Returns the rules of signing in."],
       ["saveSignInSettings", "Update sign-in settings", "Changes the rules of signing in."],
     ] },
@@ -599,7 +643,11 @@ export const SAMPLES = {
 
   // Content
   "ContentKind.code": "plan", "ContentKind.name": "Plan", "ContentKind.plural": "Plans", "ContentKind.about": "What a member can join.", "ContentKind.section": "Memberships", "ContentKind.title_from": "name", "ContentKind.summary_from": "cadence",
-  "Content.kind": "plan", "ContentFound.kind": "plan", "ContentPreview.kind": "plan", "ContentRelated.kind": "plan", "ContentReleaseItem.kind": "plan", "ContentRow.kind": "plan", "ContentWaiting.kind": "plan", "NewContent.kind": "plan", "Published.kind": "plan",
+  "RecordRow.kind": "plan", "RecordRow.name": "One Club", "RecordRow.where": "Tidewater Harbour", "RecordRow.state": "live", "RecordRow.draft": null, "RecordRow.every": "monthly", "RecordRow.members": 1840,
+  "PricedRow.kind": "plan", "PricedRow.name": "One Club", "PricedRow.where": "Every club", "PricedRow.every": "monthly", "PricedRow.currencies": 1, "PricedRow.prices": 4, "PricedRow.clubs": 4, "PricedRow.missing": 0,
+  "ClubHoursRow.name": "Tidewater Harbour", "ClubHoursRow.live": true, "ClubHoursRow.draft": false, "OpenFor.opens": "06:00", "OpenFor.closes": "22:00", "WeekHours.opens": "06:00", "WeekHours.closes": "22:00",
+  "ListedCompany.name": "Saltmarsh Boats", "ListedCompany.people": 48, "ListedCompany.memberships": 31, "ClubRow.name": "Tidewater Harbour", "ClubRow.state": "open", "ClubRow.active": 1840, "ClubRow.frozen": 36, "ClubRow.owing": 64, "ClubRow.overdue_minor": 512000, "ClubRow.no_way_to_pay": 12, "ClubRow.monthly_minor": 21400000,
+  "Content.kind": "plan", "ContentFound.kind": "plan", "ContentPreview.kind": "plan", "ContentRelated.kind": "plan", "ContentReleaseItem.kind": "plan", "ContentRow.kind": "plan", "ContentRow.cadence": "monthly", "ContentWaiting.kind": "plan", "NewContent.kind": "plan", "Published.kind": "plan",
   "Content.title": "One Club", "ContentFound.title": "One Club", "ContentPreview.title": "One Club", "ContentRelated.title": "One Club", "ContentReleaseItem.title": "One Club", "ContentRow.title": "One Club", "ContentWaiting.title": "One Club", "ContentVersion.title": "One Club", "ContentComing.title": "One Club", "Published.title": "One Club",
   summary: "Monthly, 129.00 USD", "ContentFact.label": "Billed", "ContentFact.value": "Monthly", "ContentField.name": "cadence", "ContentField.label": "Billed", "ContentChange.field": "cadence", "ContentChange.label": "Billed", "ContentRelated.field": "plans",
   "ContentWrong.field": "name", "ContentWrong.message": "This is needed.", "ContentFound.message": "This is needed.", "ContentVersion.number": 3, "Published.number": 3, "ContentVersion.origin": "harbor", held_by: 184,
@@ -609,7 +657,13 @@ export const SAMPLES = {
   // Long lists and names to choose from
   "Choice.name": "Lena Marsh", "Choice.number": "T10042", "Choice.detail": "Coach at Tidewater North", "Choice.state": null, "Choice.problem": null, "Choice.group": "likely", "Choice.can": true, "Choice.asks_reason": false, more: false,
   "ListMark.value": "lena marsh", "ListMark.position": 420,
-  "StaffRow.name": "Lena Marsh", "StaffRow.email": "lena.marsh@tidewater.example.com", "StaffRow.number": "T10042", "StaffRow.status": "active", "RoleHeld.name": "Coach", "RoleHeld.club_count": 1, "ClubName.name": "Tidewater North",
+  "MemberRow.name": "June Harrow", "MemberRow.number": "20417", "MemberRow.status": "active", "MemberRow.plan": "One Club", "MemberRow.club": "Tidewater North", "MemberRow.owes_minor": 0, "MemberRow.age": 34, "MemberRow.needs": null, "MemberRow.company": null, joined: "2028-03-04",
+  "UnpaidRow.name": "June Harrow", "UnpaidRow.number": "20417", "UnpaidRow.status": "active", "UnpaidRow.plan": "One Club", "UnpaidRow.club": "Tidewater North", "UnpaidRow.owes_minor": 12900, "UnpaidRow.age": 34, "UnpaidRow.needs": null, "UnpaidRow.company": null,
+  late_days: 12, "UnpaidRow.why": "funds", tries: 2, told_on: "2030-01-08", "UnpaidRow.card": "Visa ending in 4242", "UnpaidRow.invoices": 1,
+  "ClubBillingRow.name": "Tidewater Harbour", "ClubBillingRow.waits": 3, "ClubBillingRow.needs_person": 2, "ClubBillingRow.write_offs": 0, "ClubBillingRow.unanswered": 0, "ClubBillingRow.look": 0, "ClubBillingRow.decide": 0, "ClubBillingRow.unmatched": 1, "ClubBillingRow.late": 0,
+  "ClubBillingRow.missing": [], "ClubBillingRow.left_out": [], "ClubsTogether.clubs": 1, "ClubsTogether.to_match": 1, "ClubsTogether.not_ready": 0,
+  "PlanRow.name": "One Club", "PlanRow.state": "live", "PlanRow.amount_minor": 12900, "PlanRow.every": "monthly", "PlanRow.where": "4 clubs", "PlanRow.members": 1840, billed_minor: 23736000, changes_on: "2030-03-01", next_minor: 13900,
+  "StaffName.name": "Grace Lin", "StaffRow.name": "Lena Marsh", "StaffRow.email": "lena.marsh@tidewater.example.com", "StaffRow.number": "T10042", "StaffRow.status": "active", "RoleHeld.name": "Coach", "RoleHeld.waits": false, "RoleHeld.club_count": 1, "ClubName.name": "Tidewater North",
   "InstructorRow.name": "Lena Marsh", "InstructorRow.number": "T10042", "InstructorRow.status": "active", "QualificationHeld.name": "Ride", "InstructorRow.next_week": 9,
 
   // Staff, keys and sign-in
@@ -626,7 +680,7 @@ export const SAMPLES = {
   "AskNow.key": "people", "AskNow.label": "Everyone you have a record of", "AskNow.called": "Member list", "AskNow.holds": "Member number, name and birth date.", "Asks.letter": "Hello, we are moving to another system and need these exports.",
   "Need.field": "birth_date", "Need.message": "Say how dates are written.", "Need.table": "members.csv", "Unknown.field": "state", "Unknown.value": "On hold",
   "TableKind.label": "People", "TableKind.about": "One row for each person.", "TableRecipe.name": "members.csv", "NewImportFile.name": "members.csv", "NewImportFile.size": 482000, "Sketch.name": "Move from the old system", "Example.name": "members.csv",
-  "Refused.key": "people-birth_date-1", "Refused.message": "This is not a date.", "Refused.lines": 212, "ImportProblem.message": "This is not a date.", "ImportProblem.severity": "refused", "ImportProblem.id": 1, "NewReason.key": "people-birth_date-1",
+  "Refused.key": "people-birth_date-1", "Refused.message": "This is not a date.", "Refused.lines": 212, "Refused.values": "11/31/1986", "Refused.everywhere": 0, "ImportProblem.message": "This is not a date.", "ImportProblem.severity": "refused", "ImportProblem.id": 1, "NewReason.key": "people-birth_date-1",
   held_why: "There are 1210 people. The delivery before had 1840, and you asked to be told when more than 20% are gone.", every_minutes: 1440, full_every_days: 1, shrink_percent: 20,
   file_name: "bills-january.csv", "NewComparison.csv": "member,amount\nM-10482,129.00", "NewProof.csv": "member,amount\nM-10482,129.00", payer_column: "member", amount_column: "amount", differ: 2, different: 2, not_found: 1, only_here: 1, only_there: 1,
   "Cause.key": "plan:One Club:-1000", "Cause.title": "Everyone on One Club differs by the same amount", "Cause.advice": "Usually a price that changed in one of the two systems. Compare the price of the plan.",
@@ -637,9 +691,27 @@ export const SAMPLES = {
   // One answer must not contradict itself: what is counted, what is left and what is said fit the state beside them.
   starts_local: "2030-01-15T09:00", "ClassSession.starts_local": "2030-01-15T09:00", "Cover.starts_local": "2030-01-15T09:00", "Rental.starts_local": "2030-01-15T20:00", ends_at: "2030-01-15T14:45:00Z", expires_at: "2030-01-16T02:00:00Z", period_end: "2030-01-31", ends_on: "2030-03-31", "Unbilled.to": "2030-01-31", "OpenPart.to": "2030-01-31", "BilledHere.to": "2030-01-31", "Planned.to": "2030-01-18",
   "Gap.why": "The room is closed that day.", "Season.name": "Winter 2030", "Rolled.sessions": 84, "ClassKind.sessions": 126,
+  // Reports: one day of one club, so its row says the same as the number of all.
+  "ReportNumber.code": "attendance", "ReportNumber.name": "Class attendance", "ReportNumber.about": "People marked as there, in the classes of this day.", "ReportNumber.needs": "schedule.read", "ReportNumberPart.code": "no_shows", "ReportNumberPart.name": "No-shows",
+  "ReportOverview.day": "2030-01-14", "ReportOverview.week_before": "2030-01-07", "ReportOverview.year_before": "2029-01-15", "ReportClub.name": "Tidewater Harbour", "ReportClub.day_over": true,
+  "ReportFigure.code": "attendance", "ReportFigure.value": 188, "ReportFigure.clubs": 1, "ReportFigure.also": { classes: 14, places: 240, booked: 201, no_shows: 13, late_cancellations: 6, not_marked: 0 },
+  "ReportUnusual.code": "attendance", "ReportUnusual.unusual": "high", "ReportUnusual.club_id": null,
+  "ReportCompared.on": "2030-01-07", "ReportCompared.now": 188, "ReportCompared.before": 164, "ReportCompared.percent": 14.6, "ReportCompared.clubs": 1, "ReportCompared.why": null,
+  "ReportRow.name": "Mat Pilates", "ReportRow.club_name": "Tidewater Harbour", "ReportRow.value": 11, "ReportRow.places": 12, "ReportRow.role": null, "ReportRow.booked": 12, "ReportRow.no_shows": 1, "ReportRow.late_cancellations": 0, "ReportRow.not_marked": false, "ReportRow.taken_back": null, "ReportRow.last_day": null, "ReportRow.plan": null, "ReportRow.person_id": null, "ReportRow.starts_on": null, "ReportRow.price_minor": null, "ReportRow.currency": null, "ReportRow.every": null, "ReportRow.sold_by": null, "ReportRow.came_by": null, "ReportRow.starts_local": "2030-01-14T09:00",
+  "ReportAttendance.from": "2030-01-08", "ReportAttendance.to": "2030-01-14", "ReportAttendance.before_from": "2030-01-01", "ReportAttendance.before_to": "2030-01-07", "ReportAttendance.clubs": 1, "ReportAttendance.clubs_compared": 1, "ReportAttendance.found": 1, "ReportAttendance.median_fill": 0.84,
+  "ReportAttended.classes": 14, "ReportAttended.places": 240, "ReportAttended.booked": 201, "ReportAttended.came": 188, "ReportAttended.no_shows": 13, "ReportAttended.late_cancellations": 6, "ReportAttended.not_marked": 0, "ReportAttended.now": 188, "ReportAttended.before": 164, "ReportAttended.percent": 14.6,
+  "ReportAttendedDay.day": "2030-01-14", "ReportAttendedDay.came": 188, "ReportAttendedDay.now": 188, "ReportAttendedDay.before": 164, "ReportAttendedRow.name": "Mat Pilates", "ReportAttendedRow.club_name": null,
+  "ReportMembers.from": "2030-01-08", "ReportMembers.to": "2030-01-14", "ReportMembers.before_from": "2030-01-01", "ReportMembers.before_to": "2030-01-07", "ReportMembers.clubs": 1, "ReportMembers.clubs_compared": 1,
+  "ReportMemberSums.began": 1240, "ReportMemberSums.joined": 38, "ReportMemberSums.left": 22, "ReportMemberSums.moved": 0, "ReportMemberSums.members": 1256, "ReportMemberSums.frozen": 31, "ReportMemberSums.leaving": 17,
+  "ReportMembersAgainst.members": { now: 1256, before: 1240, percent: 1.3 }, "ReportMembersAgainst.joined": { now: 38, before: 33, percent: null }, "ReportMembersAgainst.left": { now: 22, before: 25, percent: null },
+  "ReportMembersDay.day": "2030-01-14", "ReportMembersDay.joined": 6, "ReportMembersDay.left": 3, "ReportMembersDay.moved": 0, "ReportMembersDay.members": 1256, "ReportMembersRow.name": "Full access",
+  "ReportCoaches.from": "2030-01-08", "ReportCoaches.to": "2030-01-14", "ReportCoaches.before_from": "2030-01-01", "ReportCoaches.before_to": "2030-01-07", "ReportCoaches.clubs": 1, "ReportCoaches.clubs_compared": 1, "ReportCoaches.found": 1, "ReportCoaches.most_days": null,
+  "ReportTaught.led": 8, "ReportTaught.assisted": 1, "ReportTaught.covered": 1, "ReportTaught.minutes": 540, "ReportTaught.now": 540, "ReportTaught.before": 480, "ReportTaught.percent": 12.5, "ReportTaught.cover_asked": 1, "ReportTaught.cover_found": 1, "ReportTaught.no_rate": 0, "ReportPay.amount_minor": 38000, "ReportTaughtRow.name": "Iris Holm",
+  "ReportStaying.clubs": 1, "ReportStaying.after": [1, 3, 6, 12, 24], "ReportStaying.brought_in": 812, "ReportStayingRow.month": "2027-12-01", "ReportStayingRow.joined": 40, "ReportStayingRow.stayed": [38, 35, 31, 27, 21],
+  "ReportRowsTotal.count": 14, "ReportRowsTotal.exact": true, "ReportRowsTotal.value": 188,
   "ClassSession.minutes": 45, "ClassSession.needs_coach": false, "Cover.minutes": 45, "Offering.name": "Junior Sailing", "Offering.activity": "Learn to Sail", "Offering.capacity": 24, "Offering.taken": 21, "Offering.planned_sessions": 10, "Offering.sessions": 10, "Meets.weekdays": [1],
   "Enrolment.state": "enrolled", "Rental.purpose": "Choir practice",
-  "Company.agreements": 1, "Company.employees": 1, "Company.members": 1, "Agreement.used_by": 1,
+  "Company.agreements": 1, "Company.employees": 1, "Company.members": 1, "Agreement.used_by": 1, "OfferedAgreement.name": "Staff membership", "OfferedAgreement.company": "Larkfield Studios",
   "IncreaseRow.by": "Lena Marsh", "Increase.by": "Lena Marsh",
   "Invoice.credit_notes": [], "Invoice.settlements": [], "Installment.amount_minor": 13020, "BillingAccount.entries": [], "BillingAccount.booking_fees": [], "BillingAccount.way_to_pay": "chosen",
   "BillingRun.kind": "bill", "BillingRun.odd": [], "BillingRun.payers": 185, "BillingRun.total_minor": 4216404, "BillingRun.net_minor": 3900094, "BillingRun.tax_minor": 316310, "BillingRun.previous_minor": 3575658,
@@ -653,7 +725,7 @@ export const SAMPLES = {
   "Import.held_why": [], "NewImportFile.name": "members.csv", "SendTo.name": "members.csv", "Feed.full_late": false, "Feed.waiting": 0, "RunBy.waits_to_charge": false, "Refused.rows": 1,
   "AskNow.why": "Everything else points at a person by member number.", "AskNow.holds": "Member number, name and birth date.", "AskNow.state": "here", "AskNow.later": false, "AskNow.from_payments": false, "Asks.cannot_move": [["Passwords", "No system can read them back. Members choose a new one."]],
   "SampleMember.changed_since": false, "SampleMember.why": ["Pays for somebody else"], "PassOver.reason": "One company pays by bank transfer and is checked by hand.", "NewReason.reason": "Test account", "ChangeBack.kind": "changed", "Turn.rehearsal": false, "Turn.state": "switched", "MoveRow.state": "switched", "Move.state": "switched",
-  "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.offered": [], "Role.people": 6,
+  "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.offered": [], "Role.offered_away": [], "Role.people": 6,
   "DeskStaff.email": "lena.marsh@tidewater.example.com", "DeskStaffChoice.email": "lena.marsh@tidewater.example.com", "StaffProfile.email": "lena.marsh@tidewater.example.com", "OpenSession.locked": false, "Provider.people": 14, "Provider.state": "checked", "Arrived.purpose": "sign_in",
 
   // Payments that failed, card readers and moving payments. A link's secret and a stored card's reference are made up on purpose.

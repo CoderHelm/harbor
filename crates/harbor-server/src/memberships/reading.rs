@@ -18,8 +18,9 @@ use super::store::{self, Record};
 use super::terms;
 use super::words::{Names, describe};
 use crate::app::App;
-use crate::auth::Caller;
+use crate::auth::{Caller, overlap};
 use crate::billing::ahead;
+use crate::companies::SEEN_BY;
 use crate::error::{Error, Problem, Result};
 use crate::people;
 
@@ -508,7 +509,7 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         after: Option<Value>,
     }
     let logged: Vec<Logged> = sqlx::query_as(
-        "SELECT l.id, l.occurred_at, (l.occurred_at AT TIME ZONE coalesce(c.time_zone, 'UTC'))::date AS on, l.actor, l.action, l.before, l.after
+        "SELECT l.id, l.occurred_at, coalesce(platform.local(l.occurred_at, c.zone_moments, c.zone_offsets), l.occurred_at AT TIME ZONE 'UTC')::date AS on, l.actor, l.action, l.before, l.after
          FROM platform.audit_log l LEFT JOIN platform.club c ON c.id = (SELECT home_club_id FROM people.person WHERE id = $1)
          WHERE l.person_id IN (SELECT id FROM people.person WHERE id = $1 OR merged_into = $1)
            AND split_part(l.action, '.', 1) IN ('household', 'relationship', 'person', 'block', 'company') ORDER BY l.occurred_at DESC, l.id DESC LIMIT 200",
@@ -590,7 +591,7 @@ pub struct Ahead {
 /// Every planned change, soonest first.
 #[utoipa::path(get, path = "/v1/membership-changes", operation_id = "listUpcomingChanges", tag = "Memberships", params(Ahead), responses((status = 200, body = UpcomingPage)))]
 pub async fn upcoming(State(app): State<App>, caller: Caller, Query(q): Query<Ahead>) -> Result<Json<UpcomingPage>> {
-    let clubs = caller.clubs("memberships.read")?;
+    let clubs = overlap(caller.clubs("memberships.read")?, caller.clubs_of(SEEN_BY)?);
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let after = match q.after.as_deref().map(|a| a.split_once('_').and_then(|(d, i)| Some((d.parse::<NaiveDate>().ok()?, i.parse::<Uuid>().ok()?)))) {
         None => None,

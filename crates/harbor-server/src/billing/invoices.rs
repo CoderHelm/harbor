@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::ledger::{self, PAYER, Post, post};
 use super::settings::{self, Club, Rates};
-use super::{debts, stops};
+use super::{accounts, debts, stops};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
@@ -215,7 +215,7 @@ pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'
     if ahead > 0 {
         left -= settle(tx, id, ahead.min(left), "balance", None).await?;
     }
-    let credit = ledger::credit(tx, payer.id).await?.min(left);
+    let credit = ledger::free_credit(tx, payer.id).await?.min(left);
     if credit > 0 {
         let source = Uuid::now_v7();
         left -= settle(tx, id, credit, "credit", Some(source)).await?;
@@ -350,7 +350,7 @@ pub async fn settle(tx: &mut PgConnection, invoice: Uuid, amount: i64, kind: &st
 
 /// Uses account credit for what is owed, before anything is charged. The payer must be held.
 pub async fn use_credit(tx: &mut PgConnection, club: &Club, payer: &Payer, actor: &Value) -> Result<i64> {
-    let amount = ledger::credit(tx, payer.id).await?.min(ledger::owes(tx, payer.id).await?);
+    let amount = ledger::free_credit(tx, payer.id).await?.min(ledger::owes(tx, payer.id).await?);
     if amount <= 0 {
         return Ok(0);
     }
@@ -395,6 +395,32 @@ pub async fn put(tx: &mut PgConnection, account: Uuid, amount: i64, kind: &str, 
             break;
         }
         left -= settle(tx, invoice, left.min(due), kind, Some(source)).await?;
+    }
+    Ok(left)
+}
+
+/// Puts money that came after less was owed only on what it was asked for: its bill, or without one what was owed then.
+pub async fn put_on_its_own(tx: &mut PgConnection, account: Uuid, amount: i64, payment: Uuid, bill: Option<Uuid>, asked_at: DateTime<Utc>) -> Result<i64> {
+    let open: Vec<(Uuid, i64, bool)> = sqlx::query_as(
+        "SELECT id, open_minor, CASE WHEN $2::uuid IS NULL THEN created_at <= $3 ELSE id = $2 END FROM billing.invoice_standing
+         WHERE account_id = $1 AND open_minor > 0 ORDER BY due_on, number",
+    )
+    .bind(account)
+    .bind(bill)
+    .bind(asked_at)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut left = amount;
+    if bill.is_none() {
+        // What came over from an old system has no bill.
+        let carried = (ledger::owes(tx, account).await? - open.iter().map(|i| i.1).sum::<i64>()).max(0);
+        left -= carried.min(left);
+    }
+    for (invoice, due, _) in open.into_iter().filter(|i| i.2) {
+        if left == 0 {
+            break;
+        }
+        left -= settle(tx, invoice, left.min(due), "payment", Some(payment)).await?;
     }
     Ok(left)
 }
@@ -688,14 +714,18 @@ const ROWS: &str = "
   SELECT i.id, i.kind, i.prefix || lpad(i.number::text, 5, '0') AS number, i.number AS raw, i.club_id, c.name AS club, i.account_id, a.person_id, i.bill_to ->> 'name' AS payer,
     i.issued_on, i.due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, i.currency::text AS currency,
     CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited' WHEN s.open_minor = 0 THEN 'paid'
-      WHEN billing.late(i.id, (now() AT TIME ZONE c.time_zone)::date) > 0 THEN 'overdue' ELSE 'open' END AS state
+      WHEN billing.late(i.id, platform.local(now(), c.zone_moments, c.zone_offsets)::date) > 0 THEN 'overdue' ELSE 'open' END AS state
   FROM billing.invoice i JOIN platform.club c ON c.id = i.club_id JOIN billing.account a ON a.id = i.account_id LEFT JOIN billing.invoice_standing s ON s.id = i.id
   WHERE ($1::uuid[] IS NULL OR i.club_id = ANY($1)) AND ($2::uuid IS NULL OR i.club_id = $2) AND ($3::uuid IS NULL OR i.account_id = $3)";
 
-/// Find invoices and credit notes, newest first.
+/// Find invoices and credit notes, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.
 #[utoipa::path(get, path = "/v1/invoices", operation_id = "findInvoices", tag = "Billing", params(InvoiceFind), responses((status = 200, body = InvoicePage)))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<InvoiceFind>) -> Result<Json<InvoicePage>> {
-    let clubs = caller.clubs("billing.read")?;
+    let right = match q.account_id {
+        Some(account) => accounts::shown_by(&mut *app.pool.acquire().await?, account).await?,
+        None => "billing.read",
+    };
+    let clubs = caller.clubs(right)?;
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let state = match q.state.as_deref() {
         None | Some("") => None,
@@ -886,9 +916,10 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Invoice> {
 /// One invoice or credit note, with every line and everything put against it.
 #[utoipa::path(get, path = "/v1/invoices/{id}", operation_id = "readInvoice", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Invoice), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Invoice>> {
-    caller.need_any(&["billing.read"])?;
-    let invoice = one(&mut *app.pool.acquire().await?, id).await?;
-    caller.need_of("billing.read", invoice.club_id, "invoice")?;
+    caller.need_any(&["accounts.read"])?;
+    let mut db = app.pool.acquire().await?;
+    let invoice = one(&mut db, id).await?;
+    caller.need_of(accounts::shown_by(&mut db, invoice.row.account_id).await?, invoice.club_id, "invoice")?;
     Ok(Json(invoice))
 }
 
@@ -921,7 +952,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
     caller.need_of("billing.write", payer.club_id, "account")?;
-    let club = settings::club(tx, payer.club_id).await?;
+    let club = settings::to_bill(tx, payer.club_id).await?;
     if body.due_on.is_some_and(|d| d < club.today) {
         return Err(Error::invalid("due_on", "This day has passed."));
     }

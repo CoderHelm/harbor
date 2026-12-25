@@ -132,7 +132,7 @@ pub(super) async fn told(db: &mut PgConnection, about: &MoveRow, turn: &Turn) ->
              o.currency::text AS currency, (SELECT platform.today($1)) AS today, count(*) OVER (PARTITION BY m.id) > 1 AS shared, lower(p.last_name || ' ' || p.first_name) AS member
            FROM w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id JOIN catalog.plan c ON c.id = m.plan_id
            LEFT JOIN people.person p ON p.id = o.person_id
-           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= least((SELECT platform.today($1)), ($4::timestamptz AT TIME ZONE (SELECT time_zone FROM platform.club WHERE id = $1))::date))
+           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= least((SELECT platform.today($1)), (SELECT platform.local($4::timestamptz, zone_moments, zone_offsets)::date FROM platform.club WHERE id = $1)))
              AND CASE WHEN $2 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id = o.person_id)
                ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = o.person_id AND h.club_id = $1 AND h.ended_at IS NULL) END) x
          WHERE shared ORDER BY member, membership_id, own DESC, sorted_by, payer, starts_on",
@@ -353,7 +353,9 @@ pub async fn bill(
     headers: HeaderMap,
     body: Sent<BillOpenPart>,
 ) -> Result<Answer> {
-    caller.need("billing.write")?;
+    for permission in caller.bills_a_club() {
+        caller.need(permission)?;
+    }
     caller.proved_person()?;
     let Json(body) = body?;
     if !body.not_billed_elsewhere {
@@ -407,7 +409,9 @@ pub async fn bill(
 #[utoipa::path(post, path = "/v1/moves/{id}/parts/{part}/waive", operation_id = "waiveOpenPart", tag = "Moving data", params(("id" = Uuid, Path), ("part" = Uuid, Path)), request_body = Why,
     responses((status = 200, body = OpenPart), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn waive(State(app): State<App>, caller: Caller, Path((id, part)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<Why>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    for permission in caller.bills_a_club() {
+        caller.need(permission)?;
+    }
     caller.proved_person()?;
     let Json(body) = body?;
     let why = body.text()?.to_string();

@@ -15,12 +15,13 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::desk::Sight;
 use crate::billing::harbor;
 use crate::billing::invoices::{hold, reason};
 use crate::billing::ledger::PAYER;
 use crate::billing::owed::{Before, billed_before};
 use crate::billing::provider::{About, Notice, Outcome, RefundOutcome, Seen};
-use crate::billing::{failures, payments};
+use crate::billing::{accounts, failures, payments};
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
@@ -124,7 +125,7 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
             let id = Uuid::now_v7();
             sqlx::query(
                 "INSERT INTO billing.old_payment (id, account_id, paid_on, kind, cause, result, amount_minor, provider, payment_ref, merchant_account, heard_by, taken_at)
-                 SELECT $1, a.id, ($2::timestamptz AT TIME ZONE c.time_zone)::date, $3, $4, $5, $6, $7, $8, $9, 'notice', $2 FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $10",
+                 SELECT $1, a.id, platform.local($2::timestamptz, c.zone_moments, c.zone_offsets)::date, $3, $4, $5, $6, $7, $8, $9, 'notice', $2 FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $10",
             )
             .bind(id)
             .bind(seen.at.unwrap_or_else(Utc::now))
@@ -171,6 +172,7 @@ pub(crate) async fn disputed(tx: &mut PgConnection, account: Uuid, payment_ref: 
         .fetch_optional(&mut *tx)
         .await?;
     let Some((old, payer)) = old else { return Ok(false) };
+    hold(tx, payer).await?;
     let state = back.outcome();
     sqlx::query("UPDATE billing.old_payment SET dispute = $2, updated_at = now() WHERE id = $1 AND (dispute IS NULL OR dispute = 'open')")
         .bind(old)
@@ -279,7 +281,7 @@ async fn adopt(tx: &mut PgConnection, id: Uuid) -> Result<Uuid> {
     sqlx::query(
         "INSERT INTO billing.payment (id, club_id, account_id, method_id, provider_account_id, how, amount_minor, taken_minor, currency, state, cause, provider, provider_ref, actor, created_at, settled_at)
          SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, 'paid', 'history', $10, $11, '{\"kind\": \"harbor\", \"name\": \"Harbor\"}', d.at, d.at
-         FROM (SELECT o.paid_on::timestamp AT TIME ZONE c.time_zone AS at FROM billing.old_payment o, platform.club c WHERE o.id = $12 AND c.id = $2) d",
+         FROM (SELECT platform.moment(o.paid_on::timestamp, c.zone_moments, c.zone_offsets) AS at FROM billing.old_payment o, platform.club c WHERE o.id = $12 AND c.id = $2) d",
     )
     .bind(payment)
     .bind(old.club_id)
@@ -502,10 +504,15 @@ pub struct OldPayments {
     pub last_heard: Option<DateTime<Utc>>,
 }
 
-/// The payments the old system took at a club, newest first. They are only shown.
+/// The payments the old system took at a club, newest first. They are only shown. With the account of one member it takes
+/// `accounts.read`, otherwise `billing.read`.
 #[utoipa::path(get, path = "/v1/clubs/{id}/moving/payments", operation_id = "listOldPayments", tag = "Moving payments", params(("id" = Uuid, Path), OldFind), responses((status = 200, body = OldPayments)))]
 pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<OldFind>) -> Result<Json<OldPayments>> {
-    caller.need_at("billing.read", id)?;
+    let right = match q.account_id {
+        Some(account) => accounts::shown_by(&mut *app.pool.acquire().await?, account).await?,
+        None => "billing.read",
+    };
+    caller.need_at(right, id)?;
     if q.result.as_deref().is_some_and(|r| !["paid", "declined", "pending", "refunded", "disputed"].contains(&r)) {
         return Err(Error::invalid("result", "That is not something these can be filtered by."));
     }
@@ -521,7 +528,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
            coalesce((SELECT label FROM billing.payment_method WHERE id = p.method_id), p.method_was) AS method, p.provider, p.payment_ref, p.dispute, p.heard_by, p.payment_id
          {from} ORDER BY p.paid_on DESC, p.id LIMIT $7 OFFSET $8"
     );
-    let payments = sqlx::query_as(fixed(page))
+    let payments: Vec<OldPayment> = sqlx::query_as(fixed(page))
         .bind(id)
         .bind(q.account_id)
         .bind(&q.result)
@@ -538,6 +545,8 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     );
     let (count, paid_minor, refunded_minor, declined, last_heard) =
         sqlx::query_as(fixed(sums)).bind(id).bind(q.account_id).bind(&q.result).bind(q.from).bind(q.to).bind(&search).fetch_one(&app.pool).await?;
+    let sight = Sight::of(&caller);
+    let payments = payments.into_iter().map(|p| sight.old(id, p)).collect();
     Ok(Json(OldPayments { payments, count, paid_minor, refunded_minor, declined, last_heard }))
 }
 
@@ -561,9 +570,10 @@ pub struct OldInvoice {
 /// The bills the old system made for one payer, newest first.
 #[utoipa::path(get, path = "/v1/billing/accounts/{id}/old-invoices", operation_id = "listOldInvoices", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 200, body = [OldInvoice])))]
 pub async fn invoices(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<OldInvoice>>> {
-    caller.need_any(&["billing.read"])?;
+    caller.need_any(&["accounts.read"])?;
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.account WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
-    caller.need_of("billing.read", club.ok_or_else(|| Error::not_found("account"))?, "account")?;
+    let club = club.ok_or_else(|| Error::not_found("account"))?;
+    caller.need_of(accounts::shown_by(&mut *app.pool.acquire().await?, id).await?, club, "account")?;
     Ok(Json(
         sqlx::query_as(
             "SELECT i.id, i.membership_id, i.number, i.description, i.issued_on, i.due_on, i.period_from, i.period_to, i.amount_minor, i.open_minor, a.currency::text AS currency

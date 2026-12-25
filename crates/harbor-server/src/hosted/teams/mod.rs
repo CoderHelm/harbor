@@ -272,7 +272,10 @@ impl Teams {
         // A function put to sleep between requests cannot close its connections, so the database does.
         let quiet = if self.parts.jobs { "20min" } else { "60s" };
         let options = self.parts.login.options(self.main(), &team.database).await?;
-        Ok(options.options([("statement_timeout", format!("{seconds}s")), ("idle_session_timeout", quiet.into())]).application_name("harbor"))
+        Ok(options
+            .options([("statement_timeout", format!("{seconds}s")), ("idle_session_timeout", quiet.into())])
+            .options(crate::db::FOR_LISTS)
+            .application_name("harbor"))
     }
 
     /// Writes down who can go to this team, so that the front door can show it to them. Kept as hashes.
@@ -318,6 +321,7 @@ fn checked(options: sqlx::postgres::PgPoolOptions, database: &str) -> sqlx::post
             let database = first.clone();
             Box::pin(async move {
                 if is_its_own(connection, &database).await? {
+                    crate::zones::take_newer(connection).await;
                     return Ok(());
                 }
                 tracing::error!(alarm = "wrong_database", "a connection led to the wrong database and was closed");

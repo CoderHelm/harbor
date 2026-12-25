@@ -2,8 +2,6 @@
 
 How to let Harbor charge cards and bank accounts through your own Adyen account.
 
-> **This has not been tried with Adyen itself.** The adapter is written from Adyen's public documentation (Checkout API version 72) and tested against a stand-in made from it. Go through [Trying it](#trying-it) with a test account of your own before a member is charged.
-
 Card numbers are typed into Adyen's own page and never reach Harbor. Harbor keeps Adyen's reference for the card, its last four digits and the day it expires.
 
 ## What you need from Adyen
@@ -29,6 +27,21 @@ Card numbers are typed into Adyen's own page and never reach Harbor. Harbor keep
 The credential has to have access to every merchant account you name. Leave out every role that is not in this table.
 
 **What the notices should hold.** In the settings of the standard webhook, under **Additional Settings**, tick **Include Shopper Details**, **Include Shopper Interaction**, **Include card info for recurring contract webhook events**, **Add Raw Acquirer Result** and **Include the originalReference for CHARGEBACK_REVERSED webhook events**. Adyen describes all of them as [optional](https://docs.adyen.com/development-resources/webhooks/webhook-types/additional-settings). Without them Harbor cannot say whose card was stored, and cannot show whom your old system charged. With the bank's own refusal code, Harbor can tell a stolen card from an empty account.
+
+**Which webhooks to switch on**
+
+| Webhook at Adyen | Switch it on | Why |
+| --- | --- | --- |
+| Standard webhook, with the events Adyen chose for it | Yes | Payments, refunds, disputes and new reports |
+| In the standard webhook, the event **SETTLED_REVERSED** | Yes, when Adyen pays you by sales day | The money of a payment did not come within 30 days. Adyen does not send it unless you ask |
+| In the standard webhook, the event **REFUND_NOT_CLEARED** | Yes, when Adyen pays you by sales day | Adyen gives you the money of a refund back although the payer has theirs. Harbor lists it and changes nothing |
+| Recurring tokens life cycle events | Yes | Stored cards that were replaced or are gone |
+| ACH notification of change, or the event for it in the standard webhook | For bank debits in the United States | New details of a bank account |
+| Direct debit pending and the other pending webhooks | No | Adyen [lists them](https://docs.adyen.com/development-resources/webhooks/webhook-types#other-webhooks) without an HMAC key, and Harbor refuses what is not signed. Harbor knows from the answer to the charge that a debit is on its way |
+
+Adyen sends nothing [when a payment has settled](https://docs.adyen.com/development-resources/webhooks/webhook-types). Harbor learns that from the settlement details report, so the report is not optional.
+
+A notice Harbor does not know is kept. It is listed under **Billing**, **Unpaid**, **To decide**, as news from the provider, and changes nothing by itself. A line of the report that Harbor does not know is listed under **Billing**, **Payouts** with its amount. A notice or a report that Harbor could not take in after several tries is [kept aside](../running/stuck-payment-work.md), and whoever installed Harbor gets an email.
 
 ## Setting it up
 
@@ -69,7 +82,7 @@ The credential has to have access to every merchant account you name. Leave out 
 | **Refund** | Adyen first says only that it has the request. The refund counts once the `REFUND` notice arrives |
 | **Notices** | The signature is checked over Adyen's eight fields before anything is read. A copy counts once, and any order works |
 | **Payments that fail** | [What follows from each reason](when-a-payment-fails.md) is the same for every provider |
-| **Disputes** | A chargeback on a card opens a dispute. A bank debit that the bank takes back is final |
+| **Disputes** | A chargeback on a card opens a dispute. A bank debit that the bank takes back is final. The last day to answer is read from `defensePeriodEndsAt`, in the chargeback or in the announcement before it. When neither has it, Harbor says that the day was not reported |
 | **Replaced cards** | When a card network sends new details, Harbor reads the stored card at Adyen again and keeps it as the same card. When it says that the card was closed, Harbor charges it no more |
 | **New bank details** | Harbor asks for the account to be added again. The new number in the notice is not kept |
 | **Payouts** | The settlement details report is fetched when its notice arrives, from Adyen's report address and for your account only. Each batch is one payout |
@@ -82,9 +95,9 @@ A member can pay a bill by holding a card to a reader. Add the reader under **Bi
 
 Paying at a reader works while an old system still charges the cards on file, because the member is there and nothing stored is used.
 
-## Trying it
+## Try it with a test account
 
-Use your test account, a test club and people who do not exist. Adyen lists [its test cards](https://docs.adyen.com/development-resources/test-cards-and-credentials/test-card-numbers) with their dates and codes, and [how to ask for a certain refusal](https://docs.adyen.com/development-resources/testing/result-codes/).
+Do this before you charge a member. Use your test account, a test club and people who do not exist. Adyen lists [its test cards](https://docs.adyen.com/development-resources/test-cards-and-credentials/test-card-numbers) with their dates and codes, and [how to ask for a certain refusal](https://docs.adyen.com/development-resources/testing/result-codes/).
 
 1. Try the connection.
 2. Store a card for a person from their billing page. The card should appear within a minute of finishing Adyen's page. If it does not, look at the webhook in Adyen first.
@@ -92,26 +105,19 @@ Use your test account, a test club and people who do not exist. Adyen lists [its
 4. Refund part of it, and see it change from sent to done.
 5. Charge a card that is refused, and see the debt open.
 6. Work out a run for the test club, start it with two people, stop it, and go on.
-7. When a batch has been settled, see the payout under **Billing**, **Payouts**.
+7. If you use card readers, end a payment at one with a refused card and with a cancel. Nothing is taken either time.
+8. When a batch has been settled, see the payout under **Billing**, **Payouts**.
 
-### What to find out before a release
+## When money that was paid out does not come
 
-Adyen's documentation does not answer these. Harbor assumes the worst in each case, and its tests run against a stand-in and not against Adyen. Try them on a test account and write down what you see.
+With [sales day payout](https://docs.adyen.com/account/sales-day-payout#adjustments-to-your-payout) Adyen can pay you before it has the money, and take it back later. The report says so, with or without a notice. Adyen explains each word in its list of [journal types](https://docs.adyen.com/reporting/settlement-reconciliation/transaction-level/settlement-details-report#journal-types).
 
-| Try this | What Harbor assumes |
+| In the report | What Harbor does |
 | --- | --- |
-| Close a payment link (`PATCH` with `expired`) while somebody types a card number, and while their bank asks them to confirm | They may still pay, so what the closing answers is not relied on |
-| Close a link that was just paid | The answer can be wrong. Only asking for the link afterwards counts |
-| Open one link in two tabs and pay in both | Both can be taken. The second is recorded and listed to be given back |
-| Ask for a link again and again after it said `expired` | It could still change within half an hour |
-| See how long after `expired` or `completed` a notice can come | Any time. A late one is always recorded |
-| Pay by bank debit on a link, and see when it goes from `paymentPending` to `completed` | It can take days, and nothing else is charged meanwhile |
-| Ask for a link that ends within minutes | The shortest time is not known, so Harbor asks for the usual 24 hours and closes the link itself |
-| Make a link with the key you use for charges | The key may need one more role |
-| Ask for a charge with a wrong key, a wrong merchant account and a removed card, and look under Transactions each time | The answers 400, 401, 403, 404 and 422 mean that no money moved, except with the error code 704 or the header `transient-error: true`. After any other error nobody knows |
-| End a payment at a reader with a refused card, a cancel and a pulled plug, and look under Transactions each time | The result `Failure` for the payment means that it was not approved and no money moved |
-
-The last two decide whether Harbor may charge again. Try them before any club takes real payments.
+| CaptureFailed, SettledReversed | The payment is listed, once, with the day since when the money is missing. Harbor charges the payer nothing by itself, because the money can still come. You can say that it did not come, with a reason, and then it is owed again |
+| Settled, a second time | The money came after all and counts once. If the payer paid in another way meanwhile, it becomes account credit, and the payment is listed as come twice with both payments named. You decide which one to give back |
+| RefundFailed, RefundedReversed | The refund did not reach the payer. The club holds the money again, as credit of the payer |
+| RefundNotCleared | The line is listed for you. The payer has the money, so the refund stays done. Adyen can take the amount again later |
 
 ## Going live
 

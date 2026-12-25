@@ -24,13 +24,15 @@ Each email has one or two sentences on what to do and a link to a part of this p
 
 ### Failing requests
 
-At least five requests in a minute ended in an error, two minutes in a row.
+At least five requests in a minute ended in an error, two minutes in a row. Requests that were turned away because too many came at once do not count here. They have [an alarm of their own](#refused-requests).
 
 1. Open Harbor yourself and look at **Settings**, **Updates**. If it was updated in the last ten minutes, AWS is already taking the update back.
 2. If not, open the log group `/aws/lambda/harbor-<name>-api` in CloudWatch and search for `ERROR`.
 3. Look whether an alarm about the database rang as well. If it did, begin with that one.
 
-This is the only alarm that takes an update back. Slow answers do not. Everything starts anew in the minutes after an update, so a good release would be slow as well.
+This is the only alarm that takes an update back. Slow answers do not, and neither do requests that were turned away. Everything starts anew in the minutes after an update, so a good release would be slow as well.
+
+A great rush in those ten minutes can still take a good update back, when so many people come at once that Harbor finds no free connection to the database and answers that it is busy. A release that holds connections too long looks just the same. Nothing is lost by it, and installing the update again is safe. Choose a quieter hour.
 
 ### Slow answers
 
@@ -119,7 +121,11 @@ Harbor looks for work that should be done once an hour and writes down what is n
 | --- | --- | --- |
 | `billing_stopped` | A billing run has not moved for two hours | Open the run under **Billing**. If it stands still, look at the log of `worker` |
 | `memberships_late` | Memberships whose day has come were not changed | Search the log of `worker` for `could not be brought up to date` |
+| `zone_rules` | The program and its database do not agree on the clock of a club | [The clock of a club is not certain](updating.md#time-zones) |
 | `events_late` | Your other software has not heard of changes for two hours | Look at the log of `worker` |
+| `who_owes` | The list of who owes was not what the ledger says, and was put right. Nobody was charged by it | The line says which club and how many payers. [Open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
+| `not_banked` | The list of payments that are not in the bank yet was not what the payouts say, and was put right. No money was moved by it | The line says which club and how many rows. [Open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
 | `team_update`, `team_copy`, `team_restore`, `team_end` | Only with many teams: a team could not be updated, copied, put back or thrown away | The line says which team and why |
+| `emergency_sign_in` | The emergency administrator signed in or let staff use a password again, or their two step sign-in was reset | Ask them. If they do not know of it, sign them out under **Settings, Staff** and reset their password |
 | `no_more_teams` | Only with many teams: AWS allows no more of something | The line says of what. Ask AWS for more under **Service Quotas** |
 | `wrong_database` | Only with many teams: a connection led to the wrong database and was closed | Nothing was shown to anybody. [Report it](../SECURITY.md) |

@@ -28,7 +28,7 @@ fn named(payment: Uuid, name: &str, amount: i64, state: &str) -> About {
     let About::Dispute { payment_ref, reason, .. } = dispute(payment, amount, state) else { unreachable!() };
     let provider_ref = if name == "capture" { format!("capture:{payment_ref}") } else { name.into() };
     let code = Some(if name == "capture" { "capture_failed" } else { "R01" }.into());
-    About::Dispute { payment_ref, provider_ref, amount_minor: amount, state: state.into(), reason, code }
+    About::Dispute { payment_ref, provider_ref, amount_minor: amount, state: state.into(), reason, code, answer_by: None }
 }
 
 async fn told(w: &World, about: About) {
@@ -180,7 +180,7 @@ async fn a_payment_that_is_collected_after_all_counts(pool: PgPool) {
         assert_eq!(look.contains("another payment"), case != "nothing else", "{case}: {look}");
         if let Some(retry) = retry {
             let before = w.provider_took().await;
-            payments::loose_ends(&w.app, w.club, None).await.unwrap();
+            payments::loose_ends(&crate::common::program(&w.app).await, w.club, None).await.unwrap();
             assert_eq!(w.provider_took().await, before, "nothing more is taken");
             assert_eq!(w.get(&format!("/v1/payments/{retry}")).await["state"], "missed");
         }
@@ -265,7 +265,7 @@ async fn a_notice_after_the_time_is_over_counts_once_before_and_after_the_decisi
             }
             let after = if news == "open" && decided == Some("not_collected") { PRICE } else { 0 };
             assert_eq!(stand(&w).await, (after, 0), "{case}");
-            harbor::billing::debts::daily(&w.app, w.club).await.unwrap();
+            harbor::billing::debts::daily(&crate::common::program(&w.app).await, w.club).await.unwrap();
             assert_eq!(w.provider_took().await, before, "{case}: nothing is charged by itself");
             w.sound().await;
         }

@@ -1,25 +1,31 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { count, date, many, money, month } from "../../format";
-import { Button, type Column, Failed, LinkButton, List, Loading, Now, Page, Problem, Section } from "../../ui";
+import { count, date, many, money, month, monthName } from "../../format";
+import { Button, type Col, Failed, LinkButton, List, Loading, Now, Page, Problem, Section } from "../../ui";
 import { NobodyCharges } from "./nobody";
 import { type ClubLine, OneClub, useCan, useDo, WhoCan, Wrong } from "./shared";
 
 export const runWord: Record<string, string> = { previewing: "Being worked out", ready: "Ready to look at", running: "Billing now", paused: "Paused", done: "Done", failed: "Could not be worked out", dropped: "Dropped" };
 export const alive = (state: string) => ["previewing", "ready", "running", "paused"].includes(state);
 
-/** With all clubs chosen: the newest run of each, and the first thing that waits there. */
-const newest = () => ({
-  about: `The newest run of each club.`,
-  short: (c: ClubLine) => c.run && <>{month(c.run.period_start, true)}, {(runWord[c.run.state] ?? c.run.state).toLowerCase()}{waiting(c).slice(1).filter((w) => w.n > 0).slice(0, 1).map((w) => <span key={w.say}><br />{w.say}</span>)}</>,
+/** With all clubs chosen: what waits for somebody at each, and how its last run went. */
+const first = (c: ClubLine) => {
+  const run = c.run?.left_over ?? 0;
+  return [...waiting(c), { n: c.late, say: n(c.late, "payment in no payout yet", "payments in no payout yet") }, { n: run, say: n(run, "payer to look at in the newest run", "payers to look at in the newest run") }].find((w) => w.n > 0)?.say;
+};
+const newest = {
+  sort: "-waits,name",
+  views: [{ id: "all", name: "All" }, { id: "waiting", name: "Waiting for somebody", where: ["waits:empty:no"] }],
   columns: [
-    { name: "Newest run", cell: ({ run }) => (run ? <>{month(run.period_start, true)}<small>{runWord[run.state] ?? run.state}</small></> : <span className="quiet">None yet</span>) },
-    { name: "Waits for somebody", cell: (c) => { const [first, ...rest] = waiting(c).slice(1).filter((w) => w.n > 0); return first ? <>{first.say}{rest.length > 0 && <small>and {many(rest.length, "more thing")}</small>}</> : <span className="quiet">Nothing</span>; } },
-    { name: "Payers", right: true, cell: ({ run }) => run && count(run.payers) },
-    { name: "Total", right: true, phone: true, cell: ({ run }) => run && money(run.total_minor, run.currency) },
-  ] satisfies Column<ClubLine>[],
-});
+    { key: "waits", name: "Waiting", width: 90, right: true, sort: "waits", cell: (c) => (c.waits ? count(c.waits) : null) },
+    { key: "first", name: "What to look at first", width: 330, cell: (c) => first(c) ?? <span className="quiet">Nothing</span>, phone: "below" },
+    { key: "month", name: "Last run", width: 160, spare: 2, held: (c) => c.run, cell: ({ run }) => (run ? month(run.period_start, true) : <span className="quiet">None yet</span>) },
+    { key: "state", name: "Status", width: 180, held: (c) => c.run, cell: ({ run }) => run && <span className={run.state === "done" ? "quiet" : run.state === "failed" ? "late" : "stands"}>{runWord[run.state] ?? run.state}</span> },
+    { key: "payers", name: "Payers", width: 100, spare: 1, right: true, held: (c) => c.run, cell: ({ run }) => run && count(run.payers) },
+    { key: "total", name: "Total", width: 150, right: true, held: (c) => c.run, cell: ({ run }) => run && money(run.total_minor, run.currency), phone: "right" },
+  ] satisfies Col<ClubLine>[],
+};
 
 /** The runs of a club, and what waits for somebody. */
 export const Runs = () => <OneClub title="Billing runs" every={newest}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
@@ -61,12 +67,14 @@ function Those({ club }: { club: Schemas["Club"] }) {
   );
 }
 
-/** What waits at a club. Who owes comes first, because the steps for it go on without anybody. */
-function waiting(b: Schemas["Waits"] & { currency: string; left_out: Schemas["LeftOutOfRun"][] }) {
-  const n = (many: number, one: string, more: string) => `${count(many)} ${many === 1 ? one : more}`;
-  const all: { say: string; to: string; more?: string; n: number }[] = [
-    { n: b.debts, say: n(b.debts, "payer owes money", "payers owe money"), more: money(b.debts_minor, b.currency), to: "/owed" },
-    ...b.left_out.map((l) => ({ n: l.payers, say: `${n(l.payers, "payer was", "payers were")} not billed for ${month(l.month)}`, to: `/billing/${l.run_id}?state=held` })),
+type Thing = { say: string; to: string; more?: string; n: number };
+const n = (many: number, one: string, more: string) => `${count(many)} ${many === 1 ? one : more}`;
+
+/** What waits for somebody at a club. */
+function waiting(b: Pick<Schemas["Waits"], "needs_person" | "answer_soon" | "decide" | "write_offs" | "unanswered" | "look" | "unmatched"> & { left_out: Schemas["LeftOutOfRun"][] }) {
+  const all: Thing[] = [
+    ...b.left_out.map((l) => ({ n: l.payers, say: `${n(l.payers, "payer was", "payers were")} not billed for ${monthName(l.month)}`, to: `/billing/${l.run_id}?state=held` })),
+    { n: b.answer_soon, say: `${n(b.answer_soon, "dispute", "disputes")} to answer within three days`, to: "/owed?filter=decide" },
     { n: b.needs_person, say: n(b.needs_person, "payer needs a call", "payers need a call"), to: "/owed?filter=person" },
     { n: b.decide, say: n(b.decide, "payment to decide on", "payments to decide on"), to: "/owed?filter=decide" },
     { n: b.write_offs, say: n(b.write_offs, "write off to approve", "write offs to approve"), to: "/owed?filter=write_off" },
@@ -78,7 +86,8 @@ function waiting(b: Schemas["Waits"] & { currency: string; left_out: Schemas["Le
 }
 
 function Waiting({ overview: b }: { overview: Schemas["BillingOverview"] }) {
-  const rows = waiting(b).filter((r) => r.n > 0);
+  // Who owes comes first. The steps for it go on without anybody.
+  const rows = [{ n: b.debts, say: n(b.debts, "payer owes money", "payers owe money"), more: money(b.debts_minor, b.currency), to: "/owed" } as Thing, ...waiting(b)].filter((r) => r.n > 0);
   if (!rows.length) return <p className="quiet">Nothing right now.</p>;
-  return <List label="Needs attention" rows={rows} id={(r) => r.to} name={(r) => r.say} to={(r) => r.to} columns={[{ name: "Amount", right: true, phone: true, cell: (r) => r.more }]} />;
+  return <List label="Needs attention" rows={rows} id={(r) => r.say} name={(r) => r.say} to={(r) => r.to} columns={[{ name: "Amount", right: true, phone: true, cell: (r) => r.more }]} />;
 }

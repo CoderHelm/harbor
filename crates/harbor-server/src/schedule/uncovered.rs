@@ -8,6 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use harbor_core::cover::{self as choose, Class, Coach, Filled, Found, Held, Suggested, Taught};
+use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::types::Json as Rows;
@@ -223,11 +224,11 @@ async fn suggestions(db: &mut PgConnection, sees: &Option<Vec<Uuid>>, all: &[Ses
             .fetch_all(&mut *db)
             .await?;
     let needs: HashMap<Uuid, (Uuid, i32)> = needs.into_iter().map(|(id, kind, level)| (id, (kind, level))).collect();
-    let zones: HashMap<Uuid, chrono_tz::Tz> = sites.iter().map(|(id, c)| Ok((*id, time::zone(&c.1)?))).collect::<Result<_>>()?;
+    let zones: HashMap<Uuid, Zone> = sites.iter().map(|(id, c)| Ok((*id, time::zone(&c.1)?))).collect::<Result<_>>()?;
     let classes: Vec<Class> = all
         .iter()
         .map(|s| {
-            let zone = zones.get(&s.club_id).copied().unwrap_or(chrono_tz::UTC);
+            let zone = zones[&s.club_id];
             let midnight = s.on_date.and_time(chrono::NaiveTime::MIN);
             let minute = |t| (time::local(zone, t) - midnight).num_minutes() as i32;
             Class {
@@ -281,8 +282,9 @@ async fn suggestions(db: &mut PgConnection, sees: &Option<Vec<Uuid>>, all: &[Ses
         busy.entry(who).or_default().push(Filled { from, to, club });
     }
     let taught: Vec<(Uuid, Uuid, Uuid, i64)> = sqlx::query_as(
-        "SELECT st.instructor_id, s.activity_id, s.club_id, count(*) FROM bookings.session s JOIN bookings.session_staff st ON st.session_id = s.id AND st.removed_at IS NULL
-         WHERE s.club_id = ANY($1) AND s.activity_id = ANY($2) AND s.on_date >= current_date - 57 AND s.starts_at BETWEEN now() - interval '56 days' AND now()
+        "SELECT st.instructor_id, s.activity_id, s.club_id, count(*) FROM (SELECT id, platform.today(id) AS today FROM platform.club WHERE id = ANY($1) OFFSET 0) c
+         JOIN bookings.session s ON s.club_id = c.id AND s.on_date >= c.today - 57 JOIN bookings.session_staff st ON st.session_id = s.id AND st.removed_at IS NULL
+         WHERE s.activity_id = ANY($2) AND s.starts_at BETWEEN now() - interval '56 days' AND now()
            AND s.state = 'published' AND st.role <> 'assistant' GROUP BY 1, 2, 3",
     )
     .bind(&clubs)

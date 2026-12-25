@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { problems } from "./readable";
 import { provider } from "./provider";
 import { signIn } from "./sign-in";
 
@@ -10,8 +10,7 @@ async function works(page: Page, what: string) {
   for (const width of [390, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${what} at ${width}`).toBeLessThanOrEqual(0);
-    const { violations } = await new AxeBuilder({ page }).analyze();
-    expect(violations.map((v) => `${what} ${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+    expect((await problems(page)).map((v) => `${what} ${width}: ${v}`)).toEqual([]);
   }
 }
 const unique = Date.now().toString(36);
@@ -61,10 +60,10 @@ test("a role is copied, changed and deleted", async ({ page }) => {
   await page.getByRole("link", { name: "Copy role" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Add a role" })).toBeVisible();
   await page.getByLabel("Name").fill(`Books ${unique}`);
-  await page.getByLabel("Give back more than the limit, and approve").uncheck();
+  await page.getByLabel("Refund over the limit").uncheck();
   await page.getByRole("button", { name: "Add role" }).click();
   await page.getByRole("link", { name: `Books ${unique}` }).first().click();
-  await expect(page.getByLabel("Give back more than the limit, and approve")).not.toBeChecked();
+  await expect(page.getByLabel("Refund over the limit")).not.toBeChecked();
   await page.getByRole("button", { name: "Delete role" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete role" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Roles" })).toBeVisible();
@@ -97,6 +96,35 @@ test("a permission that is new is offered once", async ({ page }) => {
   await expect(offer).toHaveCount(0);
 });
 
+test("a role that can do more than its work needs gives it back when somebody says so", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/settings/roles");
+  let answered: string[] | undefined;
+  await page.route("**/v1/roles", async (route) => {
+    const got = await route.fetch(), body = await got.json();
+    const desk = body.roles.find((r: { name: string }) => r.name === "Front desk");
+    if (!answered) Object.assign(desk, { permissions: [...desk.permissions, "billing.read", "content.read"], offered_away: ["billing.read", "content.read"] });
+    await route.fulfill({ response: got, json: body });
+  });
+  // The answer is only looked at, so that the role stays as it is for the other tests.
+  await page.route("**/v1/roles/*", async (route) => { answered = route.request().postDataJSON().permissions; await route.fulfill({ status: 200, json: {} }); });
+  await page.reload();
+  const offer = page.getByRole("group", { name: "New for Front desk" });
+  await expect(offer).toContainText("Front desk can do more than this work needs. Take these away?");
+  await expect(offer.getByRole("listitem")).toHaveText(["See billing for the whole club", "See drafts of plans and club hours"]);
+  await works(page, "roles with something to take away");
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.screenshot({ path: `shots/roles-take-away-${width}.png` });
+  }
+  await offer.getByRole("button", { name: "Take away" }).click();
+  await expect(page.getByText("Front desk can no longer: See billing for the whole club, See drafts of plans and club hours.")).toBeVisible();
+  expect(answered).toContain("accounts.read");
+  expect(answered).not.toContain("billing.read");
+  expect(answered).not.toContain("content.read");
+  await expect(offer).toHaveCount(0);
+});
+
 test("what is wrong with a role is said at its field, and the first one has the focus", async ({ page }) => {
   await signIn(page);
   await page.goto("/settings/roles/new");
@@ -106,7 +134,7 @@ test("what is wrong with a role is said at its field, and the first one has the 
   await page.getByLabel("Name").fill(`Empty ${unique}`);
   await page.getByRole("button", { name: "Add role" }).click();
   await expect(page.getByText("Choose at least one thing this role can do.")).toBeInViewport();
-  await expect(page.getByRole("checkbox").first()).toBeFocused();
+  await expect(page.getByRole("group", { name: "Members", exact: true }).getByRole("checkbox", { name: "See", exact: true })).toBeFocused();
 });
 
 test("a key is shown once", async ({ page }) => {

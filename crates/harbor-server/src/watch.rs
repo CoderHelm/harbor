@@ -1,13 +1,14 @@
 //! What nobody would notice by themselves: work that should have been done by now and was not. It is
 //! written to the log with the field `alarm`, and on AWS somebody gets an email. docs/alarms.md says what to do.
 
+use axum::http::StatusCode;
 use serde_json::json;
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer};
 
 use crate::app::App;
 use crate::error::Result;
-use crate::memberships;
+use crate::{memberships, zones};
 
 /// Looks once an hour, after the regular work. It only reads, and a failure stops nothing.
 pub async fn look(app: &App) {
@@ -37,7 +38,7 @@ pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
             "memberships_late",
             format!(
                 "SELECT count(*) FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id
-                 WHERE m.state <> 'ended' AND m.next_on < (now() AT TIME ZONE c.time_zone)::date AND {here}"
+                 WHERE m.state <> 'ended' AND m.next_on < platform.local(now(), c.zone_moments, c.zone_offsets)::date AND {here}"
             ),
         ),
     ];
@@ -49,6 +50,10 @@ pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
         ));
     }
     let mut found = Vec::new();
+    let unsure = zones::unsure(&mut *app.pool.acquire().await?).await?;
+    if !unsure.is_empty() {
+        found.push((zones::UNSURE, unsure.len() as i64));
+    }
     for (what, sql) in asked {
         let how_many: i64 = sqlx::query_scalar(crate::db::fixed(sql)).fetch_one(&app.pool).await?;
         if how_many > 0 {
@@ -73,17 +78,27 @@ impl<S: tracing::Subscriber, F: Fn(String) + 'static> Layer<S> for Count<F> {
         let mut seen = Seen(None);
         event.record(&mut seen);
         let Some(what) = seen.0 else { return };
-        let name = if what == BILLING { BILLING } else { "alarms" };
-        let mut line = json!({
-            "_aws": {
-                "Timestamp": chrono::Utc::now().timestamp_millis(),
-                "CloudWatchMetrics": [{ "Namespace": self.install, "Dimensions": [[]], "Metrics": [{ "Name": name, "Unit": "Count" }] }],
-            },
-            "what": what,
-        });
-        line[name] = json!(1);
-        (self.say)(line.to_string());
+        (self.say)(one(&self.install, if what == BILLING { BILLING } else { "alarms" }, &what));
     }
+}
+
+/// The line that counts one of something, as CloudWatch reads it.
+fn one(install: &str, name: &str, what: &str) -> String {
+    let mut line = json!({
+        "_aws": {
+            "Timestamp": chrono::Utc::now().timestamp_millis(),
+            "CloudWatchMetrics": [{ "Namespace": install, "Dimensions": [[]], "Metrics": [{ "Name": name, "Unit": "Count" }] }],
+        },
+        "what": what,
+    });
+    line[name] = json!(1);
+    line.to_string()
+}
+
+/// The line that counts an answer of 500 or more that Harbor gave itself. The alarm that takes an update back needs
+/// it, because the gateway's own number may hold requests that never reached Harbor.
+pub fn failed(install: &str, status: StatusCode) -> Option<String> {
+    status.is_server_error().then(|| one(install, "failed", status.as_str()))
 }
 
 struct Seen(Option<String>);
@@ -122,5 +137,20 @@ mod tests {
         let of = |name: &str| json!({ "Namespace": "harbor-tidewater", "Dimensions": [[]], "Metrics": [{ "Name": name, "Unit": "Count" }] });
         assert_eq!(counted, [(&json!("events_late"), &of("alarms")), (&json!("billing_work"), &of("billing_work"))]);
         assert_eq!((&said[0]["alarms"], &said[1]["billing_work"]), (&json!(1), &json!(1)));
+    }
+
+    #[test]
+    fn only_an_answer_that_says_harbor_failed_is_counted() {
+        for fine in [200, 304, 403, 409, 429] {
+            assert_eq!(failed("harbor-tidewater", StatusCode::from_u16(fine).unwrap()), None);
+        }
+        for wrong in [500, 503] {
+            let line: Value = serde_json::from_str(&failed("harbor-tidewater", StatusCode::from_u16(wrong).unwrap()).unwrap()).unwrap();
+            assert_eq!((&line["failed"], &line["what"]), (&json!(1), &json!(wrong.to_string())));
+            assert_eq!(
+                line["_aws"]["CloudWatchMetrics"][0],
+                json!({ "Namespace": "harbor-tidewater", "Dimensions": [[]], "Metrics": [{ "Name": "failed", "Unit": "Count" }] })
+            );
+        }
     }
 }

@@ -12,7 +12,7 @@ use adyen_help::{ACCOUNT, files, item, moved};
 use axum::http::StatusCode;
 use billing_help::{World, away_after_the_answer, back_again, paid, world};
 use common::app;
-use harbor::billing::provider::{About, Answer, Ask, Charge, Outcome, RefundOutcome, What, answer};
+use harbor::billing::provider::{About, Answer, Ask, Charge, Gate, Outcome, RefundOutcome, What, answer};
 use harbor::billing::{debts, payments, runs};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
@@ -59,7 +59,7 @@ async fn stand(w: &World) -> (i64, i64) {
 async fn pass(w: &World, days: i32) {
     sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
     sqlx::query("UPDATE billing.payment SET tried_on = tried_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
-    debts::daily(&w.app, w.club).await.unwrap();
+    debts::daily(&crate::common::program(&w.app).await, w.club).await.unwrap();
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -159,7 +159,7 @@ async fn a_question_that_is_refused_never_says_that_nothing_was_taken() {
         for (what, unknown) in [(What::ChargeState(new.clone()), true), (What::Charge(old.clone()), true), (What::Charge(new.clone()), false)] {
             let ask =
                 Ask { id: Uuid::now_v7(), provider_account: Uuid::now_v7(), provider: provider.into(), key_name: "missing".into(), settings: json!({}), what };
-            let said = answer(&files, &HashMap::new(), &ask).await;
+            let said = answer(&files, &HashMap::new(), &ask, &Gate::open()).await.unwrap();
             assert_eq!(matches!(said, Answer::Unknown { .. }), unknown, "{provider}");
             assert_eq!(matches!(said, Answer::Refused { .. }), !unknown, "{provider}");
         }
@@ -203,7 +203,7 @@ async fn cash_is_not_taken_beside_a_card_payment_without_an_answer(pool: PgPool)
     // The card payment was saved and never asked for. It would work now, but nothing is owed any more.
     sqlx::query("UPDATE billing.payment_method SET token_ref = 'tok_good'").execute(&w.pool).await.unwrap();
     sqlx::query("UPDATE billing.payment SET state = 'sent' WHERE id = $1").bind(card).execute(&w.pool).await.unwrap();
-    payments::loose_ends(&w.app, w.club, None).await.unwrap();
+    payments::loose_ends(&crate::common::program(&w.app).await, w.club, None).await.unwrap();
     assert_eq!((w.provider_took().await, stand(&w).await), (0, (0, 0)));
     assert_eq!(w.get(&format!("/v1/payments/{card}")).await["state"], "missed");
     w.sound().await;
@@ -362,7 +362,7 @@ async fn a_run_that_showed_no_way_to_pay_looks_for_none(pool: PgPool) {
     let how = "SELECT i.how FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1 ORDER BY i.how";
     assert_eq!(w.text(how).await, ["card", "none"]);
     w.say_start(run).await;
-    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
     assert_eq!((tries(&w).await, w.owes(0).await, w.owes(1).await), (1, PRICE, 0));
     w.sound().await;
 }
@@ -484,7 +484,7 @@ async fn every_way_to_pay_a_bill_takes_it_once(pool: PgPool) {
     w.done("POST", &format!("/v1/invoices/{plan}/installments"), parts).await;
     w.done("POST", "/v1/payments", pay("cash", plan, 4_000)).await;
     let before = tries(&w).await;
-    debts::installments(&w.app, w.club).await.unwrap();
+    debts::installments(&crate::common::program(&w.app).await, w.club).await.unwrap();
     assert_eq!((tries(&w).await, w.credit(0).await), (before, 0));
     w.sound().await;
 }
@@ -500,7 +500,7 @@ async fn a_charge_that_leaves_late_is_not_sent_for_a_bill_paid_meanwhile(pool: P
     // The card would work now, and the charge was saved and never sent.
     sqlx::query("UPDATE billing.payment_method SET token_ref = 'tok_good'").execute(&w.pool).await.unwrap();
     sqlx::query("UPDATE billing.payment SET state = 'sent' WHERE id = $1").bind(card).execute(&w.pool).await.unwrap();
-    payments::loose_ends(&w.app, w.club, None).await.unwrap();
+    payments::loose_ends(&crate::common::program(&w.app).await, w.club, None).await.unwrap();
     assert_eq!((w.provider_took().await, w.owes(0).await), (0, PRICE));
     assert_eq!(w.get(&format!("/v1/payments/{card}")).await["state"], "missed");
     w.sound().await;
@@ -674,11 +674,11 @@ async fn an_answer_that_could_not_be_written_down_is_never_called_nothing(pool: 
     assert_eq!(w.provider_took().await, 5_000);
     // Pressed again, and then a night in which it still cannot be written.
     assert_eq!(w.ask("POST", "/v1/payments", pay.clone()).await.status, StatusCode::CONFLICT);
-    assert!(payments::loose_ends(&w.app, w.club, None).await.is_err());
+    assert!(payments::loose_ends(&crate::common::program(&w.app).await, w.club, None).await.is_err());
     assert_eq!((tries(&w).await, w.provider_took().await, w.owes(0).await), (1, 5_000, 5_000));
     can_write(&w.pool, "billing.payment").await;
     for _ in 0..2 {
-        payments::loose_ends(&w.app, w.club, None).await.unwrap();
+        payments::loose_ends(&crate::common::program(&w.app).await, w.club, None).await.unwrap();
     }
     assert_eq!((tries(&w).await, w.provider_took().await, w.owes(0).await, w.credit(0).await), (1, 5_000, 0, 0));
 
@@ -691,7 +691,7 @@ async fn an_answer_that_could_not_be_written_down_is_never_called_nothing(pool: 
     assert_eq!(refund(&w, payment, Some(3_001)).await, StatusCode::UNPROCESSABLE_ENTITY, "what is on its way back is not left to give");
     can_write(&w.pool, "billing.refund").await;
     for _ in 0..2 {
-        payments::loose_ends(&w.app, w.club, None).await.unwrap();
+        payments::loose_ends(&crate::common::program(&w.app).await, w.club, None).await.unwrap();
     }
     let refunds: Vec<(String, i64)> = sqlx::query_as("SELECT state, amount_minor FROM billing.refund").fetch_all(&w.pool).await.unwrap();
     assert_eq!(refunds, [("done".to_string(), 2_000)]);
@@ -722,7 +722,7 @@ async fn a_change_of_the_database_under_a_server_at_work_costs_nobody_a_charge(p
     let payments::Began::Asked(_, ask) = payments::begin_charge(&mut tx, &payer, want).await.unwrap() else { panic!("nothing is in the way") };
     tx.commit().await.unwrap();
     new_shape(&pool, "address").await;
-    payments::send(&w.app, *ask).await.unwrap();
+    payments::send(&crate::common::program(&w.app).await, *ask).await.unwrap();
     assert_eq!((w.provider_took().await, w.owes(0).await, tries(&w).await), (9_000, 0, 3));
     w.sound().await;
 }
@@ -750,7 +750,7 @@ async fn the_button_of_a_debt_never_calls_a_charge_nothing(pool: PgPool) {
     assert!(said.status == StatusCode::OK && said.body["debt"].is_object(), "{} {}", said.status, said.body);
     assert_eq!(w.ask("POST", &buttons[0], json!({})).await.status, StatusCode::CONFLICT);
     can_write(&w.pool, "billing.payment").await;
-    payments::loose_ends(&w.app, w.club, None).await.unwrap();
+    payments::loose_ends(&crate::common::program(&w.app).await, w.club, None).await.unwrap();
     assert_eq!((w.owes(0).await, w.credit(0).await, w.provider_took().await), (0, 0, PRICE));
     // It is written down, and only the last look at the debt fails.
     away_after_the_answer(&w.pool, "debt_case").await;

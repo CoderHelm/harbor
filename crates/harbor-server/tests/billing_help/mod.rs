@@ -55,7 +55,7 @@ pub async fn change(w: &World, n: usize, on: NaiveDate, what: What) -> Uuid {
 /// As soon as an answer of a provider is written down, this table can no longer be read.
 pub async fn away_after_the_answer(pool: &PgPool, table: &str) {
     let sql = format!(
-        "CREATE FUNCTION public.away() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN ALTER TABLE billing.{table} RENAME TO away; RETURN NULL; END $$;
+        "CREATE FUNCTION public.away() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN ALTER TABLE billing.{table} RENAME TO away; RETURN NULL; END $$;
          CREATE TRIGGER away AFTER UPDATE ON billing.provider_ask FOR EACH ROW EXECUTE FUNCTION public.away()"
     );
     sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(pool).await.unwrap();
@@ -178,7 +178,7 @@ impl World {
     pub async fn looked_at(&self, month: NaiveDate, compare: bool) -> Uuid {
         let run = self.done("POST", "/v1/billing/runs", json!({ "club_id": self.club, "month": month, "compare": compare })).await;
         let id = run["id"].as_str().unwrap().parse().unwrap();
-        harbor::billing::runs::preview(&self.app, id).await.unwrap();
+        harbor::billing::runs::preview(&crate::common::program(&self.app).await, id).await.unwrap();
         id
     }
 
@@ -197,7 +197,7 @@ impl World {
     /// Bills the month from the preview to the end.
     pub async fn billed(&self) -> Uuid {
         let id = self.started().await;
-        assert!(harbor::billing::runs::bill(&self.app, id, None).await.unwrap());
+        assert!(harbor::billing::runs::bill(&crate::common::program(&self.app).await, id, None).await.unwrap());
         id
     }
 
@@ -239,8 +239,14 @@ impl World {
         sum
     }
 
-    /// What has to be true whatever happened: the ledger is even, and says the provider holds what it took.
+    /// What has to be true whatever happened, in the books and on the pages of somebody who is signed in.
     pub async fn sound(&self) {
+        self.books_are_sound().await;
+        self.clubs_are_told_right().await;
+    }
+
+    /// The ledger is even, and says the provider holds what it took. Nobody has to be signed in for it.
+    pub async fn books_are_sound(&self) {
         assert_eq!(self.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1").await, 0, "the ledger is even");
         assert_eq!(
             self.number(
@@ -260,12 +266,36 @@ impl World {
             "the parts of all payers come to the whole, once"
         );
         assert_eq!(self.unnamed().await, 0, "everybody is billed, excused or listed");
+        assert_eq!(self.number("SELECT count(*) FROM billing.owing_off($1)").await, 0, "the list of who owes is what the ledger says");
         // Invoice numbers run from one without a hole.
         assert_eq!(
             self.number("SELECT coalesce(max(number) - count(*), 0)::bigint FROM billing.invoice WHERE club_id = $1 AND kind = 'invoice'").await,
             0,
             "no number is missing"
         );
+    }
+
+    /// The pages over all clubs say what is found by reading everything.
+    pub async fn clubs_are_told_right(&self) {
+        let slow: Value = sqlx::query_scalar(include_str!("every_club.sql")).bind(vec![self.club]).fetch_one(&self.pool).await.unwrap();
+        let all = self.get("/v1/billing/clubs").await;
+        let line = all.as_array().unwrap().iter().find(|c| c["club_id"] == json!(self.club)).unwrap();
+        for (name, value) in slow.as_object().unwrap() {
+            assert_eq!(&line[name], value, "{name} of a club");
+        }
+        let page = self.get(&format!("/v1/billing/clubs/page?where=id:any:{}", self.club)).await;
+        let row = &page["rows"][0];
+        for (name, value) in row.as_object().unwrap() {
+            assert!(["id", "name", "waits"].contains(&name.as_str()) || &line[name] == value, "{name} on the page: {value}, {}", line[name]);
+        }
+        // The numbers are the lists behind them.
+        let calls = self.get(&format!("/v1/billing/debts?club_id={}&filter=person", self.club)).await;
+        assert_eq!(calls["count"], line["needs_person"], "payers who need a call");
+        let look = self.get(&format!("/v1/payments?club_id={}&state=look&limit=200", self.club)).await["payments"].as_array().unwrap().len();
+        assert_eq!(Some(look as i64), line["look"].as_i64(), "payments to look at");
+        let named = row["left_out"].as_array().is_some_and(|l| !l.is_empty());
+        assert!(!named || row["waits"].as_i64() > Some(0), "a payer is named and not counted: {row}");
+        assert_eq!(self.number("SELECT billing.mend_banked($1)").await, 0, "the list of payments that are not in the bank is what the payouts say");
     }
 
     /// Memberships a finished run says nothing about.
@@ -310,7 +340,7 @@ impl World {
             .header("x-demo-signature", signature)
             .body(axum::body::Body::from(body))
             .unwrap();
-        harbor::app::router(self.app.clone()).oneshot(r).await.unwrap().status()
+        harbor::app::router(crate::common::program(&self.app).await).oneshot(r).await.unwrap().status()
     }
 
     /// The payment an account made last, as (id, state, the provider's reference).
@@ -322,6 +352,28 @@ impl World {
             .unwrap()
     }
 }
+
+/// Holds a payer, as whoever records an answer does, and then what `next` takes. `other` has to wait for the payer, and
+/// hold nothing of theirs until then.
+pub async fn payer_first<T>(pool: &PgPool, payer: Uuid, next: &'static str, id: Uuid, other: impl Future<Output = T>) -> T {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(payer).execute(&mut *tx).await.unwrap();
+    let answer = async {
+        let waits = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')";
+        for n in 0.. {
+            if sqlx::query_scalar(waits).fetch_one(pool).await.unwrap() {
+                break;
+            }
+            assert!(n < 200, "nobody waited for the payer");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        sqlx::query(next).bind(id).execute(&mut *tx).await.expect("the payer is taken first");
+        tx.commit().await.unwrap();
+    };
+    tokio::join!(other, answer).0
+}
+
+pub const THE_PAYMENT: &str = "SELECT 1 FROM billing.payment WHERE id = $1 FOR UPDATE NOWAIT";
 
 pub fn paid(id: Uuid, amount_minor: i64) -> About {
     let provider_ref = format!("demo_{}", id.simple());
@@ -336,6 +388,7 @@ pub fn dispute(id: Uuid, amount_minor: i64, state: &str) -> About {
         state: state.into(),
         reason: Some("not recognized".into()),
         code: None,
+        answer_by: None,
     }
 }
 

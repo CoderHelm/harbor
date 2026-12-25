@@ -137,3 +137,43 @@ async fn a_payment_is_late_only_where_payouts_are_reported(pool: PgPool) {
     assert_eq!((w.owes(2).await, w.get("/v1/billing/debts").await["count"].as_i64()), (0, Some(0)));
     w.sound().await;
 }
+
+/// Harbor works in the database as a user who may delete only where src/grants.sql says so.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_program_itself_keeps_the_list_of_what_is_not_in_the_bank(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let open = async || w.number("SELECT count(*) FROM billing.not_banked WHERE club_id = $1").await;
+    let usual = "SELECT count(*) FROM billing.payout_usual u JOIN billing.provider_account v ON v.id = u.provider_account_id WHERE v.club_id = $1";
+    let usual_is_a_day =
+        "SELECT count(*) FROM billing.payout_usual u JOIN billing.provider_account v ON v.id = u.provider_account_id WHERE v.club_id = $1 AND u.days = 1";
+    w.billed().await;
+    assert_eq!((open().await, w.number(usual).await), (2, 0));
+    let payout = |n: &str, provider_ref: &str| Payout {
+        provider_ref: format!("po_{n}"),
+        arrived_on: today(),
+        net_minor: 12_555,
+        currency: "USD".into(),
+        lines: vec![PayoutLine {
+            line_ref: n.into(),
+            kind: "payment".into(),
+            provider_ref: Some(provider_ref.into()),
+            payment_ref: None,
+            gross_minor: 12_900,
+            fee_minor: 345,
+        }],
+    };
+    // Nobody knows the payment of the first one, so it says nothing about how long a payout takes.
+    assert_eq!(w.notice(About::Payouts(vec![payout("1", "demo_nobody")]), "1").await, 200);
+    assert_eq!((w.number("SELECT count(*) FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id WHERE v.club_id = $1").await, open().await, w.number(usual).await), (1, 2, 0));
+    assert_eq!(w.notice(About::Payouts(vec![payout("2", &w.last(0).await.2.unwrap())]), "2").await, 200);
+    assert_eq!((open().await, w.number(usual).await), (1, 1));
+
+    // The daily work finds rows that are wrong and puts them right, as the same user.
+    let wrong = "INSERT INTO billing.not_banked SELECT id, club_id, true, provider_account_id, now(), platform.today(club_id) FROM billing.payment WHERE account_id = $1";
+    sqlx::query(wrong).bind(w.accounts[0]).execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payout_usual SET days = 40").execute(&w.pool).await.unwrap();
+    assert_eq!(open().await, 2);
+    harbor::billing::daily(&common::program(&w.app).await).await;
+    assert_eq!((open().await, w.number(usual_is_a_day).await), (1, 1));
+    w.sound().await;
+}

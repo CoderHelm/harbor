@@ -350,6 +350,10 @@ async fn whoever_was_away_is_not_paid_and_whoever_taught_is(pool: PgPool) {
         rows.as_array().unwrap().iter().map(|r| (r["instructor"].as_str().unwrap(), &r["starts_local"].as_str().unwrap()[..10])).collect();
     let (first, third) = (day(-8), day(-6));
     assert_eq!(paid, [("Maya", third.as_str()), ("Omar", first.as_str())]);
+    let report = t.get(&format!("/v1/reports/coaches?from={}&to={}", day(-9), day(-3))).await;
+    assert_eq!(report["total"]["minutes"], 120, "the reports count what payroll pays");
+    let behind = t.get(&format!("/v1/reports/rows/page?number=taught&from={}&day={}&by=coach&key={}", day(-9), day(-3), t.coaches[0])).await;
+    assert_eq!(behind["rows"].as_array().unwrap().len(), 1);
 
     // Coming back sooner never pays for what was missed. Only a manager says that an absence that is over was a mistake.
     let missed = id(&all[1]);

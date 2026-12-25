@@ -21,7 +21,7 @@ use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
-const KEY: &str = "booking:";
+pub(super) const KEY: &str = "booking:";
 
 fn key(booking: Uuid) -> String {
     format!("{KEY}{booking}")
@@ -45,7 +45,7 @@ pub(super) struct Fee {
     /// The own payer of the membership they came with. Empty when no person pays for them.
     pub account_id: Option<Uuid>,
     pub membership_id: Option<Uuid>,
-    club_id: Uuid,
+    pub club_id: Uuid,
     /// `not_billed` when the next bill has it, or why it never will by itself.
     reason: String,
 }
@@ -282,7 +282,7 @@ pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     if fee.reason == "not_billed" {
         return Err(Error::conflict("This fee comes with the next bill by itself."));
     }
-    let club = settings::club(tx, fee.club_id).await?;
+    let club = settings::to_bill(tx, fee.club_id).await?;
     let (line, why) = (fee.line(&club), fee.reason.clone());
     let (account, _) = with_payers(tx, &club, vec![fee]).await?.remove(0);
     let payer = hold(tx, account).await?;
