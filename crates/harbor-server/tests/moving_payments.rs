@@ -1909,6 +1909,76 @@ async fn whoever_paid_the_old_system_first_is_held_back_and_listed(pool: PgPool)
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_that_fits_two_clubs_holds_both_until_a_person_says_whose_it_was(pool: PgPool) {
+    let m = moved(app(pool), files(2), 2).await;
+    m.proved().await;
+    assert_eq!(m.take_over().await.status, StatusCode::OK);
+    // The same person pays at another club, with a card of its own and one name at the provider.
+    let far = billing_help::club(m.app.clone(), "b", &["good"]).await;
+    for sql in [
+        "UPDATE billing.provider_account SET state = 'off' WHERE club_id = $1",
+        "INSERT INTO platform.run_by (id, club_id, area, runner, charge_from) VALUES (gen_random_uuid(), $1, 'payments', 'here', now() - interval '1 hour')",
+        // Its first run, which begins with a small group, is behind it.
+        "INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, approved_by, started_by, started_at, finished_at)
+         VALUES (gen_random_uuid(), $1, '2020-01-01', '2020-01-31', 'done', '{}', '{}', '{}', now(), now())",
+        "UPDATE billing.payment_method SET provider = 'adyen', payer_ref = 'SHOP1' WHERE account_id IN (SELECT id FROM billing.account WHERE club_id = $1)",
+    ] {
+        sqlx::query(sql).bind(far.club).execute(&m.pool).await.unwrap();
+    }
+    m.fake.switch_on(&m.pool, far.club, ACCOUNT, &["card"]).await;
+    m.fake.holds(ACCOUNT, "SHOP1", "tok_good_b0", "2002");
+    let near = m.account(1).await;
+    for _ in 0..2 {
+        assert_eq!(m.notice(&[there(1, "NEW1", chrono::Utc::now())]).await, StatusCode::OK);
+    }
+
+    let all = m.get("/v1/billing/paid-there").await;
+    let [paid] = all.as_array().unwrap().as_slice() else { panic!("{} on the list", all.as_array().unwrap().len()) };
+    let mut fits: Vec<&str> = paid["fits"].as_array().unwrap().iter().map(|f| f["account_id"].as_str().unwrap()).collect();
+    fits.sort_unstable();
+    let mut both = [near.to_string(), far.accounts[0].to_string()];
+    both.sort();
+    assert!(fits == both && paid["account_id"].is_null() && paid["fits_elsewhere"] == false, "one entry for both");
+    assert_eq!(m.get("/v1/billing/notices").await, json!([]), "and not on another list as well");
+    let events = "SELECT count(*) FROM platform.outbox_event WHERE type = 'old_payment.needs_a_person'";
+    assert_eq!(m.number(events).await, 1);
+
+    // Neither club charges.
+    m.first_run().await;
+    far.billed().await;
+    harbor::billing::daily(&crate::common::program(&m.app).await).await;
+    assert_eq!(payers_here(&m).await, ["SHOP2"]);
+
+    // Whoever works at one club is not told at which other one somebody is a member.
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Books', '{billing.read,billing.write}')").execute(&m.pool).await.unwrap();
+    let books = Browser::staff(&m.app, "bo@example.com", &[("Books", Some(vec![far.club]))]).await;
+    let seen = books.get("/v1/billing/paid-there").await.body;
+    assert!(seen[0]["fits"].as_array().unwrap().len() == 1 && seen[0]["fits_elsewhere"] == true, "one that they see, and that there is more");
+    let hidden = [m.club.to_string(), near.to_string()];
+    assert!(!hidden.iter().any(|h| seen.to_string().contains(h)), "the other club shows");
+    let path = format!("/v1/old-payments/{}/what-for", paid["id"].as_str().unwrap());
+    let theirs = books.post(&path, json!({ "days": [], "account_id": near, "reason": "Not ours" })).await;
+    assert_eq!(theirs.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(!hidden.iter().any(|h| theirs.body.to_string().contains(h)), "the answer names it");
+
+    // Somebody has to say whose it was. The days of a membership say it too.
+    assert_eq!(m.ask("POST", &path, json!({ "days": [], "reason": "Asked" })).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (first, last) = month();
+    let membership: Uuid = sqlx::query_scalar("SELECT id FROM memberships.membership WHERE account_id = $1").bind(near).fetch_one(&m.pool).await.unwrap();
+    let body = json!({ "days": [{ "membership_id": membership, "from": first, "to": last }], "reason": "Asked the old system" });
+    m.done("POST", &path, body.clone()).await;
+    assert_eq!(m.ask("POST", &path, body).await.status, StatusCode::CONFLICT, "said once");
+    let whose: Option<Uuid> = sqlx::query_scalar("SELECT account_id FROM billing.old_payment WHERE payment_ref = 'NEW1'").fetch_one(&m.pool).await.unwrap();
+    assert!(whose == Some(near), "it belongs to the payer who was named");
+    assert_eq!(m.get("/v1/billing/paid-there").await, json!([]));
+
+    another_run(&m).await;
+    far.billed().await;
+    assert_eq!(payers_here(&m).await, ["SHOP1", "SHOP2"]);
+    assert_eq!(far.number("SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state = 'paid'").await, 1, "the other club took its own month");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn whoever_paid_both_systems_is_listed_the_same_day(pool: PgPool) {
     let m = moved(app(pool), files(2), 2).await;
     m.proved().await;

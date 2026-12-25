@@ -293,6 +293,16 @@ impl World {
         for (name, value) in row.as_object().unwrap() {
             assert!(["id", "name", "waits"].contains(&name.as_str()) || &line[name] == value, "{name} on the page: {value}, {}", line[name]);
         }
+        let books: Value = sqlx::query_scalar(
+            "SELECT jsonb_build_object('collected_minor', coalesce(sum(l.amount_minor) FILTER (WHERE l.kind IN ('payment', 'refund') AND l.entry_date >= date_trunc('month', now() AT TIME ZONE c.time_zone)::date), 0)::bigint,
+               'on_the_way_minor', coalesce(sum(l.amount_minor) FILTER (WHERE l.ledger_code IN ('clearing', 'undeposited')), 0)::bigint)
+             FROM billing.ledger_line l JOIN platform.club c ON c.id = $1 WHERE l.club_id = $1 AND l.ledger_code IN ('clearing', 'undeposited', 'bank', 'unmatched')",
+        )
+        .bind(self.club)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        assert_eq!(self.get(&format!("/v1/billing?club_id={}&sums=true", self.club)).await["sums"], books, "what the books say of the money");
         // The numbers are the lists behind them.
         let calls = self.get(&format!("/v1/billing/debts?club_id={}&filter=person", self.club)).await;
         assert_eq!(calls["count"], line["needs_person"], "payers who need a call");

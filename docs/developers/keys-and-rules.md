@@ -19,7 +19,7 @@ curl -H "X-Api-Key: $HARBOR_KEY" $HARBOR/v1/clubs
 
 Make one under **Settings**, **API keys**. Give it the name of the program, a day it expires, its clubs and its permissions. A new key starts with one club and can only see the schedule. Tick more only when the program needs it. You see the key once, because Harbor does not keep it. To stop a key, press **Turn off** beside it. It stops at once.
 
-![Making a key: its name, when it expires and the clubs](../images/key-light.webp)
+![Making a key: its name, when it expires and the clubs](../images/key-wide-light.webp)
 
 A key that can change something or see something sensitive needs a last day, at most one year away. Make a new one before that day and swap it in. Any other key can go without. The form marks what is sensitive. A key made before this rule keeps working until you turn it off, and the list shows it with **No end date**.
 

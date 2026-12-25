@@ -11,7 +11,7 @@ use chrono::{DateTime, Months, NaiveDate, Utc};
 use harbor_core::paying::{Expected, Finding, Listed, judge};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{FromRow, PgConnection};
+use sqlx::{Connection, FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -172,6 +172,7 @@ pub async fn heard(tx: &mut PgConnection, run: Uuid, ask: Uuid, look: &Look, sai
     sqlx::query(
         "UPDATE billing.payment_method m SET proof = r.finding, proved_at = now(), proof_found = r.found, expires_on = coalesce(r.expires_on, m.expires_on), last_four = coalesce(m.last_four, r.last_four),
            label = coalesce(m.label, r.label), same_account = coalesce(r.same_account, m.same_account), updated_at = now(),
+           works_at = CASE WHEN r.finding = 'matched' THEN billing.place((SELECT club_id FROM billing.account WHERE id = m.account_id), m.provider, m.kind) ELSE m.works_at END,
            finished = CASE WHEN m.finished_cause = 'expired' AND r.expires_on > platform.today((SELECT club_id FROM billing.account WHERE id = m.account_id)) THEN NULL ELSE m.finished END,
            finished_cause = CASE WHEN m.finished_cause = 'expired' AND r.expires_on > platform.today((SELECT club_id FROM billing.account WHERE id = m.account_id)) THEN NULL ELSE m.finished_cause END
          FROM jsonb_to_recordset($1) r(method uuid, finding text, found jsonb, expires_on date, last_four text, label text, same_account text) WHERE m.id = r.method",
@@ -312,7 +313,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
                 "INSERT INTO billing.proof_item (run_id, method_id, provider_account_id, payer_ref, state, finding)
                  SELECT $1, m.id, p.id, m.payer_ref, CASE WHEN m.payer_ref IS NULL THEN 'done' ELSE 'new' END, CASE WHEN m.payer_ref IS NULL THEN 'no_payer' END
                  FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id JOIN billing.provider_account p ON p.club_id = a.club_id AND p.provider = m.provider AND p.state = 'on' AND m.kind = ANY(p.kinds)
-                 WHERE a.club_id = $2 AND m.ended_at IS NULL AND (NOT $3 OR m.proof IS DISTINCT FROM 'matched')",
+                 WHERE a.club_id = $2 AND m.ended_at IS NULL AND (NOT $3 OR m.proof IS DISTINCT FROM 'matched' OR billing.stored_elsewhere(m))",
             )
             .bind(run)
             .bind(id)
@@ -520,9 +521,10 @@ pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         };
         let expected = Expected { token: one.token.clone(), kind: one.kind.clone(), last_four: one.last_four.clone() };
         let proof = judge(&expected, std::slice::from_ref(&one), next_run.unwrap_or(today), today).0;
+        let mut saving = Connection::begin(&mut **tx).await?;
         let done = sqlx::query(
-            "UPDATE billing.payment_method m SET token_ref = $2, kind = $3, label = $4, last_four = $5, expires_on = $6, proof = $7, proved_at = now(), proof_found = NULL, version = version + 1, updated_at = now()
-             WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM billing.payment_method o WHERE o.provider = m.provider AND o.token_ref = $2 AND o.id <> m.id)",
+            "UPDATE billing.payment_method m SET token_ref = $2, kind = $3, label = $4, last_four = $5, expires_on = $6, proof = $7, proved_at = now(), proof_found = NULL, version = version + 1, updated_at = now(),
+               works_at = billing.place($8, m.provider, $3) WHERE id = $1",
         )
         .bind(method)
         .bind(&one.token)
@@ -531,12 +533,18 @@ pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         .bind(&one.last_four)
         .bind(one.expires_on)
         .bind(proof.code())
-        .execute(&mut **tx)
-        .await?
-        .rows_affected();
-        if done == 0 {
-            out.left.push(method);
-            continue;
+        .bind(id)
+        .execute(&mut *saving)
+        .await;
+        match done {
+            Ok(_) => saving.commit().await?,
+            // Somebody else has it.
+            Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => {
+                saving.rollback().await?;
+                out.left.push(method);
+                continue;
+            }
+            Err(e) => return Err(e.into()),
         }
         out.fixed += 1;
         audit(tx, &actor, "payment_method.reference_fixed", ("account", account), person, None, Some(json!({ "label": one.label, "with_id": method }))).await?;

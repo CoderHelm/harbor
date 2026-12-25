@@ -1200,7 +1200,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. Only a person can.
+         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["waiveBookingFee"];
@@ -3062,7 +3062,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. Only a person can.
+         * Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["creditInvoice"];
@@ -4190,7 +4190,8 @@ export interface paths {
         put?: never;
         /**
          * Say what a payment was for that the old system took beside Harbor. Days that Harbor has billed
-         *     already are refused: then one of the two has to be given back.
+         *     already are refused: then one of the two has to be given back. A payment that fits several payers
+         *     belongs to the one you name, and Harbor goes on charging the others.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sayWhatOldPaymentWasFor"];
@@ -6716,6 +6717,7 @@ export interface components {
             nobody_charges?: components["schemas"]["NobodyCharges"] | null;
             returns?: components["schemas"]["ReturnRate"] | null;
             runs: components["schemas"]["RunRow"][];
+            sums?: components["schemas"]["BookSums"] | null;
         };
         BillingProof: {
             by: string;
@@ -6797,6 +6799,19 @@ export interface components {
             count: number;
             problem: string;
         };
+        /** @description What the books say of the money. They are read for it, so it is only there for whoever asks with `sums=true`. */
+        BookSums: {
+            /**
+             * Format: int64
+             * @description Taken this month, less what was given back.
+             */
+            collected_minor: number;
+            /**
+             * Format: int64
+             * @description Taken and not in the bank yet.
+             */
+            on_the_way_minor: number;
+        };
         /** @description A fee for a late cancel or a no show that something is still to be done about. */
         BookingFee: {
             /**
@@ -6823,6 +6838,8 @@ export interface components {
              *     Harbor never bills the three in the middle by itself. Somebody bills them once, or lets them go.
              */
             reason: string;
+            /** @description Why one that is to be given back has to wait, and what settles it: what was paid for the bill is disputed or on its way back. */
+            waits?: string | null;
             /** @description The class or court. */
             what: string;
         };
@@ -8818,6 +8835,24 @@ export interface components {
             /** @description `matched`, `expired`, `expiring`, `other_last_four`, `other_reference`, `several`, `wrong_account`, `not_for_subscriptions`, `not_found`, `no_payer`, or `new` when it was not looked up yet. */
             finding: string;
         };
+        /** @description A payer that a payment of the old system may be from. */
+        Fits: {
+            /** Format: uuid */
+            account_id: string;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: int64 */
+            harbor_amount_minor?: number | null;
+            /**
+             * Format: uuid
+             * @description What Harbor took, or is about to take, from this payer within a month of it.
+             */
+            harbor_payment_id?: string | null;
+            payer?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+        };
         Fix: {
             /** Format: uuid */
             method_id: string;
@@ -9413,6 +9448,11 @@ export interface components {
         Invoice: components["schemas"]["InvoiceRow"] & {
             bill_from: Record<string, never>;
             bill_to: Record<string, never>;
+            /**
+             * Format: int64
+             * @description The most that a credit note can take off now. Less than what is left of the invoice while some of what was paid may still go.
+             */
+            can_come_off_minor: number;
             /** Format: uuid */
             club_id: string;
             credit_notes: components["schemas"]["CreditNote"][];
@@ -9420,6 +9460,16 @@ export interface components {
             credited_minor: number;
             /** Format: uuid */
             credits_id?: string | null;
+            /**
+             * Format: int64
+             * @description Paid, and disputed by the payer. It can come off once the dispute has ended.
+             */
+            disputed_minor: number;
+            /**
+             * Format: int64
+             * @description Paid, and in a refund on its way. It can come off once the refund has gone out or has failed.
+             */
+            going_back_minor: number;
             installments: components["schemas"]["Installment"][];
             lines: components["schemas"]["InvoiceLine"][];
             /** Format: int64 */
@@ -10204,6 +10254,8 @@ export interface components {
             reason: string;
         };
         Method: {
+            /** @description The payer has the same one at another club as well. */
+            also_elsewhere: boolean;
             expired: boolean;
             /** Format: date */
             expires_on?: string | null;
@@ -10223,6 +10275,8 @@ export interface components {
         MethodAction: {
             /** @description `use` to make it the usual one, or `remove`. */
             action: string;
+            /** @description With `remove`, also at the payer's other clubs that have it and where you may change it. Without this it stays there and is charged there. */
+            everywhere?: boolean;
             /**
              * Format: uuid
              * @description With `remove`, the one to use from now on. When the usual one is removed without this, none is chosen and nothing is charged by itself.
@@ -11523,12 +11577,19 @@ export interface components {
          */
         PaidThere: {
             /** Format: uuid */
-            account_id: string;
+            account_id?: string | null;
             /** Format: int64 */
             amount_minor: number;
-            /** Format: uuid */
-            club_id: string;
+            /**
+             * Format: uuid
+             * @description The club and the payer it is from. Empty while `fits` says whom it may be from.
+             */
+            club_id?: string | null;
             currency: string;
+            /** @description Whom it may be from, when it fits several. Harbor charges none of them by itself until somebody says to whom it belongs. */
+            fits: components["schemas"]["Fits"][];
+            /** @description It may also be from somebody at a club you do not see. */
+            fits_elsewhere: boolean;
             /** Format: int64 */
             harbor_amount_minor?: number | null;
             /**
@@ -14871,11 +14932,6 @@ export interface components {
             answer_soon: number;
             /**
              * Format: int64
-             * @description Taken this month, less what was given back.
-             */
-            collected_minor: number;
-            /**
-             * Format: int64
              * @description Accounts with something that is not paid, and all of it, with what is not due yet.
              */
             debts: number;
@@ -14896,11 +14952,6 @@ export interface components {
              * @description Debts whose steps have come to one that needs a person. After a change of the rules it takes some minutes until this is true again.
              */
             needs_person: number;
-            /**
-             * Format: int64
-             * @description Taken and not in the bank yet.
-             */
-            on_the_way_minor: number;
             /**
              * Format: int64
              * @description Payments and refunds the provider has not answered for.
@@ -14925,6 +14976,11 @@ export interface components {
              * @description Set when the fee was billed already. What was paid of it is then account credit.
              */
             credit_note_id?: string | null;
+            /**
+             * @description Why a fee that was billed is not off the bill yet, and what settles it. It stays listed under `booking_fees` of the payer's
+             *     account and of the check after a run, until somebody gives it back.
+             */
+            waits?: string | null;
         };
         /** @description What to change. Days are days at the club. */
         Wanted: {
@@ -15063,6 +15119,11 @@ export interface components {
             days: string[];
         };
         WhatFor: {
+            /**
+             * Format: uuid
+             * @description Whose it was, when it fits several and `days` names no membership.
+             */
+            account_id?: string | null;
             /**
              * @description The days it paid for, which Harbor then never bills. Empty when it was for something else,
              *     and Harbor goes on as usual.
@@ -15406,6 +15467,8 @@ export interface operations {
         parameters: {
             query: {
                 club_id: string;
+                /** @description True for `sums` as well, which take longer the more the club has in its books. */
+                sums?: boolean;
             };
             header?: never;
             path?: never;
@@ -21879,6 +21942,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Invoice"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             422: {
