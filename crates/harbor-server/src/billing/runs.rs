@@ -686,7 +686,7 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
             .fetch_optional(&mut *tx)
             .await?;
     let Some((club, month, kind)) = row else { return Ok(()) };
-    let club = settings::club(&mut tx, club).await?;
+    let club = settings::to_bill(&mut tx, club).await?;
     let items = match Box::pin(work_out(&mut tx, &club, month, kind == "compare", NewPayers::Made)).await {
         Ok(items) => items,
         Err(e) => {
@@ -763,15 +763,15 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
         .fetch_optional(&app.pool)
         .await?;
     let Some((club, month, actor)) = row else { return Ok(Pass::Through) };
-    let club = {
-        let mut db = app.pool.acquire().await?;
-        settings::club(&mut db, club).await?
-    };
     let mut missed: Option<tries::Missed> = None;
     // Any charge that was saved before a stop, and never asked for or never heard back.
-    if let Err(e) = Box::pin(payments::loose_ends(app, club.id, Some(id))).await {
+    if let Err(e) = Box::pin(payments::loose_ends(app, club, Some(id))).await {
         missed = Some(tries::Missed { why: tries::words(&e), often: false });
     }
+    let club = {
+        let mut db = app.pool.acquire().await?;
+        settings::to_bill(&mut db, club).await?
+    };
     let run = Run { app, id, club: &club, month, actor: &actor, deadline };
     // Whoever something went wrong with waits for the next try, so nobody else waits for them.
     let (mut groups, mut bills): (Vec<i32>, Vec<Uuid>) = Default::default();
@@ -1561,7 +1561,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/runs");
     let tx = &mut change.tx;
-    let club = settings::club(tx, body.club_id).await?;
+    let club = settings::to_bill(tx, body.club_id).await?;
     let (first, last) = month_of(body.month);
     let this = month_of(club.today).0;
     let older = first < this - Months::new(if body.compare { 12 } else { 1 });

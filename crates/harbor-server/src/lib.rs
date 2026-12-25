@@ -57,3 +57,4 @@ pub mod staff_find;
 pub mod updates;
 pub mod watch;
 pub mod web;
+pub mod zones;

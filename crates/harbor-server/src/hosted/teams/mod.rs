@@ -321,6 +321,7 @@ fn checked(options: sqlx::postgres::PgPoolOptions, database: &str) -> sqlx::post
             let database = first.clone();
             Box::pin(async move {
                 if is_its_own(connection, &database).await? {
+                    crate::zones::take_newer(connection).await;
                     return Ok(());
                 }
                 tracing::error!(alarm = "wrong_database", "a connection led to the wrong database and was closed");
