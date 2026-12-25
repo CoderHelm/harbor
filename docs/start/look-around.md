@@ -18,15 +18,15 @@ Your copy is deleted after three hours. The bar at the top says when. Do not typ
 
 ## 2. See what needs attention
 
-Harbor opens on **Overview**. It says what needs somebody, such as people who owe money. Press **View** beside a line to see who is behind it.
+Harbor opens on **Overview**. Under **Needs attention** it counts what needs somebody, such as people who owe money. Press a line to see who is behind it.
 
-![The overview with five things that need attention, each with a link to the people](../images/today-light.webp)
+![The overview of a company with four clubs: memberships that nobody charges, what needs attention, and how each club stands](../images/today-wide-light.webp)
 
 ## 3. Find a member
 
 Press the search field at the top and type a last name such as `Abara`. Press a name to open the person. On a keyboard, `Ctrl K` opens the search, or `Cmd K` on a Mac.
 
-![The search with a last name typed, and eight people below it with their status](../images/search-light.webp)
+![The search with a last name typed, and eight people below it with their status](../images/search-wide-light.webp)
 
 The page of a member has the membership, the family, how they pay and what is owed. The names in blue lead to the rest of the family.
 

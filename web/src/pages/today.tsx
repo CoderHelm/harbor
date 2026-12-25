@@ -44,10 +44,10 @@ export function Today() {
       <Largest clubs={q.data.nobody_charges.filter((n) => !id || n.club_id === id)} size={(n) => n.memberships} most={1} each={(n) => <NobodyCharges key={n.club_id} of={n} />} />
       <SetUpToday />
       <Attention needs={q.data.attention} />
-      {one ? logs && <Latest q={log} /> : (
+      {one ? logs && <div className="tight"><Latest q={log} /></div> : (
         <div className="with-clubs">
           <Balances clubs={clubs} />
-          <div><Section title="Memberships started and ended"><Months months={months} /></Section>{logs && <Latest q={log} />}</div>
+          <div className="tight"><Section title="Memberships started and ended"><Months months={months} /></Section>{logs && <Latest q={log} />}</div>
         </div>
       )}
     </Page>

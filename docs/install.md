@@ -28,7 +28,7 @@ Everything Harbor makes is in one CloudFormation stack, named `harbor-<name>`. U
 6. When the stack says **CREATE_COMPLETE**, open **Outputs** and follow **Address**. Another email has your first password. You choose your own and set up an authenticator app, such as the one in your password manager or phone.
 7. If your domain is not in Route 53, add a CNAME record for your address where it is managed. Its value is the output **HostnameTarget**.
 
-![The questions of the install page, with the cost of a month and the button Launch stack beside them](images/install-page-light.webp)
+![The questions of the install page, with the cost of a month and the button Launch stack beside them](images/install-page-wide-light.webp)
 
 If the stack says **ROLLBACK_COMPLETE**, see [When the install stops](running/when-the-install-stops.md).
 
@@ -36,7 +36,7 @@ If the stack says **ROLLBACK_COMPLETE**, see [When the install stops](running/wh
 
 After your first sign-in, Harbor opens **Set up Harbor**. It has three parts: your AWS account, your people and your club. Harbor checks each step against your install while the page is open, says what to do, and shows what you have to copy. A step can be left for later. Until all are done, the top bar shows how many are left, and you find the page under **Settings**, **Set up Harbor**.
 
-![Set up Harbor, with the steps that are done, the one that is open and what it checks](images/set-up-light.webp)
+![Set up Harbor, with the steps that are done, the one that is open and what it checks](images/set-up-wide-light.webp)
 
 ## Check the signature
 
@@ -84,7 +84,7 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 | `Standby` | `on` keeps a second copy of the database in another zone. It costs as much again |
 | `Hostname`, `HostedZone` | Your own address, when its domain is in Route 53 in the same account. Give the id of the zone, and Harbor makes the certificate and the records itself. In `us-east-1` only |
 | `Hostname`, `DomainCertificateArn` | Your own address, when its domain is anywhere else. Make a certificate for it in AWS Certificate Manager in `us-east-1` first, and afterwards point a CNAME record at the output **HostnameTarget** |
-| `AccountInNames` | `off` leaves your AWS account number out of the addresses people see. The installer in the terminal does this by itself. In the console, choose it before you create the stack and never change it later, because that replaces the bucket of files |
+| `AccountInNames` | `off` leaves your AWS account number out of the addresses people see. The [install page](https://harborforclubs.com/install/) and the installer in the terminal choose this for you. If you make the stack in the console yourself, choose it before you create the stack and never change it later, because that replaces the bucket of files |
 | `Hosting` | Leave it at `one`. `many` is for [running Harbor for other organizations](spec/09-hosted-clubs.md). Read [the walls between teams](hosted-doors.md) before you let anybody in. Run `aws iam create-service-linked-role --aws-service-name email.cognito-idp.amazonaws.com` once in the account first |
 | `MailFrom` | Only with `Hosting` set to `many`: the address its emails come from. Empty is `no-reply@` and the host name |
 | `Demo` | Leave it off. It is for [a public demo](demo.md) and never for a club |
