@@ -246,7 +246,7 @@ test("a season is copied after a look at what is made", async ({ page }) => {
 });
 
 test("a member is booked from the calendar that was opened for them", async ({ page }) => {
-  const found = await get<{ items: { id: string; first_name: string; last_name: string }[] }>(page, "/v1/people?search=Calloway&limit=8"), who = found.items[0]!, from = mondayIn(1);
+  const found = await get<{ people: { id: string; first_name: string; last_name: string }[] }>(page, "/v1/people?search=Calloway&limit=8"), who = found.people[0]!, from = mondayIn(1);
   const open = (await weekOf(page, from)).sessions.filter((s) => s.state === "published" && s.taken < s.capacity);
   let chosen: Session | undefined;
   for (const s of open) {

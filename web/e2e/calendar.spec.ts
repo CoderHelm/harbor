@@ -39,6 +39,15 @@ test("a week of nine hundred classes has only what is on the screen in the page"
   await expect(page.getByRole("button", { name: /^Studios/ })).toHaveAttribute("aria-expanded", "false");
 });
 
+test("a class opened from a link is in sight, however late in the day it is", async ({ page }) => {
+  await start(page, "/schedule");
+  const id = await page.locator(".cal-entry").filter({ hasText: /7:30p/ }).first().getAttribute("data-id");
+  await page.goto(`/schedule?view=day&day=2027-01-12&class=${id}`);
+  const one = page.locator(`.cal-block[data-id="${id}"]`);
+  await expect(one).toHaveAttribute("aria-current", /./);
+  await expect(one).toBeInViewport({ ratio: 1 });
+});
+
 test("view, order and filters stand in the address", async ({ page }) => {
   await start(page, "/schedule");
   await page.getByRole("radio", { name: "Day" }).click();

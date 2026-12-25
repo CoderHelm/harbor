@@ -53,12 +53,17 @@ export const REFERENCE = [
     ] },
     { slug: "membership-changes", name: "Membership changes", object: "Made", about: "Freezing, ending and changing a membership, now or from a later day.", routes: [
       ["listUpcomingChanges", "List planned changes", "Lists every planned change, soonest first."],
+      ["pageUpcomingChanges", "List planned changes by page", "Returns one page of the planned changes, with the filters and the order you ask for."],
+      ["markUpcomingChanges", "Get places in the list of planned changes", "Returns about a hundred places spread over the list of planned changes, to jump to."],
       ["previewMembershipChange", "Preview a change", "Returns exactly what a change would do. Nothing is saved."],
       ["changeMembership", "Change a membership", "Makes a change or schedules it. Send the version its preview gave. Only a person can change who pays."],
+      ["previewUndo", "Preview an undo", "Returns how the membership goes on without a change, with its next payment. Nothing is saved."],
       ["undoMembershipChange", "Undo a change", "Undoes a change that has not taken effect yet, or one made today. Send the version of the membership. Only a person can change who pays."],
     ] },
     { slug: "price-increases", name: "Price increases", object: "Increase", about: "A new price for everyone on a plan, drafted first and then scheduled.", routes: [
       ["listPriceIncreases", "List price increases", "Lists the price increases there are."],
+      ["pagePriceIncreases", "List price increases by page", "Returns one page of the price increases, with the filters and the order you ask for."],
+      ["markPriceIncreases", "Get places in the list of price increases", "Returns about a hundred places spread over the list of price increases, to jump to."],
       ["readPriceIncrease", "Get a price increase", "Returns one price increase with its totals."],
       ["draftPriceIncrease", "Draft a price increase", "Counts and prices the change for everyone on a plan. Nothing changes until it is scheduled."],
       ["listPriceIncreaseMembers", "List the members in a price increase", "Lists the members a price increase is for."],

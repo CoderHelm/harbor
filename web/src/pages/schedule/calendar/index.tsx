@@ -61,6 +61,9 @@ export function Calendar() {
   const press = (sessionId: string, e: MouseEvent) => (writes && (choosing || e.metaKey || e.ctrlKey || e.shiftKey) ? pick([sessionId]) : open(sessionId));
   // The panel takes room from the calendar, and the class it is about stays in sight.
   useEffect(() => { const n = requestAnimationFrame(() => requestAnimationFrame(() => root.current?.querySelector(".cal-entry[aria-current], .cal-block[aria-current], .cal-bar[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" }))); return () => cancelAnimationFrame(n); }, [v.open]);
+  // Opened from a link, it is not there before the classes are.
+  const drawn = Boolean(span.data) && lists.ready;
+  useEffect(() => { const n = requestAnimationFrame(() => requestAnimationFrame(() => root.current?.querySelector(".cal-block[aria-current]")?.scrollIntoView({ block: "center", inline: "nearest" }))); return () => cancelAnimationFrame(n); }, [drawn]);
   const inWeek = view === "week" || (view === "list" && !phone), before = view === "month" ? "Month before" : inWeek ? "Week before" : "Day before", after = view === "month" ? "Next month" : inWeek ? "Next week" : "Next day";
   const scope = useScope(), toClub = (x: string) => { choose(x); set({ by: "room", q: undefined }); };
   useEvery(view === "day" && v.by === "club", toClub);
@@ -144,7 +147,7 @@ export function Calendar() {
   const inView = view === "month" ? ofMonth.filter((s) => s.starts_local.startsWith(day.slice(0, 7))) : inWeek ? found : inDay, on = inView.filter((s) => s.state !== "cancelled"), ahead = inView.filter((s) => startOf(s) > at), planned = span.data?.planned ?? 0;
   const toggle = (name: "kind" | "show", its: string[], one: string) => set({ [name]: its.includes(one) ? its.filter((x) => x !== one) : [...its, one] });
   const number = (t: Trouble) => ahead.filter((s) => has(s, t)).length, open1 = number("cover") + number("coach");
-  const title = inWeek ? daySpan(from, to) : view === "month" ? monthName.format(new Date(`${day}T00:00:00Z`)) : phone ? `${dayName(day, true)}, ${shortDay(day)}` : longDay(day);
+  const title = inWeek ? daySpan(from, to) : view === "month" ? monthName.format(new Date(`${day}T00:00:00Z`)) : phone || slim ? `${dayName(day, true)}, ${shortDay(day)}` : longDay(day);
   const clearFilters = () => set({ kind: "", show: undefined, q: undefined, room: undefined, coach: undefined, free: undefined });
   const chips: [string, string, () => void][] = [
     ...v.kinds.map((k): [string, string, () => void] => [k, kinds.get(k)?.name ?? "Class type", () => toggle("kind", v.kinds, k)]), ...v.shows.map((t): [string, string, () => void] => [t, troubles[t], () => toggle("show", v.shows, t)]),
