@@ -256,8 +256,9 @@ fn not_known(what: &str) -> Seen {
 }
 
 async fn administrators(db: &mut PgConnection) -> Result<Seen> {
-    let all: Vec<(String, bool, Option<String>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT u.name, u.last_sign_in_at IS NOT NULL, u.problem, u.created_at FROM platform.administrator a JOIN platform.staff_user u ON u.id = a.id WHERE NOT u.support ORDER BY u.created_at",
+    let all: Vec<(String, bool, Option<String>, DateTime<Utc>, Option<String>)> = sqlx::query_as(
+        "SELECT u.name, u.last_sign_in_at IS NOT NULL, u.problem, u.created_at, p.name FROM platform.administrator a JOIN platform.staff_user u ON u.id = a.id
+         LEFT JOIN platform.sign_in_provider p ON p.id::text = u.invited_to WHERE NOT u.support ORDER BY u.created_at",
     )
     .fetch_all(db)
     .await?;
@@ -268,10 +269,19 @@ async fn administrators(db: &mut PgConnection) -> Result<Seen> {
     }
     let lost = "Invite one more. If you lose your password and your phone, somebody else has to let you back in.";
     Ok(match all.iter().find(|a| !a.1) {
-        Some((name, _, Some(problem), _)) => {
+        Some((name, _, Some(problem), ..)) => {
             seen("wrong", format!("The account of {name} was not made. {problem}"), "Open Staff and send the invitation again.").part("users")
         }
-        Some((name, _, None, invited)) => {
+        // Harbor sends no email to somebody who is invited to the company directory.
+        Some((name, _, None, invited, Some(directory))) => seen(
+            "waiting",
+            format!("{name} has not signed in yet."),
+            format!("Send them the address of this Harbor and ask them to sign in with {directory}. No email goes out for this."),
+        )
+        .part("users")
+        .since(Some(*invited), TimeDelta::days(1))
+        .otherwise("Look under Staff whether the email address is the one they have in the directory."),
+        Some((name, _, None, invited, None)) => {
             seen("waiting", format!("{name} has not signed in yet."), "Ask for the invitation to be opened. It went out by email.")
                 .part("users")
                 .since(Some(*invited), TimeDelta::days(1))
@@ -285,14 +295,30 @@ async fn sign_in(db: &mut PgConnection) -> Result<Seen> {
     let all: Vec<(String, bool, bool, Option<String>)> = sqlx::query_as(
         "SELECT name, on_at IS NOT NULL, tried_at IS NOT NULL, problem FROM platform.sign_in_provider WHERE removed_at IS NULL ORDER BY on_at IS NULL, created_at DESC",
     )
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
-    if let Some((name, _, _, Some(problem))) = all.iter().find(|p| p.3.is_some()) {
-        return Ok(seen("wrong", format!("{name}: {problem}"), "Correct it under Sign in. Nobody is locked out in the meantime.").part("ways"));
+    let (only, back): (bool, Option<String>) = sqlx::query_as(
+        "SELECT c.directory_only, (SELECT name FROM platform.staff_user WHERE id = c.emergency_id AND platform.needs_emergency()) FROM platform.sign_in_setting c",
+    )
+    .fetch_one(db)
+    .await?;
+    if let Some((name, on, _, Some(problem))) = all.iter().find(|p| p.3.is_some()) {
+        let meantime = match (on, back) {
+            (false, _) => "Nobody is locked out in the meantime.".into(),
+            (true, Some(back)) => format!("Staff may be locked out until it works. {back} can come in without it and repair it."),
+            (true, None) => "Whoever has a password can still sign in with it.".into(),
+        };
+        return Ok(seen("wrong", format!("{name}: {problem}"), format!("Correct it under Sign in. {meantime}")).part("ways"));
     }
     Ok(match all.first() {
+        Some((name, true, ..)) if only => {
+            let back = back.map(|b| format!(" {b} can come in without it if it does not work.")).unwrap_or_default();
+            seen("done", format!("Staff sign in with {name} only.{back}"), "")
+        }
         Some((name, true, ..)) => seen("done", format!("Staff can sign in with {name}."), ""),
-        Some((name, false, true, _)) => seen("todo", format!("{name} works, and is not on yet."), "Switch it on under Sign in.").part("ways"),
+        Some((name, false, true, _)) => {
+            seen("todo", format!("{name} works, and is not on yet."), "Switch it on under Sign in. Passwords go on working.").part("ways")
+        }
         Some((name, false, false, _)) => seen("waiting", format!("Nobody has tried {name} yet."), "Try it once yourself under Sign in.").part("ways"),
         None => seen(
             "todo",
@@ -503,10 +529,17 @@ async fn test_payment(app: &App, db: &mut PgConnection) -> Result<Seen> {
 }
 
 async fn password(db: &mut PgConnection, me: Uuid) -> Result<Seen> {
-    let (set,): (bool,) =
-        sqlx::query_as("SELECT EXISTS (SELECT 1 FROM platform.staff_identity WHERE staff_user_id = $1 AND provider_id IS NULL)").bind(me).fetch_one(db).await?;
+    let (set, directory): (bool, Option<String>) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM platform.staff_identity WHERE staff_user_id = $1 AND provider_id IS NULL),
+           (SELECT p.name FROM platform.staff_identity i JOIN platform.sign_in_provider p ON p.id = i.provider_id WHERE i.staff_user_id = $1 AND p.on_at IS NOT NULL LIMIT 1)",
+    )
+    .bind(me)
+    .fetch_one(db)
+    .await?;
     Ok(if set {
         seen("done", "You have signed in with your password.", "")
+    } else if let Some(name) = directory {
+        seen("done", format!("You sign in with {name}."), "")
     } else {
         seen("todo", "You came in with a link from an email.", "An email with a first password is on its way to you. Sign in with it once and choose your own.")
             .otherwise("Look in the spam folder.")

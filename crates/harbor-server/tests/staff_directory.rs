@@ -250,6 +250,8 @@ async fn the_emergency_administrator_only_repairs_the_sign_in(pool: PgPool) {
     assert_eq!(c.password(&b, "grace").await.status, 200);
     let me = b.get("/v1/session").await;
     assert_eq!(me.body["emergency"], true);
+    exec(&c.app, "UPDATE platform.setup_now SET left_now = 3, finished = false").await;
+    assert!(b.get("/v1/session").await.body["setup"].is_null() && c.ada.get("/v1/session").await.body["setup"]["left"] == 3);
     assert_eq!(permissions(&me), BTreeSet::from(["audit.read", "settings.manage", "staff.manage"]));
     let left = me.body["expires_at"].as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap() - chrono::Utc::now();
     assert!(left.num_minutes() < 61, "{left}");
