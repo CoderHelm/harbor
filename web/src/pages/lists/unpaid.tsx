@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Navigate, useSearchParams } from "react-router";
 import { count, date, many, money, phone } from "../../format";
+import { useClub } from "../../club";
 import { useMay } from "../../session";
 import { type Bulk, type Chosen, type Col, type FilterField, ListPage, Panel, type View } from "../../ui";
 import { Balances } from "../billing/balance";
-import { besides, Collecting } from "../billing/owed";
+import { Collecting, useBesides } from "../billing/owed";
 import { club, first, options, type Person, plan, Contact, useColumns, useCurrency, Write } from "./shared";
 
 /** One person who owes, with why. */
@@ -39,7 +40,7 @@ export function Unpaid() {
 }
 
 function Owing() {
-  const sends = useMay("messages.send"), currency = useCurrency(), columns = useColumns(all), [doing, setDoing] = useState<Chosen<Debt>>();
+  const sends = useMay("messages.send"), currency = useCurrency(), columns = useColumns(all), [doing, setDoing] = useState<Chosen<Debt>>(), besides = useBesides(useClub().id);
   const bulk: Bulk<Debt>[] = sends ? [{ name: "Send a reminder", action: "unpaid.remind", key: "r", run: setDoing }] : [];
   const fields: FilterField[] = [
     club, { key: "late_days", name: "Days late", kind: "number", unit: "days" }, { key: "owes", name: `Owes, in ${currency}`, kind: "money", currency, say: (m) => money(m, currency) }, { key: "why", name: "Why", kind: "choice", options: options(whys) }, { key: "tries", name: "Tries", kind: "number" },

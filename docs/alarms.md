@@ -122,6 +122,7 @@ Harbor looks for work that should be done once an hour and writes down what is n
 | Word | What it means | What to do |
 | --- | --- | --- |
 | `billing_stopped` | A billing run has not moved for two hours | Open the run under **Billing**. If it stands still, look at the log of `worker` |
+| `charging_refused` | The payment provider does not accept the key of so many clubs, and nobody there is charged | Put the key right, test it in **Billing setup**, **Payment provider**, and say there that it works again |
 | `memberships_late` | Memberships whose day has come were not changed | Search the log of `worker` for `could not be brought up to date` |
 | `zone_rules` | The program and its database do not agree on the clock of a club | [The clock of a club is not certain](updating.md#time-zones) |
 | `events_late` | Your other software has not heard of changes for two hours | Look at the log of `worker` |

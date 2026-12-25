@@ -1704,6 +1704,15 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "waits_long",
+            "in": "query",
+            "description": "Only the ones that the provider did not try and that nobody has looked at for a week.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -4522,6 +4531,104 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/clubs/{id}/billing/works-again": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "List the billing runs that stand still only because the payment provider refused this club's key, at every club with the same key\nwhere you may bill. A run that somebody paused, or that met other trouble too, is not among them.",
+        "operationId": "listRunsToGoOn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PausedRuns"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Says that the payment provider accepts the club again, so that Harbor charges as before. The billing runs that are named go on in\nthe same step, each payer is charged once, and every other run waits. Only a person who signed in just now can say it.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "chargeAgain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorksAgain"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingSettings"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -23506,7 +23613,8 @@
               "by_change",
               "odd",
               "by_line",
-              "corrections"
+              "corrections",
+              "refused"
             ],
             "properties": {
               "by_change": {
@@ -23536,6 +23644,13 @@
                   "$ref": "#/components/schemas/Tally"
                 }
               },
+              "cannot_charge": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why it cannot be started or go on as things are, such as a payment provider that refuses the club. To let a paused run go on\nis to say that the provider accepts the club again."
+              },
               "corrections": {
                 "$ref": "#/components/schemas/RunCorrections"
               },
@@ -23553,6 +23668,10 @@
                 "type": "integer",
                 "format": "int64",
                 "description": "What the same payers owed last month, without tax."
+              },
+              "refused": {
+                "type": "boolean",
+                "description": "Whether it only stands still because the provider refused the club. `chargeAgain` lets such runs go on together."
               },
               "tax_minor": {
                 "type": "integer",
@@ -24686,6 +24805,7 @@
           "unmatched",
           "late",
           "answer_soon",
+          "waits_long",
           "to_deposit",
           "to_deposit_minor",
           "missing",
@@ -24782,6 +24902,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Everything that waits for somebody: the next seven numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days."
+          },
+          "waits_long": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payers whose payment the provider did not try, and whom nobody has looked at for a week."
           },
           "write_offs": {
             "type": "integer",
@@ -28061,7 +28186,7 @@
         "properties": {
           "action": {
             "type": "string",
-            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again."
+            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again. For one that is `refused`, `again` to charge\nit now, or `ask_for_card` when another way to pay is needed. Then the bill is a debt from today."
           },
           "provider_says_final": {
             "type": "boolean",
@@ -29083,6 +29208,7 @@
           "to_answer",
           "happened_at",
           "held",
+          "waits_long",
           "to_say"
         ],
         "properties": {
@@ -29111,7 +29237,7 @@
           },
           "code": {
             "type": "string",
-            "description": "The provider's own code, or the same as `cause` without `billing.read` at the club."
+            "description": "The provider's own code, or the same as `cause` without `billing.read` at the club. For `refused`, it is `kind_off` when\nthe club's account does not take this kind of payment or card, and `refused` otherwise."
           },
           "collects_until": {
             "type": [
@@ -29134,7 +29260,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`declined`, `returned`, `inquiry`, `fraud_report`, `incoming`, `dispute`, or `news` for something the provider said that Harbor could not act on."
+            "description": "`declined`, `returned`, `inquiry`, `fraud_report`, `incoming`, `dispute`, `news` for something the provider said that Harbor could not act on,\nor `refused` when the provider did not even ask the bank."
           },
           "method": {
             "type": [
@@ -29171,6 +29297,13 @@
             ],
             "format": "uuid"
           },
+          "said": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `refused`: what the provider said, with `billing.read` at the club."
+          },
           "to_answer": {
             "type": "boolean",
             "description": "Whether the bank waits for an answer. Without `answer_by`, the provider has not said until when."
@@ -29178,6 +29311,10 @@
           "to_say": {
             "type": "string",
             "description": "What the payer can be told."
+          },
+          "waits_long": {
+            "type": "boolean",
+            "description": "Whether the provider did not try it, and nobody has looked at it for a week."
           }
         }
       },
@@ -38138,6 +38275,79 @@
           }
         }
       },
+      "PausedRun": {
+        "type": "object",
+        "description": "A run that stands still only because the provider refused its club.",
+        "required": [
+          "run_id",
+          "club_id",
+          "club",
+          "month",
+          "payers",
+          "sums"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "month": {
+            "type": "string",
+            "format": "date"
+          },
+          "payers": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Who is still to be billed or charged."
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sums": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Sum"
+            }
+          }
+        }
+      },
+      "PausedRuns": {
+        "type": "object",
+        "description": "What goes on when the provider accepts the club's key again, as far as you may bill there.",
+        "required": [
+          "runs",
+          "clubs",
+          "payers",
+          "sums"
+        ],
+        "properties": {
+          "clubs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "payers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PausedRun"
+            }
+          },
+          "sums": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Sum"
+            },
+            "description": "One sum for each currency."
+          }
+        }
+      },
       "PayLinkMade": {
         "type": "object",
         "required": [
@@ -39978,6 +40188,17 @@
           "provider": {
             "type": "string"
           },
+          "refused": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RefusedConnection",
+                "description": "Set while the provider refuses the club, so that nobody is charged through it. `chargeAgain` ends it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "settings": {
             "type": "object",
             "additionalProperties": {
@@ -41255,6 +41476,37 @@
               "type": "string"
             },
             "description": "Some of the values that are wrong, when the rows differ."
+          }
+        }
+      },
+      "RefusedConnection": {
+        "type": "object",
+        "description": "An account that the provider refuses, for whoever sees the settings.",
+        "required": [
+          "since",
+          "text",
+          "said",
+          "other_clubs"
+        ],
+        "properties": {
+          "other_clubs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Other clubs that use the same key and wait as well, as far as you may see them."
+          },
+          "said": {
+            "type": "string",
+            "description": "The provider's own words."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "text": {
+            "type": "string",
+            "description": "What it means for the club."
           }
         }
       },
@@ -47680,6 +47932,7 @@
           "look",
           "decide",
           "answer_soon",
+          "waits_long",
           "unmatched"
         ],
         "properties": {
@@ -47721,6 +47974,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Payout lines and deposits that do not match."
+          },
+          "waits_long": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payers whose payment the provider did not try, and whom nobody has looked at for a week."
           },
           "write_offs": {
             "type": "integer",
@@ -48425,6 +48683,19 @@
           "version": {
             "type": "string",
             "description": "Sent back to say that the payer agreed to these words and no others."
+          }
+        }
+      },
+      "WorksAgain": {
+        "type": "object",
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The paused billing runs that go on at once, of those that `listRunsToGoOn` names. The others wait until somebody lets them."
           }
         }
       }
