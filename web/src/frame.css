@@ -9,7 +9,7 @@
 .scope .its { min-width: 0; } .scope-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .find { display: flex; align-items: center; gap: 8px; width: min(440px, 100%); height: 32px; margin-left: 24px; padding: 0 8px 0 10px; border: 1px solid var(--hair); border-radius: var(--radius); background: var(--shell); color: var(--mute); font-size: .8125rem; text-align: left; } .find:hover { border-color: var(--edge); } .find > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .find kbd { font-size: .75rem; font-weight: 500; color: var(--mute); }
 .topbar > .only-small { display: none; }
-.tools { display: flex; align-items: center; gap: 4px; padding-right: 16px; } .tools .icon-button { position: relative; width: 32px; height: 32px; } .tools .menu-of { margin-left: 8px; }
+.tools { grid-column: -2; display: flex; align-items: center; gap: 4px; padding-right: 16px; } .tools .icon-button { position: relative; width: 32px; height: 32px; } .tools .menu-of { margin-left: 8px; }
 .account { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: light-dark(#3f3f46, #d4d4d8); color: light-dark(#fff, #0a0a0a); font-size: .6875rem; font-weight: 600; }
 .mark-count { position: absolute; top: -1px; right: -3px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--red-solid); color: #fff; font-size: .6875rem; line-height: 16px; font-weight: 600; text-align: center; } .mark-dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--blue); }
 

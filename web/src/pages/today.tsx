@@ -60,13 +60,14 @@ function Attention({ needs }: { needs: Schemas["Attention"][] }) {
 }
 
 function Clubs({ clubs }: { clubs: Schemas["ClubStanding"][] }) {
+  const billed = clubs.some((c) => typeof c.monthly_minor === "number");
   return (
     <>
       <table className="headed few">
-        <thead><tr><th scope="col">Club</th><th scope="col" className="right">Active</th><th scope="col" className="right">Frozen</th><th scope="col" className="right">Memberships a month</th></tr></thead>
-        <tbody>{clubs.map((c) => <tr key={c.id}><th scope="row"><Link to={`/members?club=${c.id}`} className="plain">{c.name}</Link></th><td className="right">{count(c.active)}</td><td className="right">{count(c.frozen)}</td><td className="right">{money(c.monthly_minor, c.currency)}</td></tr>)}</tbody>
+        <thead><tr><th scope="col">Club</th><th scope="col" className="right">Active</th><th scope="col" className="right">Frozen</th>{billed && <th scope="col" className="right">Memberships a month</th>}</tr></thead>
+        <tbody>{clubs.map((c) => <tr key={c.id}><th scope="row"><Link to={`/members?club=${c.id}`} className="plain">{c.name}</Link></th><td className="right">{count(c.active)}</td><td className="right">{count(c.frozen)}</td>{billed && <td className="right">{typeof c.monthly_minor === "number" && money(c.monthly_minor, c.currency)}</td>}</tr>)}</tbody>
       </table>
-      <p className="hint">Yearly prices count as a twelfth. Frozen memberships are included.</p>
+      {billed && <p className="hint">Yearly prices count as a twelfth. Frozen memberships are included.</p>}
     </>
   );
 }

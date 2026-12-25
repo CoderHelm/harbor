@@ -23,8 +23,8 @@ use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
 use crate::{
-    billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people, plans,
-    providers, ready, reports, schedule, setup, staff, staff_find, updates, watch, web,
+    billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people,
+    people_find, plan_find, plans, providers, ready, reports, schedule, setup, staff, staff_find, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -208,6 +208,15 @@ impl App {
         if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
             tracing::error!(error = %e, "could not follow the pages payers have open");
         }
+        if let Err(e) = Box::pin(billing::debts::refresh(self)).await {
+            tracing::error!(error = %e, "could not look again at who needs somebody");
+        }
+        if let Err(e) = people_find::later(self).await {
+            tracing::error!(error = %e, "some members are not up to date in the list");
+        }
+        if let Err(e) = plan_find::keep_counts(self).await {
+            tracing::error!(error = %e, "could not count the members of each plan");
+        }
         let fed = Box::pin(feeds::look(self)).await;
         if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
             tracing::error!(error = %e, "could not ask the card readers");
@@ -286,6 +295,14 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(providers::off))
         .routes(routes!(providers::add_group))
         .routes(routes!(providers::remove_group))
+        .routes(routes!(people_find::page))
+        .routes(routes!(people_find::marks))
+        .routes(routes!(people_find::find))
+        .routes(routes!(plan_find::find))
+        .routes(routes!(plan_find::find_club))
+        .routes(routes!(plan_find::find_company))
+        .routes(routes!(people_find::unpaid))
+        .routes(routes!(people_find::unpaid_marks))
         .routes(routes!(staff::list, staff::invite))
         .routes(routes!(staff_find::page))
         .routes(routes!(staff_find::marks))
@@ -327,6 +344,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(merge::merge))
         .routes(routes!(companies::list, companies::create))
         .routes(routes!(companies::read, companies::update))
+        .routes(routes!(companies::offered))
         .routes(routes!(companies::agree))
         .routes(routes!(companies::change_agreement))
         .routes(routes!(companies::add_people))
@@ -416,6 +434,13 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(setup::leave))
         .routes(routes!(content::list_kinds))
         .routes(routes!(content::list_items, content::add))
+        .routes(routes!(content::page_records))
+        .routes(routes!(content::mark_records))
+        .routes(routes!(content::page_prices))
+        .routes(routes!(content::mark_prices))
+        .routes(routes!(content::product_prices))
+        .routes(routes!(content::page_hours))
+        .routes(routes!(content::mark_hours))
         .routes(routes!(content::read_item))
         .routes(routes!(content::begin_draft, content::save_draft, content::drop_draft))
         .routes(routes!(content::ask_review))
@@ -569,6 +594,12 @@ pub fn router(app: App) -> Router {
 
 /// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
 pub(crate) fn routes() -> Router<App> {
+    // Describing them all is slow, and each test asks for a router with every request.
+    static ONCE: std::sync::LazyLock<Router<App>> = std::sync::LazyLock::new(all_routes);
+    ONCE.clone()
+}
+
+fn all_routes() -> Router<App> {
     let (routes, spec) = described();
     routes
         // Only a local server takes files itself. With a bucket the browser sends them there.

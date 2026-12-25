@@ -14,11 +14,14 @@ pub(super) const SPLIT: [&str; 2] = ["class", "hour"];
 /// How far back sums are kept, in days. Older ones are counted when somebody asks.
 const KEPT: i64 = 760;
 
+/// After this many days a day is over at every club.
+const OVER: i64 = 3;
+
 /// Counts the days that are over at every club and have no sum yet or changed since, a month at a time, and one older day once more.
 /// Answers how many sums that one had wrong, which should never be any.
 pub async fn keep(app: &App, now: DateTime<Utc>) -> Result<usize> {
     let today = now.date_naive();
-    let again = today - Duration::days(3 + now.timestamp() / 3600 % KEPT);
+    let again = once_more(now);
     let mut tx = app.pool.begin().await?;
     for sql in [
         "DELETE FROM platform.report_day WHERE on_date < $1",
@@ -37,7 +40,7 @@ pub async fn keep(app: &App, now: DateTime<Utc>) -> Result<usize> {
         )
         .bind(number.code)
         .bind(today - Duration::days(KEPT))
-        .bind(today - Duration::days(3))
+        .bind(today - Duration::days(OVER))
         .fetch_all(&app.pool)
         .await?;
         for month in missing.chunk_by(|a, b| (a.year(), a.month()) == (b.year(), b.month())) {
@@ -51,6 +54,11 @@ pub async fn keep(app: &App, now: DateTime<Utc>) -> Result<usize> {
         tracing::error!(day = %again, wrong, "sums of a report were wrong, and are right again");
     }
     Ok(wrong)
+}
+
+/// The older day to count once more in this hour. Every day that is kept has its turn, and no other.
+fn once_more(now: DateTime<Utc>) -> NaiveDate {
+    now.date_naive() - Duration::days(OVER + now.timestamp() / 3600 % (KEPT - OVER + 1))
 }
 
 /// Writes the sums of some days in one month. Answers how many were there and said something else.
@@ -120,4 +128,23 @@ pub(super) async fn ready(db: &mut PgConnection, number: &Number, clubs: &[Uuid]
     .bind(clubs)
     .fetch_all(db)
     .await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn only_days_that_are_kept_are_counted_once_more() {
+        let first = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let days: BTreeSet<i64> = (0..KEPT)
+            .map(|hour| {
+                let now = first + Duration::hours(hour);
+                (now.date_naive() - once_more(now)).num_days()
+            })
+            .collect();
+        assert_eq!(days, (OVER..=KEPT).collect());
+    }
 }

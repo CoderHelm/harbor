@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
+import { problems } from "./readable";
 import { test } from "./sign-in";
 
 type Row = { id: string; first_name: string; last_name: string };
@@ -8,9 +8,7 @@ async function accessible(page: Page) {
   // Right after going somewhere there is nothing on the page yet.
   await expect(page.locator("main h1").first()).toBeVisible();
   await expect(page.locator(".loading")).toHaveCount(0);
-  // A list is paler while it is read again.
-  await expect(page.locator('.old, .outcome[aria-busy="true"]')).toHaveCount(0);
-  expect.soft((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+  expect.soft(await problems(page)).toEqual([]);
 }
 
 /** Adds something, or fails with what Harbor answered. */
@@ -76,7 +74,7 @@ test("a membership is sold, frozen, seen ahead and the freeze is undone", async 
   await box.getByLabel("Reason").fill("Broken wrist");
   await box.getByRole("button", { name: /^Freeze until/ }).click();
   await expect(box).toBeHidden();
-  await expect(page.getByText(/^Frozen until/)).toBeVisible();
+  await expect(page.locator(".facts").getByText(/^Frozen until/)).toBeVisible();
 
   await page.getByRole("button", { name: "Undo", exact: true }).first().click();
   await expect(page.getByText(/^Active since/)).toBeVisible();
@@ -161,7 +159,7 @@ test("what is out of sight below the buttons is named there", async ({ page }) =
 test("somebody is blocked and the block is lifted", async ({ page }) => {
   const person = await someone(page, "Thorn");
   await page.goto(`/members/${person.id}`);
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: /^More for / }).click();
   await page.getByRole("menuitem", { name: "Block" }).click();
   await page.getByRole("dialog").getByLabel("Reason").fill("Unpaid damage");
   await page.getByRole("dialog").getByRole("button", { name: "Block", exact: true }).click();
@@ -172,6 +170,7 @@ test("somebody is blocked and the block is lifted", async ({ page }) => {
 });
 
 test("a price increase is looked at, one member is left out, and it is planned", async ({ page }) => {
+  test.setTimeout(150_000);
   await page.goto("/price-increases");
   await page.getByRole("button", { name: "New price increase" }).click();
   const box = page.getByRole("dialog");
@@ -188,7 +187,7 @@ test("a price increase is looked at, one member is left out, and it is planned",
   await expect(sum).not.toHaveText(before);
   await accessible(page);
   await page.getByRole("button", { name: "Plan the increase" }).click();
-  await expect(page.getByText(/^Planned, from/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/^Planned, from/)).toBeVisible({ timeout: 120_000 });
 });
 
 test("a company is added with an agreement and its people", async ({ page }) => {

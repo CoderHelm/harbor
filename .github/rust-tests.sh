@@ -4,7 +4,7 @@ set -uo pipefail
 part=$1 parts=$2
 
 # The longest first, so that each part takes about as long as the others. A file that is not named here comes after them.
-long="updating bookings moving_payments hosted roles billing_run demo_cards moves billing_money pay_links payment_fails payment_twice schedule payment_questions content"
+long="member_lists updating bookings moving_payments hosted who_owes roles billing_run demo_cards moves billing_money pay_links payment_fails payment_twice schedule payment_questions content"
 known=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[].targets[] | select(.kind == ["test"]) | .name' | sort -u) || exit 1
 [ -n "$known" ] || { echo "no test files found"; exit 1; }
 files=$({ for name in $long; do grep -x "$name" <<< "$known"; done; echo "$known"; } | awk '!seen[$0]++')

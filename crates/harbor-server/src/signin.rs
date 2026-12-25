@@ -777,7 +777,7 @@ fn locked() -> Error {
 
 /// The open session behind a token. Asks the directory again when its last answer is getting old.
 pub async fn live(app: &App, token: &str) -> Result<Live> {
-    let mut r = row(&mut *app.pool.acquire().await?, token).await?;
+    let mut r = row(&mut *app.pool.acquire().await.map_err(Error::no_connection)?, token).await?;
     let lock = async || {
         sqlx::query("UPDATE platform.staff_session SET locked_at = COALESCE(locked_at, now()) WHERE id = $1")
             .bind(r.id)
@@ -894,6 +894,8 @@ pub struct Session {
     pub team: Option<String>,
     /// How far this Harbor is set up, only for somebody who may do it. Null also until it is known.
     pub setup: Option<setup::SetupLeft>,
+    /// Whether this person teaches, so that they have a day of their own.
+    pub coach: bool,
 }
 
 /// Who is signed in, and what they may do.
@@ -914,11 +916,13 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
             way: None,
             team,
             setup: None,
+            coach: false,
         })),
         Caller::Staff { id, name, email, session, proved_at, .. } => {
-            type More = (i32, DateTime<Utc>, bool, Option<Uuid>, Option<String>, Option<String>);
-            let (idle, expires_at, by_link, way, way_name, kind): More = sqlx::query_as(
-                "SELECT c.idle_minutes, s.expires_at, s.identity_id IS NULL, p.id, p.name, p.kind FROM platform.staff_session s CROSS JOIN platform.sign_in_setting c
+            type More = (i32, DateTime<Utc>, bool, Option<Uuid>, Option<String>, Option<String>, bool);
+            let (idle, expires_at, by_link, way, way_name, kind, coach): More = sqlx::query_as(
+                "SELECT c.idle_minutes, s.expires_at, s.identity_id IS NULL, p.id, p.name, p.kind, EXISTS (SELECT 1 FROM bookings.instructor WHERE staff_user_id = s.staff_user_id AND state = 'active')
+                 FROM platform.staff_session s CROSS JOIN platform.sign_in_setting c
                  LEFT JOIN platform.staff_identity i ON i.id = s.identity_id LEFT JOIN platform.sign_in_provider p ON p.id = i.provider_id WHERE s.id = $1",
             )
             .bind(session)
@@ -945,6 +949,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 way,
                 team,
                 setup,
+                coach,
             }))
         }
     }

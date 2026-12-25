@@ -22,7 +22,7 @@ const roles = [
   { as: "administrator", job: "Administrator", who: "Grace Lin", does: "Everything, with staff, rights and activity", first: "/" },
   { as: "regional-manager", job: "Regional manager", who: "Nora Whitfield", does: "Three of the four clubs", first: "/" },
   { as: "club-manager", job: "Club manager", who: "Maya Lund", does: "One club, its people, classes and money", first: "/" },
-  { as: "front-desk", job: "Front desk", who: "Jo Ek", does: "Members and bookings at one club", first: "/" },
+  { as: "front-desk", job: "Front desk", who: "Jo Ek", does: "Members and bookings at one club", first: "/members" },
   { as: "coach", job: "Coach", who: "Priya Santoro", does: "Own classes, and who is booked", first: "/my-day" },
   { as: "billing", job: "Billing", who: "Ines Duarte", does: "Failed payments, invoices and refunds", first: "/owed" },
 ] as const;

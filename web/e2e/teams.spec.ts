@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { problems } from "./readable";
 
 /** `harbor serve --teams teams.localhost:4627`, beside the install the other tests use. */
 const base = process.env.HARBOR_TEAMS_URL ?? "http://teams.localhost:4627";
@@ -51,8 +51,7 @@ async function works(name: string) {
       await page.screenshot({ path: `shots/teams-${name}-${width}-${colorScheme}.png`, fullPage: true });
       // Soft, so every width is looked at. The test still fails.
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
-      const { violations } = await new AxeBuilder({ page }).analyze();
-      expect.soft(violations.map((v) => `${width} ${colorScheme}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+      expect.soft((await problems(page)).map((v) => `${width} ${colorScheme}: ${v}`)).toEqual([]);
     }
   }
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
@@ -113,9 +112,11 @@ test("the page that waits says how far it is", async () => {
 });
 
 test("invented people come and go", async () => {
+  // Adding more than a thousand people takes a minute and a half where other tests run beside it.
+  test.setTimeout(300_000);
   await page.goto(at("point"));
   await page.getByRole("button", { name: "Add invented people" }).click();
-  await expect(page.getByText("The people here are invented.")).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText("The people here are invented.")).toBeVisible({ timeout: 180_000 });
   await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
   await works("invented");
   await page.getByRole("button", { name: "Take them out" }).click();

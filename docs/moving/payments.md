@@ -15,7 +15,7 @@ Go through the whole move with a test account of your payment provider first.
 
 ## The rule everything hangs on
 
-**One system charges a payer at a club, for everything they pay there.** As soon as memberships or cards from another system are loaded, the old system is on record as the one that charges the club. The database then refuses to save a charge or a bill of Harbor's. That ends when somebody confirms in the club's move that the old system has stopped, and never by itself.
+**One system charges a payer at a club, for everything they pay there.** As soon as memberships or cards from another system are loaded, the old system is on record as the one that charges the club. The database then refuses to save a charge or a bill of Harbor's. That ends when somebody confirms in the club's move that the old system has stopped, and never by itself. A club that Harbor charges already stays with Harbor when files arrive.
 
 It can be confirmed for a few members before the rest of their club. Harbor then charges those members at that club, and nobody else. If one of them also pays at another club, the old system goes on charging them there.
 
@@ -134,7 +134,7 @@ At Adyen these are settings of the standard webhook, and a club has to turn them
 **Payments do not move while something is missing:** the newest notice leaves one of the two out, no notice about the old system came in the last 31 days, or your provider is Stripe, where Harbor does not recognize payments of another system. This goes for a whole club and for people who move first. Moving only the classes, or a rehearsal, is not held up.
 
 - **Turn the settings on.** Harbor sees it in the next notice and lets the payments move.
-- **Or take it on by name,** if the provider can send its notices to only one place, for example. You then take on this: Harbor will not notice when the old system charges somebody too. Compare the payouts of both every day for the first month. If you take it on for people who move first, it counts for that group only. The next group and the rest of the club are asked again. Your name, your reason and the time are kept, and the club stays under **Billing**, **Owed**, **To decide**, until you say how you know that the old system charges nobody any more.
+- **Or take it on by name,** if the provider can send its notices to only one place, for example. You then take on this: Harbor will not notice when the old system charges somebody too. Compare the payouts of both every day for the first month. If you take it on for people who move first, it counts for that group only. The next group and the rest of the club are asked again. Your name, your reason and the time are kept, and the club stays under **Billing**, **Unpaid**, **To decide**, until you say how you know that the old system charges nobody any more.
 
 ## The day of the switch
 
@@ -158,7 +158,7 @@ A lost connection, a restart, a second press or two people at once do not charge
 
 Open the run and look at the check. Every membership is in one of three lists: charged once, excused for a named reason, or to look at. Whoever the old system still charges is in the last one, under that reason. Where somebody else pays a part and the old system still charges that person or company, it says who, and what the days cost. Work through the last one. It has to be empty, or explained, before you call the move done.
 
-**If the old system charges somebody after all**, Harbor hears of it from the provider's notice, when the notices come here and the payer's reference is known. Harbor then charges this payer nothing by itself, and lists them at once under **Billing**, **Owed**, **To decide**, as **Charged by the old system too**. The same goes for a payment made shortly before the switch that is in none of your files. For each one:
+**If the old system charges somebody after all**, Harbor hears of it from the provider's notice, when the notices come here and the payer's reference is known. Harbor then charges this payer nothing by itself, and lists them at once under **Billing**, **Unpaid**, **To decide**, as **Charged by the old system too**. The same goes for a payment made shortly before the switch that is in none of your files. For each one:
 
 - **Harbor has not charged them:** say which days it paid for, and Harbor never bills those. If it was for something else, say so, and Harbor goes on as usual.
 - **Both have charged them:** give one of the two back, here or in the old system.
@@ -188,7 +188,7 @@ A paid through date is a day at the club. Harbor reads `2030-01-31`, and also a 
 
 ## Who may do it
 
-Looking takes `billing.read`, and proving, links and saying what a payment was for take `billing.write`. Taking on a risk by name, settling it later and deciding about a payment take `billing.refund`. All of it counts only at the clubs a person has it for, so somebody who moves one club sees nothing of the others.
+Looking takes `billing.read`, or `accounts.read` for the payments of one member, and proving, links and saying what a payment was for take `billing.write`. Taking on a risk by name, settling it later and deciding about a payment take `billing.refund`. All of it counts only at the clubs a person has it for, so somebody who moves one club sees nothing of the others.
 
 Bringing in the tokens of stored cards, pointing a card at another token, taking on a risk, letting a payment page go and settling what the old system took also ask for a new sign in when the last one is older than ten minutes. An API key can do none of these, whatever it was given: Harbor answers with `403`. A key can still look, start proving, and read a file of the provider without saving it.
 

@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 import type { components } from "../src/schema";
+import { problems } from "./readable";
 import { test } from "./sign-in";
 
 type Schemas = components["schemas"];
@@ -63,8 +63,8 @@ const paidThere: Schemas["PaidThere"][] = [
   { ...payer(1), id: id(902), club_id: id(1), taken_at: "2030-02-01T09:00:00Z", amount_minor: 18_445, refunded_minor: 0, currency: "USD", payment_ref: "PSP000000000022" },
 ];
 const failures: Schemas["Failure"][] = [
-  { ...payer(2), payment_id: id(910), club_id: id(1), amount_minor: 12_900, currency: "USD", kind: "dispute", code: "10.4", cause: "disputed", next: "stop", happened_at: "2030-02-03T09:00:00Z", answer_by: "2030-02-17T09:00:00Z", held: true, to_say: "The bank asked for the money back.", method: "Visa ending 4242" },
-  { ...payer(3), payment_id: id(911), club_id: id(1), amount_minor: 12_900, currency: "USD", kind: "returned", code: "R10", cause: "no_permission", next: "stop", happened_at: "2030-02-04T09:00:00Z", held: true, to_say: "The bank took the payment back.", method: "Bank account ending 6789" },
+  { ...payer(2), payment_id: id(910), club_id: id(1), amount_minor: 12_900, currency: "USD", kind: "dispute", code: "10.4", cause: "disputed", next: "stop", happened_at: "2030-02-03T09:00:00Z", answer_by: "2030-02-17T09:00:00Z", to_answer: true, held: true, to_say: "The bank asked for the money back.", method: "Visa ending 4242" },
+  { ...payer(3), payment_id: id(911), club_id: id(1), amount_minor: 12_900, currency: "USD", kind: "returned", code: "R10", cause: "no_permission", next: "stop", happened_at: "2030-02-04T09:00:00Z", to_answer: false, held: true, to_say: "The bank took the payment back.", method: "Bank account ending 6789" },
 ];
 
 /** What Harbor answers, by the end of the address. No club in the demo has all of this at once. */
@@ -86,8 +86,7 @@ async function sound(page: Page, name: string) {
     await page.screenshot({ path: `shots/moving-payments-${name.replaceAll(" ", "-")}-${width}.png`, fullPage: true });
     expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
     if (width === 1024) continue;
-    const { violations } = await new AxeBuilder({ page }).analyze();
-    expect.soft(violations.map((v) => `${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+    expect.soft((await problems(page)).map((v) => `${width}: ${v}`)).toEqual([]);
   }
 }
 
@@ -151,4 +150,14 @@ test("a payment of the old system waits for somebody to say what it was for", as
   await expect(dialog.getByText("Harbor charged Ada Moss as well.")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
   await page.screenshot({ path: "shots/moving-payments-what-it-was-for.png" });
+});
+
+test("a dispute shows its last day to answer, or that the provider did not say it", async ({ page }) => {
+  const { answer_by: _, ...unsaid } = failures[0]!;
+  await told(page, [["**/v1/billing/failures?*", [failures[0]!, { ...unsaid, ...payer(1), payment_id: id(912) }, failures[1]!]]]);
+  await page.goto("/owed?filter=decide");
+  const list = page.getByLabel("Payments to decide on");
+  await expect(list.getByText("Feb 17, 2030")).toHaveCount(1);
+  await expect(list.getByText("Last day not reported by the provider")).toHaveCount(1);
+  await sound(page, "a dispute without a last day");
 });

@@ -79,9 +79,12 @@ enum Command {
         /// Write the files here instead of loading them.
         #[arg(long)]
         write: Option<PathBuf>,
-        /// About how many people to invent.
-        #[arg(long, default_value_t = 1200)]
-        people: usize,
+        /// About how many people to invent. 1,200 unless you say otherwise, and a million with `--large`.
+        #[arg(long)]
+        people: Option<usize>,
+        /// Fill an empty database with 250 clubs instead, to see how Harbor does at that size.
+        #[arg(long, conflicts_with_all = ["write", "moving", "mistakes"])]
+        large: bool,
         /// Add an invented club that is on its way here from another system.
         #[arg(long)]
         moving: bool,
@@ -104,7 +107,7 @@ enum Command {
         #[command(flatten)]
         store: Store,
         name: String,
-        /// One or more of people.read, people.write, imports.run, export.read, audit.read, billing.read, billing.write, billing.refund
+        /// One or more of people.read, people.write, imports.run, export.read, audit.read, accounts.read, billing.read, billing.write, billing.refund
         #[arg(required = true)]
         permissions: Vec<String>,
     },
@@ -338,7 +341,15 @@ async fn run(command: Command) -> anyhow::Result<()> {
             db::migrate(&open(&store, Work::Caller).await?.pool).await?;
             println!("The database is up to date.");
         }
-        Command::Demo { store, write, people, moving, mistakes } => {
+        Command::Demo { store, people, large: true, .. } => {
+            let app = open(&store, Work::Caller).await?;
+            db::migrate(&app.pool).await?;
+            println!("This takes about 20 minutes for a million people, and 6 GB.");
+            demo::large(&app.pool, people.unwrap_or(1_000_000)).await?;
+            println!("Done. staff1@tidewater.example.com may do everything: harbor sign-in-link staff1@tidewater.example.com");
+        }
+        Command::Demo { store, write, people, moving, mistakes, large: false } => {
+            let people = people.unwrap_or(1_200);
             if let Some(path) = write {
                 write_folder(&path, &demo::tidewater_now(people, mistakes))?;
                 println!("Wrote the files to {}.", path.display());

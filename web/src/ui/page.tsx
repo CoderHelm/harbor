@@ -1,8 +1,10 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { Link, NavLink, useLocation } from "react-router";
+import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { Failure } from "../api";
-import { clock } from "../format";
+import { clock, count } from "../format";
 import { Button } from "./button";
+import { Icon } from "./icon";
+import { Options } from "./pop";
 import { parted } from "./words";
 
 /** The head of a page: its name, one plain fact, and at most one black button. `initials` is for the page of a person. */
@@ -11,7 +13,7 @@ export function Page({ title, beside, views, about, actions, initials, fill, chi
   const head = (
       <header className={initials ? "top person" : "top"}>
         {initials && <span className="initials" aria-hidden="true">{lettersOf(initials)}</span>}
-        <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && <p>{parted(about)}</p>}</div>
+        <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && (typeof about === "string" ? <p>{parted(about)}</p> : <div className="standing">{about}</div>)}</div>
         {views}
         {actions && <div className="actions">{actions}</div>}
       </header>
@@ -47,6 +49,24 @@ export function useLine(line: RefObject<HTMLElement | null>) {
   }, [line, pathname]);
 }
 
+export type ListView = { key: string; name: string; to: string; on: boolean; /** How many wait, only where that is work. */ waits?: number; /** Found behind the button, not in the line. */ later?: boolean; note?: string };
+const MOST = 4;
+
+/** The views of a long list, in one line with the title. More than four are not read, so the others are behind a button, where one types part of the name. */
+export function ViewLine({ views, children }: { views: ListView[]; children?: ReactNode }) {
+  const line = useRef<HTMLElement>(null), button = useRef<HTMLButtonElement>(null), go = useNavigate(), [open, setOpen] = useState(false);
+  useLine(line);
+  const tabs = views.filter((v) => !v.later).slice(0, MOST), others = views.filter((v) => !tabs.includes(v)), here = others.find((v) => v.on);
+  return (
+    <nav className="view-line" aria-label="Views" ref={line}>
+      {tabs.map((v) => <Link key={v.key} to={v.to} aria-current={v.on ? "page" : undefined}>{v.name}{v.waits ? <span className="waits"><span aria-hidden="true">{count(v.waits)}</span><span className="hidden">, {count(v.waits)} waiting</span></span> : null}</Link>)}
+      {others.length > 0 && <button type="button" ref={button} aria-haspopup="listbox" aria-expanded={open} aria-current={here ? "page" : undefined} onClick={() => setOpen(!open)}>{here ? <><span className="hidden">Views, now </span>{here.name}</> : "Views"}<Icon name="down" size={14} /></button>}
+      {open && <Options at={button} label="Find a view" find options={others.map((v) => ({ value: v.key, name: v.name, note: v.note }))} value={here?.key} onChoose={(k) => { button.current?.focus(); void go(others.find((v) => v.key === k)!.to); }} onClose={() => setOpen(false)} />}
+      {children}
+    </nav>
+  );
+}
+
 /** Views of a list and tabs of a page. Each has its own address, so back works and a link opens the same one. */
 export function Views({ label, items }: { label: string; items: { to: string; name: string; /** Only for work that waits for somebody, with the words for it: 3 to approve. */ waits?: { count: number; words: string }; on?: boolean; end?: boolean }[] }) {
   const bar = useRef<HTMLElement>(null);
@@ -69,14 +89,14 @@ export function Views({ label, items }: { label: string; items: { to: string; na
 }
 
 /** A heading with a black line under it, and what belongs to it. `aside` is its links, at the right. */
-export const Section = ({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) => <section className="section"><header><h2>{title}</h2>{aside && <div className="links">{aside}</div>}</header>{children}</section>;
+export const Section = ({ title, aside, acts, children }: { title: string; aside?: ReactNode; /** Its buttons, where changing it is daily work. */ acts?: ReactNode; children: ReactNode }) => <section className="section"><header><h2>{title}</h2>{aside && <div className="links">{aside}</div>}{acts && <div className="acts">{acts}</div>}</header>{children}</section>;
 
 /** The page of one thing: its sections, and a narrow column of short facts beside them, each an Aside. */
 export const Columns = ({ aside, children }: { aside: ReactNode; children: ReactNode }) => <div className="columns"><div>{children}</div><aside aria-label="Details">{aside}</aside></div>;
-export const Aside = ({ title, children }: { title: string; children: ReactNode }) => <div className="aside"><h3>{title}</h3>{children}</div>;
+export const Aside = ({ title, action, children }: { title: string; /** Changes what stands in it. */ action?: ReactNode; children: ReactNode }) => <div className="aside">{action ? <header><h3>{title}</h3>{action}</header> : <h3>{title}</h3>}{children}</div>;
 
 /** Label and value rows. An empty value leaves its row out. */
-export const Facts = ({ rows }: { rows: [name: string, value: ReactNode][] }) => <dl className="facts">{rows.filter(([, v]) => v !== null && v !== undefined && v !== false && v !== "").map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{parted(value)}</dd></div>)}</dl>;
+export const Facts = ({ rows, wide }: { rows: [name: string, value: ReactNode][]; /** Two beside each other where there is room. */ wide?: boolean }) => <dl className={wide ? "facts paired" : "facts"}>{rows.filter(([, v]) => v !== null && v !== undefined && v !== false && v !== "").map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{parted(value)}</dd></div>)}</dl>;
 
 /** The only box on a page, for the one thing that needs doing now. */
 export const Now = ({ title, problem, action, label, children }: { title: ReactNode; problem?: boolean; action?: ReactNode; label?: string; children?: ReactNode }) =>

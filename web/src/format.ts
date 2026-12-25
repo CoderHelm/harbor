@@ -11,8 +11,11 @@ export function money(minor: number, currency: string, whole = false) {
 const day = (text: string) => new Date(`${text}T00:00:00Z`);
 const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 export const date = (text: string) => dayFormat.format(day(text));
+const dayShort = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const monthShort = new Intl.DateTimeFormat(undefined, { month: "short", timeZone: "UTC" });
 const monthLong = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+/** A day of the next months. The year is only said when it is another one. */
+export const soon = (text: string) => (text.slice(0, 4) === today().slice(0, 4) ? dayShort : dayFormat).format(day(text));
 export const month = (text: string, long = false) => (long ? monthLong : monthShort).format(day(text));
 
 /** The year is left out when it is this one, and no line breaks inside the time. */
@@ -103,6 +106,10 @@ export const clock = (text: string) => time.format(new Date(text));
 
 /** The day it is on this device. What a club writes or decides goes by `useToday`. */
 export const today = () => dayOf(new Date().toISOString());
+/** 06:00 as people write it here. */
+export const hour = (text: string) => hourOf.format(new Date(`1970-01-01T${text}Z`));
+const hourOf = new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone: "UTC" });
+
 /** The day it is by the clock of a club, as 2030-01-31. */
 export const todayIn = (timeZone: string) => dayIn(new Date().toISOString(), timeZone);
 /** The day a moment falls on by the clock of a club. */
