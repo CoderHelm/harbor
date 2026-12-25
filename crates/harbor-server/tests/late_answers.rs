@@ -5,6 +5,7 @@ mod adyen_help;
 mod billing_help;
 mod common;
 
+use std::collections::HashMap;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,6 +16,8 @@ use billing_help::{EVERYTHING, World, world};
 use common::{Client, Reply, app, with_person};
 use harbor::app::{App, Work};
 use harbor::asking::Asking;
+use harbor::billing::payments::{Heard, heard};
+use harbor::billing::provider::{About, Answer, Ask, Notice, What};
 use harbor::files::Files;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -195,14 +198,21 @@ async fn a_card_reader_is_answered_in_time(pool: PgPool) {
     l.w.sound().await;
 }
 
-/// The card is taken away while the first question is open, and that question ends without an answer. It is not asked again.
+/// The provider says that the card is gone while the first question is open, and that question ends without an answer. It is
+/// not asked again.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_charge_that_is_stopped_meanwhile_is_not_repeated(pool: PgPool) {
     let l = late(pool, "TOK1", SOON).await;
     l.fake.books.lock().unwrap().lose.insert("SHOP1".into());
     let (said, late) = l.press("/v1/payments", l.pay()).await;
-    let card: Uuid = sqlx::query_scalar("SELECT id FROM billing.payment_method").fetch_one(&l.w.pool).await.unwrap();
-    l.w.done("POST", &format!("/v1/billing/methods/{card}"), json!({ "action": "remove" })).await;
+    let told = sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE provider = 'adyen'").fetch_one(&l.w.pool).await.unwrap();
+    let gone = About::Gone { token: "TOK1".into(), payer: Some("SHOP1".into()) };
+    let news = Notice { id: "GONE1".into(), kind: "news".into(), about: gone, seen: Default::default() };
+    let what = What::Notice { headers: HashMap::new(), body: String::new() };
+    let ask = Ask { id: Uuid::now_v7(), provider_account: told, provider: "adyen".into(), key_name: "pretend".into(), settings: json!({}), what };
+    heard(&crate::common::program(&l.w.app).await, &Heard { ask, said: Answer::Notices(vec![news]) }).await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM billing.payment_method WHERE ended_at IS NULL").fetch_one(&l.w.pool).await.unwrap();
+    assert_eq!((left, l.state(id(&said)).await.as_str()), (0, "sent"), "the card is gone before the answer is");
     late.1.notify_one();
     l.becomes(id(&said), "unknown").await;
     until(async || l.w.app.asking.open() == 0).await;
@@ -212,7 +222,7 @@ async fn a_charge_that_is_stopped_meanwhile_is_not_repeated(pool: PgPool) {
     assert_eq!(l.w.ask("POST", "/v1/payments", cash).await.status, StatusCode::CONFLICT);
 }
 
-/// Without the card being taken away the same question is repeated, under the same key.
+/// While the card is there the same question is repeated, under the same key.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_answer_that_is_lost_is_asked_for_again_behind(pool: PgPool) {
     let l = late(pool, "TOK1", SOON).await;
