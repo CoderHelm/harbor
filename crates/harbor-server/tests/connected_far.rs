@@ -467,3 +467,16 @@ async fn a_visit_by_the_copy_is_shown_where_harbor_must_not_send_it(pool: PgPool
     sqlx::query("UPDATE platform.connected SET quiet_until = now() + interval '1 hour'").execute(&c.f.pool).await.unwrap();
     assert_eq!(let_in(&c).await, [("not_asked".to_string(), 1)]);
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_goes_away_leaves_no_place_taken(pool: PgPool) {
+    let c = club(pool).await;
+    let link = c.f.link().await;
+    // Gone at every moment there is: before the place is taken, while it is, and after.
+    for n in 0..60 {
+        let _ = tokio::time::timeout(Duration::from_micros(300 * n), who(&c.f.app, &link, "0042")).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let taken: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.connected_call WHERE until > now()").fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(taken, 0);
+}

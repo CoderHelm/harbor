@@ -178,8 +178,19 @@ test("a change made there arrives in Harbor", async () => {
   expect((await get<{ upcoming: unknown[] }>(`/v1/people/${ids.W3}/bookings`)).upcoming).toHaveLength(1);
 });
 
-test("the way there and back is rehearsed", async () => {
+/** Turns the connected data on or off. The doors stay as they are. */
+async function connect(on: boolean) {
+  await page.goto(`/move/club/${move}/front`);
+  await page.getByRole("button", { name: "Change", exact: true }).first().click();
+  const dialog = page.getByRole("dialog");
+  for (const box of await dialog.locator('input[name="area"]').all()) await box.setChecked(on);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("heading", { name: on ? "Connected to Harbour Cloud" : "Imports from Harbour Cloud" })).toBeVisible();
+}
+
+test("the way there and back is rehearsed with the connected data turned off", async () => {
   await signIn();
+  await connect(false);
   await page.goto(`/move/club/${move}/switch`);
   await page.getByRole("button", { name: "Rehearse", exact: true }).click();
   await page.getByRole("button", { name: "Start the rehearsal" }).click();
@@ -187,6 +198,8 @@ test("the way there and back is rehearsed", async () => {
   await picture("6-rehearsal");
   await page.getByRole("link", { name: "Continue" }).click();
   await back("Rehearsal");
+  await connect(true);
+  await expect(page.getByRole("table", { name: "Doors and desks" })).toContainText("4r2");
 });
 
 /** Gives the club back to the system it came from. */
@@ -203,6 +216,7 @@ test("after the switch both kinds of card work and nothing goes there, and one b
   await signIn();
   const run = (await get<{ id: string; source: string }[]>("/v1/imports")).find((i) => i.source === "west")!.id;
   await post(`/v1/imports/${run}/nobody-shares`, { name: "Noor Hale" }, 200);
+  for (const { id } of (await get<{ open: { id: string }[] }>(`/v1/clubs/${club}/front/compared`)).open) await post(`/v1/clubs/${club}/front/compared/${id}/look`, { note: "Looked at" }, 200);
   for (const gate of ["data", "billing", "payments", "staff", "back"]) {
     const passed = await page.request.put(`/v1/moves/${move}/gates/${gate}/pass`, { headers: headers(), data: { reason: "An invented club, so nothing can go wrong." } });
     expect(passed.ok(), `${gate}: ${await passed.text()}`).toBe(true);
