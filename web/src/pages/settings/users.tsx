@@ -13,7 +13,7 @@ import { shortClubs } from "./rights";
 const held = (s: Staff) => [...s.roles, ...s.group_roles.filter((g) => !s.roles.some((r) => r.role_id === g.role_id))];
 const roleNames = (s: Staff, roles: Role[]) => held(s).map((g) => roles.find((r) => r.id === g.role_id)?.name).join(", ") || "None";
 /** Roles that count only with the company directory, for someone who has not signed in with it yet. */
-const waits = (s: Staff, roles: Role[]) => (s.has_directory ? [] : s.roles.flatMap((g) => roles.filter((r) => r.id === g.role_id && r.needs_directory).map((r) => r.name)));
+const waits = (s: Staff, roles: Role[]) => (s.has_directory !== false ? [] : s.roles.flatMap((g) => roles.filter((r) => r.id === g.role_id && r.needs_directory).map((r) => r.name)));
 const first = (s: Staff) => s.name.split(" ")[0];
 
 const blank: Staff = { id: "", name: "", email: "", state: "invited", roles: [], group_roles: [], ways: [], has_directory: false, added_at: "", open_sessions: 0, version: 1 };

@@ -12,10 +12,11 @@ const states: Record<string, string> = { active: "Active", waiting: "No role yet
 const at = (r: Schemas["RoleHeld"]) => (r.club_count == null ? "Every club" : r.club_count === 1 ? r.clubs[0]?.name : `${r.club_count} clubs`);
 /** What waits stands first, so that it is seen in a narrow column. */
 const Roles = ({ of: s }: { of: Staff }) => {
-  const names = (waits: boolean) => [...new Set(s.roles.filter((r) => r.waits === waits).map((r) => r.name))].join(", "), waiting = names(true), others = names(false);
+  const names = (waits: boolean) => [...new Set(s.roles.filter((r) => Boolean(r.waits) === waits).map((r) => r.name))].join(", "), waiting = names(true), others = names(false);
   return waiting ? <>{waiting} <span className="stands">waits for directory</span>{others && `, ${others}`}</> : <>{others}</>;
 };
-const ways = (s: Staff) => [...new Set(s.ways.map((w) => w.name))].join(", ");
+/** Nothing where the server does not say it yet, as during an update. */
+const ways = (s: Partial<Staff>) => s.ways && ([...new Set(s.ways.map((w) => w.name))].join(", ") || <span className="quiet">Not yet</span>);
 function where(s: Staff) {
   if (s.roles.some((r) => r.club_count == null)) return "Every club";
   const all = new Map(s.roles.flatMap((r) => r.clubs.map((c) => [c.id, c.name] as const))), most = Math.max(all.size, ...s.roles.map((r) => r.club_count ?? 0));
@@ -27,7 +28,7 @@ const all: Col<Staff>[] = [
   { key: "status", name: "Status", width: 125, cell: (s) => <Standing of={s} />, phone: "right" },
   { key: "role", name: "Role", width: 240, cell: (s) => <Roles of={s} />, phone: "below" },
   { key: "club", name: "Club", width: 200, cell: where, phone: "below" },
-  { key: "signs_in", name: "Signs in with", width: 170, cell: (s) => ways(s) || <span className="quiet">Not yet</span> },
+  { key: "signs_in", name: "Signs in with", width: 170, cell: ways },
   { key: "last_seen", name: "Last seen", width: 130, sort: "last_seen", cell: (s) => when(s.last_seen_at) },
   { key: "email", name: "Email", width: 290, cell: (s) => s.email },
   { key: "number", name: "Number", width: 110, sort: "number", off: true, cell: (s) => s.number },
@@ -65,7 +66,7 @@ export function StaffList() {
         <Panel key={s.id} title={s.name} about={s.number ?? undefined} to={`/settings/staff/${s.id}`} follows onClose={close} foot={<LinkButton to={`/settings/staff/${s.id}`}>Change role or access</LinkButton>}>
           {s.problem && <p className="problem">{s.problem}</p>}
           <dl className="sheet-facts">
-            {([["Status", states[s.status]], ["Email", <a key="email" className="link" href={`mailto:${s.email}`}>{s.email}</a>], ["Signs in with", ways(s) || "Not yet"], ["Last seen", when(s.last_seen_at)], ["Two step", s.two_step == null ? "Not known" : s.two_step ? "On" : "Off"]] as const).map(([name, v]) => <div key={name}><dt>{name}</dt><dd>{v}</dd></div>)}
+            {([["Status", states[s.status]], ["Email", <a key="email" className="link" href={`mailto:${s.email}`}>{s.email}</a>], ["Signs in with", ways(s) ?? "Not known"], ["Last seen", when(s.last_seen_at)], ["Two step", s.two_step == null ? "Not known" : s.two_step ? "On" : "Off"]] as const).map(([name, v]) => <div key={name}><dt>{name}</dt><dd>{v}</dd></div>)}
           </dl>
           <h3>Roles</h3>
           {s.roles.length ? <dl className="sheet-facts">{s.roles.map((r) => <div key={`${r.id}-${r.by_group}`}><dt>{r.name}{r.by_group && <small>From a directory group</small>}</dt><dd>{at(r)}{r.waits && <><br /><span className="stands">Waits until they sign in with the directory</span></>}</dd></div>)}</dl> : <p className="quiet">No role yet, so they see nothing.</p>}
