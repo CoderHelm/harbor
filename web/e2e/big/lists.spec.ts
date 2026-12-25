@@ -428,6 +428,9 @@ test("an overdue invoice says for how long, and the foot what is not paid", asyn
   await expect(foot).toContainText(/^[\d,]+ invoices, not paid:\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
   await page.goto("/invoices?view=paid");
   await expect(foot).toContainText(/^[\d,]+ invoices, total:\$/);
+  await page.goto("/invoices?view=written_off");
+  await expect(row(page, 1)).toContainText("Written off");
+  await expect(page.locator('.row [data-col="status"]', { hasText: "Written off, $29.00 paid" }).first()).toBeVisible();
   await page.goto("/invoices");
   await expect(foot).toContainText(/^200,000 invoices, not paid:\$/);
   await expect(page.locator(".how-many")).toHaveText("200,000 invoices");
