@@ -18,6 +18,7 @@ use billing_help::{EVERYTHING, World, world};
 use chrono::{TimeDelta, Utc};
 use common::{app, with_person};
 use harbor::app::{App, Work};
+use harbor::asking::Asking;
 use harbor::billing::payments::{self, Heard, heard, heard_file, tell};
 use harbor::billing::provider::{About, Answer, Ask, AtDesk, Charge, Gate, Keys, Notice, Outcome, Refund, RefundOutcome, What, answer};
 use harbor::files::Files;
@@ -1729,7 +1730,8 @@ async fn staff_could_not_know(pool: PgPool, way: Way, about: fn(String) -> About
     };
     let pay = json!({ "account_id": b.w.accounts[0], "amount_minor": OWED, "how": "stored", "again": true, "more_than_owed": true });
     if way.server {
-        let app = App { work: Work::Here, ..b.w.app.clone() };
+        // Long enough to see how the question ends.
+        let app = App { work: Work::Here, asking: Asking::answers_within(Duration::from_secs(60)), ..b.w.app.clone() };
         b.w.desk = with_person(&app, EVERYTHING).await;
         b.w.app = app;
         lost(&b, true);

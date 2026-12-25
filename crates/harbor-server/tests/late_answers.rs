@@ -1,0 +1,351 @@
+//! A provider that takes its time: whoever pressed hears within ten seconds, and the question is asked to its end without them.
+#![allow(clippy::unwrap_used)]
+
+mod adyen_help;
+mod billing_help;
+mod common;
+
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use adyen_help::{ACCOUNT, Fake};
+use axum::http::StatusCode;
+use billing_help::{EVERYTHING, World, world};
+use common::{Client, Reply, app, with_person};
+use harbor::app::{App, Work};
+use harbor::asking::Asking;
+use harbor::files::Files;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio::sync::Notify;
+use uuid::Uuid;
+
+const OWED: i64 = 5_000;
+const TEN_SECONDS: Duration = Duration::from_secs(10);
+
+/// A server that asks Adyen itself, and one member who owes something and has a card there.
+struct Late {
+    w: World,
+    fake: Fake,
+}
+
+/// `card` is the name of the card at the stand-in, and `at_most` how long a request waits.
+async fn late(pool: PgPool, card: &str, at_most: Option<Duration>) -> Late {
+    let w = world(app(pool), &["good"]).await;
+    let fake = Fake::start().await;
+    sqlx::query("UPDATE billing.provider_account SET state = 'off'").execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payment_method SET provider = 'adyen', token_ref = $1, payer_ref = 'SHOP1'").bind(card).execute(&w.pool).await.unwrap();
+    fake.holds(ACCOUNT, "SHOP1", card, "1001");
+    fake.switch_on(&w.pool, w.club, ACCOUNT, &["card", "bank"]).await;
+    let asking = at_most.map(Asking::answers_within).unwrap_or_default();
+    let app = App { work: Work::Here, asking, ..w.app.clone() };
+    let desk = with_person(&app, EVERYTHING).await;
+    let w = World { app, desk, ..w };
+    w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[0], "lines": [{ "description": "Locker", "amount_minor": OWED }] })).await;
+    Late { w, fake }
+}
+
+const SOON: Option<Duration> = Some(Duration::from_millis(500));
+
+impl Late {
+    /// The next thing asked for is done at the provider, and its answer waits until it is let go.
+    fn holds_the_answer(&self) -> Arc<(Notify, Notify)> {
+        let late = Arc::new((Notify::new(), Notify::new()));
+        self.fake.books.lock().unwrap().late = Some(late.clone());
+        late
+    }
+
+    fn pay(&self) -> Value {
+        json!({ "account_id": self.w.accounts[0], "amount_minor": OWED, "how": "stored", "again": true, "more_than_owed": true })
+    }
+
+    /// Presses, and has an answer in time while the provider has given none.
+    async fn press(&self, path: &str, body: Value) -> (Value, Arc<(Notify, Notify)>) {
+        let late = self.holds_the_answer();
+        let said = in_time(self.w.ask("POST", path, body)).await;
+        assert!(said.status.is_success(), "{} {}", said.status, said.body);
+        is_held(&late).await;
+        assert_eq!(self.w.app.asking.open(), 1, "it is still being asked");
+        (said.body, late)
+    }
+
+    async fn state(&self, payment: Uuid) -> String {
+        sqlx::query_scalar("SELECT state FROM billing.payment WHERE id = $1").bind(payment).fetch_one(&self.w.pool).await.unwrap()
+    }
+
+    /// Waits until a payment has this state.
+    async fn becomes(&self, payment: Uuid, state: &str) {
+        until(async || self.state(payment).await == state).await;
+    }
+
+    fn asks(&self) -> usize {
+        self.fake.books.lock().unwrap().asks
+    }
+}
+
+/// The provider has done it, and holds its answer.
+async fn is_held(late: &(Notify, Notify)) {
+    tokio::time::timeout(TEN_SECONDS, late.0.notified()).await.expect("the provider was not asked");
+}
+
+async fn in_time(press: impl Future<Output = Reply>) -> Reply {
+    tokio::time::timeout(TEN_SECONDS, press).await.expect("no answer within ten seconds")
+}
+
+async fn until(mut done: impl AsyncFnMut() -> bool) {
+    for _ in 0..600 {
+        if done().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("it did not come to that in half a minute");
+}
+
+fn id(of: &Value) -> Uuid {
+    of["id"].as_str().unwrap().parse().unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_is_answered_in_time_and_taken_once(pool: PgPool) {
+    let l = late(pool, "TOK1", None).await;
+    let (said, late) = l.press("/v1/payments", l.pay()).await;
+    assert_eq!((said["state"].as_str(), l.fake.taken().len()), (Some("sent"), 1), "on its way, and no error");
+    // Whoever presses again, with the first question still open.
+    for _ in 0..2 {
+        assert_eq!(in_time(l.w.ask("POST", "/v1/payments", l.pay())).await.status, StatusCode::CONFLICT);
+    }
+    assert_eq!((l.fake.taken().len(), l.asks()), (1, 1));
+    late.1.notify_one();
+    l.becomes(id(&said), "paid").await;
+    assert_eq!((l.fake.taken().len(), l.asks(), l.w.owes(0).await), (1, 1, 0));
+    until(async || l.w.app.asking.open() == 0).await;
+    l.w.sound().await;
+}
+
+/// The same when nothing is late: the answer is the real one.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_answer_that_is_there_is_given(pool: PgPool) {
+    let l = late(pool, "TOK1", None).await;
+    let said = l.w.done("POST", "/v1/payments", l.pay()).await;
+    assert_eq!((said["state"].as_str(), l.w.app.asking.open()), (Some("paid"), 0));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refund_is_answered_in_time_and_given_once(pool: PgPool) {
+    let l = late(pool, "TOK1", SOON).await;
+    let paid = l.w.done("POST", "/v1/payments", l.pay()).await;
+    l.becomes(id(&paid), "paid").await;
+    until(async || l.w.app.asking.open() == 0).await;
+    let (path, back) = (format!("/v1/payments/{}/refunds", id(&paid)), json!({ "amount_minor": OWED, "reason": "Locker was full", "owes_less": true }));
+    let (_, late) = l.press(&path, back.clone()).await;
+    let number = "SELECT provider_ref IS NOT NULL FROM billing.refund";
+    let known = async || sqlx::query_scalar::<_, bool>(number).fetch_all(&l.w.pool).await.unwrap();
+    assert_eq!(known().await, [false], "one refund, and no answer about it yet");
+    assert!(!in_time(l.w.ask("POST", &path, back)).await.status.is_success());
+    late.1.notify_one();
+    until(async || known().await == [true]).await;
+    assert_eq!((l.fake.books.lock().unwrap().refunds.len(), l.asks()), (1, 2), "the charge and one refund");
+    l.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn storing_a_card_is_answered_in_time(pool: PgPool) {
+    let l = late(pool, "TOK1", SOON).await;
+    let (said, late) = l.press(&format!("/v1/billing/accounts/{}/methods", l.w.accounts[0]), json!({ "kind": "card" })).await;
+    assert_eq!((said["state"].as_str(), said["url"].as_str()), (Some("asked"), None));
+    late.1.notify_one();
+    let path = format!("/v1/billing/setups/{}", id(&said));
+    until(async || l.w.get(&path).await["state"] == "ready").await;
+    assert_eq!(l.fake.books.lock().unwrap().sessions.len(), 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_page_to_pay_on_is_answered_in_time(pool: PgPool) {
+    let l = late(pool, "TOK1", SOON).await;
+    let made = l.w.done("POST", &format!("/v1/billing/accounts/{}/pay-link", l.w.accounts[0]), json!({ "kind": "card" })).await;
+    let secret = json!({ "secret": made["url"].as_str().unwrap().split_once('#').unwrap().1 });
+    let (payer, late) = (Client::new(&l.w.app), l.holds_the_answer());
+    let open = in_time(payer.send("POST", "/v1/method-links/open", Some(secret.clone()))).await;
+    is_held(&late).await;
+    assert_eq!((open.status, open.body["state"].as_str(), l.w.app.asking.open()), (StatusCode::OK, Some("asked"), 1));
+    // Whoever opens it twice gets the same page.
+    in_time(payer.send("POST", "/v1/method-links/open", Some(secret.clone()))).await;
+    late.1.notify_one();
+    until(async || payer.send("POST", "/v1/method-links/read", Some(secret.clone())).await.body["state"] == "ready").await;
+    assert_eq!(l.fake.books.lock().unwrap().pages.len(), 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_card_reader_is_answered_in_time(pool: PgPool) {
+    let l = late(pool, "TOK1", SOON).await;
+    let provider: Uuid = sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE state = 'on'").fetch_one(&l.w.pool).await.unwrap();
+    let reader = json!({ "provider_account_id": provider, "device": "V400m-324688179", "name": "Front desk" });
+    let reader = id(&l.w.done("POST", &format!("/v1/clubs/{}/terminals", l.w.club), reader).await);
+    let (path, pay) = (format!("/v1/terminals/{reader}/payments"), json!({ "account_id": l.w.accounts[0], "amount_minor": OWED }));
+    let (said, late) = l.press(&path, pay.clone()).await;
+    assert_eq!(said["state"], "sent");
+    assert_eq!(in_time(l.w.ask("POST", &path, pay)).await.status, StatusCode::CONFLICT);
+    late.1.notify_one();
+    l.becomes(id(&said), "paid").await;
+    assert_eq!((l.fake.books.lock().unwrap().terminal.len(), l.w.owes(0).await), (1, 0));
+    l.w.sound().await;
+}
+
+/// The card is taken away while the first question is open, and that question ends without an answer. It is not asked again.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_that_is_stopped_meanwhile_is_not_repeated(pool: PgPool) {
+    let l = late(pool, "TOK1", SOON).await;
+    l.fake.books.lock().unwrap().lose.insert("SHOP1".into());
+    let (said, late) = l.press("/v1/payments", l.pay()).await;
+    let card: Uuid = sqlx::query_scalar("SELECT id FROM billing.payment_method").fetch_one(&l.w.pool).await.unwrap();
+    l.w.done("POST", &format!("/v1/billing/methods/{card}"), json!({ "action": "remove" })).await;
+    late.1.notify_one();
+    l.becomes(id(&said), "unknown").await;
+    until(async || l.w.app.asking.open() == 0).await;
+    assert_eq!((l.asks(), l.fake.taken().len()), (1, 1));
+    // The payer is still held, since nobody knows how it ended.
+    let cash = json!({ "account_id": l.w.accounts[0], "amount_minor": OWED, "how": "cash", "again": true });
+    assert_eq!(l.w.ask("POST", "/v1/payments", cash).await.status, StatusCode::CONFLICT);
+}
+
+/// Without the card being taken away the same question is repeated, under the same key.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_answer_that_is_lost_is_asked_for_again_behind(pool: PgPool) {
+    let l = late(pool, "TOK1", SOON).await;
+    l.fake.books.lock().unwrap().lose.insert("SHOP1".into());
+    let (said, late) = l.press("/v1/payments", l.pay()).await;
+    late.1.notify_one();
+    l.becomes(id(&said), "paid").await;
+    assert_eq!((l.asks(), l.fake.taken().len(), l.w.owes(0).await), (2, 1, 0));
+    l.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_no_that_comes_after_everybody_has_left_is_listed(pool: PgPool) {
+    let l = late(pool, "poor", SOON).await;
+    let (said, late) = l.press("/v1/payments", l.pay()).await;
+    let list = format!("/v1/billing/failures?payment_id={}", id(&said));
+    assert_eq!((said["state"].as_str(), l.w.get(&list).await), (Some("sent"), json!([])));
+    late.1.notify_one();
+    l.becomes(id(&said), "declined").await;
+    let listed = l.w.get(&list).await;
+    assert_eq!((listed.as_array().unwrap().len(), listed[0]["payment_id"].as_str()), (1, said["id"].as_str()));
+    assert_eq!((l.fake.taken().len(), l.w.owes(0).await), (0, OWED));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn stopping_waits_for_what_is_being_asked_and_not_for_ever(pool: PgPool) {
+    let l = late(pool, "TOK1", SOON).await;
+    let (said, late) = l.press("/v1/payments", l.pay()).await;
+    let begun = Instant::now();
+    assert_eq!(l.w.app.asking.end(Duration::from_millis(300)).await, 1, "one had no answer");
+    assert!(begun.elapsed() < Duration::from_secs(5));
+    // Nothing new is asked from here on.
+    let card = in_time(l.w.ask("POST", &format!("/v1/billing/accounts/{}/methods", l.w.accounts[0]), json!({ "kind": "card" }))).await;
+    assert_eq!((card.status, l.fake.books.lock().unwrap().sessions.len()), (StatusCode::SERVICE_UNAVAILABLE, 0));
+    late.1.notify_one();
+    assert_eq!(l.w.app.asking.end(TEN_SECONDS).await, 0);
+    assert_eq!(l.state(id(&said)).await, "paid", "it is written down before the wait is over");
+}
+
+/// Harbor as a program of its own, on the database and files of a test.
+struct Program {
+    child: Child,
+    at: String,
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        self.child.kill().ok();
+        self.child.wait().ok();
+    }
+}
+
+impl Program {
+    async fn start(l: &Late) -> Self {
+        let Files::Folder(files) = &l.w.app.files else { unreachable!() };
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let database = sqlx::ConnectOptions::to_url_lossy(l.w.pool.connect_options().as_ref());
+        let child = Command::new(env!("CARGO_BIN_EXE_harbor"))
+            .args(["serve", "--listen", &free.to_string()])
+            .env("DATABASE_URL", database.as_str())
+            .env("HARBOR_FILES", files)
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let it = Self { child, at: format!("http://{free}") };
+        until(async || reqwest::get(format!("{}/v1/health", it.at)).await.is_ok_and(|r| r.status().is_success())).await;
+        it
+    }
+
+    async fn charge(&self, l: &Late) -> Value {
+        let mut ask = reqwest::Client::new().post(format!("{}/v1/payments", self.at)).header("idempotency-key", Uuid::now_v7().to_string());
+        for (name, value) in &l.w.desk.headers {
+            ask = ask.header(name, value);
+        }
+        let said = tokio::time::timeout(TEN_SECONDS, ask.json(&l.pay()).send()).await.expect("no answer within ten seconds").unwrap();
+        assert_eq!(said.status().as_u16(), 201);
+        said.json().await.unwrap()
+    }
+
+    /// What whoever looks after a server does to end it.
+    fn is_told_to_stop(&self) {
+        assert!(Command::new("kill").args(["-TERM", &self.child.id().to_string()]).status().unwrap().success());
+    }
+
+    fn has_ended(&mut self) -> bool {
+        self.child.try_wait().unwrap().is_some()
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_server_that_is_told_to_stop_writes_the_answer_down_first(pool: PgPool) {
+    let l = late(pool, "TOK1", None).await;
+    let mut harbor = Program::start(&l).await;
+    let late = l.holds_the_answer();
+    let said = harbor.charge(&l).await;
+    assert_eq!(said["state"], "sent");
+    harbor.is_told_to_stop();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!harbor.has_ended(), "it waits for the answer");
+    late.1.notify_one();
+    until(async || harbor.has_ended()).await;
+    assert_eq!((l.state(id(&said)).await.as_str(), l.fake.taken().len(), l.w.owes(0).await), ("paid", 1, 0));
+}
+
+/// The server is gone from one moment to the next. The hourly work finds the payment, and the money is taken once.
+async fn cut_off(pool: PgPool, money_moved: bool) {
+    let l = late(pool, "TOK1", None).await;
+    let harbor = Program::start(&l).await;
+    let held = l.holds_the_answer();
+    if !money_moved {
+        let mut books = l.fake.books.lock().unwrap();
+        books.late = None;
+        books.wait = Some(held);
+    }
+    let said = harbor.charge(&l).await;
+    assert_eq!((said["state"].as_str(), l.fake.taken().len()), (Some("sent"), usize::from(money_moved)));
+    drop(harbor);
+    assert_eq!(l.state(id(&said)).await, "sent");
+    assert_eq!(l.w.ask("POST", "/v1/payments", l.pay()).await.status, StatusCode::CONFLICT, "nobody charges it once more");
+    sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '1 hour'").execute(&l.w.pool).await.unwrap();
+    common::marks_are_old(&l.w.app.files);
+    for _ in 0..2 {
+        harbor::billing::daily(&common::program(&l.w.app).await).await;
+        l.becomes(id(&said), "paid").await;
+        assert_eq!((l.fake.taken().len(), l.w.owes(0).await), (1, 0));
+    }
+    l.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_server_that_is_cut_off_after_the_money_moved_takes_it_once(pool: PgPool) {
+    cut_off(pool, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_server_that_is_cut_off_before_the_money_moved_takes_it_once(pool: PgPool) {
+    cut_off(pool, false).await;
+}
