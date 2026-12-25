@@ -211,7 +211,7 @@ async fn the_desk_takes_nothing_for_a_debt_while_news_about_its_payment_waits(po
     let w = world(app(pool), &["declined", "declined", "pending"]).await;
     let other = club(w.app.clone(), "b", &["good"]).await;
     let manager = with_person(&w.app, &["desk.use", "access.manage"]).await;
-    let ways = send(&manager, "PUT", "/v1/desk/pay-methods", json!({ "club_id": w.club, "methods": ["cash"] }), None).await;
+    let ways = send(&manager, "PUT", "/v1/desk/pay-methods", json!({ "club_id": w.club, "methods": ["check"] }), None).await;
     assert_eq!(ways.status, 200, "{}", ways.body);
     let towel = json!({ "club_id": w.club, "name": "Towel", "barcodes": [], "price_minor": 500, "tax_rate": 0, "counted": false });
     let towel = asks(&manager, "/v1/stock", towel).await.body["id"].clone();
@@ -241,8 +241,8 @@ async fn the_desk_takes_nothing_for_a_debt_while_news_about_its_payment_waits(po
     let why = held["payers"][0]["hold"].as_str().unwrap().to_string();
     assert!(why.contains("Take nothing for what they owe until then."), "{why}");
     assert_eq!(held["decision"], before["decision"], "whether they may come in is another question");
-    let cash = |amount: i64| json!([{ "method": "cash", "amount_minor": amount }]);
-    let pays = |n: usize| json!({ "club_id": w.club, "person_id": owners[n], "payments": cash(4_500), "owed_minor": 4_500 });
+    let check = |amount: i64| json!([{ "method": "check", "amount_minor": amount, "reference": "1042" }]);
+    let pays = |n: usize| json!({ "club_id": w.club, "person_id": owners[n], "payments": check(4_500), "owed_minor": 4_500 });
     let charge = json!({ "club_id": w.club, "person_id": owners[0], "method_id": held["payers"][0]["method_id"], "amount_minor": 4_500, "owed_minor": 4_500 });
     for (path, body) in [("/v1/desk/payments", pays(0)), ("/v1/desk/charges", charge), ("/v1/desk/payments", pays(2))] {
         let no = asks(&desk, path, body).await;
@@ -251,7 +251,7 @@ async fn the_desk_takes_nothing_for_a_debt_while_news_about_its_payment_waits(po
     assert_eq!((w.provider_took().await, w.owes(0).await), (0, 4_500));
 
     // What is paid on the spot was never owed.
-    let sale = json!({ "club_id": w.club, "person_id": owners[0], "lines": [{ "item_id": towel, "quantity": 1, "unit_minor": 500 }], "payments": cash(500) });
+    let sale = json!({ "club_id": w.club, "person_id": owners[0], "lines": [{ "item_id": towel, "quantity": 1, "unit_minor": 500 }], "payments": check(500) });
     let sold = asks(&desk, "/v1/desk/sales", sale).await;
     assert_eq!(sold.status, 201, "{}", sold.body);
     // Billing can still take it, for whoever has looked at the provider first.
