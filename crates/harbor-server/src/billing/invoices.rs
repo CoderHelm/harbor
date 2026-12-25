@@ -806,12 +806,11 @@ pub struct Sum {
 
 const ROWS: &str = "
   SELECT i.id, i.kind, i.prefix || lpad(i.number::text, 5, '0') AS number, i.number AS raw, i.club_id, c.name AS club, i.account_id, a.person_id, i.bill_to ->> 'name' AS payer,
-    i.issued_on, i.due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, coalesce(s.settled_minor - o.minor, 0) AS paid_minor, i.currency::text AS currency,
+    i.issued_on, i.due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, coalesce(s.settled_minor - i.written_off_minor, 0) AS paid_minor, i.currency::text AS currency,
     CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited'
-      WHEN s.open_minor = 0 AND o.minor > 0 THEN 'written_off' WHEN s.open_minor = 0 THEN 'paid'
+      WHEN s.open_minor = 0 AND i.written_off_minor > 0 THEN 'written_off' WHEN s.open_minor = 0 THEN 'paid'
       WHEN billing.late(i.id, (now() AT TIME ZONE c.time_zone)::date) > 0 THEN 'overdue' ELSE 'open' END AS state
   FROM billing.invoice i JOIN platform.club c ON c.id = i.club_id JOIN billing.account a ON a.id = i.account_id LEFT JOIN billing.invoice_standing s ON s.id = i.id
-  CROSS JOIN LATERAL (SELECT coalesce(sum(amount_minor), 0)::bigint AS minor FROM billing.settlement WHERE invoice_id = i.id AND kind = 'write_off') o
   WHERE ($1::uuid[] IS NULL OR i.club_id = ANY($1)) AND ($2::uuid IS NULL OR i.club_id = $2) AND ($3::uuid IS NULL OR i.account_id = $3)";
 
 /// Find invoices and credit notes, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.
