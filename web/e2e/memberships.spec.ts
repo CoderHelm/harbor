@@ -97,7 +97,7 @@ test("the terms are said before somebody leaves early", async ({ page }) => {
   await terms.check();
   await box.getByRole("button", { name: "End the membership" }).click();
   await expect(box).toBeHidden();
-  await expect(page.getByText(/^Cancel/).or(page.getByText(/: Cancel/)).first()).toBeVisible();
+  await expect(page.getByText(/^Leaving/).or(page.getByText(/: Leaving/)).first()).toBeVisible();
 });
 
 test("a household is started, somebody joins it and gets rights", async ({ page }) => {

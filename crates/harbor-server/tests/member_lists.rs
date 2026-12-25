@@ -718,6 +718,12 @@ async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
     assert!(!days.is_empty() && days.iter().all(|d| *d > 0) && days.is_sorted_by(|a, b| a >= b), "{days:?}");
     let same_day = asked(&pool, "SELECT id FROM billing.invoice ORDER BY issued_on DESC, id DESC").await;
     assert_eq!(all(&boss, "invoices", "").await, same_day, "the newest first, also within a day");
+    for field in ["total", "open"] {
+        let count =
+            async |currency: &str| page(&boss, "invoices", &format!("where={field}:over:0&where=currency:any:{currency}")).await["total"]["count"].as_i64();
+        assert!(count("USD").await > Some(0), "{field}");
+        assert_eq!(count("GBP").await, Some(0), "{field}: no invoice is in this currency");
+    }
     let one = &overdue["rows"][0];
     for by in ["number", "payer"] {
         let word = one[by].as_str().unwrap().replace(' ', "%20");
