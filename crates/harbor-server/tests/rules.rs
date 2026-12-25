@@ -596,3 +596,69 @@ async fn leaving_early_costs_what_the_rule_says(pool: PgPool) {
     c.refused(&id, json!({ "kind": "cancel", "last_day": day(40) }), "Committed until").await;
     c.made(&id, json!({ "kind": "cancel", "last_day": day(40), "reason_id": moved })).await;
 }
+
+/// The list of rules: what each says, found by plan and club, in the order of what stands in a column.
+#[sqlx::test]
+async fn the_rules_are_a_list_to_search_sort_and_filter(pool: PgPool) {
+    let c = open(pool).await;
+    let office = Office::open(&c).await;
+    let usd = |n: i64| json!({ "amount_minor": n, "currency": "USD" });
+    let new = async |kind: &str, values: Value| {
+        ok(office.ada.post("/v1/content", json!({ "kind": kind, "values": values })).await)["id"].as_str().unwrap().to_string()
+    };
+    let list = async |query: &str| ok(office.ada.get(&format!("/v1/rules/page?{query}")).await)["rows"].as_array().unwrap().clone();
+    let named = |rows: &[Value]| rows.iter().map(|r| r["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let ordinary = item(&c.pool, "freeze_kind", "Ordinary").await;
+    let freeze = |name: &str, more: Value| together(&json!({ "name": name, "freeze_kind": ordinary, "counts": true }), more);
+    let north = new("freeze_policy", freeze("Aa north", json!({ "clubs": [NORTH], "days_a_year": 20, "monthly_fee": usd(500) }))).await;
+    office.publish(&north, json!({})).await;
+    let family = new("freeze_policy", freeze("Aa family", json!({ "products": [FAMILY], "days_a_year": 90, "monthly_fee": usd(2500) }))).await;
+    let mine = "where=kind:any:freeze_policy&search=aa";
+
+    let all = list(mine).await;
+    assert_eq!(named(&all), ["Aa family", "Aa north"]);
+    assert_eq!(
+        (&all[1]["state"], &all[1]["where"], &all[1]["says"]["days_a_year"], &all[1]["says"]["monthly_fee"]),
+        (&json!("live"), &json!("Tidewater North"), &json!("20 days"), &json!("5.00 USD"))
+    );
+    assert_eq!((&all[0]["state"], &all[0]["draft"], &all[0]["where"]), (&json!("draft"), &json!("writing"), &json!("Every club")));
+    for (sort, first) in [
+        ("days_a_year", "Aa north"),
+        ("-days_a_year", "Aa family"),
+        ("-amount", "Aa family"),
+        ("club", "Aa family"),
+        ("plans", "Aa north"),
+        ("changed_at", "Aa north"),
+    ] {
+        assert_eq!(named(&list(&format!("{mine}&sort={sort}")).await)[0], first, "{sort}");
+    }
+    // A rule for every plan or club is found with each of them.
+    assert_eq!(named(&list(&format!("{mine}&where=plan_id:any:{SOLO}")).await), ["Aa north"]);
+    assert_eq!(named(&list(&format!("{mine}&where=plan_id:any:{FAMILY}")).await).len(), 2);
+    assert_eq!(named(&list(&format!("{mine}&where=club_id:any:{SOUTH}")).await), ["Aa family"]);
+    assert_eq!(named(&list(&format!("{mine}&where=amount:over:1000")).await), ["Aa family"]);
+
+    // Asking for a review says since when it waits, and an edit ends that.
+    let version = async || office.read(&family).await["draft"]["version"].as_i64();
+    ok(office.ada.send("POST", &format!("/v1/content/{family}/ask"), version().await, Some(json!({}))).await);
+    let waits = list(&format!("{mine}&where=draft:any:asked")).await;
+    assert_eq!(named(&waits), ["Aa family"]);
+    assert!(waits[0]["asked_at"].is_string());
+
+    let leaving = new("cancel_policy", json!({ "name": "Aa leaving", "early_is": "amount", "early_amount": usd(9900), "cooling_days": 10 })).await;
+    let row = &list("where=kind:any:cancel_policy&search=aa").await[0];
+    assert_eq!((&row["says"]["early"], &row["says"]["cooling_days"]), (&json!("99.00 USD"), &json!("10 days")));
+    let says = async |id: &str| ok(office.ada.post(&format!("/v1/content/{id}/preview"), json!({ "club_id": NORTH })).await)["says"].clone();
+    assert_eq!(
+        says(&leaving).await,
+        "Members can leave when their notice is over. Whoever leaves within 10 days of joining gets everything back. Leaving before the shortest stay is over costs 99.00 USD, and never more than what is left."
+    );
+
+    // What was published before rules were followed is not called live, here or among the products.
+    sqlx::query("INSERT INTO catalog.not_applied SELECT id FROM catalog.version WHERE item_id = $1::uuid").bind(&north).execute(&c.pool).await.unwrap();
+    assert_eq!(list(&format!("{mine}&where=state:any:not_applied")).await[0]["name"], "Aa north");
+    let among = ok(office.ada.get("/v1/content/page?where=kind:any:freeze_policy&where=state:any:not_applied").await);
+    assert_eq!(among["rows"][0]["name"], "Aa north");
+    assert_eq!(office.ada.get("/v1/rules/marks").await.status, 200);
+    assert_eq!(c.desk.get("/v1/rules/page").await.status, 403);
+}
