@@ -8,7 +8,7 @@ type Row = { id: string };
 type Get = (path: string) => Promise<unknown>;
 const record = (kind: string, page: string, view = "") => async (get: Get) => `${page}/${kind}/${((await get(`/v1/content?kind=${kind}&limit=1`)) as { items: Row[] }).items[0]!.id}${view}`;
 const places: Record<string, string | ((get: Get) => Promise<string>)> = {
-  today: "/", members: "/members", "move data": "/move", activity: "/activity", "activity with long addresses": "/activity", updates: "/updates", "a wrong address": "/nowhere",
+  today: "/", members: "/members", "move data": "/move", activity: "/activity", "activity with long addresses": "/activity", updates: "/updates", developers: "/developers", "a new website": "/developers/new", "a wrong address": "/nowhere",
   "a member who owes": async (get) => `/members/${((await get("/v1/people?standing=owes&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "a frozen member": async (get) => `/members/${((await get("/v1/people?standing=frozen&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "the history of a member": async (get) => `/members/${((await get("/v1/people?limit=1")) as { people: Row[] }).people[0]!.id}/history`,
@@ -20,9 +20,11 @@ const places: Record<string, string | ((get: Get) => Promise<string>)> = {
   "signing in": "/sign-in", "signing in with a company account": "/sign-in",
   clubs: "/settings/clubs", "adding a club": "/settings/clubs/new", users: "/settings/staff", "inviting someone": "/settings/staff/invite", roles: "/settings/roles", "adding a role": "/settings/roles/new", "sign-in": "/settings/sign-in",
   "connecting microsoft": "/settings/sign-in/new/microsoft", "api keys": "/settings/keys", "adding a key": "/settings/keys/new", "your account": "/account",
+  "a website that is let in": async (get) => `/developers/${((await get("/v1/apps")) as Row[])[0]!.id}`,
   "a user": async (get) => `/settings/staff/${((await get("/v1/staff")) as Row[])[1]!.id}`,
   "a role": async (get) => `/settings/roles/${((await get("/v1/roles")) as { roles: Row[] }).roles[2]!.id}`,
   "what someone can do": async (get) => `/settings/roles/check?person=${((await get("/v1/staff")) as Row[])[1]!.id}`,
+  "how members sign in": "/settings/member-sign-in", "an account members have": "/settings/member-sign-in/new", "an account that needs a fix": "/settings/member-sign-in/00000000-0000-7000-8000-000000000011", "changed emails": "/changed-emails",
   "an import": async (get) => `/move/${((await get("/v1/imports")) as Row[]).at(-1)!.id}`,
 };
 
@@ -42,6 +44,11 @@ const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> 
     await expect(page.getByRole("complementary", { name: "Image" })).toBeVisible();
   }],
   "adding a member": ["/members", (page) => page.getByRole("button", { name: "Add a member" }).click()],
+  "settling an email somebody objected to": ["/changed-emails", async (page) => {
+    await page.getByRole("button", { name: "Settle Lena Ortiz" }).click();
+    await expect(page.getByRole("dialog").getByLabel("I checked with them in person. The new email is theirs.")).not.toBeChecked();
+  }],
+  "apps with members signed in": ["/developers", (page) => expect(page.getByText("3 not tied to a device")).toBeVisible()],
   "choosing a club": ["/members", async (page) => {
     await page.getByRole("button", { name: /^Shown: / }).click();
     await expect(page.getByRole("option", { name: /^All \d+ clubs$/ })).toBeVisible();
@@ -64,11 +71,29 @@ const coded = [{ id: "00000000-0000-7000-8000-000000000031", kind: "offer", titl
   version: 1, values: {}, retires: false, status: "asked", problems: [], changes: [{ field: "name", label: "Name", after: "Rowers 4006381333931", long: false }], writers: [],
   asked: { by: { kind: "staff", name: "Kofi Mensah" }, at: "2030-03-01T15:04:00Z", note: "The code is the one on the voucher, so the desk can scan it." }, outdated: false, updated_at: "2030-03-01T15:04:00Z" } }];
 
+const ways = { on: true, sends_codes: true, address: "https://harbor.tidewater.example.com", passkeys: true, password: "off", old_password: false, version: 2 };
+const accounts = ["on", "problem"].map((state, n) => ({
+  id: `00000000-0000-7000-8000-00000000001${n}`, name: n ? "Example Workplace" : "Example Mail", issuer: `https://accounts-${n}.example.com`, client_id: "tidewater-harbor", state,
+  problem: n ? "Example Workplace does not know this client ID." : null, return_address: `${ways.address}/v1/oauth/back`, people: n ? 0 : 214,
+}));
+const emails = [true, false, false].map((objected, n) => ({
+  id: `00000000-0000-7000-8000-00000000002${n}`, person_id: `00000000-0000-7000-8000-00000000003${n}`, name: ["Lena Ortiz", "Theo Marsh", "Ona Field"][n], email: `${["lena", "theo", "ona"][n]}.new@example.com`, before: [`${["lena", "theo", "ona"][n]}@example.com`],
+  made_at: "2030-03-02T15:04:00Z", told_at: n === 2 ? null : "2030-03-02T15:05:00Z", not_sent: n === 2, proved_at: null, objected_at: objected ? "2030-03-02T16:10:00Z" : null, still_there: true, changes: n === 1 ? 2 : 1,
+}));
+
 /** What the server would say, for pictures of a Harbor that is set up in another way. */
-const said: Record<string, [path: string, answer: object]> = {
-  "signing in with a company account": ["**/v1/session/options", { links: false, not_answering: [], ways: [{ id: "microsoft", kind: "microsoft", name: "Microsoft" }, { id: "password", kind: "password", name: "Email and password" }] }],
-  "a review with a code in its name": ["**/v1/content/reviews", coded],
-  "activity with long addresses": ["**/v1/audit-log*", { entries: refused, next: null }],
+const said: Record<string, Record<string, object>> = {
+  "signing in with a company account": { "**/v1/session/options": { links: false, not_answering: [], ways: [{ id: "microsoft", kind: "microsoft", name: "Microsoft" }, { id: "password", kind: "password", name: "Email and password" }] } },
+  "a review with a code in its name": { "**/v1/content/reviews": coded },
+  "activity with long addresses": { "**/v1/audit-log*": { entries: refused, next: null } },
+  "how members sign in": { "**/v1/member-sign-in": ways, "**/v1/member-sign-in/providers": accounts },
+  "an account members have": { "**/v1/member-sign-in": ways, "**/v1/member-sign-in/providers": accounts },
+  "an account that needs a fix": { "**/v1/member-sign-in": ways, "**/v1/member-sign-in/providers": accounts },
+  "changed emails": { "**/v1/email-changes": emails },
+  "settling an email somebody objected to": { "**/v1/email-changes": emails },
+  "apps with members signed in": { "**/v1/apps": ["website", "phone app"].map((name, n) => ({
+    id: `00000000-0000-7000-8000-00000000004${n}`, name: `Tidewater ${name}`, key: `hbp_0000000000000000example${n}`, origins: n ? [] : ["https://www.tidewater.example.com"], redirects: [], scopes: ["profile"], clubs: null, may_join: false, version: 1, created_at: "2030-01-02T15:00:00Z", signed_in: n ? 48 : 214, not_tied: n ? 3 : 0,
+  })) },
 };
 
 /** Words that are split over two lines. */
@@ -91,8 +116,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     test(`${name} works for everyone on any screen, ${colorScheme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       const path = typeof place === "string" ? place : await place(async (p) => (await page.request.get(p)).json());
-      const answer = said[name];
-      if (answer) await page.route(answer[0], (route) => route.fulfill({ json: answer[1] }));
+      for (const [path, json] of Object.entries(said[name] ?? {})) await page.route(path, (route) => route.fulfill({ json }));
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page.locator(".loading")).toHaveCount(0);
@@ -115,4 +139,3 @@ for (const colorScheme of ["light", "dark"] as const) {
     });
   }
 }
-

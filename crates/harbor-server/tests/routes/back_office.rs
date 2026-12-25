@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::Asks::{Any, AnyRole, Both, May, Nothing, Report, SignedIn};
+use super::Asks::{Any, AnyRole, Both, BothAtIts, May, Nothing, Report, SignedIn};
 use super::Where::{Every, Its, Named};
 use super::{NOBODY, Route, none, person};
 
@@ -42,6 +42,9 @@ pub fn routes() -> Vec<Route> {
         ("readPerson", May("people.read", Its), none()),
         ("addPerson", May("people.write", Named), json!({ "first_name": "A", "last_name": "B", "home_club_id": NOBODY })),
         ("changePerson", May("people.write", Its), none()),
+        ("changeEmail", person(May("people.write", Its)), json!({ "email": "new@example.com", "how": "x" })),
+        ("listEmailsToConfirm", BothAtIts("people.write", "people.read"), none()),
+        ("confirmEmails", person(BothAtIts("people.write", "people.read")), json!({ "people": [{ "person_id": NOBODY, "emails": [] }], "how": "x" })),
         ("addNote", May("people.write", Its), json!({ "body": "Hello" })),
         ("listImports", May("imports.run", Every), none()),
         ("newImport", May("imports.run", Every), json!({ "files": [] })),
@@ -56,6 +59,8 @@ pub fn routes() -> Vec<Route> {
         ("mappingFile", May("imports.run", Every), none()),
         ("importProblems", May("imports.run", Every), none()),
         ("importProblemsFile", May("imports.run", Every), none()),
+        ("importWaiting", Both("imports.run", "people.read"), none()),
+        ("settleImportWaiting", person(Both("imports.run", "people.write")), json!({ "ids": [NOBODY], "allow": true })),
         ("startExport", May("export.read", Every), none()),
         ("readExport", May("export.read", Every), none()),
         ("downloadExport", May("export.read", Every), none()),

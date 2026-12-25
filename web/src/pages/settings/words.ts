@@ -47,6 +47,12 @@ export function done(e: Entry): string | undefined {
     case "team.emptied": return "Took the invented people out";
     case "team.restored": return "Put this organization back to an earlier day";
     case "key.made": return `Added the API key ${name}`;
+    case "app.secret_made": return "Made a secret for an app";
+    case "app.own_sign_in_saved": return "Set up the club's own sign-in for an app";
+    case "app.own_sign_in_removed": return "Removed the club's own sign-in from an app";
+    case "member_sign_in.changed": return "Changed how members sign in";
+    case "member_provider.added": return `Let members sign in with ${after.name}`;
+    case "member_provider.removed": return "Removed an account members signed in with";
     case "key.revoked": return `Turned off the API key ${name}`;
   }
   return undefined;
@@ -57,6 +63,7 @@ export function detail(e: Entry): string[] {
   const [before, after] = [(e.before ?? {}) as Record<string, unknown>, (e.after ?? {}) as Record<string, unknown>];
   if (e.action === "staff.invited") return [roles(after.roles)];
   if (e.action === "staff.changed" && "roles" in after) return [`${roles(before.roles)}, now ${roles(after.roles)}`];
+  if (e.action === "person.email_changed") return [`${before.email ?? "No email"}, now ${after.email ?? "none"}`];
   if (e.action === "sign_in.rule_changed") return [`Emergency administrator: ${after.emergency ?? "nobody"}`];
   if (e.action === "role.changed") {
     const [was, now] = [(before.permissions ?? []) as string[], (after.permissions ?? []) as string[]];
