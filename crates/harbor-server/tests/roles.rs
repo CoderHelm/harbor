@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use common::{Browser, Client, actor, app, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Any, Bills, Both, May, Nothing, PersonOnly, Report, SignedIn};
+use routes::Asks::{Any, Bills, Both, BothAtIts, ItsOwnKey, May, Nothing, PersonOnly, Report, SignedIn};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -67,11 +67,13 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         .execute(&app.pool)
         .await
         .unwrap();
+    // What members ask for is only there once they can sign in.
+    sqlx::query("UPDATE members.setting SET open = true").execute(&app.pool).await.unwrap();
     // For each permission somebody with everything but it. For what a route needs together somebody with that and little
     // else, and somebody with that at one club.
     let needs = |a: &Asks| match inside(a) {
         May(p, _) => vec![*p],
-        Both(p, q) => vec![*p, *q],
+        Both(p, q) | BothAtIts(p, q) => vec![*p, *q],
         Bills(_) => vec!["billing.write", "billing.read"],
         Report(p) => vec!["reports.read", *p],
         Any(list) => list.to_vec(),
@@ -79,7 +81,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     };
     // Everything a route needs at once, or each thing that is enough by itself.
     let ways = |a: &Asks| match inside(a) {
-        Both(..) | Bills(_) | Report(_) => vec![needs(a)],
+        Both(..) | BothAtIts(..) | Bills(_) | Report(_) => vec![needs(a)],
         _ => needs(a).into_iter().map(|p| vec![p]).collect(),
     };
     let needed: BTreeSet<&str> = table.iter().flat_map(|r| needs(&r.1)).collect();
@@ -105,7 +107,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             none_of.insert(*list, someone(&app, &name, &without).await);
         }
     }
-    let guest = Browser::new(&app);
+    let (guest, everyone) = (Browser::new(&app), someone(&app, "with everything", auth::PERMISSIONS).await);
     // A key that was given all there is.
     let key = common::with_key(&app, auth::PERMISSIONS).await;
     for (name, asks, body) in &table {
@@ -116,6 +118,11 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         let r = ask(&guest).await;
         if *asks == Nothing {
             assert_ne!(r.body["type"], "signed_out", "{name}");
+            continue;
+        }
+        if *asks == ItsOwnKey {
+            let staff = ask(&everyone).await;
+            assert_eq!((r.status.as_u16(), staff.status.as_u16()), (401, 401), "{name} without a key of its own");
             continue;
         }
         assert_eq!((r.status.as_u16(), &r.body["type"]), (401, &json!("signed_out")), "{name} without signing in");
@@ -155,7 +162,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             // The same at one club only. What names a club names another one here.
             let r = ask(at_one).await;
             let refused = (r.status.as_u16(), &r.body["type"]) == (403, &json!("forbidden"));
-            let passes = matches!(asks, May(_, Its) | Bills(Its) | Report(_) | Any(_));
+            let passes = matches!(asks, May(_, Its) | BothAtIts(..) | Bills(Its) | Report(_) | Any(_));
             assert_eq!(refused, !passes, "{name} with {way:?} at one club: {} {}", r.status, r.body);
         }
     }
@@ -215,7 +222,7 @@ async fn every_role_harbor_begins_with_may_do_its_work_and_no_more(pool: PgPool)
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 19] = [
+const BESIDE: [&str; 34] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
@@ -241,6 +248,23 @@ const BESIDE: [&str; 19] = [
     "/v1/payments/notices/{id}",
     // The description itself, which is public.
     "/v1/openapi.json",
+    // The pages where a member signs in, tried in developers.rs, member_sign_in.rs and member_ways.rs.
+    "/v1/oauth/email",
+    "/v1/oauth/code",
+    "/v1/oauth/person",
+    "/v1/oauth/password",
+    "/v1/oauth/passkey",
+    "/v1/oauth/passkey/ask",
+    "/v1/oauth/go-on",
+    "/v1/oauth/provider",
+    "/v1/oauth/back",
+    "/v1/oauth/my-sign-in",
+    "/v1/oauth/my-sign-in/ask",
+    "/v1/oauth/not-me",
+    // The reference made from the description, and files for a club's own pages. All public.
+    "/v1/reference",
+    "/v1/pages/{file}",
+    "/elements/{file}",
     // Everything that does not exist.
     "/v1/{*rest}",
 ];
