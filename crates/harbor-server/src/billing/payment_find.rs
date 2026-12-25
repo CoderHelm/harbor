@@ -23,6 +23,12 @@ use crate::people::like;
 const WAYS: &[&str] = &["card", "bank", "cash", "check", "wire"];
 const STATES: &[&str] = &["paid", "refunded", "taken_back", "declined", "open", "look"];
 
+/// The day on the clock of the club.
+macro_rules! on {
+    () => {
+        "(SELECT platform.local(r.created_at, zone_moments, zone_offsets)::date FROM platform.club WHERE id = r.club_id)"
+    };
+}
 macro_rules! refunds {
     () => {
         "(SELECT 1 FROM billing.refund f WHERE f.payment_id = r.id AND f.state <> 'failed')"
@@ -68,7 +74,7 @@ static PAYMENTS: LazyLock<List> = LazyLock::new(|| {
         search: "false",
         short: "",
         fields: Vec::leak(vec![
-            Field::new("on", Holds::Moment).is("r.created_at").zone("(SELECT time_zone FROM platform.club WHERE id = r.club_id)").sort(&["r.created_at"]),
+            Field::new("on", Holds::Moment).is("r.created_at").local(on!()).sort(&["r.created_at"]),
             Field::new("status", Holds::OneOf(STATES)).is(String::leak(states)).alone(ALONE),
             Field::new("club_id", Holds::Id).is("r.club_id = ANY({})"),
             Field::new("how", Holds::OneOf(WAYS)).is("r.how = ANY({})"),
@@ -99,9 +105,7 @@ impl Means {
             }
             Means::Day(day) => {
                 sql.push("(r.created_at >= ").push_bind(*day).push("::date - 1 AND r.created_at < ").push_bind(*day);
-                sql.push("::date + 2 AND (r.created_at AT TIME ZONE (SELECT time_zone FROM platform.club WHERE id = r.club_id))::date = ")
-                    .push_bind(*day)
-                    .push(")");
+                sql.push(concat!("::date + 2 AND ", on!(), " = ")).push_bind(*day).push(")");
             }
             // The payer comes first, because a payment has an index by payer and none by card.
             Means::LastFour(digits) => {

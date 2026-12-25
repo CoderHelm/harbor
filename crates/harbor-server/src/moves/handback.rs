@@ -625,7 +625,7 @@ async fn take_out_freeze(db: &mut PgConnection, turn: Uuid, id: Uuid) -> Result<
     let state: Option<String> = sqlx::query_scalar(
         "UPDATE memberships.membership m SET next_on = NULL, updated_at = now(), state = CASE WHEN m.state = 'frozen' AND NOT EXISTS (
            SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND f.starts_on <= c.today AND (f.ends_on IS NULL OR f.ends_on >= c.today)) THEN 'active' ELSE m.state END
-         FROM (SELECT id, (now() AT TIME ZONE time_zone)::date AS today FROM platform.club) c WHERE c.id = m.club_id AND m.id = $1 RETURNING m.state",
+         FROM (SELECT id, platform.local(now(), zone_moments, zone_offsets)::date AS today FROM platform.club) c WHERE c.id = m.club_id AND m.id = $1 RETURNING m.state",
     )
     .bind(of)
     .fetch_optional(&mut *db)

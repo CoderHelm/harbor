@@ -149,8 +149,8 @@ pub struct Field {
     of: &'static str,
     /// Holds for the rows an amount can be compared with, where a list has rows of several currencies.
     within: &'static str,
-    /// The time zone of the row itself. With it a day is the one on the clock of its club.
-    zone: &'static str,
+    /// The day of a moment on the clock of the row's own club. Without it, days are the ones most of the clubs asked for have.
+    local: &'static str,
     /// Values with a condition of their own for when only that one is asked for, which the database can join by and guess better.
     /// A list that has them is so long that finding all rows of a question counts as work, however few they are.
     alone: &'static [(&'static str, &'static str)],
@@ -158,7 +158,7 @@ pub struct Field {
 
 impl Field {
     pub const fn new(name: &'static str, holds: Holds) -> Self {
-        Self { name, holds, is: "", empty: "", sort: &[], join: "", some: "", of: "", within: "", zone: "", alone: &[] }
+        Self { name, holds, is: "", empty: "", sort: &[], join: "", some: "", of: "", within: "", local: "", alone: &[] }
     }
     pub const fn is(mut self, sql: &'static str) -> Self {
         self.is = sql;
@@ -188,8 +188,8 @@ impl Field {
         self.within = sql;
         self
     }
-    pub const fn zone(mut self, sql: &'static str) -> Self {
-        self.zone = sql;
+    pub const fn local(mut self, sql: &'static str) -> Self {
+        self.local = sql;
         self
     }
 
@@ -237,7 +237,7 @@ enum Test {
     Number(&'static str, &'static str, i64),
     Day(&'static str, &'static str, NaiveDate),
     Moment(&'static str, &'static str, NaiveDate),
-    /// The same with the time zone of the row.
+    /// The same with the day on the clock of the row's club between them.
     Local(&'static str, &'static str, &'static str, NaiveDate),
     Yes(&'static str, bool),
     Some(&'static str),
@@ -451,8 +451,8 @@ impl List {
             }
             (Holds::Day, "from") => Test::Day(field.is, ">=", day(value)?),
             (Holds::Day, "to") => Test::Day(field.is, "<=", day(value)?),
-            (Holds::Moment, "from") if !field.zone.is_empty() => Test::Local(field.is, field.zone, ">=", day(value)?),
-            (Holds::Moment, "to") if !field.zone.is_empty() => Test::Local(field.is, field.zone, "<=", day(value)?),
+            (Holds::Moment, "from") if !field.local.is_empty() => Test::Local(field.is, field.local, ">=", day(value)?),
+            (Holds::Moment, "to") if !field.local.is_empty() => Test::Local(field.is, field.local, "<=", day(value)?),
             (Holds::Moment, "from") => Test::Moment(field.is, ">=", day(value)?),
             (Holds::Moment, "to") => {
                 let next = day(value)?.succ_opt().ok_or_else(|| Error::invalid("where", format!("{value} is too far away.")))?;
@@ -830,10 +830,10 @@ impl Asked {
                     q.push(sql).push(") ").push(how).push(" (").push_bind(*d).push("::timestamp AT TIME ZONE ").push_bind(self.zone.clone());
                 }
                 // No clock is further than a day away. So the zone only matters for the rows next to that day, and an index finds the others.
-                Test::Local(sql, zone, how, d) => {
+                Test::Local(sql, local, how, d) => {
                     let (near, by, far, sure) = if *how == ">=" { (">=", "- 1", ">=", "+ 2") } else { ("<", "+ 2", "<", "- 1") };
                     q.push(format!("{sql}) {near} (")).push_bind(*d).push(format!("::date {by}) AND (({sql}) {far} ("));
-                    q.push_bind(*d).push(format!("::date {sure}) OR (({sql}) AT TIME ZONE {zone})::date {how} (")).push_bind(*d).push(")");
+                    q.push_bind(*d).push(format!("::date {sure}) OR {local} {how} (")).push_bind(*d).push(")");
                 }
                 Test::Some(sql) => self.part(q, sql, None::<&i64>),
                 Test::Yes(sql, yes) => {

@@ -362,7 +362,7 @@ pub async fn published_image(State(app): State<App>, Path((id, width)): Path<(Uu
     // Out for everyone once its version has started, and not a day before.
     let out: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM catalog.standing_version v JOIN catalog.kind k ON k.code = v.kind WHERE (k.definition ->> 'public')::boolean AND v.body::text LIKE '%' || $1::text || '%'
-           AND (v.starts_on IS NULL OR v.starts_on <= (SELECT max((now() AT TIME ZONE time_zone)::date) FROM platform.club)))",
+           AND (v.starts_on IS NULL OR v.starts_on <= (SELECT max(platform.local(now(), zone_moments, zone_offsets)::date) FROM platform.club)))",
     )
     .bind(id)
     .fetch_one(&app.pool)

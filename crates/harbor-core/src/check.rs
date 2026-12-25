@@ -449,7 +449,7 @@ impl FileCheck<'_> {
                 json!(text.to_uppercase())
             }
             Kind::TimeZone => {
-                text.parse::<chrono_tz::Tz>().map_err(|_| "is not a time zone Harbor knows, such as America/New_York".to_string())?;
+                text.parse::<crate::zone::Zone>().map_err(|_| "is not a time zone Harbor knows, such as America/New_York".to_string())?;
                 json!(text)
             }
             Kind::OneOf(items) => {
