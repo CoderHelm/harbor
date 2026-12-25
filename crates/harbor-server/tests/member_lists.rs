@@ -698,7 +698,12 @@ async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
     }
 
     let states = [
-        ("paid", "i.kind = 'invoice' AND s.open_minor = 0 AND s.credited_minor < i.total_minor"),
+        ("paid,written_off", "i.kind = 'invoice' AND s.open_minor = 0 AND s.credited_minor < i.total_minor"),
+        (
+            "paid",
+            "i.kind = 'invoice' AND s.open_minor = 0 AND s.credited_minor < i.total_minor AND i.id NOT IN (SELECT invoice_id FROM billing.settlement WHERE kind = 'write_off')",
+        ),
+        ("written_off", "i.id IN (SELECT invoice_id FROM billing.settlement WHERE kind = 'write_off') AND s.open_minor = 0"),
         ("credited", "i.kind = 'invoice' AND s.credited_minor = i.total_minor"),
         ("credit_note", "i.kind = 'credit_note'"),
         ("open,overdue", "s.open_minor > 0 AND EXISTS (SELECT 1 FROM billing.owing w WHERE w.account_id = i.account_id AND w.open_minor > 0)"),
