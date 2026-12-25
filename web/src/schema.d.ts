@@ -997,6 +997,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/unbilled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The months nobody was billed for at a club, the oldest first. Each stays here until it is billed, costs nothing any more, or a
+         *     person decides not to bill it. Days that another system billed are never here.
+         */
+        get: operations["listUnbilledMonths"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/unbilled/{membership_id}/{month}/bill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bill a month that nobody was billed for, once. It makes an invoice for each payer and charges nobody. Only a person can.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["billUnbilledMonth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/unbilled/{membership_id}/{month}/let-go": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide that nobody is billed for a month. No run bills it afterwards, and it cannot be taken back. Only a person can, and more
+         *     than the club's limit needs `billing.refund`.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["letUnbilledMonthGo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/unseen": {
         parameters: {
             query?: never;
@@ -6550,6 +6611,13 @@ export interface components {
             /** @description Yes, the other system has not charged this fee and will not. */
             not_charged_elsewhere: boolean;
         };
+        BillMonth: {
+            /**
+             * Format: int64
+             * @description What `listUnbilledMonths` said it comes to. Another amount is refused, so nobody is billed something else than was seen.
+             */
+            amount_minor: number;
+        };
         BillOpenPart: {
             /** @description Yes, the previous system has not billed this part and will not. */
             not_billed_elsewhere: boolean;
@@ -6611,6 +6679,10 @@ export interface components {
             state: string;
             /** Format: date */
             to: string;
+        };
+        BilledMonth: {
+            /** @description One for each payer. */
+            invoices: components["schemas"]["Invoice"][];
         };
         BillingAccount: {
             /** Format: date */
@@ -9617,7 +9689,7 @@ export interface components {
             count: number;
             why: string;
         };
-        /** @description Payers a run left out because something went wrong at them each time, and who are not billed since. */
+        /** @description Payers who were not billed for a month and still owe something for it. */
         LeftOutOfRun: {
             /**
              * Format: date
@@ -9626,8 +9698,11 @@ export interface components {
             month: string;
             /** Format: int64 */
             payers: number;
-            /** Format: uuid */
-            run_id: string;
+            /**
+             * Format: uuid
+             * @description The run that left them out. Empty when later bills passed over the month, so that no run bills it any more.
+             */
+            run_id?: string | null;
         };
         LeftOver: {
             /** Format: uuid */
@@ -9677,6 +9752,15 @@ export interface components {
             /** @description The card reader was asked again just now and gave no answer, and they let go all the same. */
             no_answer?: boolean;
             /** @description What they found there. */
+            reason: string;
+        };
+        LetMonthGo: {
+            /**
+             * Format: int64
+             * @description What `listUnbilledMonths` said it comes to. Another amount is refused.
+             */
+            amount_minor: number;
+            /** @description Why nobody is billed. It is kept in Activity with your name. */
             reason: string;
         };
         Level: {
@@ -10245,6 +10329,14 @@ export interface components {
             why?: string | null;
             /** @description The payer as the file writes it. */
             written?: string | null;
+        };
+        MonthLetGo: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** Format: uuid */
+            membership_id: string;
+            /** Format: date */
+            month: string;
         };
         Move: components["schemas"]["MoveRow"] & {
             dates: components["schemas"]["Planned"][];
@@ -13428,8 +13520,8 @@ export interface components {
             /** @description The names behind a freeze that nothing ends, also when a fee was billed for it. They are in one of the other lists too. */
             endless_freezes: components["schemas"]["LeftOver"][];
             /**
-             * @description Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`, or
-             *     `billed_before` by another system.
+             * @description Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`,
+             *     `billed_before` by another system, `by_hand` when somebody billed the month afterwards, or `let_go` when somebody decided not to.
              */
             excused: components["schemas"]["Tally"][];
             /** @description Somebody has to look at these. */
@@ -14671,6 +14763,55 @@ export interface components {
             reason_by?: string | null;
             /** Format: date */
             to: string;
+        };
+        /** @description A month of a membership that nobody was billed for. */
+        UnbilledMonth: {
+            /** Format: uuid */
+            account_id: string;
+            /**
+             * Format: int64
+             * @description What the days cost by what is known now, whoever pays it and without tax that is added.
+             */
+            amount_minor: number;
+            /** @description Why it cannot be billed right now. Empty when it can. */
+            cannot_bill?: string | null;
+            /** Format: uuid */
+            club_id: string;
+            currency: string;
+            /**
+             * Format: date
+             * @description The days nobody was billed for. A year is owed whole from its first day.
+             */
+            from: string;
+            /** Format: uuid */
+            membership_id: string;
+            /**
+             * Format: date
+             * @description The first day of the month.
+             */
+            month: string;
+            /** @description Whoever pays for the membership. */
+            payer?: string | null;
+            /** @description Whoever holds it. */
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            plan: string;
+            /**
+             * Format: uuid
+             * @description The run that left it out. Empty when later months were billed since, so that no run bills this one any more.
+             */
+            run_id?: string | null;
+            /** Format: date */
+            to: string;
+        };
+        UnbilledMonths: {
+            /**
+             * Format: int64
+             * @description How many there are. The oldest 500 are shown.
+             */
+            count: number;
+            months: components["schemas"]["UnbilledMonth"][];
         };
         /** @description One of their words that Harbor does not know. */
         Unknown: {
@@ -17094,6 +17235,145 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listUnbilledMonths: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnbilledMonths"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    billUnbilledMonth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                membership_id: string;
+                /** @description A day of the month */
+                month: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillMonth"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BilledMonth"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    letUnbilledMonthGo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                membership_id: string;
+                /** @description A day of the month */
+                month: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LetMonthGo"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonthLetGo"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
