@@ -30,6 +30,7 @@ Open the member and press **Payments**. The balance says why the last payment di
 | The member did not agree, or stopped the payment | Never charges it again, for everybody who pays with that account | Call the member first. See below |
 | The bank asks about a payment | Stops charging, and shows the day by which to answer | Answer at your payment provider before that day |
 | Disputed | Stops charging. What was taken back is owed again | See below |
+| The provider said something Harbor could not act on | Stops charging by itself until somebody has looked | Look the payment up at your payment provider, put right here what is not the same, and press **Allow charging again**. If it was about a dispute, see below. It happens when news arrives at a club with other keys, so check the address for notices there too |
 | On its way for more than 10 days | Waits. Nothing else is charged | Look at your payment provider what became of it |
 | No answer from the provider | Asks what became of it, and does not charge again | Nothing. If it stays open, look at the provider |
 
