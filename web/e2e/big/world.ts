@@ -191,14 +191,14 @@ const companies = byName(Array.from({ length: 3000 }, (_, n): Row & { name: stri
 
 /** What is planned for memberships: one kind, one member and one day each. */
 const planned: [string, string, string, string][] = [
-  ["cancel", "Cancel", "Asked for on 2026-12-11.", "Moving away"], ["freeze", "Freeze", "Medical freeze until 2027-03-31, no fee.", "Knee operation"], ["change_plan", "Change plan", "To Peak at 129.00 USD a month, list price.", "Asked for more classes"], ["price", "Price", "118.00 USD. Yearly review.", "Yearly review"],
-  ["unfreeze", "End of freeze", "Active again.", "Back from a trip"], ["transfer_club", "Move club", "From Tidewater Foundry to Tidewater Lakeside at 109.00 USD.", "New job in town"], ["add_person", "Add a person", "Iris Moran is covered.", "New in the household"], ["buy_out", "Buy out", "Leaves early for 240.00 USD.", "Moving abroad"],
-  ["free_days", "Free days", "Nothing to pay until 2027-01-31.", "Pool was closed"], ["end_addon", "End an extra", "Towel service ends.", "Not used"],
+  ["cancel", "Leaving", "Asked for on 2026-12-11.", "Moving away"], ["freeze", "Freeze", "Medical freeze until 2027-03-31, no fee.", "Knee operation"], ["change_plan", "Plan change", "To Peak at 129.00 USD a month, list price.", "Asked for more classes"], ["price", "Price change", "118.00 USD until 2027-12-31. Loyalty.", "Wanted to leave"],
+  ["unfreeze", "End of freeze", "Active again.", "Back from a trip"], ["transfer_club", "Club move", "From {club} to {other} at 109.00 USD.", "New job in town"], ["add_person", "Person joins", "Iris Moran is covered.", "New in the household"], ["buy_out", "Leaving early", "Leaves early for 240.00 USD.", "Moving abroad"],
+  ["free_days", "Free days", "Nothing to pay until 2027-01-31.", "Pool was closed"], ["end_addon", "Extra ends", "Towel service ends.", "Not used"],
 ];
 const desks = ["Jo Ek", "Petra Moss", "Sami Falk", "Noel Hassan"];
 const changes = Array.from({ length: 41_260 }, (_, n): Row => {
-  const p = person(h(n, 131) % PEOPLE), [kind, title, text, reason] = of(planned, h(n, 132)), never = n % 97 === 5;
-  return { id: `change-${n}`, membership_id: `m-${n}`, version: 4, kind, title, text, reason, on: day(-Math.floor(n / 230)), by: n % 5 ? of(desks, h(n, 133)) : "Harbor", at: `${day(1 + (h(n, 134) % 60))}T15:00:00Z`, state: never ? "passed_over" : "scheduled", why_not: never ? "The membership ends before that day." : null, undone_by: null, can_undo: kind !== "price", waived: false, plan: p.plan, person_id: p.id, person: p.name, name: p.name, club: p.club, club_id: p.club_id };
+  const p = person(h(n, 131) % PEOPLE), [kind, title, text, reason] = of(planned, h(n, 132)), never = n % 97 === 5, other = String(clubs.find((c, i) => i >= h(n, 135) % 60 && c.name.replace("Tidewater ", "") !== p.club)!.name).replace("Tidewater ", "");
+  return { id: `change-${n}`, membership_id: `m-${n}`, version: 4, kind, title, text: text.replace("{club}", String(p.club)).replace("{other}", other), reason, on: day(-5 - Math.floor(Math.sqrt(n) * 0.9)), by: n % 5 ? of(desks, h(n, 133)) : "Harbor", at: `${day(1 + (h(n, 134) % 60))}T15:00:00Z`, state: never ? "passed_over" : "scheduled", why_not: never ? "The membership ends before that day." : null, undone_by: null, can_undo: kind !== "price", waived: false, plan: p.plan, person_id: p.id, person: p.name, name: p.name, club: p.club, club_id: p.club_id };
 });
 
 /** New prices for everyone on a plan, the newest first. */
