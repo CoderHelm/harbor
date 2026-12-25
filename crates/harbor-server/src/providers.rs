@@ -14,7 +14,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::directory::{self, Question};
-use crate::error::{Error, Problem, Result, Sent};
+use crate::error::{Error, Problem, Result};
 use crate::signin;
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -251,9 +251,8 @@ async fn seal(app: &App, provider: Uuid, secret: &str) -> Result<String> {
 /// Set a provider up. It is checked at once, and nobody else sees it yet.
 #[utoipa::path(post, path = "/v1/sign-in/providers", operation_id = "addProvider", tag = "Administration", request_body = NewProvider,
     responses((status = 201, body = Provider), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewProvider>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewProvider>) -> Result<Answer> {
     admin(&caller)?;
-    let Json(body) = body?;
     if !["microsoft", "okta", "google", "openid"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose microsoft, okta, google or openid."));
     }
@@ -302,9 +301,13 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, bod
 /// Change how a provider is set up. What decides who gets in has to be tried again before it is on.
 #[utoipa::path(patch, path = "/v1/sign-in/providers/{id}", operation_id = "changeProvider", tag = "Administration", request_body = ProviderChange,
     params(("id" = Uuid, Path), ("If-Match" = String, Header)), responses((status = 200, body = Provider), (status = 412, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ProviderChange>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ProviderChange>) -> Result<Answer> {
     admin(&caller)?;
-    let Json(body) = body?;
+    // Anything else could point the directory at people of someone else's choosing.
+    let more = [&body.name, &body.issuer, &body.client_id, &body.address, &body.groups_claim].iter().any(|f| f.is_some());
+    if caller.in_an_emergency() && (more || body.domains.is_some() || body.proof.is_some()) {
+        return Err(Error::because(403, "emergency", "The emergency sign in can only paste a new client secret here."));
+    }
     settle(&app).await?;
     let expected = change::expected_version(&headers)?;
     let sealed = match body.client_secret.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -493,10 +496,9 @@ pub struct NewGroupRule {
 /// Give everyone in a directory group a role.
 #[utoipa::path(post, path = "/v1/sign-in/providers/{id}/groups", operation_id = "addGroupRule", tag = "Administration", request_body = NewGroupRule,
     params(("id" = Uuid, Path)), responses((status = 201, body = Provider), (status = 403, body = Problem)))]
-pub async fn add_group(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewGroupRule>) -> Result<Answer> {
+pub async fn add_group(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewGroupRule>) -> Result<Answer> {
     admin(&caller)?;
     caller.need("staff.manage")?;
-    let Json(body) = body?;
     let group = clean("group_value", &body.group_value, "Give the group as the directory sends it.")?;
     let mut c = match change::begin(&app, &caller, &headers, &(id, &body), "addGroupRule").await? {
         Begin::New(c) => c,
