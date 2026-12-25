@@ -8627,7 +8627,10 @@ export interface components {
             cause: string;
             /** Format: uuid */
             club_id: string;
-            /** @description The provider's own code, or the same as `cause` without `billing.read` at the club. */
+            /**
+             * @description The provider's own code, or the same as `cause` without `billing.read` at the club. For `refused`, it is `kind_off` when
+             *     the club's account does not take this kind of payment or card, and `refused` otherwise.
+             */
             code: string;
             /**
              * Format: date-time
