@@ -13,6 +13,7 @@ Card numbers are typed into Adyen's own page and never reach Harbor. Harbor keep
 | A standard webhook with an HMAC key | Tells Harbor what became of payments, refunds and disputes |
 | A webhook for stored methods, with its own HMAC key | Tells Harbor when a stored card was replaced or is no longer there, and when a bank account has new details |
 | The settlement details report, made for every batch, as CSV | Matches what reached your bank with what was charged |
+| The dispute report, made every day, as CSV | Finds disputes whose notice never arrived |
 | The prefix of your live address | Only for live accounts. Adyen shows it under **Developers**, **API URLs** |
 
 **Roles of the API credential**
@@ -22,7 +23,7 @@ Card numbers are typed into Adyen's own page and never reach Harbor. Harbor keep
 | Checkout webservice role | Charge, refund and cancel |
 | Merchant Recurring role | Look stored methods up and store new ones |
 | API tokenise payment details | Store a method on Adyen's page |
-| Merchant Report Download role | Fetch the settlement report. It can be a credential of its own |
+| Merchant Report Download role | Fetch both reports. It can be a credential of its own |
 
 The credential has to have access to every merchant account you name. Leave out every role that is not in this table.
 
@@ -53,7 +54,7 @@ A notice Harbor does not know is kept. It is listed under **Billing**, **Unpaid*
        "api_key": "the key of the API credential",
        "notice_secret": "the HMAC key of the standard webhook",
        "token_secret": "the HMAC key of the webhook for stored methods",
-       "report_key": "only when the report has a credential of its own"
+       "report_key": "only when the reports have a credential of their own"
      }
    }
    ```
@@ -83,6 +84,7 @@ A notice Harbor does not know is kept. It is listed under **Billing**, **Unpaid*
 | **Notices** | The signature is checked over Adyen's eight fields before anything is read. A copy counts once, and any order works |
 | **Payments that fail** | [What follows from each reason](when-a-payment-fails.md) is the same for every provider |
 | **Disputes** | A chargeback on a card opens a dispute. A bank debit that the bank takes back is final. The last day to answer is read from `defensePeriodEndsAt`, in the chargeback or in the announcement before it. When neither has it, Harbor says that the day was not reported |
+| **Disputes nobody told of** | The [dispute report](https://docs.adyen.com/reporting/disputed-transactions) is fetched when its notice arrives. Each row counts like the notice of the same dispute, and only once. Rows about payments that neither Harbor nor your old system took for this club are counted and left out. The settings page shows when the last report came and what was found in it |
 | **Replaced cards** | When a card network sends new details, Harbor reads the stored card at Adyen again and keeps it as the same card. When it says that the card was closed, Harbor charges it no more |
 | **New bank details** | Harbor asks for the account to be added again. The new number in the notice is not kept |
 | **Payouts** | The settlement details report is fetched when its notice arrives, from Adyen's report address and for your account only. Each batch is one payout |
