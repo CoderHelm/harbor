@@ -291,10 +291,15 @@ impl Places {
         Ok(())
     }
 
+    /// Works the month of a club out. Where somebody else has to approve that, they do.
     pub async fn preview(&self, club: usize) -> Result<String> {
         let what = json!({ "club_id": self.clubs[club], "month": self.w.today()? });
         let run = string(&self.w.post("/v1/billing/runs", what).await?.done()?, "/id");
-        self.w.run_in(&run, &["ready"]).await?;
+        let now = self.w.run_in(&run, &["ready"]).await?;
+        // The first one after another system had the club.
+        if now["needs_approval"] == true && now["approved_by"].is_null() {
+            self.w.act_as(1, &run, json!({ "action": "approve" })).await?;
+        }
         Ok(run)
     }
 
