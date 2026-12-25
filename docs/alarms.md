@@ -110,7 +110,8 @@ Part of the hourly billing work still failed at a club after three tries. The pa
 
 1. Open the log group `/aws/lambda/harbor-<name>-worker` and search for `billing_work`. The line says which part and which club.
 2. Look at the lines before it for the reason, such as a key of the payment provider that was changed.
-3. For `news that never came`, open **Settings**, **Billing setup**, **Payment provider**. It says whether the provider sends nothing any more, or what Harbor could not read there.
+3. For `news about a payment that could not be read`, open **Billing**, **Unpaid**, **To decide**. The alarm ends when somebody has looked at each payment listed there with **The provider said something Harbor could not act on**.
+4. For `news that never came`, open **Settings**, **Billing setup**, **Payment provider**. It says whether the provider sends nothing any more, or what Harbor could not read there.
 
 Harbor tries again every hour, and never charges twice for it.
 
