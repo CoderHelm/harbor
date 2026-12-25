@@ -1,0 +1,39 @@
+name: Chosen tests
+
+on:
+  push:
+    branches: ["try-*"]
+
+permissions:
+  contents: read
+
+env:
+  DATABASE_URL: postgres://harbor:harbor@127.0.0.1:5432/harbor
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: harbor
+          POSTGRES_PASSWORD: harbor
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: mkdir -p web/dist && test -e web/dist/index.html || echo '<!doctype html>' > web/dist/index.html
+      # The largest things on the machine that Rust does not need.
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc && df -h /
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked -p harbor-server --no-fail-fast --test payment_questions --test payment_taken_back --test late_answers --test pay_links --test billing_money --test payment_twice --test debt_steps --test run_goes_on --test one_card --test payment_fails --test moving_payments --test key_money --test going_back --test roles --test keys --test billing_clubs --test news --test who_owes --test dispute_report --test written_off --test zone_rules --test club_day --lib --features aws
+      - if: always()
+        run: df -h /
