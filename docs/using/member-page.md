@@ -9,7 +9,7 @@ also: profile account overview balance owed card on file payment method history
 
 The member page has everything about a person: the membership, the family, how they pay, and what was changed.
 
-![The page of a member with a family membership: plan, status, who it covers, the next payment and who pays](../images/member-light.webp)
+![The page of a member with a family membership: plan, status, who it covers, the next payment and who pays](../images/member-wide-light.webp)
 
 Beside the name is the status, with the plan, the club, the age and the number. The black button is what the person needs next: **Take payment** when they owe, **Renew** when the membership has ended, **End the freeze** when it is frozen, and **Book** otherwise.
 
@@ -31,6 +31,8 @@ Look there first. **If something is wrong, it is there in red**, above the membe
 - **Bookings** has what is coming and what was, and whether the person came.
 - **Payments** has the bills, the payments and how the person pays. You see it if your role includes billing.
 - **History** has every change to the membership, when it was made and by whom, and what is planned.
+
+![The payments of a member who owes: why the payment did not work, when the next try is, what to tell them, and how they pay](../images/payments-wide-light.webp)
 
 A parent who only pays, or somebody who was a member once, has a page as well.
 

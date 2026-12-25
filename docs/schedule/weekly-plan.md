@@ -18,7 +18,7 @@ You set the time of a class once. Harbor puts it on the schedule each week, and 
 4. Choose the room and the coach.
 5. Press **Add every week**.
 
-![The usual week, each with its day, time, room and the dates it runs](../images/weekly-light.webp)
+![The usual week, each with its day, time, room and the dates it runs](../images/weekly-wide-light.webp)
 
 The time is the one on the club's own clock. It stays the same when the clocks change.
 
@@ -33,7 +33,7 @@ New dates are **planned**. Only staff see them. To open them:
 
 To publish only some classes, open **List**, tick them and press **Publish** in the bar below.
 
-![What becomes public, day by day, with the room and the coach of each class](../images/publish-light.webp)
+![What becomes public, day by day, with the room and the coach of each class](../images/publish-wide-light.webp)
 
 If you want each date to be open at once, tick **People can see and book each one at once** when you add the class.
 

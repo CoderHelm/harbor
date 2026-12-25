@@ -50,6 +50,8 @@ An update of Harbor never changes what your people can do without asking. When a
 2. Give it a name, and tick what it can do. Each area has its own row. Rest on a tick to read all of what it means.
 3. Press **Add role**, and give it to people under **Staff**.
 
+![The role Front desk, with a row for each area and a tick for each thing it can do](../images/role-wide-light.webp)
+
 A change to a role works from the next click of everybody who has it.
 
 ## Ask for the company directory
