@@ -40,6 +40,8 @@ pub struct Link {
     pub source: String,
     pub connector: Arc<dyn Connector>,
     pub settings: Settings,
+    /// The clock of this club. The clubs of one connection can have several.
+    pub time_zone: String,
     pub areas: Vec<String>,
     pub door_ms: i32,
     pub fresh_minutes: i32,
@@ -56,6 +58,7 @@ struct Row {
     source: String,
     connector: String,
     settings: Json<Settings>,
+    time_zone: String,
     areas: Vec<String>,
     door_ms: i32,
     fresh_minutes: i32,
@@ -67,8 +70,9 @@ struct Row {
 /// The link of a club, when it has one and Harbor knows how to act there.
 pub async fn link(db: &mut PgConnection, club: Uuid) -> Result<Option<Link>> {
     let row: Option<Row> = sqlx::query_as(
-        "SELECT a.id AS connection, f.source, a.connector, a.settings, c.areas, c.door_ms, c.fresh_minutes, c.copy_hours, c.without_answer, c.holding_until
-         FROM platform.connected c JOIN platform.app_connection a ON a.id = c.connection_id JOIN platform.feed f ON f.id = a.feed_id WHERE c.club_id = $1",
+        "SELECT a.id AS connection, f.source, a.connector, a.settings, k.time_zone, c.areas, c.door_ms, c.fresh_minutes, c.copy_hours, c.without_answer, c.holding_until
+         FROM platform.connected c JOIN platform.app_connection a ON a.id = c.connection_id JOIN platform.feed f ON f.id = a.feed_id
+         JOIN platform.club k ON k.id = c.club_id WHERE c.club_id = $1",
     )
     .bind(club)
     .fetch_optional(db)
@@ -80,6 +84,7 @@ pub async fn link(db: &mut PgConnection, club: Uuid) -> Result<Option<Link>> {
             source: r.source,
             connector: find(&r.connector)?,
             settings: r.settings.0,
+            time_zone: r.time_zone,
             areas: r.areas,
             door_ms: r.door_ms,
             fresh_minutes: r.fresh_minutes,

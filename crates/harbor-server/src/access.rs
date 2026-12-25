@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version, refused};
-use crate::connected::pass;
+use crate::connected::{command, door, pass};
 use crate::documents;
 use crate::error::{Error, Problem, Result};
 use crate::people;
@@ -316,13 +316,17 @@ pub async fn who(db: &mut PgConnection, text: &str, club: Uuid, reader: Option<U
         Some((person, false)) => return Ok(Some(Found::No(Some(person), EntryDecision::no("card_ended", "This card was switched off.")))),
         None => {}
     }
-    let old: Option<(Uuid,)> = sqlx::query_as(
-        "SELECT person_id FROM people.person_external_ref WHERE lower(value) = lower($1) AND system IN (SELECT system FROM access.card_system) LIMIT 1",
+    let old: Option<(Uuid, bool)> = sqlx::query_as(
+        "SELECT person_id, access.ended_there(id, person_id) IS NOT NULL FROM people.person_external_ref
+         WHERE lower(value) = lower($1) AND system IN (SELECT system FROM access.card_system) ORDER BY 2 LIMIT 1",
     )
     .bind(text)
     .fetch_optional(db)
     .await?;
-    Ok(old.map(|(person,)| Found::Person(person, "card")))
+    Ok(old.map(|(person, ended)| match ended {
+        true => Found::No(Some(person), EntryDecision::no("card_ended", "This card was switched off in the system it came from.")),
+        false => Found::Person(person, "card"),
+    }))
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
@@ -345,7 +349,8 @@ pub async fn cards(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
     Ok(Json(
         sqlx::query_as(
             "SELECT id, kind, value, ended_at, ended_why, created_at FROM access.entry_credential WHERE person_id = $1
-             UNION ALL SELECT NULL, 'card', r.value, NULL, NULL, r.created_at FROM people.person_external_ref r
+             UNION ALL SELECT NULL, 'card', r.value, e.at, CASE WHEN e.at IS NOT NULL THEN 'Switched off in the system it came from' END, r.created_at
+               FROM people.person_external_ref r CROSS JOIN LATERAL (SELECT access.ended_there(r.id, r.person_id) AS at) e
                WHERE r.person_id = $1 AND r.system IN (SELECT system FROM access.card_system)
                  AND NOT EXISTS (SELECT 1 FROM access.entry_credential c WHERE lower(c.value) = lower(r.value))
              ORDER BY 4 DESC NULLS FIRST, 6 DESC",
@@ -404,7 +409,12 @@ pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let card = made.id.unwrap_or_default();
     audit(tx, &actor, "pass.given", ("card", card), Some(id), None, Some(json!({ "kind": made.kind }))).await?;
     event(tx, &actor, "card.added", ("card", card), 1, json!({ "person_id": id })).await?;
-    change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await
+    let passed = door::card(tx, &actor, id, (card, value), door::Card::Given { kind: &made.kind }).await?;
+    let answer = change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await?;
+    if let Some(passed) = passed {
+        command::soon(&app, passed).await?;
+    }
+    Ok(answer)
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -447,7 +457,12 @@ pub async fn end_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let card = ended.id.unwrap_or_default();
     audit(tx, &actor, "pass.taken_back", ("card", card), Some(id), None, Some(json!({ "reason": why }))).await?;
     event(tx, &actor, "card.ended", ("card", card), 2, json!({ "person_id": id })).await?;
-    change.finish(&app, Answer::new(StatusCode::OK, 2, &ended)?).await
+    let passed = door::card(tx, &actor, id, (card, body.value.trim()), door::Card::Ended { reason: why }).await?;
+    let answer = change.finish(&app, Answer::new(StatusCode::OK, 2, &ended)?).await?;
+    if let Some(passed) = passed {
+        command::soon(&app, passed).await?;
+    }
+    Ok(answer)
 }
 
 #[derive(Deserialize, IntoParams)]

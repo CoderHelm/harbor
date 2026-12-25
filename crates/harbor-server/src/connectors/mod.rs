@@ -150,6 +150,8 @@ pub struct AppConnection {
     /// What people can do in Harbor for each area, once somebody turns it on. Empty when this system is only read.
     #[sqlx(skip)]
     pub areas: Vec<AreaCan>,
+    /// The desks and doors whose id in this system nobody has given yet, with their club. Harbor asks there without naming them.
+    pub doors_without_id: Vec<String>,
     /// `trying`, `reading` or `quiet`.
     pub doing: String,
     /// Harbor reads there again and again by itself.
@@ -162,7 +164,9 @@ pub struct AppConnection {
 
 const ROW: &str = "SELECT f.source, c.connector, c.connector AS name, c.settings, c.found,
       CASE WHEN c.asked IS NULL THEN 'quiet' WHEN c.trial THEN 'trying' ELSE 'reading' END AS doing, c.keeps, c.problem, c.read_at,
-      CASE WHEN c.keeps AND f.stopped_at IS NULL THEN coalesce(c.read_at + make_interval(mins => f.every_minutes), now()) END AS next_at, c.version
+      CASE WHEN c.keeps AND f.stopped_at IS NULL THEN coalesce(c.read_at + make_interval(mins => f.every_minutes), now()) END AS next_at, c.version,
+      ARRAY(SELECT b.name || ', ' || p.name FROM platform.move m JOIN platform.club b ON b.id = m.club_id JOIN access.point p ON p.club_id = b.id
+            WHERE m.source = f.source AND m.state = 'preparing' AND p.closed_at IS NULL AND p.id_there IS NULL ORDER BY b.name, p.name LIMIT 100) AS doors_without_id
     FROM platform.app_connection c JOIN platform.feed f ON f.id = c.feed_id";
 
 fn named(mut c: AppConnection) -> AppConnection {
@@ -170,6 +174,9 @@ fn named(mut c: AppConnection) -> AppConnection {
         c.name.clone_from(&it.about().name);
     }
     c.areas = area::all(&c.connector, c.found.as_ref());
+    if !c.areas.iter().any(|a| a.area == "access" && !a.can.is_empty()) {
+        c.doors_without_id.clear();
+    }
     c
 }
 

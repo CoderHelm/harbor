@@ -83,7 +83,7 @@ On an own server Harbor calls the other system itself. On AWS the API and the wo
 
 | Area | Connected | Prepared before the switch |
 | --- | --- | --- |
-| Entry | Readers ask Harbor. Harbor knows its own codes, the other system's codes and the cards | Codes of both kinds work at the readers before the switch, and for 14 days after it |
+| Entry | Readers ask Harbor. Harbor knows its own codes, the other system's codes and the cards. A card given out or ended in Harbor is given out or ended there too | Codes of both kinds work at the readers before the switch, and for 14 days after it |
 | Classes | The current system gives the place, also the last one | Bookings and the waitlist in its order are here already |
 | Memberships and people | Done there by its rules and prices, then read back | Ids here never change |
 | Dues | The current system bills and charges. Harbor never does | [Payer by payer](12-side-by-side.md), each proven to have stopped there |
@@ -150,10 +150,15 @@ A person is standing at the door, so it never waits for the other system longer 
 
 A block always counts, however old the copy is. A club can choose that 3 is left out, so that everybody goes to the desk while the other system does not answer.
 
+**Harbor also asks about the card itself,** wherever the other system knows its cards. When it says that nobody has this card, the card does not open the door, also when its holder may come in. Staff read that the card has ended there. Harbor remembers it, so that the copy does not let it in later. The next complete read takes ended cards away.
+
+**Each door has the ID that the other system uses for it.** It is typed in once, with the connected data. Without it Harbor asks about the person and names no door. The page of the club and the page of the connection list each door that has no ID, also before the first scan.
+
 The visit is written there afterwards, once. If the other system would have refused it, the visit is on a list for staff.
 
 - **After three failures in a row Harbor stops asking for 30 seconds**, so that a queue at the door does not wait for each one.
-- **Some systems write a visit when they are asked.** A connector has to say so, and is then never asked ahead.
+- **Some systems write a visit when they are asked.** A connector says yes, no or not known. Only after a no does Harbor write the visit itself, and only then does it ask ahead. After a yes, asking was enough.
+- **Visits that Harbor could not send are counted.** That is each one where it is not known whether asking wrote it, and each one the copy let in where Harbor does not write visits. The page of the club shows how many, since when and why.
 - **If the other system names another person than Harbor's copy does,** the door stays shut and the desk decides.
 - **A member of a club that Harbor runs already,** at one that is still connected: Harbor decides on that membership. A block at the club counts either way.
 - **On AWS** the question goes [through a function of its own](#calls-to-the-other-system). The time a door waits is the same, with the way there and back in it.
@@ -290,6 +295,9 @@ The last column is the test that proves it.
 | One team uses the connection of another? | The key is kept under the team, and the request is read from the team's own place | `an_errand_of_one_team_opens_no_key_of_another` |
 | The same sent twice? | Only one sender can leave the mark, and the database refuses a second | `it_is_done_there_once_however_often_it_is_sent`, `the_database_refuses_a_second_sending` |
 | An answer lost? | It is unknown until it is found, and found by looking | `a_lost_answer_is_found_and_never_sent_again`, `not_there_counts_only_when_it_can_no_longer_arrive` |
+| A visit that nobody counts? | Harbor sends it, or shows that it did not | `where_asking_is_no_visit_harbor_sends_it`, `where_asking_is_a_visit_nothing_is_sent_or_missing`, `where_nobody_knows_whether_asking_is_a_visit_staff_see_how_many_may_be_missing`, `a_visit_by_the_copy_is_shown_where_harbor_must_not_send_it` |
+| A card that ended there and still opens a door? | Harbor asks about the card and not only about the person | `a_card_that_ended_there_opens_nothing_though_its_holder_may_come_in`, `a_card_from_harbor_that_ended_there_opens_nothing`, `the_next_read_takes_ended_cards_away` |
+| A question about the wrong door? | Each door is asked about by the ID it has there | `a_door_is_asked_about_by_the_id_it_has_there` |
 | A member locked out? | A timeout is never a no. The copy decides, then the desk | `no_answer_is_never_a_no`, `after_three_silences_nobody_waits_for_a_while`, `doors_go_on_through_a_switch` |
 | A wrong person let in? | An ended card, a second use of a code and two systems that name different people never open a door | `a_wrong_person_never_comes_in`, `a_code_from_a_phone_opens_one_door_once` |
 | A phone that signed out, or a child's code after a right ended? | The sign-in, the right and the age are looked at each time a code is used | `signing_out_ends_the_codes_also_at_a_door_without_its_link`, `a_right_taken_back_ends_the_code_of_that_child_and_no_other`, `a_childs_code_ends_on_the_18th_birthday_in_the_club` |

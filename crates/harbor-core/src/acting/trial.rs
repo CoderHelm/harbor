@@ -21,6 +21,9 @@ pub trait Stand {
     fn settings(&self) -> Settings {
         Settings::new()
     }
+    fn time_zone(&self) -> String {
+        "America/New_York".into()
+    }
 }
 
 pub struct Case {
@@ -51,6 +54,7 @@ fn at_once<T>(future: impl Future<Output = T>) -> T {
 struct Try<'a> {
     connector: &'a dyn Connector,
     settings: Settings,
+    time_zone: String,
     world: Faulty<Box<dyn Other>>,
     now: DateTime<Utc>,
     /// What goes wrong hits the calls an act only looks with. Otherwise it hits the first one that changes something.
@@ -64,6 +68,7 @@ impl<'a> Try<'a> {
         Self {
             connector,
             settings: stand.settings(),
+            time_zone: stand.time_zone(),
             world: Faulty::new(stand.fresh(), faults.iter().copied()),
             now: stand.now(),
             looks_fail: false,
@@ -73,7 +78,7 @@ impl<'a> Try<'a> {
 
     fn run<T>(&mut self, name: &str, act: Option<Kind>, next: impl Fn(&dyn Connector, Place<'_>, &[Reply]) -> Step<T>) -> Ended<T> {
         let (may_change, about) = (act.is_some(), self.connector.about());
-        let place = Place { settings: &self.settings, mark: "harbor-1" };
+        let place = Place { settings: &self.settings, mark: "harbor-1", time_zone: &self.time_zone };
         let (connector, world, now, spared) = (self.connector, &mut self.world, self.now, may_change && !self.looks_fail);
         let changing = &mut self.changing;
         at_once(talk(
@@ -168,7 +173,7 @@ fn one(connector: &dyn Connector, stand: &dyn Stand, case: &Case, find: Find) {
     }
 
     // An act that looks first, and does not get to see anything, changes nothing and refuses nothing.
-    let looks_first = matches!(connector.act(Place { settings: &stand.settings(), mark: "harbor-1" }, &case.act, &[]), Step::Send(call) if !call.changes);
+    let looks_first = matches!(connector.act(Place { settings: &stand.settings(), mark: "harbor-1", time_zone: &stand.time_zone() }, &case.act, &[]), Step::Send(call) if !call.changes);
     for fault in [Fault::LostOnTheWay, Fault::Nonsense, Fault::BadGateway, Fault::WrongKey] {
         if looks_first {
             let mut t = begin(&[fault]);

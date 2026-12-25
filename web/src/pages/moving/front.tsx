@@ -12,10 +12,17 @@ type Sent = Schemas["SentRequest"];
 
 const states = (state: string, system: string) => ({ followed: `Edit in ${system}`, connected: `Sent to ${system}`, harbor: "Managed in Harbor" })[state];
 const asked: Record<string, string> = {
-  book: "Booking", cancel_booking: "Booking cancellation", show_up: "Attendance", write_visit: "Visit", add_person: "New person", change_person: "Change to a person",
+  book: "Booking", cancel_booking: "Booking cancellation", show_up: "Attendance", write_visit: "Visit", give_card: "New entry card", end_card: "Entry card switched off", add_person: "New person", change_person: "Change to a person",
   pay: "Payment", join: "New membership", freeze: "Membership freeze", end_freeze: "End of a freeze", cancel_membership: "Membership cancellation",
 };
 const said: Record<string, string> = { booked: "Booked", waiting: "Waitlisted", refused: "Refused", free: "No fee", fee: "Fee", lose_session: "Session forfeited" };
+
+const notSent = (why: string, system: string) =>
+  ({
+    not_known: `It is not known whether ${system} counts the question at the door as a visit`,
+    not_asked: `Let in without a yes from ${system}`,
+    not_possible: `Harbor cannot record visits in ${system}`,
+  })[why] ?? why;
 
 /** The connection to the system a club has today: what Harbor sends there, which results are not confirmed, and what is open before the switch. */
 export function InFront({ move: m }: { move: Move }) {
@@ -27,7 +34,7 @@ export function InFront({ move: m }: { move: Move }) {
   }
   if (!q.data) return q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={6} />;
   const f = q.data, on = f.areas.filter((a) => a.state === "connected");
-  const ran = Boolean(f.turn_id);
+  const ran = Boolean(f.turn_id), noId = f.places.filter((p) => !p.id_there);
   return (
     <>
       <Now
@@ -37,12 +44,24 @@ export function InFront({ move: m }: { move: Move }) {
         {f.holding_until ? <p role="status">Switch in progress. New requests are held for a moment and then processed automatically. Requests about money are refused until the switch is finished.</p>
           : ran ? <p>{f.money_since ? "Harbor has billed or taken money since the switch. You can still go back, with a list of what to enter there." : "Harbor has not billed or taken any money yet. You can go back in one step."}</p>
             : <p>{f.system} is the system of record.{f.copy_as_of && ` Last updated ${moment(f.copy_as_of)}.`}{!f.in_the_way.length && " No open items before the switch."}</p>}
+        {!ran && noId.length > 0 && <p><Problem>{noId.length === 1 ? `${noId[0]!.name} has` : `${noId.length} doors and desks have`} no ID from {f.system}.</Problem></p>}
         {!ran && f.copy_old && <p><Problem>The last update is older than the limit you set.</Problem></p>}
       </Now>
       {!ran && f.in_the_way.length > 0 && <Section title="Before you can switch"><List label="Before you can switch" first="Open item" rows={f.in_the_way} id={(w) => `${w.what} ${w.detail}`} name={(w) => w.what} sub={(w) => local(w.detail)} columns={[]} /></Section>}
       <Section title={ran ? "System of record" : "Connected data"} aside={!ran && <TextButton onClick={() => setChoosing(true)}>Change</TextButton>}>
         <List label={ran ? "System of record" : "Connected data"} first="Data" rows={f.areas} id={(a) => a.area} name={(a) => a.name} sub={(a) => a.why_not} columns={[{ name: "Status", phone: true, right: true, cell: (a) => states(a.state, f.system) }]} />
       </Section>
+      {!ran && f.places.length > 0 && (
+        <Section title="Doors and desks" aside={<TextButton onClick={() => setChoosing(true)}>Change</TextButton>}>
+          {noId.length > 0 && <p>Without an ID, Harbor asks {f.system} about the person and names no door. If there is no answer, {f.doors.without_answer === "copy" ? "the data in Harbor decides" : "the front desk decides"}.</p>}
+          <List label="Doors and desks" first="Name" rows={f.places} id={(p) => p.point_id} name={(p) => p.name} columns={[{ name: `ID in ${f.system}`, phone: true, right: true, cell: (p) => p.id_there ?? <Problem>No ID</Problem> }]} />
+        </Section>
+      )}
+      {f.visits_not_sent.length > 0 && (
+        <Section title="Visits not sent">
+          <List label="Visits not sent" first="Reason" rows={f.visits_not_sent} id={(v) => v.why} name={(v) => notSent(v.why, f.system)} sub={(v) => `Since ${moment(v.since)}`} columns={[{ name: "Visits", phone: true, right: true, cell: (v) => count(v.count) }]} />
+        </Section>
+      )}
       {!ran && <Section title="Limitations">{f.unknown.map((u) => <p key={u}>{u}</p>)}</Section>}
       <Requests club={club} />
       <Compared club={club} system={f.system} />
@@ -59,6 +78,7 @@ function Choose({ club, front: f, onClose }: { club: string; front: Front; onClo
     save.mutate({
       areas: form.getAll("area").map(String),
       doors: { door_ms: Math.round(Number(form.get("seconds")) * 1000), fresh_minutes: f.doors.fresh_minutes, copy_hours: Number(form.get("hours")), without_answer: form.get("copy") ? "copy" : "desk" },
+      places: f.places.map((p) => ({ point_id: p.point_id, id_there: String(form.get(p.point_id) ?? "") })),
     });
   };
   const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
@@ -70,6 +90,7 @@ function Choose({ club, front: f, onClose }: { club: string; front: Front; onClo
         <Field label="Door timeout in seconds" name="seconds" type="number" min={0.2} max={3} step={0.1} required defaultValue={f.doors.door_ms / 1000} error={wrong("door_ms")} />
         <Tick name="copy" defaultChecked={f.doors.without_answer === "copy"} label="If there is no response, use the data in Harbor" />
         <Field label="Maximum age of the data in hours" name="hours" type="number" min={1} max={336} required defaultValue={f.doors.copy_hours} error={wrong("copy_hours")} hint="Older data does not open a door." />
+        {f.places.map((p) => <Field key={p.point_id} label={`ID of ${p.name} in ${f.system}`} name={p.point_id} defaultValue={p.id_there ?? ""} autoComplete="off" error={wrong("places")} />)}
         {save.error !== null && !wrong("door_ms") && !wrong("copy_hours") && <Failed error={save.error} />}
         <div className="actions"><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending}>Save</Button></div>
       </form>

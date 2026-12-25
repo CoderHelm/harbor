@@ -47,6 +47,18 @@ pub enum Act {
         place: String,
         at: DateTime<Utc>,
     },
+    /// Harbor gave this card out. From now on it opens the doors there as well.
+    GiveCard {
+        person: String,
+        text: String,
+        /// `card`, `band` or `barcode`.
+        kind: String,
+    },
+    /// The card was switched off in Harbor, such as a lost one.
+    EndCard {
+        person: String,
+        text: String,
+    },
     AddPerson {
         /// Where they belong.
         club: String,
@@ -108,6 +120,8 @@ pub enum Kind {
     CancelBooking,
     ShowUp,
     WriteVisit,
+    GiveCard,
+    EndCard,
     AddPerson,
     ChangePerson,
     Join,
@@ -132,6 +146,8 @@ impl Act {
             Self::CancelBooking { .. } => Kind::CancelBooking,
             Self::ShowUp { .. } => Kind::ShowUp,
             Self::WriteVisit { .. } => Kind::WriteVisit,
+            Self::GiveCard { .. } => Kind::GiveCard,
+            Self::EndCard { .. } => Kind::EndCard,
             Self::AddPerson { .. } => Kind::AddPerson,
             Self::ChangePerson { .. } => Kind::ChangePerson,
             Self::Join { .. } => Kind::Join,
@@ -155,6 +171,11 @@ impl Kind {
         matches!(self, Self::Join | Self::Freeze | Self::EndFreeze | Self::CancelMembership | Self::Pay)
     }
 
+    /// Harbor has done its part already, and nobody waits for the answer. So Harbor asks again when it was surely not done.
+    pub fn is_news(self) -> bool {
+        matches!(self, Self::WriteVisit | Self::GiveCard | Self::EndCard)
+    }
+
     /// Money leaves somebody's account when it is done.
     pub fn takes_money(self) -> bool {
         matches!(self, Self::Pay | Self::Join)
@@ -166,6 +187,8 @@ impl Kind {
             Self::CancelBooking => "cancel_booking",
             Self::ShowUp => "show_up",
             Self::WriteVisit => "write_visit",
+            Self::GiveCard => "give_card",
+            Self::EndCard => "end_card",
             Self::AddPerson => "add_person",
             Self::ChangePerson => "change_person",
             Self::Join => "join",
@@ -184,23 +207,22 @@ pub enum Ask {
     /// Whose code or card this is.
     WhoHas {
         text: String,
+        /// The person who had it by what Harbor has from this system. A system that lists the cards of a person can say more
+        /// quickly whether it is still theirs. An answer of nobody means that it is a card of nobody any more.
+        #[serde(default)]
+        had_by: Option<String>,
     },
     MayEnter {
         person: String,
+        /// The id of the door there. Empty when it is not known, and then this is only about the person.
         place: String,
     },
     /// The code this person shows at the door.
-    CodeFor {
-        person: String,
-    },
+    CodeFor { person: String },
     /// Whether everything this person was charged there has ended, or a bank may still collect or return some of it.
-    LastCharge {
-        person: String,
-    },
+    LastCharge { person: String },
     /// What programs asked for there that could come twice: every payment of this person, and every membership.
-    Asked {
-        person: String,
-    },
+    Asked { person: String },
     /// Which of the rights that Harbor needs its key does not have.
     Rights,
 }
@@ -253,6 +275,17 @@ pub struct May {
     pub path: &'static str,
 }
 
+/// Whether a question is counted as a visit by the system that is asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Counts {
+    /// Harbor writes no visit of its own.
+    Yes,
+    /// Harbor writes the visit.
+    No,
+    /// Nobody has found out. Harbor writes no visit, since it could be a second one, and shows staff how many may be missing.
+    NotKnown,
+}
+
 #[derive(Clone, Debug)]
 pub struct About {
     /// The same code as the connector's reading half.
@@ -270,9 +303,8 @@ pub struct About {
     pub gives_codes: bool,
     /// It can say whether what somebody was charged has ended.
     pub knows_charges: bool,
-    /// Asking whether somebody may come in may write a visit there. True when that is not known. Then Harbor asks only
-    /// when somebody stands at the door, and does not write the visit a second time.
-    pub asking_is_a_visit: bool,
+    /// Whether asking if somebody may come in writes a visit there.
+    pub asking_is_a_visit: Counts,
     /// What the key needs to be allowed there, for the person who makes it.
     pub rights: &'static [Right],
     /// It can say which of them the key has.
@@ -315,6 +347,9 @@ pub struct Place<'a> {
     pub settings: &'a Settings,
     /// Harbor's own name for this command, for systems that keep a note with what is made.
     pub mark: &'a str,
+    /// The time zone of the club, such as `America/New_York`, for systems that want the time on its clock. Empty when a
+    /// question is about no club.
+    pub time_zone: &'a str,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

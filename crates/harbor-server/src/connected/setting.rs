@@ -39,10 +39,14 @@ pub struct ClubFront {
     pub system: String,
     pub areas: Vec<FrontArea>,
     pub doors: FrontDoors,
+    /// The desks and doors of the club, and which ones they are there.
+    pub places: Vec<PlaceThere>,
     /// What Harbor cannot confirm about that system, in sentences.
     pub unknown: Vec<String>,
     /// Requests without a confirmed result.
     pub checking: i64,
+    /// Visits in Harbor that may be missing in the current system, by reason. Empty when there are none.
+    pub visits_not_sent: Vec<VisitsNotSent>,
     /// New requests wait until then, because a switch is under way.
     pub holding_until: Option<DateTime<Utc>>,
     /// The move this belongs to. Its `turns` switch the club and go back.
@@ -60,6 +64,17 @@ pub struct ClubFront {
     pub money_since: bool,
     /// Send it in `If-Match` to change this. 0 before the first time.
     pub version: i32,
+}
+
+/// People who came in and whom the current system may not have among its visits.
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct VisitsNotSent {
+    /// `not_known`: nobody knows whether that system counts Harbor's question at the door as a visit. `not_asked`: it did not say
+    /// yes, and somebody was let in without that. `not_possible`: the connection cannot record visits there.
+    pub why: String,
+    pub count: i64,
+    /// When the first of them came in.
+    pub since: DateTime<Utc>,
 }
 
 /// Something that has to be settled before the club can switch.
@@ -122,6 +137,24 @@ pub struct ClubFrontChoice {
     /// What Harbor sends to the current system, out of `access`, `classes`, `memberships` and `people`.
     pub areas: Vec<String>,
     pub doors: FrontDoors,
+    /// Which desk or door is which there. Any that is left out stays as it is.
+    #[serde(default)]
+    pub places: Vec<ChosenPlace>,
+}
+
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct PlaceThere {
+    pub point_id: Uuid,
+    pub name: String,
+    /// The id it has in the current system. Null when nobody has given it, and Harbor then asks about the person without a door.
+    pub id_there: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ChosenPlace {
+    pub point_id: Uuid,
+    /// Empty takes it away again.
+    pub id_there: Option<String>,
 }
 
 #[derive(FromRow)]
@@ -295,6 +328,18 @@ pub async fn front(db: &mut PgConnection, club: Uuid) -> Result<ClubFront> {
         .bind(club)
         .fetch_one(&mut *db)
         .await?;
+    let visits_not_sent = sqlx::query_as(
+        "SELECT v.why, count(*) AS count, min(e.happened_at) AS since FROM access.visit_not_sent v JOIN access.entry e ON e.id = v.entry_id
+         WHERE v.club_id = $1 AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id) GROUP BY 1 ORDER BY 1",
+    )
+    .bind(club)
+    .fetch_all(&mut *db)
+    .await?;
+    let places =
+        sqlx::query_as("SELECT id AS point_id, name, id_there FROM access.point WHERE club_id = $1 AND closed_at IS NULL ORDER BY kind, created_at, id")
+            .bind(club)
+            .fetch_all(&mut *db)
+            .await?;
     let turn: Option<(Uuid, DateTime<Utc>)> = sqlx::query_as(
         "SELECT id, switched_at FROM platform.move_turn WHERE move_id = $1 AND what = 'club' AND state = 'switched' AND NOT rehearsal ORDER BY switched_at DESC LIMIT 1",
     )
@@ -327,6 +372,8 @@ pub async fn front(db: &mut PgConnection, club: Uuid) -> Result<ClubFront> {
         },
         unknown: about.unknown.iter().copied().chain([UNSEEN]).map(Into::into).collect(),
         checking,
+        places,
+        visits_not_sent,
         holding_until: row.holding_until.filter(|t| *t > Utc::now()),
         version: row.version.unwrap_or(0),
     })
@@ -422,6 +469,21 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
     .bind(&d.without_answer)
     .execute(&mut **tx)
     .await?;
+    for p in &body.places {
+        let id_there = p.id_there.as_deref().map(str::trim).filter(|t| !t.is_empty());
+        if id_there.is_some_and(|t| t.chars().count() > 100) {
+            return bad("places", "Use at most 100 characters.");
+        }
+        let its = sqlx::query("UPDATE access.point SET id_there = $3, version = version + 1 WHERE id = $1 AND club_id = $2 AND closed_at IS NULL AND id_there IS DISTINCT FROM $3")
+            .bind(p.point_id)
+            .bind(club)
+            .bind(id_there)
+            .execute(&mut **tx)
+            .await?;
+        if its.rows_affected() == 0 && !before.places.iter().any(|b| b.point_id == p.point_id) {
+            return bad("places", "That desk or door is not at this club.");
+        }
+    }
     // Forgetting the app or its key is refused while Harbor acts there.
     sqlx::query("UPDATE platform.app_connection SET acts = EXISTS (SELECT 1 FROM platform.connected WHERE connection_id = $1 AND areas <> '{}') WHERE id = $1")
         .bind(connection)
@@ -436,8 +498,8 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
         "front.changed",
         ("club", club),
         None,
-        Some(json!({ "areas": on(&before), "doors": before.doors })),
-        Some(json!({ "areas": on(&after), "doors": after.doors })),
+        Some(json!({ "areas": on(&before), "doors": before.doors, "places": before.places })),
+        Some(json!({ "areas": on(&after), "doors": after.doors, "places": after.places })),
     )
     .await?;
     event(tx, &actor, "front.changed", ("club", club), after.version, json!({ "club_id": club, "areas": on(&after) })).await?;

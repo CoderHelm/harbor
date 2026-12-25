@@ -129,3 +129,25 @@ pub fn nobody_knows_yet(what: &str, reply: &super::Reply) {
 }
 
 const WAIT: &str = "We are checking whether this went through. Please do not do it again yet.";
+
+/// Changes the copy, as an update from the other system does.
+pub async fn follows(f: &Front, sql: &str) {
+    let mut tx = f.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.replace("{ada}", &f.ada.to_string()).replace("{club}", &f.club.to_string()))).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// The copy says that Ada has a plan here as well.
+pub async fn copied_plan(f: &Front) {
+    follows(
+        f,
+        "INSERT INTO catalog.plan (id, name, billing_cadence) VALUES ('20000000-0000-7000-8000-000000000001', 'Gold', 'monthly');
+         INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ('50000000-0000-7000-8000-000000000001', '{ada}', '{club}', 'USD');
+         INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on)
+           VALUES ('60000000-0000-7000-8000-000000000001', '50000000-0000-7000-8000-000000000001', '20000000-0000-7000-8000-000000000001', '{club}', 'active', '2020-01-01');
+         INSERT INTO memberships.membership_person (id, membership_id, person_id, role, starts_on)
+           VALUES (gen_random_uuid(), '60000000-0000-7000-8000-000000000001', '{ada}', 'holder', '2020-01-01');",
+    )
+    .await;
+}

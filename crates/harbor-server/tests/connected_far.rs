@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::{SubsecRound, TimeDelta, Utc};
-use common::far::{self, BLIND, KEY, LOOK, SLY, Stand, Trouble};
-use common::front::{Front, followed_with};
+use common::far::{self, BLIND, COUNTS, KEY, LOOK, SLY, Stand, Trouble, UNSURE};
+use common::front::{Front, copied_plan, followed_with, follows};
 use common::{Client, Reply, program, with_key};
 use harbor::app::{App, Job, Work};
 use harbor::connected::command::due;
@@ -331,7 +331,7 @@ async fn staff_are_told_what_to_look_at_when_harbor_cannot_look(pool: PgPool) {
 fn errand(connection: Uuid, connector: &str, what: What) -> Errand {
     let id = Uuid::now_v7();
     let (asked_at, until) = (Utc::now(), Utc::now() + TimeDelta::seconds(10));
-    Errand { id, connection, connector: connector.into(), settings: far::settings(), mark: id, what, asked_at, until }
+    Errand { id, connection, connector: connector.into(), settings: far::settings(), time_zone: "America/New_York".into(), mark: id, what, asked_at, until }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -376,7 +376,7 @@ async fn an_errand_of_one_team_opens_no_key_of_another(pool: PgPool) {
 }
 
 async fn who(app: &App, link: &Link, text: &str) -> Ended<Word> {
-    wire::ask(app, link, &Ask::WhoHas { text: text.into() }, Duration::from_secs(3)).await
+    wire::ask(app, link, &Ask::WhoHas { text: text.into(), had_by: None }, Duration::from_secs(3)).await
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -419,4 +419,51 @@ async fn no_answer_in_its_time_is_being_checked_and_found_later(pool: PgPool) {
     let short = Errand { until: Utc::now() + TimeDelta::milliseconds(700), ..errand(c.connection, far::CODE, What::Act(act)) };
     let said = c.f.app.reader.clone().unwrap().carry(&short).await;
     assert!(matches!(said, Brought::Act(Ended::NotKnown(_))), "{said:?}");
+}
+
+/// Ada at the desk with her card, and what may be missing among the visits there.
+async fn let_in(c: &Club) -> Vec<(String, i64)> {
+    let got = c.staff.send("POST", "/v1/desk/scan", Some(json!({ "club_id": c.f.club, "text": "0042" }))).await;
+    assert_eq!((got.status.as_u16(), &got.body["entry"]["let_in"]), (200, &json!(true)), "{}", got.body);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let front = c.f.boss.get(&format!("/v1/clubs/{}/front", c.f.club)).await.body;
+    front["visits_not_sent"].as_array().unwrap().iter().map(|v| (v["why"].as_str().unwrap().into(), v["count"].as_i64().unwrap())).collect()
+}
+
+async fn at_the_door(pool: PgPool, code: &str) -> Club {
+    let c = club(pool).await;
+    c.through(code).await;
+    let saved = c.f.save(1, &["access", "classes"]).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    copied_plan(&c.f).await;
+    follows(&c.f, "INSERT INTO people.person_external_ref (id, person_id, system, value) VALUES (gen_random_uuid(), '{ada}', 'card', '0042')").await;
+    c
+}
+
+#[sqlx::test]
+async fn where_asking_is_no_visit_harbor_sends_it(pool: PgPool) {
+    let c = at_the_door(pool, far::CODE).await;
+    assert_eq!(let_in(&c).await, []);
+    assert_eq!(c.far.system.lock().unwrap().visits.len(), 1);
+}
+
+#[sqlx::test]
+async fn where_asking_is_a_visit_nothing_is_sent_or_missing(pool: PgPool) {
+    let c = at_the_door(pool, COUNTS).await;
+    assert_eq!(let_in(&c).await, []);
+    assert_eq!(c.far.system.lock().unwrap().visits.len(), 0);
+}
+
+#[sqlx::test]
+async fn where_nobody_knows_whether_asking_is_a_visit_staff_see_how_many_may_be_missing(pool: PgPool) {
+    let c = at_the_door(pool, UNSURE).await;
+    assert_eq!(let_in(&c).await, [("not_known".to_string(), 1)]);
+    assert_eq!(c.far.system.lock().unwrap().visits.len(), 0, "it could be a second one");
+}
+
+#[sqlx::test]
+async fn a_visit_by_the_copy_is_shown_where_harbor_must_not_send_it(pool: PgPool) {
+    let c = at_the_door(pool, COUNTS).await;
+    sqlx::query("UPDATE platform.connected SET quiet_until = now() + interval '1 hour'").execute(&c.f.pool).await.unwrap();
+    assert_eq!(let_in(&c).await, [("not_asked".to_string(), 1)]);
 }

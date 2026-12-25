@@ -332,7 +332,7 @@ enum Fate {
 }
 
 fn fate(source: &str, file: &str, here: Option<&Here>, fingerprint: &str, overwrite: bool) -> Fate {
-    let class = source != HARBOR_SOURCE && classes::kind(file).is_some();
+    let class = source != HARBOR_SOURCE && (classes::kind(file).is_some() || file == "old_ids");
     match here {
         None => Fate::New,
         Some(_) if classes::once(file) => Fate::Same,
@@ -908,7 +908,9 @@ impl Writing<'_> {
             "INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, batch_id)
              SELECT $1, $2, k, f, t, v, $3 FROM unnest($4::text[], $5::text[], $6::uuid[], $7::int[]) x(k, f, t, v)
              ON CONFLICT (source, file, source_key) DO UPDATE SET fingerprint = excluded.fingerprint, target_id = excluded.target_id,
-               target_version = excluded.target_version, batch_id = excluded.batch_id, updated_at = now()",
+               target_version = excluded.target_version, batch_id = excluded.batch_id, updated_at = now(),
+               -- a card that is there again is good again
+               gone_at = CASE WHEN excluded.file <> 'old_ids' THEN import_record.gone_at END",
         )
         .bind(self.source)
         .bind(self.spec.name)

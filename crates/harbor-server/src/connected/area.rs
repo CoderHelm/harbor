@@ -50,6 +50,9 @@ fn parts(area: &str, about: &About) -> Vec<&'static str> {
             if !all.is_empty() && about.can(Kind::WriteVisit).is_some() {
                 all.push("records visits");
             }
+            if !all.is_empty() && about.can(Kind::GiveCard).is_some() && about.can(Kind::EndCard).is_some() {
+                all.push("adds and ends cards");
+            }
             return all;
         }
         "classes" => &[(Kind::Book, "books"), (Kind::CancelBooking, "cancels"), (Kind::ShowUp, "marks who came")],

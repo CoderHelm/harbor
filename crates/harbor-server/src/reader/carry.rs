@@ -57,6 +57,9 @@ pub struct Errand {
     pub connection: Uuid,
     pub connector: String,
     pub settings: Settings,
+    /// The clock of the club it is for.
+    #[serde(default)]
+    pub time_zone: String,
     /// Harbor's own name for the request, for systems that keep a note with what is made.
     pub mark: Uuid,
     pub what: What,
@@ -224,8 +227,8 @@ impl Line<'_> {
         Ok(if self.key.open().is_empty() { text } else { text.replace(self.key.open(), "(hidden)") })
     }
 
-    async fn talk<T>(&self, act: Option<Kind>, mark: &str, next: impl Fn(Place<'_>, &[Reply]) -> Step<T>) -> Ended<T> {
-        let place = Place { settings: self.settings, mark };
+    async fn talk<T>(&self, act: Option<Kind>, (mark, time_zone): (&str, &str), next: impl Fn(Place<'_>, &[Reply]) -> Step<T>) -> Ended<T> {
+        let place = Place { settings: self.settings, mark, time_zone };
         talk(|heard| next(place, heard), |call| self.call(act, call)).await
     }
 }
@@ -264,10 +267,11 @@ impl Outside {
             Err(lost) => return what.not_reached(&lost.words),
         };
         let mark = errand.mark.to_string();
+        let of = (mark.as_str(), errand.time_zone.as_str());
         match what {
-            What::Act(act) => Brought::Act(line.talk(Some(act.kind()), &mark, |place, heard| it.act(place, act, heard)).await),
-            What::Find(act, asked_at) => Brought::Find(line.talk(None, &mark, |place, heard| it.find(place, act, *asked_at, heard)).await),
-            What::Ask(ask) => Brought::Ask(line.talk(None, &mark, |place, heard| it.ask(place, ask, heard)).await),
+            What::Act(act) => Brought::Act(line.talk(Some(act.kind()), of, |place, heard| it.act(place, act, heard)).await),
+            What::Find(act, asked_at) => Brought::Find(line.talk(None, of, |place, heard| it.find(place, act, *asked_at, heard)).await),
+            What::Ask(ask) => Brought::Ask(line.talk(None, of, |place, heard| it.ask(place, ask, heard)).await),
         }
     }
 
@@ -276,7 +280,7 @@ impl Outside {
         let it = acting::find(code).filter(|it| it.about().knows_rights)?;
         let about = it.about();
         let line = self.line(&about, settings, host, key, Utc::now() + WHOLE).await.ok()?;
-        match line.talk(None, "", |place, heard| it.ask(place, &Ask::Rights, heard)).await {
+        match line.talk(None, ("", ""), |place, heard| it.ask(place, &Ask::Rights, heard)).await {
             Ended::Said(Word::Lacks(all)) => Some(all),
             _ => None,
         }

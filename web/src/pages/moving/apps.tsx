@@ -166,6 +166,12 @@ function Connected({ app: a, connection: c, files }: { app?: App; connection: Co
       </Section>
       {/* On a phone the column beside is below the buttons, and this is to be read before they are pressed. */}
       {a && narrow && <Cannot app={a} />}
+      {c.doors_without_id.length > 0 && (
+        <Section title="Doors without an ID">
+          <p>Type the ID that {c.name} uses for each of these before the first scan, on the page of the club under <strong>Connected data</strong>. Until then Harbor asks {c.name} about the person and names no door.</p>
+          <ul className="reasons">{c.doors_without_id.map((d) => <li key={d}>{d}</li>)}</ul>
+        </Section>
+      )}
       <Section title="Keep current">
         {c.keeps || c.read_at || c.doing === "reading" ? (
           <Facts rows={[

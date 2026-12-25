@@ -375,10 +375,10 @@ async fn hold(tx: &mut PgConnection, person: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// The name of the desk, when one is named.
+/// The id that the current system uses for this desk. Empty when nobody has given it.
 async fn point_at(db: &mut PgConnection, point: Option<Uuid>, club: Uuid) -> Result<Option<String>> {
     if let Some(point) = point {
-        let found: Option<(String,)> = sqlx::query_as("SELECT name FROM access.point WHERE id = $1 AND club_id = $2 AND closed_at IS NULL")
+        let found: Option<(String,)> = sqlx::query_as("SELECT coalesce(id_there, '') FROM access.point WHERE id = $1 AND club_id = $2 AND closed_at IS NULL")
             .bind(point)
             .bind(club)
             .fetch_optional(db)

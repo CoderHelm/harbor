@@ -5,7 +5,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::front::{Front, connected};
+use common::front::{Front, connected, copied_plan, followed_with, follows};
 use common::{Client, Reply, program};
 use harbor::connected::command::due;
 use harbor_core::acting::faults::Fault;
@@ -32,32 +32,11 @@ fn system() -> System {
     s
 }
 
-async fn follows(f: &Front, sql: &str) {
-    let mut tx = f.pool.begin().await.unwrap();
-    sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
-    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.replace("{ada}", &f.ada.to_string()).replace("{club}", &f.club.to_string()))).execute(&mut *tx).await.unwrap();
-    tx.commit().await.unwrap();
-}
-
 async fn club(pool: PgPool) -> Front {
     let f = connected(pool, &["access"]).await;
     f.faults(system(), &[]).await;
     follows(&f, "INSERT INTO people.person_external_ref (id, person_id, system, value) VALUES (gen_random_uuid(), '{ada}', 'card', 'TW0007')").await;
     f
-}
-
-/// The copy says that Ada has a plan here as well.
-async fn copied_plan(f: &Front) {
-    follows(
-        f,
-        "INSERT INTO catalog.plan (id, name, billing_cadence) VALUES ('20000000-0000-7000-8000-000000000001', 'Gold', 'monthly');
-         INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ('50000000-0000-7000-8000-000000000001', '{ada}', '{club}', 'USD');
-         INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on)
-           VALUES ('60000000-0000-7000-8000-000000000001', '50000000-0000-7000-8000-000000000001', '20000000-0000-7000-8000-000000000001', '{club}', 'active', '2020-01-01');
-         INSERT INTO memberships.membership_person (id, membership_id, person_id, role, starts_on)
-           VALUES (gen_random_uuid(), '60000000-0000-7000-8000-000000000001', '{ada}', 'holder', '2020-01-01');",
-    )
-    .await;
 }
 
 async fn scan(f: &Front, text: &str) -> Reply {
@@ -246,4 +225,192 @@ async fn doors_go_on_through_a_switch(pool: PgPool) {
     f.pass(61).await;
     due(&program(&f.app).await).await.unwrap();
     assert_eq!(f.system().await.other.visits.len(), 0, "the visit of that minute stays in Harbor");
+}
+
+async fn has_card(f: &Front, person: &str, card: &str, expected: bool) {
+    for _ in 0..50 {
+        let system = f.system().await.other;
+        let theirs = &system.people[person];
+        if (theirs.card.as_deref() == Some(card) || theirs.cards.iter().any(|c| c == card)) == expected {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{person} and {card} in the other system: expected {expected}");
+}
+
+#[sqlx::test]
+async fn a_card_given_out_or_switched_off_here_is_so_there_too(pool: PgPool) {
+    let f = club(pool).await;
+    follows(&f, "UPDATE people.person SET home_club_id = '{club}' WHERE id = '{ada}'").await;
+    let cards = format!("/v1/people/{}/cards", f.ada);
+    let made = f.boss.send("POST", &cards, Some(json!({ "kind": "band", "value": "TW0100" }))).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    has_card(&f, "P1", "TW0100", true).await;
+
+    // The one that came from there is lost, and nobody answers at first. Harbor's own doors refuse it at once.
+    f.next(&[Fault::Down]).await;
+    let ended = f.boss.send("POST", &format!("{cards}/end"), Some(json!({ "value": "TW0007", "reason": "Lost" }))).await;
+    assert_eq!(ended.status, 200, "{}", ended.body);
+    assert_eq!(says(&scan(&f, "TW0007").await).1, json!("card_ended"));
+    for _ in 0..50 {
+        let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.command WHERE kind = 'end_card'").fetch_one(&f.pool).await.unwrap();
+        if asked == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    has_card(&f, "P1", "TW0007", true).await;
+    f.pass(11).await;
+    due(&program(&f.app).await).await.unwrap();
+    has_card(&f, "P1", "TW0007", false).await;
+
+    let lines: Vec<String> =
+        sqlx::query_scalar("SELECT coalesce(after::text, '') FROM platform.audit_log WHERE action LIKE '%_card.%'").fetch_all(&f.pool).await.unwrap();
+    assert!(lines.len() >= 4 && lines.iter().all(|l| !l.contains("TW0")), "the log names no number of a card: {lines:?}");
+}
+
+#[sqlx::test]
+async fn a_card_of_somebody_else_there_is_shown_to_staff(pool: PgPool) {
+    let f = club(pool).await;
+    follows(&f, "UPDATE people.person SET home_club_id = '{club}' WHERE id = '{ada}'").await;
+    let mut s = system();
+    s.people.get_mut("P2").unwrap().card = Some("TW0200".into());
+    f.faults(s, &[]).await;
+    let made = f.boss.send("POST", &format!("/v1/people/{}/cards", f.ada), Some(json!({ "kind": "card", "value": "TW0200" }))).await;
+    assert_eq!(made.status, 201, "Harbor's doors know it: {}", made.body);
+    for _ in 0..50 {
+        let open = f.boss.get("/v1/requests?open=true").await.body;
+        if open.as_array().unwrap().iter().any(|r| r["kind"] == "give_card" && r["state"] == "refused") {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("nobody hears that it opens nothing there");
+}
+
+/// The export of the other system, in which only Ada's card changes.
+async fn export(f: &Front, card: Option<&str>) {
+    let rows = card.map(|c| format!("K1,P1,card,{c}\n")).unwrap_or_default();
+    let files = [("old_ids", format!("id,person_id,system,value\nK2,P2,card,TW0008\n{rows}"))];
+    let files: Vec<(&str, &str)> = files.iter().map(|(name, text)| (*name, text.as_str())).collect();
+    let done = harbor::imports::run_folder(&f.app, &common::folder(&files), "export", false, &common::actor()).await.unwrap();
+    assert_eq!(done.state, "done", "{:?}", done.failure);
+}
+
+/// A club whose cards came with the export.
+async fn with_cards(pool: PgPool) -> Front {
+    let f = connected(pool, &["access"]).await;
+    export(&f, Some("TW0007")).await;
+    follows(&f, "UPDATE people.person SET home_club_id = '{club}' WHERE id = '{ada}'").await;
+    f.faults(system(), &[]).await;
+    copied_plan(&f).await;
+    f
+}
+
+async fn silent(f: &Front) {
+    sqlx::raw_sql("DELETE FROM access.asked; DELETE FROM access.entry_undone; UPDATE platform.connected SET quiet_until = now() + interval '1 hour'")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+}
+
+/// The cards in the list that a door keeps for when it has no line, as many as there are.
+async fn listed(door: &Client) -> usize {
+    let list = door.get("/v1/machine/allow-list").await;
+    assert_eq!(list.status, 200, "{}", list.body);
+    list.body["people"].as_array().unwrap().iter().map(|p| p["cards"].as_array().map_or(0, Vec::len)).sum()
+}
+
+#[sqlx::test]
+async fn a_card_that_ended_there_opens_nothing_though_its_holder_may_come_in(pool: PgPool) {
+    let f = with_cards(pool).await;
+    let door = door(&f).await;
+    assert_eq!(at_door(&door, "TW0007").await["allowed"], json!(true));
+    let mut lost = system();
+    lost.people.get_mut("P1").unwrap().card = None;
+    f.faults(lost, &[]).await;
+    let no = at_door(&door, "TW0007").await;
+    assert_eq!(no["allowed"], json!(false), "Ada may come in, and this card is no longer hers");
+    let staff = scan(&f, "TW0007").await;
+    assert_eq!(says(&staff).1, json!("card_ended"), "{}", staff.body);
+
+    silent(&f).await;
+    assert_eq!(at_door(&door, "TW0007").await["allowed"], json!(false), "Harbor knows it by now, also when nobody answers");
+
+    f.faults(system(), &[]).await;
+    sqlx::query("UPDATE platform.connected SET quiet_until = NULL").execute(&f.pool).await.unwrap();
+    assert_eq!(at_door(&door, "TW0007").await["allowed"], json!(true), "it was found, and switched on there again");
+    silent(&f).await;
+    assert_eq!(at_door(&door, "TW0007").await["allowed"], json!(true));
+}
+
+#[sqlx::test]
+async fn the_next_read_takes_ended_cards_away(pool: PgPool) {
+    let f = with_cards(pool).await;
+    let door = door(&f).await;
+    silent(&f).await;
+    assert_eq!((at_door(&door, "TW0007").await["allowed"].clone(), listed(&door).await), (json!(true), 1));
+
+    export(&f, None).await;
+    silent(&f).await;
+    assert_eq!((at_door(&door, "TW0007").await["allowed"].clone(), listed(&door).await), (json!(false), 0));
+    let cards = f.boss.get(&format!("/v1/people/{}/cards", f.ada)).await.body;
+    assert!(cards[0]["ended_at"].is_string(), "{cards}");
+
+    export(&f, Some("TW0007")).await;
+    silent(&f).await;
+    assert_eq!((at_door(&door, "TW0007").await["allowed"].clone(), listed(&door).await), (json!(true), 1), "it is in the export again");
+}
+
+#[sqlx::test]
+async fn cards_the_old_system_ends_after_a_switch_go_on_here(pool: PgPool) {
+    let f = with_cards(pool).await;
+    let door = door(&f).await;
+    sqlx::raw_sql("SELECT platform.changing_hands(); UPDATE platform.run_by SET runner = 'here', since = now() - interval '1 second' WHERE area = 'access'")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    export(&f, None).await;
+    assert_eq!(at_door(&door, "TW0007").await["allowed"], json!(true));
+}
+
+#[sqlx::test]
+async fn a_card_from_harbor_that_ended_there_opens_nothing(pool: PgPool) {
+    let f = with_cards(pool).await;
+    let made = f.boss.send("POST", &format!("/v1/people/{}/cards", f.ada), Some(json!({ "kind": "card", "value": "TW0300" }))).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    has_card(&f, "P1", "TW0300", true).await;
+    for _ in 0..50 {
+        let done: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.command WHERE kind = 'give_card' AND state = 'done')").fetch_one(&f.pool).await.unwrap();
+        if done {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(says(&scan(&f, "TW0300").await).0, json!(true));
+    f.faults(system(), &[]).await;
+    assert_eq!(says(&scan(&f, "TW0300").await).1, json!("card_ended"));
+}
+
+#[sqlx::test]
+async fn a_door_is_asked_about_by_the_id_it_has_there(pool: PgPool) {
+    let f = club(pool).await;
+    let door = door(&f).await;
+    let front = f.boss.get(&format!("/v1/clubs/{}/front", f.club)).await.body;
+    let place = &front["places"][0];
+    assert_eq!((&place["name"], &place["id_there"]), (&json!("Front"), &Value::Null));
+    let app = f.boss.get("/v1/feeds/old/app").await.body;
+    assert_eq!(app["doors_without_id"], json!(["Tidewater North, Front"]), "{app}");
+    let mut chosen = common::front::choice(&["access"]);
+    chosen["places"] = json!([{ "point_id": place["point_id"], "id_there": " 4r2 " }]);
+    let boss = Client { app: f.app.clone(), headers: f.boss.headers.clone() }.with("if-match", "\"1\"");
+    let saved = boss.send("PUT", &format!("/v1/clubs/{}/front", f.club), Some(chosen)).await;
+    assert_eq!((saved.status.as_u16(), &saved.body["places"][0]["id_there"]), (200, &json!("4r2")), "{}", saved.body);
+    assert_eq!(f.boss.get("/v1/feeds/old/app").await.body["doors_without_id"], json!([]));
+    let entry = json!([{ "id": Uuid::now_v7(), "sequence": 1, "person_id": f.ada, "let_in": true, "how": "card", "reason": "ok", "words": "Gold", "offline": true, "happened_at": chrono::Utc::now() }]);
+    assert_eq!(door.send("POST", "/v1/machine/entries", Some(entry)).await.status, 200);
+    assert_eq!(visits(&f, 1).await, 1);
+    assert_eq!(f.system().await.other.visits[0].place, "4r2");
 }

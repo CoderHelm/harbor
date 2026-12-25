@@ -404,6 +404,7 @@ async fn decide(app: &App, id: Uuid, end: End) -> Result<()> {
 async fn noted(tx: &mut PgConnection, command: &Command, how: &str, words: Option<&str>) -> Result<()> {
     let subject = match command.act.kind() {
         Kind::WriteVisit => return Ok(()),
+        Kind::GiveCard | Kind::EndCard => "card",
         Kind::Book | Kind::CancelBooking | Kind::ShowUp => "booking",
         Kind::AddPerson | Kind::ChangePerson => "person",
         Kind::Join | Kind::Freeze | Kind::EndFreeze | Kind::CancelMembership => "membership",
@@ -476,13 +477,13 @@ async fn decided(tx: &mut PgConnection, id: Uuid, end: End, by: Option<(&Value, 
             .await?;
     }
     noted(tx, &command, state, words.as_deref()).await?;
-    if reason.as_deref() == Some("not_reachable") && command.kind == "write_visit" && command.tries < MOST_TRIES {
+    if reason.as_deref() == Some("not_reachable") && command.act.kind().is_news() && command.tries < MOST_TRIES {
         return again(tx, &command).await;
     }
     tell(tx, &command, by.map_or(&command.actor, |b| b.0), state, reason.as_deref()).await
 }
 
-/// Nobody stands there and asks again for a visit to be written, so Harbor does. The one before surely did nothing, and
+/// Nobody stands there and asks again for a visit to be written or a card to be ended, so Harbor does. The one before surely did nothing, and
 /// this is a new request with a mark of its own.
 async fn again(tx: &mut PgConnection, before: &Command) -> Result<()> {
     seen(&mut *tx, before.id).await?;
@@ -558,7 +559,7 @@ async fn go_on(app: &App, id: Uuid, state: &str) -> Result<()> {
         "saved" => {
             let command = read(&mut *app.pool.acquire().await?, id).await?;
             // Whoever asked for something about money was there, and is told to try again.
-            if command.act.kind().is_money() || (command.age() > TOO_LATE_TO_SEND && command.kind != "write_visit") {
+            if command.act.kind().is_money() || (command.age() > TOO_LATE_TO_SEND && !command.act.kind().is_news()) {
                 return decide(app, id, never_sent()).await;
             }
             send(app, id).await
@@ -861,7 +862,7 @@ pub async fn told(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
 fn takes(kind: Kind) -> &'static str {
     match kind {
         Kind::Book | Kind::CancelBooking | Kind::ShowUp => "bookings.write",
-        Kind::WriteVisit => "desk.use",
+        Kind::WriteVisit | Kind::GiveCard | Kind::EndCard => "desk.use",
         Kind::AddPerson | Kind::ChangePerson => "people.write",
         Kind::Join | Kind::Freeze | Kind::EndFreeze => "memberships.sell",
         Kind::CancelMembership => "memberships.write",

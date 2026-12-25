@@ -22,6 +22,7 @@ const fn right(area: &'static str, name: &'static str) -> Right {
 const RIGHTS: &[Right] = &[
     right("access", "Read codes and cards"),
     right("access", "Write visits"),
+    right("access", "Change cards"),
     right("classes", "Book"),
     right("classes", "Cancel bookings"),
     right("classes", "Mark attendance"),
@@ -56,12 +57,20 @@ pub struct System {
 pub struct Person {
     pub details: Details,
     pub card: Option<String>,
+    /// More cards, which a program gave them.
+    pub cards: Vec<String>,
     pub blocked: bool,
     pub owes_minor: i64,
     /// Pays by bank debit, which has no end until the bank says so.
     pub by_bank: bool,
     /// The note a program left with it.
     pub mark: Option<String>,
+}
+
+impl Person {
+    fn has(&self, card: &str) -> bool {
+        self.card.as_deref() == Some(card) || self.cards.iter().any(|c| c == card)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -158,7 +167,7 @@ impl System {
             "/key" => Ok(json!({ "lacks": self.lacks })),
             "/codes/who" => {
                 let said = text("text");
-                let by_card = self.people.iter().find(|(_, p)| p.card.as_deref() == Some(&said)).map(|(id, _)| id.clone());
+                let by_card = self.people.iter().find(|(_, p)| p.has(&said)).map(|(id, _)| id.clone());
                 let by_code = said
                     .strip_prefix("PT")
                     .and_then(|rest| rest.split_once('.'))
@@ -170,6 +179,28 @@ impl System {
                 let person = text("person");
                 self.people.get(&person).ok_or(GONE)?;
                 Ok(json!({ "text": format!("PT{}.{person}", now.timestamp()), "good_until": now + Duration::seconds(CODE_SECONDS) }))
+            }
+            "/cards/new" => {
+                let (person, card) = (text("person"), text("text"));
+                if self.people.iter().any(|(id, p)| *id != person && p.has(&card)) {
+                    return Err(no("taken", "Somebody else has this card."));
+                }
+                let theirs = self.people.get_mut(&person).ok_or(GONE)?;
+                if !theirs.has(&card) {
+                    theirs.cards.push(card);
+                    self.changes += 1;
+                }
+                Ok(json!({}))
+            }
+            "/cards/end" => {
+                let (person, card) = (text("person"), text("text"));
+                let theirs = self.people.get_mut(&person).ok_or(GONE)?;
+                if theirs.has(&card) {
+                    theirs.cards.retain(|c| *c != card);
+                    theirs.card.take_if(|c| *c == card);
+                    self.changes += 1;
+                }
+                Ok(json!({}))
             }
             "/entry" => {
                 let person = text("person");
@@ -311,7 +342,7 @@ impl System {
             "/people/list" => {
                 let (id, note) = (text("person"), text("note"));
                 let rows = self.people.iter().filter(|(p, v)| **p == id || (!note.is_empty() && v.mark.as_ref() == Some(&note)));
-                Ok(rows.map(|(id, p)| json!({ "id": id, "details": p.details })).collect())
+                Ok(rows.map(|(id, p)| json!({ "id": id, "details": p.details, "cards": p.cards.iter().chain(&p.card).collect::<Vec<_>>() })).collect())
             }
             "/memberships/new" => {
                 let (person, plan) = (text("person"), text("plan"));
@@ -377,6 +408,8 @@ const CAN: &[Can] = &[
     Can { kind: Kind::CancelBooking, find: LOOK },
     Can { kind: Kind::ShowUp, find: LOOK },
     Can { kind: Kind::WriteVisit, find: LOOK },
+    Can { kind: Kind::GiveCard, find: LOOK },
+    Can { kind: Kind::EndCard, find: LOOK },
     Can { kind: Kind::AddPerson, find: LOOK },
     Can { kind: Kind::ChangePerson, find: LOOK },
     Can { kind: Kind::Join, find: LOOK },
@@ -397,6 +430,8 @@ const CALLS: &[May] = &[
     does(Kind::CancelBooking, "/bookings/cancel"),
     does(Kind::ShowUp, "/bookings/came"),
     does(Kind::WriteVisit, "/visits/new"),
+    does(Kind::GiveCard, "/cards/new"),
+    does(Kind::EndCard, "/cards/end"),
     does(Kind::AddPerson, "/people/new"),
     does(Kind::ChangePerson, "/people/change"),
     does(Kind::Join, "/memberships/new"),
@@ -479,7 +514,7 @@ impl Connector for Pretend {
             knows_entry: true,
             gives_codes: true,
             knows_charges: true,
-            asking_is_a_visit: false,
+            asking_is_a_visit: Counts::No,
             rights: RIGHTS,
             knows_rights: true,
             unknown: &[],
@@ -493,6 +528,8 @@ impl Connector for Pretend {
                 Act::CancelBooking { booking, .. } => ("/bookings/cancel", json!({ "id": booking })),
                 Act::ShowUp { booking, came, .. } => ("/bookings/came", json!({ "id": booking, "came": came })),
                 Act::WriteVisit { person, place, at } => ("/visits/new", json!({ "person": person, "place": place, "at": at })),
+                Act::GiveCard { person, text, .. } => ("/cards/new", json!({ "person": person, "text": text })),
+                Act::EndCard { person, text } => ("/cards/end", json!({ "person": person, "text": text })),
                 Act::AddPerson { details, .. } => ("/people/new", json!({ "details": details, "note": place.mark })),
                 Act::ChangePerson { person, details } => ("/people/change", json!({ "person": person, "details": details })),
                 Act::Join { person, plan, starts_on, price_minor, .. } => {
@@ -538,7 +575,7 @@ impl Connector for Pretend {
                 }
                 Act::WriteVisit { person, .. } => ("/visits/list", json!({ "person": person })),
                 Act::AddPerson { .. } => ("/people/list", json!({ "note": place.mark })),
-                Act::ChangePerson { person, .. } => ("/people/list", json!({ "person": person })),
+                Act::ChangePerson { person, .. } | Act::GiveCard { person, .. } | Act::EndCard { person, .. } => ("/people/list", json!({ "person": person })),
                 Act::Join { .. } => ("/memberships/list", json!({ "note": place.mark })),
                 Act::Freeze { membership, .. } | Act::EndFreeze { membership, .. } | Act::CancelMembership { membership, .. } => {
                     ("/memberships/list", json!({ "id": membership }))
@@ -556,6 +593,8 @@ impl Connector for Pretend {
             Act::CancelBooking { booking, .. } => row["id"] == json!(booking) && row["state"] == "cancelled",
             Act::ShowUp { booking, came, .. } => row["id"] == json!(booking) && row["state"] == if *came { "came" } else { "missed" },
             Act::WriteVisit { place, at, .. } => row["place"] == json!(place) && row["at"] == json!(at),
+            Act::GiveCard { text, .. } => row["cards"].as_array().is_some_and(|c| c.contains(&json!(text))),
+            Act::EndCard { text, .. } => row["cards"].as_array().is_some_and(|c| !c.contains(&json!(text))),
             Act::AddPerson { .. } | Act::Join { .. } | Act::Pay { .. } => true,
             Act::ChangePerson { details, .. } => {
                 json!(details).as_object().is_some_and(|new| new.iter().all(|(name, value)| value.is_null() || row["details"][name] == *value))
@@ -572,7 +611,7 @@ impl Connector for Pretend {
     fn ask(&self, _: Place<'_>, ask: &Ask, heard: &[Reply]) -> Step<Word> {
         let Some(reply) = heard.first() else {
             let (path, body) = match ask {
-                Ask::WhoHas { text } => ("/codes/who", json!({ "text": text })),
+                Ask::WhoHas { text, .. } => ("/codes/who", json!({ "text": text })),
                 Ask::MayEnter { person, place } => ("/entry", json!({ "person": person, "place": place })),
                 Ask::CodeFor { person } => ("/codes/new", json!({ "person": person })),
                 Ask::LastCharge { person } | Ask::Asked { person } => ("/payments/list", json!({ "person": person })),
@@ -662,6 +701,9 @@ mod tests {
                 Case::done("a place given back", Act::CancelBooking { booking: "b-ada".into(), person: "ada".into(), session: "swim".into() }),
                 Case::done("somebody came", Act::ShowUp { booking: "b-ada".into(), person: "ada".into(), session: "swim".into(), came: true }),
                 Case::done("a visit", Act::WriteVisit { person: "ada".into(), place: "door".into(), at: now() }),
+                Case::done("a card", Act::GiveCard { person: "ada".into(), text: "TW0009".into(), kind: "card".into() }),
+                Case::refused("somebody else's card", Act::GiveCard { person: "ben".into(), text: "0042".into(), kind: "card".into() }, Reason::RefusedThere),
+                Case::done("a lost card", Act::EndCard { person: "ada".into(), text: "0042".into() }),
                 Case::done("a new person", Act::AddPerson { club: "c1".into(), details: details.clone() }),
                 Case::done("a new address", Act::ChangePerson { person: "ada".into(), details }),
                 Case::done("a new member", join(12_000)),
@@ -687,8 +729,8 @@ mod tests {
                 (last("ada"), Word::LastCharge { ended: true }),
                 (last("cy"), Word::LastCharge { ended: false }),
                 (Ask::Asked { person: "cy".into() }, Word::Asked(vec![])),
-                (Ask::WhoHas { text: "0042".into() }, Word::Person(Some("ada".into()))),
-                (Ask::WhoHas { text: "9999".into() }, Word::Person(None)),
+                (Ask::WhoHas { text: "0042".into(), had_by: None }, Word::Person(Some("ada".into()))),
+                (Ask::WhoHas { text: "9999".into(), had_by: Some("ada".into()) }, Word::Person(None)),
                 (Ask::Rights, Word::Lacks(vec![])),
                 (enter("ada"), says(true, "Welcome.")),
                 (enter("ben"), says(false, "No membership for today.")),
@@ -725,7 +767,7 @@ mod tests {
         let settings = Settings::new();
         let mut heard = Vec::new();
         loop {
-            match Pretend.act(Place { settings: &settings, mark: "harbor-1" }, &act, &heard) {
+            match Pretend.act(Place { settings: &settings, mark: "harbor-1", time_zone: "" }, &act, &heard) {
                 Step::Say(came) => return came,
                 Step::Send(call) => heard.push(next(other, &call)),
             }

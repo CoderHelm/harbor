@@ -41,7 +41,7 @@ pub fn may_leave_within(link: &Link) -> i64 {
 
 async fn run<T>(app: &App, link: &Link, mark: Uuid, next: impl Fn(Place<'_>, &[Reply]) -> Step<T>) -> Ended<T> {
     let mark = mark.to_string();
-    let place = Place { settings: &link.settings, mark: &mark };
+    let place = Place { settings: &link.settings, mark: &mark, time_zone: &link.time_zone };
     talk(
         |heard| next(place, heard),
         |call| async move {
@@ -149,6 +149,7 @@ async fn away(app: &App, link: &Link, mark: Uuid, what: What, within: Duration) 
         connection: link.connection,
         connector: link.connector.about().code.into(),
         settings: link.settings.clone(),
+        time_zone: link.time_zone.clone(),
         mark,
         what,
         asked_at: now,

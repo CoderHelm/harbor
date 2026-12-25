@@ -12,7 +12,7 @@ use harbor::reader::carry::Near;
 use harbor::reader::outside::Outside;
 use harbor_core::acting::faults::Other;
 use harbor_core::acting::pretend::{Pretend, System};
-use harbor_core::acting::{self, About, Act, Ask, Call, Came, Can, Connector, Find, Kind, Place, Reply, Sight, Step, Word};
+use harbor_core::acting::{self, About, Act, Ask, Call, Came, Can, Connector, Counts, Find, Kind, Place, Reply, Sight, Step, Word};
 use harbor_core::connectors::{self, Described, Settings};
 use rcgen::{CertifiedKey, generate_simple_self_signed};
 use serde_json::json;
@@ -34,6 +34,12 @@ pub const BLIND: &str = "blind-cloud";
 /// What a person has to look at there.
 pub const LOOK: &str = "Open the class in the other system and see whether they are on its list.";
 
+/// The same system, where asking at the door is a visit.
+pub const COUNTS: &str = "counting-cloud";
+/// The same system, where nobody knows whether it is.
+pub const UNSURE: &str = "unsure-cloud";
+const ALL: [&str; 5] = [CODE, SLY, BLIND, COUNTS, UNSURE];
+
 /// Speaks like the pretend system, under a name of its own.
 struct Far(&'static str);
 
@@ -41,7 +47,12 @@ impl Connector for Far {
     fn about(&self) -> About {
         const BY_HAND: &[Can] = &[Can { kind: Kind::Book, find: Find::ByHand(LOOK) }];
         let about = About { code: self.0, name: "Saltmarsh Cloud", ..Pretend.about() };
-        if self.0 == BLIND { About { can: BY_HAND, ..about } } else { about }
+        match self.0 {
+            BLIND => About { can: BY_HAND, ..about },
+            COUNTS => About { asking_is_a_visit: Counts::Yes, ..about },
+            UNSURE => About { asking_is_a_visit: Counts::NotKnown, ..about },
+            _ => about,
+        }
     }
     fn act(&self, place: Place<'_>, act: &Act, heard: &[Reply]) -> Step<Came> {
         if self.0 == SLY && act.kind() == Kind::Book {
@@ -103,13 +114,13 @@ static ONCE: Once = Once::new();
 /// Starts it, and lets Harbor know its connectors.
 pub async fn stand(system: System) -> Stand {
     ONCE.call_once(|| {
-        for code in [CODE, SLY, BLIND] {
+        for code in ALL {
             let reads = connectors::PRETEND.replace("harbour-cloud", code).replace("Harbour Cloud", code);
             connectors::add(Arc::new(Described::parse(&reads).unwrap())).unwrap();
             acting::add(Arc::new(Far(code)));
         }
     });
-    let names = [host(CODE), host(SLY), host(BLIND)];
+    let names = ALL.map(host);
     let CertifiedKey { cert, signing_key } = generate_simple_self_signed(names.to_vec()).unwrap();
     let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()

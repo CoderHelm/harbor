@@ -252,7 +252,7 @@ impl FromRequestParts<App> for AtMachine {
         let key = parts.headers.get("x-harbor-machine").and_then(|v| v.to_str().ok()).ok_or_else(switched_off)?;
         let row: Option<(Uuid, String, Uuid, Uuid, String)> = sqlx::query_as(
             "UPDATE access.machine SET last_seen_at = now() WHERE key_hash = $1 AND switched_off_at IS NULL RETURNING id, name, club_id, point_id,
-               (SELECT p.name FROM access.point p WHERE p.id = point_id)",
+               (SELECT coalesce(p.id_there, '') FROM access.point p WHERE p.id = point_id)",
         )
         .bind(auth::hash(key))
         .fetch_optional(&app.pool)
@@ -405,7 +405,7 @@ pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<Si
     let cards: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT person_id, value FROM access.entry_credential WHERE ended_at IS NULL AND person_id = ANY($1)
          UNION SELECT r.person_id, r.value FROM people.person_external_ref r WHERE r.person_id = ANY($1) AND r.system IN (SELECT system FROM access.card_system)
-           AND NOT EXISTS (SELECT 1 FROM access.entry_credential c WHERE lower(c.value) = lower(r.value))",
+           AND access.ended_there(r.id, r.person_id) IS NULL AND NOT EXISTS (SELECT 1 FROM access.entry_credential c WHERE lower(c.value) = lower(r.value))",
     )
     .bind(&people)
     .fetch_all(&mut *db)

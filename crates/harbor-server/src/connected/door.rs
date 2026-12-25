@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use harbor_core::access::{EntryDecision, is_code};
-use harbor_core::acting::{Act, Ask, Ended, Kind, Word};
+use harbor_core::acting::{Act, Ask, Counts, Ended, Kind, Word};
 use harbor_core::phone_code::is_phone_code;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,7 +13,7 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::command::{self, New};
+use super::command::{self, Command, New};
 use super::{About, Link, Way, their_id, way, way_now, wire};
 use crate::access::{Club, Found, blocked, who};
 use crate::app::App;
@@ -75,6 +75,8 @@ pub async fn scan(app: &App, club: &Club, (reader, place): (Uuid, &str), text: &
     let about = link.connector.about();
     let person = match &here {
         Some(Found::Person(person, _)) => Some(*person),
+        // A card that ended there may be good again, and only that system can say so.
+        Some(Found::No(Some(_), _)) if is_card(text) && is_copied(&mut db, text).await? => None,
         Some(_) => return Ok(Asked { found: here, ..Asked::default() }),
         // Something from the shelf, and no person.
         None if stock::by_barcode(&mut db, text, club.id).await?.is_some() => return Ok(Asked::default()),
@@ -86,15 +88,22 @@ pub async fn scan(app: &App, club: &Club, (reader, place): (Uuid, &str), text: &
     {
         return Ok(Asked::here(here));
     }
-    let copied = person.is_some() && is_copied(&mut db, text).await?;
-    let ask_whose = about.knows_codes && !is_code(text) && !is_phone_code(text) && !quiet(&mut db, &link).await?;
+    let known_there = match person {
+        Some(_) if is_card(text) => is_copied(&mut db, text).await? || was_given_there(&mut db, text).await?,
+        _ => false,
+    };
+    let ask_whose = about.knows_codes && is_card(text) && !quiet(&mut db, &link).await?;
+    let had_by = match person {
+        Some(person) => their_id(&mut db, &link.source, "people", person).await?,
+        None => None,
+    };
     drop(db);
 
     let whose = async {
         if !ask_whose {
             return Ok(None);
         }
-        match ask(app, &link, &Ask::WhoHas { text: text.into() }, until).await? {
+        match ask(app, &link, &Ask::WhoHas { text: text.into(), had_by }, until).await? {
             Some(Word::Person(id)) => Ok(Some(id)),
             _ => Ok::<_, crate::error::Error>(None),
         }
@@ -106,17 +115,20 @@ pub async fn scan(app: &App, club: &Club, (reader, place): (Uuid, &str), text: &
             return Ok(Asked { found: Some(Found::No(None, EntryDecision::no("not_here_yet", words))), ..Asked::default() });
         };
         let asked = decide(app, &link, club, place, person, until).await?;
+        ended_there(&mut *app.pool.acquire().await?, &link, text, false).await?;
         return Ok(Asked { found: Some(Found::Person(person, "code")), ..asked });
     };
     // Both are asked at once, so knowing the card here costs nobody any time.
     let (whose, asked) = tokio::join!(whose, decide(app, &link, club, place, person, until));
     let theirs = match whose? {
         None => return Ok(Asked { found: here, ..asked? }),
-        Some(None) if copied => {
+        Some(None) if known_there => {
+            // It stays so when that system is silent the next time.
+            ended_there(&mut *app.pool.acquire().await?, &link, text, true).await?;
             let no = EntryDecision::no("card_ended", format!("This card is no longer valid in {}.", about.name));
             return Ok(Asked { found: Some(Found::No(Some(person), no)), ..Asked::default() });
         }
-        // A card that Harbor gave out itself.
+        // A card that Harbor gave out itself, and that system never got.
         Some(None) => return Ok(Asked { found: here, ..asked? }),
         Some(Some(theirs)) => theirs,
     };
@@ -143,7 +155,7 @@ pub async fn person(app: &App, club: &Club, place: &str, person: Uuid) -> Result
 /// nothing where a question would write a visit.
 pub async fn ahead(app: &App, club: &Club, who: Uuid) -> Result<Asked> {
     let link = door_link(&mut *app.pool.acquire().await?, club.id).await?;
-    if link.is_some_and(|l| l.connector.about().asking_is_a_visit) { Ok(Asked::default()) } else { person(app, club, "", who).await }
+    if link.is_some_and(|l| l.connector.about().asking_is_a_visit != Counts::No) { Ok(Asked::default()) } else { person(app, club, "", who).await }
 }
 
 async fn decide(app: &App, link: &Link, club: &Club, place: &str, person: Uuid, until: Instant) -> Result<Asked> {
@@ -152,7 +164,7 @@ async fn decide(app: &App, link: &Link, club: &Club, place: &str, person: Uuid, 
     if harbor_decides(&mut db, club, person).await? {
         return Ok(Asked::here(None));
     }
-    let fresh = if about.asking_is_a_visit { SAME_VISIT } else { TimeDelta::minutes(link.fresh_minutes.into()) };
+    let fresh = if about.asking_is_a_visit != Counts::No { SAME_VISIT } else { TimeDelta::minutes(link.fresh_minutes.into()) };
     let known: Option<(String, DateTime<Utc>)> =
         sqlx::query_as("SELECT words, asked_at FROM access.asked WHERE club_id = $1 AND person_id = $2 AND allowed AND asked_at > $3")
             .bind(club.id)
@@ -231,6 +243,36 @@ async fn is_copied(db: &mut PgConnection, text: &str) -> Result<bool> {
     Ok(sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM access.entry_credential WHERE lower(value) = lower($1))").bind(text.trim()).fetch_one(db).await?)
 }
 
+fn is_card(text: &str) -> bool {
+    !is_code(text) && !is_phone_code(text)
+}
+
+/// Harbor gave this card out, and the current system got it as well.
+async fn was_given_there(db: &mut PgConnection, text: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM access.entry_credential e JOIN platform.command c ON c.subject_id = e.id AND c.kind = 'give_card' AND c.state = 'done'
+           WHERE lower(e.value) = lower($1) AND e.ended_at IS NULL)",
+    )
+    .bind(text.trim())
+    .fetch_one(db)
+    .await?)
+}
+
+/// Keeps what the current system said about a card that came from there: that it ended, or that it is good again.
+async fn ended_there(db: &mut PgConnection, link: &Link, text: &str, ended: bool) -> Result<()> {
+    sqlx::query(
+        "UPDATE platform.import_record r SET gone_at = CASE WHEN $3 THEN now() END FROM people.person_external_ref c
+         WHERE r.source = $1 AND r.file = 'old_ids' AND r.target_id = c.id AND (r.gone_at IS NULL) = $3 AND lower(c.value) = lower($2)
+           AND c.system IN (SELECT system FROM access.card_system)",
+    )
+    .bind(&link.source)
+    .bind(text.trim())
+    .bind(ended)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 async fn our_id(db: &mut PgConnection, link: &Link, theirs: &str) -> Result<Option<Uuid>> {
     let id: Option<Uuid> = sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE source = $1 AND file = 'people' AND source_key = $2")
         .bind(&link.source)
@@ -307,16 +349,30 @@ pub struct Visit<'a> {
     pub at: DateTime<Utc>,
 }
 
-/// Lets the current system know that somebody came in, when Harbor can and asking did not do it already. The id is to be
-/// given to `command::soon` once the change is safe.
+/// Lets the current system know that somebody came in. Where asking may have done it already Harbor sends nothing, since that
+/// could be a second visit, and counts what may be missing there. The id is to be given to `command::soon` once the change
+/// is safe.
 pub async fn came_in(tx: &mut PgConnection, actor: &Value, visit: Visit<'_>) -> Result<Option<Uuid>> {
     let Some(link) = door_link(&mut *tx, visit.club).await? else { return Ok(None) };
     let about = link.connector.about();
-    if about.asking_is_a_visit || about.can(Kind::WriteVisit).is_none() {
-        return Ok(None);
-    }
     let whom = About { club: visit.club, area: "access", person: Some(visit.person), activity: None };
     let Way::There(link) = way(&mut *tx, whom).await? else { return Ok(None) };
+    let why = match about.asking_is_a_visit {
+        Counts::No if about.can(Kind::WriteVisit).is_some() => None,
+        Counts::No => Some("not_possible"),
+        _ if !was_asked(&mut *tx, &visit).await? => Some("not_asked"),
+        Counts::Yes => return Ok(None),
+        Counts::NotKnown => Some("not_known"),
+    };
+    if let Some(why) = why {
+        sqlx::query("INSERT INTO access.visit_not_sent (entry_id, club_id, why) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
+            .bind(visit.entry)
+            .bind(visit.club)
+            .bind(why)
+            .execute(&mut *tx)
+            .await?;
+        return Ok(None);
+    }
     let Some(theirs) = their_id(&mut *tx, &link.source, "people", visit.person).await? else { return Ok(None) };
     let act = Act::WriteVisit { person: theirs, place: visit.place.into(), at: visit.at };
     let new = New {
@@ -330,4 +386,62 @@ pub async fn came_in(tx: &mut PgConnection, actor: &Value, visit: Visit<'_>) -> 
         member: None,
     };
     Ok(Some(command::open(tx, &link, new).await?.id))
+}
+
+/// Whether the current system let this person in at that moment, and so has the visit.
+async fn was_asked(db: &mut PgConnection, visit: &Visit<'_>) -> Result<bool> {
+    // A yes is used again for a while, and then the person still has to walk in.
+    let near = SAME_VISIT * 2;
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM access.asked WHERE club_id = $1 AND person_id = $2 AND allowed AND asked_at BETWEEN $3 AND $4)")
+        .bind(visit.club)
+        .bind(visit.person)
+        .bind(visit.at - near)
+        .bind(visit.at + near)
+        .fetch_one(db)
+        .await?)
+}
+
+/// What happened to a card in Harbor. The current system hears of it, so that its own doors do the same.
+#[derive(Clone, Copy)]
+pub enum Card<'a> {
+    Given {
+        /// `card`, `band` or `barcode`.
+        kind: &'a str,
+    },
+    Ended {
+        reason: &'a str,
+    },
+}
+
+/// Passes on a card that was given out or switched off here, when the club this person belongs to is connected. The id is
+/// to be given to `command::soon` once the change is safe.
+pub async fn card(tx: &mut PgConnection, actor: &Value, person: Uuid, (id, text): (Uuid, &str), what: Card<'_>) -> Result<Option<Uuid>> {
+    let home: Option<Uuid> = sqlx::query_scalar("SELECT home_club_id FROM people.person WHERE id = $1").bind(person).fetch_one(&mut *tx).await?;
+    let Some(club) = home else { return Ok(None) };
+    if door_link(&mut *tx, club).await?.is_none() {
+        return Ok(None);
+    }
+    let whom = About { club, area: "access", person: Some(person), activity: None };
+    let Way::There(link) = way(&mut *tx, whom).await? else { return Ok(None) };
+    let Some(theirs) = their_id(&mut *tx, &link.source, "people", person).await? else { return Ok(None) };
+    let text = text.to_string();
+    // A card can be lost while the other system is still being told that it exists. So the two do not wait for each other.
+    let (act, key, asked) = match what {
+        Card::Given { kind } => (Act::GiveCard { person: theirs, text, kind: kind.into() }, format!("card {id}"), json!({})),
+        Card::Ended { reason } => (Act::EndCard { person: theirs, text }, format!("card {id} off"), json!({ "reason": reason })),
+    };
+    if link.connector.about().can(act.kind()).is_none() {
+        return Ok(None);
+    }
+    let new = New { about: whom, key, subject: id, act, asked, actor, payer: None, member: None };
+    Ok(Some(command::open(tx, &link, new).await?.id))
+}
+
+/// The card opens the doors there now. When Harbor switched it off in between, somebody has to do it there as well.
+pub async fn card_given(tx: &mut PgConnection, command: &Command) -> Result<()> {
+    let ended: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM access.entry_credential WHERE id = $1 AND ended_at IS NOT NULL)")
+        .bind(command.subject_id)
+        .fetch_one(tx)
+        .await?;
+    if ended { Err(crate::error::Error::conflict("This card was switched off in Harbor. Switch it off in the current system too.")) } else { Ok(()) }
 }

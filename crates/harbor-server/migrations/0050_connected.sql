@@ -207,6 +207,29 @@ CREATE TABLE access.asked (
   PRIMARY KEY (club_id, person_id)
 );
 
+-- What this desk or door is called in the current system, which knows it by an id of its own.
+ALTER TABLE access.point ADD COLUMN id_there text CHECK (id_there <> '');
+
+-- Somebody came in, and the current system may not have it among its visits. Staff see how many there are.
+CREATE TABLE access.visit_not_sent (
+  entry_id    uuid PRIMARY KEY REFERENCES access.entry (id),
+  club_id     uuid NOT NULL REFERENCES platform.club (id),
+  why         text NOT NULL CHECK (why IN ('not_known', 'not_asked', 'not_possible')),
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX visit_not_sent_club ON access.visit_not_sent (club_id, why);
+
+-- When a card was switched off in the system it came from. What that system does with its cards after Harbor took over
+-- the doors no longer counts.
+CREATE FUNCTION access.ended_there(card uuid, holder uuid) RETURNS timestamptz LANGUAGE sql STABLE AS $$
+  SELECT max(r.gone_at) FROM platform.import_record r WHERE r.target_id = card AND r.file = 'old_ids' AND r.gone_at IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM platform.import_record o WHERE o.target_id = card AND o.file = 'old_ids' AND o.gone_at IS NULL)
+    AND (platform.person_runner(holder, 'access') = 'there' OR r.gone_at <= (
+      SELECT coalesce((SELECT h.since FROM platform.person_here h WHERE h.person_id = holder AND h.club_id = p.home_club_id AND h.ended_at IS NULL),
+        (SELECT b.since FROM platform.run_by b WHERE b.club_id = p.home_club_id AND b.area = 'access' AND b.activity_id IS NULL AND b.runner = 'here'))
+      FROM people.person p WHERE p.id = holder))
+$$;
+
 -- A phone that may make entry codes for somebody, with the key of its sign-in. A pass that ended stays, to count how
 -- often it changed phones. Records that become one get new passes, so these do not point at the people either.
 CREATE TABLE access.pass (
