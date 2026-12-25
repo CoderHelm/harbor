@@ -13388,12 +13388,12 @@ export interface components {
              * @description Until when the most serious actions need no new sign in.
              */
             proved_until?: string | null;
+            setup?: components["schemas"]["SetupLeft"] | null;
             /** @description The name of the team, on a server that holds many. */
             team?: string | null;
             /** @description Roles this person holds that count only after a sign in with the company directory. */
             waiting_roles: string[];
             way?: components["schemas"]["Way"] | null;
-            setup?: components["schemas"]["SetupLeft"] | null;
         };
         /** @description Only the fields you send are changed. Send an empty text to clear one. */
         SessionChange: {
