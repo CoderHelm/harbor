@@ -58,6 +58,9 @@ async fn a_scan_lets_in_or_says_why_not(pool: PgPool) {
     assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule(json!(20_000), 0))).await.status, 412);
     assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule(json!(20_000), 1))).await.status, 200);
     assert_eq!(ask().await, "ok");
+    // A club that chose longer once keeps its number, and its doors still ask for a new list after a day.
+    sqlx::query("UPDATE access.club_rule SET allow_list_hours = 48 WHERE club_id = $1").bind(p.club).execute(db).await.unwrap();
+    assert_eq!(p.staff.get(&format!("/v1/access/rules?club_id={}", p.club)).await.body["allow_list_hours"], 24);
     sqlx::query("UPDATE people.person SET status = 'closed' WHERE id = $1").bind(p.ada).execute(db).await.unwrap();
     assert_eq!(ask().await, "closed");
 }

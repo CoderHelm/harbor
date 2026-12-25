@@ -65,9 +65,11 @@ pub struct EntryRule {
     pub version: i32,
 }
 
+/// A door without its link cannot hear that somebody signed out or left, so it goes by its list for a day at most,
+/// also where a club saved more before that was so.
 pub async fn rule(db: &mut PgConnection, club: Uuid) -> Result<EntryRule> {
     let found = sqlx::query_as(
-        "SELECT club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, version FROM access.club_rule WHERE club_id = $1",
+        "SELECT club_id, owes_limit_minor, code_seconds, least(allow_list_hours, 24) AS allow_list_hours, guest_passes_month, version FROM access.club_rule WHERE club_id = $1",
     )
     .bind(club)
     .fetch_optional(db)

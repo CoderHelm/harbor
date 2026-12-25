@@ -256,9 +256,6 @@ CREATE TABLE access.used_code (
   PRIMARY KEY (pass_id, made_at)
 );
 
--- A door without its link cannot hear that somebody signed out or left, so it goes by its list for a day at most.
-UPDATE access.club_rule SET allow_list_hours = 24, version = version + 1, updated_at = now() WHERE allow_list_hours > 24;
-ALTER TABLE access.club_rule DROP CONSTRAINT club_rule_allow_list_hours_check, ADD CONSTRAINT club_rule_allow_list_hours_check CHECK (allow_list_hours BETWEEN 1 AND 24);
 -- The list a machine took last, and until when it goes by it.
 ALTER TABLE access.machine ADD COLUMN list_at timestamptz, ADD COLUMN list_until timestamptz;
 
