@@ -25,6 +25,6 @@ Memberships that nobody charges stand above everything else, with what they come
 | People have a freeze with no last day | Ask when they come back, and [end the freeze](../memberships/freeze.md#end-a-freeze). |
 | People leave in the next 30 days | Call them. |
 
-With all clubs chosen, it also has a line for each club, and how many memberships started and ended in the last six months. **Latest changes** is what your colleagues did last, and **All activity** has the rest.
+With all clubs chosen, it also has a line for each club, and how many memberships started and ended in the last six months. A club that Harbor does not bill has no amounts, and says who bills it. **Latest changes** is what your colleagues did last, and **All activity** has the rest.
 
 If you teach, open **My day** beside it. It has your own classes and the cover you could take.

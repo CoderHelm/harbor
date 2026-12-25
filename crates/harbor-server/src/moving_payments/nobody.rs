@@ -16,6 +16,18 @@ use crate::billing::harbor;
 use crate::change::event;
 use crate::error::{Problem, Result};
 
+/// Who bills the members of each club, as `club_id` and `billed_by`:
+/// `harbor`, `other_system` while a move is planned, or `nobody_said`.
+macro_rules! billed_by {
+    () => {
+        "(SELECT c.id AS club_id, CASE WHEN p.runner IS NULL OR (p.runner = 'here' AND p.charge_from <= now()) THEN 'harbor'
+            WHEN p.runner = 'there' AND EXISTS (SELECT 1 FROM platform.move v WHERE v.club_id = c.id AND v.state IN ('preparing', 'switched')) THEN 'other_system'
+            ELSE 'nobody_said' END AS billed_by
+          FROM platform.club c LEFT JOIN platform.run_by p ON p.club_id = c.id AND p.area = 'payments')"
+    };
+}
+pub(crate) use billed_by;
+
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct NobodyCharges {
     pub club_id: Uuid,

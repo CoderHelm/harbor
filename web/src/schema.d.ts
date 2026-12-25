@@ -7288,6 +7288,11 @@ export interface components {
              * @description Memberships. Null for whoever does not see the members of the club.
              */
             active?: number | null;
+            /**
+             * @description `harbor`, `other_system` while a move is planned, or `nobody_said`. Null, as the four after it, for whoever does not see its
+             *     billing. What is owed and billed is only known where it is `harbor`, and null elsewhere.
+             */
+            billed_by?: string | null;
             country: string;
             currency: string;
             /** Format: int64 */
@@ -7312,7 +7317,7 @@ export interface components {
             overdue_minor?: number | null;
             /**
              * Format: int64
-             * @description People who owe the club something. Null, as the three after it, for whoever does not see its billing.
+             * @description People who owe the club something.
              */
             owing?: number | null;
             /** @description `planned`, `open` or `closed`. */
@@ -7329,7 +7334,7 @@ export interface components {
             id: string;
             /**
              * Format: int64
-             * @description What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Empty for whoever does not see the billing of the club.
+             * @description What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Null where Harbor does not bill them, and for whoever does not see the billing of the club.
              */
             monthly_minor?: number | null;
             name: string;

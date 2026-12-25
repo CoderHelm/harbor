@@ -669,10 +669,65 @@ async fn prices_say_which_clubs_have_none(pool: PgPool) {
 }
 
 /// The clubs, their invoices and the companies say the same as the tables, and only what somebody may see.
+/// Where Harbor does not bill, it says who does and has no amount, and such clubs come last whichever way the list goes.
+async fn who_bills(pool: &PgPool, boss: &Browser, clubs: &[Value]) {
+    let id = |c: &Value| c["id"].as_str().unwrap().to_string();
+    let (moving, silent) = (id(&clubs[0]), id(&clubs[1]));
+    sqlx::raw_sql(AssertSqlSafe(format!(
+        "DELETE FROM platform.run_by WHERE area = 'payments';
+         INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), '{moving}', 'payments', 'there'), (gen_random_uuid(), '{silent}', 'payments', 'there');
+         INSERT INTO platform.move (id, name, club_id, source, size, switch_on, billing_day) VALUES (gen_random_uuid(), 'Moving', '{moving}', 'old-books', 'small', '2030-01-01', 1)"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+    for by in ["overdue", "-overdue", "monthly", "-monthly", "owing", "-owing"] {
+        let rows = page(boss, "clubs", &format!("sort={by}&limit=200")).await["rows"].as_array().unwrap().clone();
+        let elsewhere: BTreeSet<String> = rows[rows.len() - 2..].iter().map(id).collect();
+        assert_eq!(elsewhere, BTreeSet::from([moving.clone(), silent.clone()]), "{by}");
+        for c in &rows {
+            let who = if id(c) == moving {
+                "other_system"
+            } else if id(c) == silent {
+                "nobody_said"
+            } else {
+                "harbor"
+            };
+            assert_eq!(c["billed_by"], who, "{by}");
+            assert!(["overdue_minor", "monthly_minor", "owing"].iter().all(|f| c[f].is_null() == (who != "harbor")), "{by}: {c}");
+        }
+    }
+    let monthly: Vec<i64> = page(boss, "clubs", "sort=-monthly&limit=200").await["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["currency"] != "GBP")
+        .filter_map(|c| c["monthly_minor"].as_i64())
+        .collect();
+    assert!(monthly.len() > 1 && monthly[0] > 0 && monthly.is_sorted_by(|a, b| a >= b), "{monthly:?}");
+    // Read in pages of one, every club comes once.
+    let (mut after, mut seen) = (String::new(), Vec::new());
+    loop {
+        let one = page(boss, "clubs", &format!("sort=-overdue&limit=1{after}")).await;
+        seen.extend(one["rows"].as_array().unwrap().iter().map(id));
+        let Some(next) = one["next"].as_str() else { break };
+        after = format!("&after={next}");
+    }
+    assert_eq!((seen.len(), seen.iter().collect::<BTreeSet<_>>().len()), (clubs.len(), clubs.len()));
+    let owing = page(boss, "clubs", "where=owing:over:0&limit=200").await;
+    assert!(owing["rows"].as_array().unwrap().iter().all(|c| c["billed_by"] == "harbor"), "{owing}");
+    let today = boss.get("/v1/overview").await.body;
+    for c in today["clubs"].as_array().unwrap() {
+        assert_eq!(c["monthly_minor"].is_null(), [&moving, &silent].contains(&&id(c)), "{c}");
+    }
+    sqlx::query("DELETE FROM platform.run_by WHERE area = 'payments'").execute(pool).await.unwrap();
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
     let (app, boss) = filled(&pool).await;
     some_late(&pool).await;
+    sqlx::query("DELETE FROM platform.run_by WHERE area = 'payments'").execute(&pool).await.unwrap();
     // One club bills in another currency, and owes more than all others in its numbers.
     let other: Uuid = sqlx::query_scalar(
         "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES (gen_random_uuid(), 'Tidewater Quay', 'Europe/London', 'GBP', 'GB') RETURNING id",
@@ -696,6 +751,8 @@ async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
         let owing = format!("SELECT count(DISTINCT person_id) FROM billing.owing WHERE open_minor > 0 AND club_id = '{at}'");
         assert_eq!(of(c, "owing"), number(&pool, &owing).await, "{c}");
     }
+
+    who_bills(&pool, &boss, &clubs).await;
 
     let states = [
         ("paid", "i.kind = 'invoice' AND s.open_minor = 0 AND s.credited_minor < i.total_minor"),
@@ -750,7 +807,10 @@ async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
     let greeter = Browser::staff(&app, "greeter@example.com", &[("Greeter", Some(vec![club]))]).await;
     let seen = page(&greeter, "clubs", &format!("where=id:any:{club}")).await;
     assert!(["owing", "overdue_minor", "no_way_to_pay", "monthly_minor"].iter().all(|f| seen["rows"][0][f].is_null()), "{seen}");
-    assert_eq!(greeter.get("/v1/clubs/page?sort=-overdue").await.status, 403);
+    assert!(seen["rows"][0]["billed_by"].is_null(), "{seen}");
+    for sort in ["overdue", "monthly"] {
+        assert_eq!(greeter.get(&format!("/v1/clubs/page?sort=-{sort}")).await.status, 403, "{sort}");
+    }
     assert_eq!(greeter.get("/v1/invoices/page").await.status, 403);
     // Nor whom the money is missing from: neither as a filter, nor as a line of the overview.
     for filter in ["owes:empty:no", "needs:any:way_to_pay", "way_to_pay:any:none"] {

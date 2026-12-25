@@ -423,9 +423,24 @@ test("the overview says what is overdue at each club, and each row opens that cl
   const minor = amounts.map(([, full]) => Number(full!.replace(/[^\d]/g, "")));
   expect(minor).toEqual([...minor].sort((a, b) => b - a));
   for (const [short, full] of amounts) { expect(short).toMatch(/^\$[\d,]+$/); expect(full).toMatch(/^\$[\d,]+\.\d\d$/); }
-  // The last page has the currency that few clubs use.
+  // The last page has the currency that few clubs use, and after it the clubs that Harbor does not bill.
   await page.goto("/?page=10");
-  await expect(table.locator('.row [data-col="overdue"]').last()).toContainText("€");
+  const last = table.locator(".row");
+  await expect(last.nth(-3).locator('[data-col="overdue"]')).toContainText("€");
+  for (const says of ["Billed in your other system", "Nobody has said who bills"]) {
+    const row = last.filter({ hasText: says });
+    await expect(row).toHaveCount(1);
+    await expect(row).not.toContainText(/[$€£]/);
+    await expect(row.locator('[data-col="monthly"]')).toHaveText("");
+    expect(await row.locator('[data-col="overdue"] .quiet').evaluate((e) => e.scrollWidth <= e.parentElement!.clientWidth)).toBe(true);
+  }
+  // On a phone the words stand below the name, which is there whole.
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 900 });
+  const phone = last.filter({ hasText: "Nobody has said who bills" });
+  await expect(phone).toHaveCount(1);
+  expect(await phone.locator(".lead a").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await page.setViewportSize(wide);
   await page.goto("/");
   const first = table.locator(".row").first(), club = (await first.locator(".lead a").textContent())!, frozen = (await first.locator('[data-col="frozen"]').textContent())!;
   await first.locator('[data-col="frozen"] a').click();

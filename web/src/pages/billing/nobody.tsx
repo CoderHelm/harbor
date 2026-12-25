@@ -3,6 +3,9 @@ import type { Schemas } from "../../api";
 import { count, date, dayOf, many, money } from "../../format";
 import { LinkButton, Now } from "../../ui";
 
+/** What stands in place of an amount at a club that Harbor does not bill. */
+export const billsElsewhere: Partial<Record<string, string>> = { other_system: "Billed in your other system", nobody_said: "Nobody has said who bills" };
+
 /** The largest by name and the others one press away, since an organization can have hundreds of clubs. */
 export function Largest<T>({ clubs, size, most = 3, each }: { clubs: T[]; size?: (club: T) => number; most?: number; each: (club: T) => ReactNode }) {
   const [all, setAll] = useState(false);

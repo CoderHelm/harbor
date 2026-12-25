@@ -177,6 +177,9 @@ function standing() {
     waits.forEach((on, n) => { if (on) c.waits[n]!++; });
   }
   for (const c of counted.values()) c.monthly_minor = Number(c.active) * Number(c.monthly_minor);
+  // One club is still billed by its other system, and at one nobody has said who bills.
+  for (const c of counted.values()) c.billed_by = "harbor";
+  for (const [id, billed_by] of [["club-0-1", "other_system"], ["club-1-2", "nobody_said"]] as const) Object.assign(counted.get(id)!, { billed_by, owing: null, overdue_minor: null, monthly_minor: null });
   return counted;
 }
 /** The currency most clubs use stands first, wherever there is more than one. */
@@ -283,9 +286,9 @@ function fits(name: string, q: URLSearchParams, may: Set<string> | null): Int32A
   }
   for (const by of sort.split(",").filter(Boolean).reverse()) {
     const down = by.startsWith("-"), f = by.replace("-", ""), field = fieldOf[f] ?? f;
-    const amount = { overdue: "overdue_minor", owes: "owes_minor", open: "open_minor", price: "amount_minor", billed: "billed_minor", lowest: "lowest_minor", highest: "highest_minor" }[f];
+    const amount = { monthly: "monthly_minor", overdue: "overdue_minor", owes: "owes_minor", open: "open_minor", price: "amount_minor", billed: "billed_minor", lowest: "lowest_minor", highest: "highest_minor" }[f];
     // The rows of one currency stand together.
-    if (amount && amount in list.row(0)) { const value = (i: number) => { const r = list.row(i); return (r[amount] || f === "overdue" ? (usual.length - usual.indexOf(String(r.currency))) * 1e12 : 0) + Number(r[amount] ?? 0); }; out.sort((a, b) => (value(a) - value(b)) * (down ? -1 : 1)); continue; }
+    if (amount && amount in list.row(0)) { const value = (i: number) => { const r = list.row(i); if (r.billed_by && r.billed_by !== "harbor") return (down ? -1 : 1) * 1e15; return (r[amount] || f === "overdue" ? (usual.length - usual.indexOf(String(r.currency))) * 1e12 : 0) + Number(r[amount] ?? 0); }; out.sort((a, b) => (value(a) - value(b)) * (down ? -1 : 1)); continue; }
     if (f === list.sorted) { out.sort((a, b) => (down ? b - a : a - b)); continue; }
     const keys = new Map(out.map((i) => [i, list.row(i)[field] as string | number | null]));
     out.sort((a, b) => { const x = keys.get(a) ?? "", y = keys.get(b) ?? ""; return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * (down ? -1 : 1); });

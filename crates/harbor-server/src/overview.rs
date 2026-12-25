@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{Caller, overlap};
 use crate::error::{Error, Result};
-use crate::moving_payments::nobody::{self, NobodyCharges};
+use crate::moving_payments::nobody::{self, NobodyCharges, billed_by};
 use crate::people_find::{self, looked_after};
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -30,7 +30,7 @@ pub struct ClubStanding {
     pub name: String,
     pub active: i64,
     pub frozen: i64,
-    /// What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Empty for whoever does not see the billing of the club.
+    /// What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Null where Harbor does not bill them, and for whoever does not see the billing of the club.
     pub monthly_minor: Option<i64>,
     pub currency: String,
 }
@@ -98,12 +98,12 @@ async fn totals(pool: &PgPool, mine: &Clubs) -> Result<Totals> {
 /// What they are billed is counted for each plan already.
 async fn standings(pool: &PgPool, mine: &Clubs, bills: &Clubs) -> Result<Vec<ClubStanding>> {
     Ok(sqlx::query_as(
-        "SELECT c.id, c.name, coalesce(m.active, 0) AS active, coalesce(m.frozen, 0) AS frozen,
-           CASE WHEN $2::uuid[] IS NULL OR c.id = ANY($2) THEN coalesce(b.month_minor, 0) END AS monthly_minor, c.currency::text AS currency
-         FROM platform.club c
+        concat!("SELECT c.id, c.name, coalesce(m.active, 0) AS active, coalesce(m.frozen, 0) AS frozen,
+           CASE WHEN h.billed_by = 'harbor' AND ($2::uuid[] IS NULL OR c.id = ANY($2)) THEN coalesce(b.month_minor, 0) END AS monthly_minor, c.currency::text AS currency
+         FROM platform.club c JOIN ", billed_by!(), " h ON h.club_id = c.id
          LEFT JOIN (SELECT club_id, count(*) FILTER (WHERE state = 'active') AS active, count(*) FILTER (WHERE state = 'frozen') AS frozen FROM memberships.membership GROUP BY club_id) m ON m.club_id = c.id
          LEFT JOIN (SELECT club_id, currency, sum(month_minor)::bigint AS month_minor FROM catalog.plan_counts(platform.today(NULL)) GROUP BY club_id, currency) b ON b.club_id = c.id AND b.currency = c.currency
-         WHERE c.state <> 'closed' AND ($1::uuid[] IS NULL OR c.id = ANY($1)) ORDER BY active DESC, c.name",
+         WHERE c.state <> 'closed' AND ($1::uuid[] IS NULL OR c.id = ANY($1)) ORDER BY active DESC, c.name"),
     )
     .bind(mine)
     .bind(bills)

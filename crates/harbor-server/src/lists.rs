@@ -139,13 +139,15 @@ pub struct Field {
     /// The currency of an amount, or null where there is none. Amounts of two currencies are never compared: sorted by them, all
     /// of one stand together, those of the currency most clubs use at the end that goes down.
     of: &'static str,
+    /// Holds for the rows that have no such value. Sorted by it they come last, whichever way it goes.
+    last: &'static str,
     /// Holds for the rows an amount can be compared with, where a list has rows of several currencies.
     within: &'static str,
 }
 
 impl Field {
     pub const fn new(name: &'static str, holds: Holds) -> Self {
-        Self { name, holds, is: "", empty: "", sort: &[], join: "", some: "", of: "", within: "" }
+        Self { name, holds, is: "", empty: "", sort: &[], join: "", some: "", of: "", last: "", within: "" }
     }
     pub const fn is(mut self, sql: &'static str) -> Self {
         self.is = sql;
@@ -169,6 +171,10 @@ impl Field {
     }
     pub const fn of(mut self, sql: &'static str) -> Self {
         self.of = sql;
+        self
+    }
+    pub const fn last(mut self, sql: &'static str) -> Self {
+        self.last = sql;
         self
     }
     pub const fn within(mut self, sql: &'static str) -> Self {
@@ -473,15 +479,16 @@ impl List {
                 first = field.some;
             }
             let age = matches!(field.holds, Holds::Age);
+            let mut group = None;
             if !field.of.is_empty() && apart.len() > 1 {
                 let known = apart.iter().map(|c| format!("'{}'", c.replace('\'', "''"))).collect::<Vec<_>>().join(", ");
-                order.push(By {
-                    sql: format!("coalesce(array_position(ARRAY[{known}], ({})::text), 0)::bigint", field.of),
-                    type_name: "bigint",
-                    down,
-                    age: false,
-                });
+                group = Some(format!("coalesce(array_position(ARRAY[{known}], ({})::text), 0)::bigint", field.of));
             }
+            if !field.last.is_empty() {
+                let end = if down { -1 } else { i64::try_from(apart.len()).unwrap_or_default() + 1 };
+                group = Some(format!("CASE WHEN {} THEN {end} ELSE {} END::bigint", field.last, group.as_deref().unwrap_or("0")));
+            }
+            order.extend(group.map(|sql| By { sql, type_name: "bigint", down, age: false }));
             // The youngest was born last.
             order.extend(field.sort.iter().map(|sql| By { sql: sql.to_string(), type_name: field.type_name(), down: down != age, age }));
             joins.push(field.join);
@@ -525,7 +532,11 @@ impl List {
         joins.extend(more);
         joins.sort_unstable();
         joins.dedup();
-        let apart = by_amount && keep_apart.len() > 1;
+        let ends = sorted.is_some_and(|f| !f.last.is_empty());
+        if ends && ask.starts.is_some() {
+            return Err(Error::invalid("starts", "This order has no value to start from."));
+        }
+        let apart = ends || (by_amount && keep_apart.len() > 1);
         if [&ask.after, &ask.before, &ask.starts].iter().filter(|p| p.is_some()).count() > 1 {
             return Err(Error::invalid("after", "Send one of after, before and starts."));
         }
