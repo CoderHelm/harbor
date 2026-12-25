@@ -181,6 +181,7 @@ async fn taken_back(w: &World, payment: Uuid, name: &str, amount_minor: i64, sta
         state: state.into(),
         reason: Some("not recognized".into()),
         code: None,
+        answer_by: None,
     };
     assert_eq!(w.notice(about, &Uuid::now_v7().to_string()).await, StatusCode::OK);
 }
