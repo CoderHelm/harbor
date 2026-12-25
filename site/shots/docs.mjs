@@ -110,7 +110,7 @@ const SHOTS = {
   payments: { at: `/members/${owing.person_id}/payments`, high: 760, phone: 700 },
   history: { at: "/activity", go: async (p) => { await work(p); await p.goto(helped); }, high: 520, phone: 740 },
   household: { at: `/members/${family.id}/household`, high: 640, phone: 700 },
-  desk: { at: "/desk", go: async (p) => { await p.getByRole("combobox").first().fill(`${single.first_name} ${single.last_name}`); await p.locator(".desk [role=option]").first().waitFor(); await p.keyboard.press("Enter"); await p.locator(".desk-person").waitFor(); }, show: (p) => p.locator(".desk"), wide: 1180, tall: 780, small: 860 },
+  desk: { at: "/desk", go: async (p) => { await p.getByRole("combobox").first().fill(`${single.first_name} ${single.last_name}`); await p.locator(".desk [role=option]").first().waitFor(); await p.keyboard.press("Enter"); await p.locator(".desk-person").waitFor(); }, show: (p) => p.locator(".desk"), wide: 1180, tall: 812, small: 842 },
   edit: { at: `/members/${single.id}`, go: (p) => button(p, "Edit details").click(), show: box },
   sell: { at: `/members/join?person=${gone.id}`, go: async (p) => { await p.getByRole("radio", { name: /^One Club/ }).check(); await p.getByLabel(/^Why they join/).fill("Came for a visit"); }, high: 740, phone: 740 },
   freeze: { at: `/members/${single.id}`, go: async (p) => { await button(p, "Freeze").click(); await box(p).getByLabel("Reason").fill("Away for work"); await worked(p); }, show: box, tall: 1300 },
