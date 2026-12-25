@@ -16,6 +16,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::asking::{self, Asking};
+use crate::db::{let_go, lock_key};
 use crate::directory::{self, Directory, Question};
 use crate::error::Result;
 use crate::files::Files;
@@ -49,6 +50,9 @@ pub struct App {
     /// Set when this is one team of many. Its database, its files and its secrets are its own.
     pub team: Option<Arc<Team>>,
 }
+
+/// The name of the lock that whoever does the hourly work of a database holds.
+pub const HOURLY: &str = "hourly work";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Work {
@@ -164,30 +168,7 @@ impl App {
                     self.queue(job).await?;
                 }
             }
-            Job::Tidy => {
-                // The others are done as well when something goes wrong in one part.
-                let mut failed = None;
-                let mut went = |what: &str, done: Result<()>| {
-                    if let Err(e) = done {
-                        tracing::error!(what, error = %e, "part of the hourly work failed");
-                        failed.get_or_insert(e);
-                    }
-                };
-                went("old files and records", Box::pin(tidy(self)).await);
-                if self.team.is_some() {
-                    // A server with many teams has no shorter clock for this.
-                    went("what others are waited for", self.follow().await);
-                }
-                went("memberships", Box::pin(self.keep_memberships(deadline)).await);
-                Box::pin(billing::daily(self)).await;
-                went("cards that are looked up", Box::pin(moving_payments::proving::carry_on(self)).await);
-                went("schedule", Box::pin(self.keep_schedule(deadline)).await);
-                Box::pin(watch::look(self)).await;
-                if let Some(e) = failed {
-                    self.publish().await;
-                    return Err(e);
-                }
-            }
+            Job::Tidy => Box::pin(self.hourly(deadline)).await?,
             Job::Schedule => Box::pin(self.keep_schedule(deadline)).await?,
             Job::Preview(id) => Box::pin(billing::runs::preview(self, id)).await?,
             Job::Bill(id) => {
@@ -206,8 +187,49 @@ impl App {
         Ok(())
     }
 
-    /// Does the hourly work for as long as this program runs. On AWS a clock starts it. Servers that share a database may
-    /// do it at the same time, since each part looks again at what it changes once it holds it.
+    /// The hourly work. Only one server does it for a database at a time, and another one leaves it out.
+    async fn hourly(&self, deadline: Option<Instant>) -> Result<()> {
+        let key = lock_key(HOURLY);
+        // Held by this connection, so a stop frees it. A server that lost its power says no goodbye, so the database has
+        // to find out by itself. The connection is quiet for as long as the work takes.
+        let mut held_by = self.pool.acquire().await?.detach();
+        sqlx::raw_sql("SET idle_session_timeout = '2h'; SET tcp_keepalives_idle = 30; SET tcp_keepalives_interval = 10; SET tcp_keepalives_count = 3")
+            .execute(&mut held_by)
+            .await?;
+        if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)").bind(key).fetch_one(&mut held_by).await? {
+            tracing::info!("the hourly work is being done by another server");
+            return Ok(held_by.close().await?);
+        }
+        let done = Box::pin(self.hourly_parts(deadline)).await;
+        let free = let_go(held_by, key).await;
+        done?;
+        Ok(free?)
+    }
+
+    /// Every part is done, also when something goes wrong in one before it. The first fault is given back.
+    async fn hourly_parts(&self, deadline: Option<Instant>) -> Result<()> {
+        let mut failed = None;
+        let mut went = |what: &str, done: Result<()>| {
+            if let Err(e) = done {
+                tracing::error!(what, error = %e, "part of the hourly work failed");
+                failed.get_or_insert(e);
+            }
+        };
+        went("old files and records", Box::pin(tidy(self)).await);
+        if self.team.is_some() {
+            // A server with many teams has no shorter clock for this.
+            went("what others are waited for", self.follow().await);
+        }
+        went("memberships", Box::pin(self.keep_memberships(deadline)).await);
+        Box::pin(billing::daily(self)).await;
+        went("cards that are looked up", Box::pin(moving_payments::proving::carry_on(self)).await);
+        went("schedule", Box::pin(self.keep_schedule(deadline)).await);
+        Box::pin(watch::look(self)).await;
+        self.publish().await;
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// Does the hourly work for as long as this program runs. On AWS a clock starts it.
     pub async fn every_hour(&self) {
         // Soon after the start, for a server that never runs for an hour.
         let mut wait = Duration::from_secs(60);

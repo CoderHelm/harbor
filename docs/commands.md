@@ -37,7 +37,7 @@ Every command prints its own help with `--help`.
 
 `harbor serve` is for trying Harbor and for working on it. It speaks plain HTTP, so keep it on your own machine. Stop it with Ctrl and C. While a payment provider still has to answer, it waits up to 50 seconds for that before it ends, so let whatever ends it wait 60.
 
-A minute after it starts, and then every hour, `harbor serve` does the hourly work: it asks what became of payments without an answer, looks at debts and payouts, and removes old uploads, answers and sessions.
+A minute after it starts, and then every hour, `harbor serve` does the hourly work: it asks what became of payments without an answer, looks at debts and payouts, and removes old uploads, answers and sessions. When several run on one database, one of them does it each time.
 
 ### harbor import
 
