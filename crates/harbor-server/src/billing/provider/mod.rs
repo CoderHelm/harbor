@@ -226,6 +226,8 @@ pub enum Answer {
     /// The question itself could not be asked, such as with a key that is wrong. Nothing was done.
     Refused {
         why: String,
+        #[serde(default)]
+        about: Whom,
     },
     /// No answer, or one that does not say. It may or may not have been done.
     Unknown {
@@ -233,11 +235,34 @@ pub enum Answer {
     },
 }
 
+/// Whom a question was turned down for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Whom {
+    /// The club: its key, or its account. It says nothing about the payer.
+    Club,
+    /// The payer: what the club holds for them is not there.
+    Payer,
+    /// One kind of payment or brand of card that the club's account does not take, while the others may well go through.
+    Kind,
+    /// Nobody can tell. One such answer stays with its payer, and several alike lie with the club.
+    #[default]
+    Odd,
+}
+
 impl Answer {
+    pub fn refused(why: impl Into<String>) -> Answer {
+        Answer::Refused { why: why.into(), about: Whom::Odd }
+    }
+
+    fn refused_club(why: impl Into<String>) -> Answer {
+        Answer::Refused { why: why.into(), about: Whom::Club }
+    }
+
     /// Why nothing was done, when the provider or Harbor itself turned a question down.
     pub fn turned_down(&self) -> Option<&str> {
         match self {
-            Answer::Refused { why } | Answer::Refund(RefundOutcome::Failed { provider_ref: None, why }) => Some(why),
+            Answer::Refused { why, .. } | Answer::Refund(RefundOutcome::Failed { provider_ref: None, why }) => Some(why),
             _ => None,
         }
     }
@@ -508,7 +533,7 @@ pub(crate) trait Provider {
                 use base64::Engine;
                 match base64::prelude::BASE64_STANDARD.decode(body) {
                     Ok(bytes) => self.notice(headers, &bytes).await,
-                    Err(_) => Answer::Refused { why: "The notice could not be read.".into() },
+                    Err(_) => Answer::refused("The notice could not be read."),
                 }
             }
         }
@@ -525,7 +550,7 @@ pub fn looks(provider: &str) -> bool {
 }
 
 fn cannot() -> Answer {
-    Answer::Refused { why: "This payment provider cannot do that.".into() }
+    Answer::refused("This payment provider cannot do that.")
 }
 
 /// How long the same charge may be sent again under its key. Providers forget keys after some
@@ -882,7 +907,7 @@ async fn once(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer 
         "adyen" => match (with_keys(&ask.key_name).or_else(|| pretend_keys(&ask.settings)), adyen::Place::read(&ask.settings)) {
             (Some(keys), Some(place)) => Box::pin(adyen::Adyen { keys, http: http(), place }.ask(&ask.what)).await,
             (None, _) => no_keys(&ask.key_name),
-            (_, None) => Answer::Refused { why: "The merchant account is missing, or the prefix of the live address is not right.".into() },
+            (_, None) => Answer::refused_club("The merchant account is missing, or the prefix of the live address is not right."),
         },
         "stripe" => match with_keys(&ask.key_name).or_else(|| pretend_keys(&ask.settings)) {
             Some(keys) => {
@@ -891,12 +916,12 @@ async fn once(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer 
             }
             None => no_keys(&ask.key_name),
         },
-        other => Answer::Refused { why: format!("There is no payment provider called {other}.") },
+        other => Answer::refused_club(format!("There is no payment provider called {other}.")),
     }
 }
 
 fn no_keys(name: &str) -> Answer {
-    Answer::Refused { why: format!("No keys are stored under the name {name}.") }
+    Answer::refused_club(format!("No keys are stored under the name {name}."))
 }
 
 /// The keys on this machine: a file named by HARBOR_PAYMENT_KEYS, in the same shape as the secret on AWS.
@@ -955,9 +980,9 @@ fn known(url: &reqwest::Url) -> bool {
 
 async fn reply(request: reqwest::RequestBuilder) -> Result<reqwest::Response, Answer> {
     let (client, request) = request.build_split();
-    let request = request.map_err(|_| Answer::Refused { why: "The request could not be written.".into() })?;
+    let request = request.map_err(|_| Answer::refused("The request could not be written."))?;
     if !known(request.url()) {
-        return Err(Answer::Refused { why: "This address does not belong to a payment provider.".into() });
+        return Err(Answer::refused("This address does not belong to a payment provider."));
     }
     client.execute(request).await.map_err(unheard)
 }
@@ -974,14 +999,14 @@ async fn fetch(request: reqwest::RequestBuilder) -> Result<Vec<u8>, Answer> {
     let mut reply = reply(request).await?;
     match reply.status().as_u16() {
         200 => {}
-        status @ (401 | 403 | 404) => return Err(Answer::Refused { why: format!("The provider would not give the report. It answered {status}.") }),
+        status @ (401 | 403 | 404) => return Err(Answer::refused(format!("The provider would not give the report. It answered {status}."))),
         status => return Err(Answer::Unknown { why: format!("The provider answered {status}.") }),
     }
     let mut out = Vec::new();
     while let Some(part) = reply.chunk().await.map_err(unheard)? {
         out.extend_from_slice(&part);
         if out.len() > REPORT {
-            return Err(Answer::Refused { why: "The report is too large to read.".into() });
+            return Err(Answer::refused("The report is too large to read."));
         }
     }
     Ok(out)

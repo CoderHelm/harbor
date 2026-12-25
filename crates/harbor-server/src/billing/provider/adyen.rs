@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::{
     About, Answer, AtDesk, CAPTURE_FAILED, Charge, Held, Keys, Look, MISSING, NOT_COLLECTED, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider,
-    Refund, RefundOutcome, Reply, Seen, StorePage, account_print, hmac_sha256, same, send, text,
+    Refund, RefundOutcome, Reply, Seen, StorePage, Whom, account_print, hmac_sha256, same, send, text,
 };
 
 const VERSION: &str = "v72";
@@ -150,6 +150,19 @@ fn paid(v: &Value) -> Answer {
     })
 }
 
+/// Whom a refusal is about, by Adyen's page on error codes. A code that can mean either is left out.
+fn whom(status: u16, code: &str) -> Whom {
+    match (status, code) {
+        // Not allowed, no recurring payments, and a merchant account that is not known or not the key's.
+        (_, "010" | "107" | "901" | "931" | "950") => Whom::Club,
+        (_, "905" | "905_1") => Whom::Kind,
+        // The stored way to pay, or the payer it belongs to, is not there.
+        (_, "180" | "183" | "800" | "802" | "803" | "803_3" | "805" | "806") => Whom::Payer,
+        (401 | 403, _) => Whom::Club,
+        _ => Whom::Odd,
+    }
+}
+
 /// A reply that is not a yes. Only one that says nothing was done may be taken as a no.
 fn trouble(reply: &Reply) -> Answer {
     let why = text(&reply.body, "/message").unwrap_or_else(|| format!("Adyen answered {}.", reply.status));
@@ -157,7 +170,7 @@ fn trouble(reply: &Reply) -> Answer {
     match reply.status {
         // A request with this key was handled before, or still is.
         _ if reply.retry || code == "704" => Answer::Unknown { why },
-        400 | 401 | 403 | 404 | 422 => Answer::Refused { why },
+        400 | 401 | 403 | 404 | 422 => Answer::Refused { why, about: whom(reply.status, &code) },
         _ => Answer::Unknown { why },
     }
 }
@@ -175,7 +188,7 @@ fn read_refund(reply: &Reply) -> Answer {
     }
     match trouble(reply) {
         // More than what is left of the payment, or one that cannot be given back.
-        Answer::Refused { why } if reply.status == 422 => Answer::Refund(RefundOutcome::Failed { provider_ref: None, why }),
+        Answer::Refused { why, .. } if reply.status == 422 => Answer::Refund(RefundOutcome::Failed { provider_ref: None, why }),
         other => other,
     }
 }
@@ -532,7 +545,7 @@ impl Adyen {
         let folder = format!("{}/reports/download/MerchantAccount/{}/", self.place.reports, self.place.merchant_account);
         let named =
             url.strip_prefix(&folder).filter(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)) && !f.contains(".."));
-        let Some(named) = named else { return Answer::Refused { why: "The report is not at Adyen's address for this account.".into() } };
+        let Some(named) = named else { return Answer::refused("The report is not at Adyen's address for this account.") };
         if !named.starts_with("settlement_detail_report") || !named.ends_with(".csv") {
             return Answer::Notices(Vec::new());
         }
@@ -540,7 +553,7 @@ impl Adyen {
         match super::fetch(self.http.get(url).header("x-api-key", key)).await {
             Ok(bytes) => match settlement(&bytes, &self.place.merchant_account) {
                 Ok(payouts) => Answer::Payouts(payouts),
-                Err(why) => Answer::Refused { why },
+                Err(why) => Answer::refused(why),
             },
             Err(answer) => answer,
         }
@@ -549,12 +562,12 @@ impl Adyen {
     async fn item(&self, item: &Value) -> Result<Notice, Answer> {
         let signature = extra(item, "hmacSignature").unwrap_or_default();
         if !signed(payload(item).as_bytes(), &signature, &self.keys.notice_secret) {
-            return Err(Answer::Refused { why: "The signature is not right.".into() });
+            return Err(Answer::refused("The signature is not right."));
         }
         let account = text(item, "/merchantAccountCode").unwrap_or_default();
         let earlier = account != self.place.merchant_account;
         if earlier && !self.place.earlier.contains(&account) {
-            return Err(Answer::Refused { why: "The notice is about another merchant account.".into() });
+            return Err(Answer::refused("The notice is about another merchant account."));
         }
         let kind = text(item, "/eventCode").unwrap_or_default();
         let id = format!(
@@ -610,7 +623,7 @@ impl Adyen {
     async fn token_notice(&self, headers: &HashMap<String, String>, body: &[u8], v: &Value) -> Answer {
         let key = if self.keys.token_secret.is_empty() { &self.keys.notice_secret } else { &self.keys.token_secret };
         if !signed(body, headers.get("hmacsignature").map(String::as_str).unwrap_or_default(), key) {
-            return Answer::Refused { why: "The signature is not right.".into() };
+            return Answer::refused("The signature is not right.");
         }
         let kind = text(v, "/type").unwrap_or_default();
         // This one names no merchant account. The new number in it is never kept.
@@ -622,7 +635,7 @@ impl Adyen {
             return Answer::Notices(vec![Notice { id, kind, about, seen: Seen::default() }]);
         }
         if text(v, "/data/merchantAccount").as_deref() != Some(&self.place.merchant_account) {
-            return Answer::Refused { why: "The notice is about another merchant account.".into() };
+            return Answer::refused("The notice is about another merchant account.");
         }
         let id = format!("{kind}:{}:{}", text(v, "/eventId").unwrap_or_default(), text(v, "/data/storedPaymentMethodId").unwrap_or_default());
         let about = match (kind.as_str(), text(v, "/data/storedPaymentMethodId")) {
@@ -747,14 +760,14 @@ impl Provider for Adyen {
     }
 
     async fn payouts(&self, _: NaiveDate, _: NaiveDate) -> Answer {
-        Answer::Refused { why: "Adyen sends its settlement report by itself. Switch the report and its notice on in Adyen.".into() }
+        Answer::refused("Adyen sends its settlement report by itself. Switch the report and its notice on in Adyen.")
     }
 
     async fn notice(&self, headers: &HashMap<String, String>, body: &[u8]) -> Answer {
-        let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::Refused { why: "The notice could not be read.".into() } };
+        let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::refused("The notice could not be read.") };
         let live = v.get("live").map(|l| l == "true" || l == &json!(true)).or_else(|| text(&v, "/environment").map(|e| e == "live"));
         if live.is_some_and(|l| l != self.place.live) {
-            return Answer::Refused { why: "A test notice came to a live account, or the other way round.".into() };
+            return Answer::refused("A test notice came to a live account, or the other way round.");
         }
         let Some(items) = v.get("notificationItems").and_then(Value::as_array) else { return self.token_notice(headers, body, &v).await };
         let mut out = Vec::with_capacity(items.len());
@@ -815,7 +828,7 @@ impl Provider for Adyen {
         let c = &desk.charge;
         let amount = match money::format(c.amount_minor, &c.currency).parse::<serde_json::Number>() {
             Ok(n) => Value::Number(n),
-            Err(_) => return Answer::Refused { why: "The amount cannot be sent to a terminal.".into() },
+            Err(_) => return Answer::refused("The amount cannot be sent to a terminal."),
         };
         let body = json!({
             "SaleData": { "SaleTransactionID": { "TransactionID": c.reference, "TimeStamp": c.asked_at.to_rfc3339_opts(SecondsFormat::Millis, true) } },
@@ -901,6 +914,30 @@ mod tests {
         assert!(matches!(read_refund(&reply(422, json!({ "errorCode": "137" }))), Answer::Refund(RefundOutcome::Failed { .. })));
         assert!(matches!(read_charge(&Reply { status: 422, body: json!({ "errorCode": "14_030" }), retry: true }), Answer::Unknown { .. }));
         assert!(matches!(read_charge(&reply(401, json!({ "errorCode": "000" }))), Answer::Refused { .. }));
+    }
+
+    #[test]
+    fn a_refusal_says_whom_it_is_about() {
+        let about = |status, code: &str, retry| match read_charge(&Reply { status, body: json!({ "errorCode": code }), retry }) {
+            Answer::Refused { about, .. } => Some(about),
+            _ => None,
+        };
+        for (status, code) in [(401, "000"), (403, "010"), (403, "901"), (422, "107"), (403, "a new one")] {
+            assert_eq!(about(status, code, false), Some(Whom::Club), "{code}");
+            assert_eq!(about(status, code, true), None, "{code} for now");
+        }
+        for code in ["800", "803", "180"] {
+            assert_eq!(about(422, code, false), Some(Whom::Payer), "{code}");
+        }
+        for code in ["905_3", "137", "702", "a new one", ""] {
+            assert_eq!(about(422, code, false), Some(Whom::Odd), "{code}");
+        }
+        for (status, code) in [(422, "905"), (422, "905_1"), (403, "905_1")] {
+            assert_eq!(about(status, code, false), Some(Whom::Kind), "{code}");
+        }
+        for status in [401, 403, 422] {
+            assert_eq!(about(status, "704", false), None, "{status}");
+        }
     }
 
     #[test]

@@ -12,7 +12,7 @@ const said: Record<string, string> = {
   "account.updated": "Changed how bills are paid by", "account.blocked": "Blocked for not paying:", "bill.split": "Shared the bill of", "bill.split_changed": "Changed who shares the bill of", "bill.split_ended": "Ended a shared bill of", "bill.split_removed": "Took back a shared bill of",
   "booking.fee_billed": "Billed a booking fee to", "booking.fee_waived": "Let a booking fee go for",
   "billing_run.previewed": "Worked out a billing run", "billing_run.compared": "Compared a billing run with another system", "billing_run.approved": "Approved a billing run", "billing_run.started": "Started a billing run",
-  "billing_run.paused": "Paused a billing run", "billing_run.resumed": "Went on with a billing run", "billing_run.dropped": "Dropped a billing run", "billing_settings.updated": "Changed the billing setup", "company.billing_changed": "Changed the bills to a company",
+  "billing_run.paused": "Paused a billing run", "billing_run.resumed": "Went on with a billing run", "billing_run.dropped": "Dropped a billing run", "provider_account.refused": "The payment provider refused the club", "provider_account.works_again": "Said that the payment provider works again", "billing_settings.updated": "Changed the billing setup", "company.billing_changed": "Changed the bills to a company",
 };
 
 /** What happened to money, in words, and how much it was. On the page of one person their name is left out. */

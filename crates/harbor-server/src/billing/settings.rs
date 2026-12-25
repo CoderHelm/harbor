@@ -14,6 +14,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::provider::{PROVIDERS, STRIPE_EVENTS, refused};
+use super::refusals::{self, RefusedConnection};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
@@ -211,6 +212,9 @@ pub struct ProviderAccount {
     pub version: i32,
     /// When it last sent word.
     pub last_notice_at: Option<chrono::DateTime<Utc>>,
+    /// Set while the provider refuses the club, so that nobody is charged through it. `chargeAgain` ends it.
+    #[sqlx(skip)]
+    pub refused: Option<RefusedConnection>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -244,7 +248,7 @@ pub struct BillingSettings {
     pub provider_kinds: Vec<ProviderKind>,
 }
 
-async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettings> {
+pub(super) async fn all(app: &App, caller: &Caller, db: &mut PgConnection, id: Uuid) -> Result<BillingSettings> {
     let club = club(db, id).await?;
     let accounts = sqlx::query_as(
         "SELECT g.code, coalesce(c.name, g.name) AS name, g.kind, c.export_code, coalesce(s.sum, 0)::bigint AS balance_minor
@@ -275,13 +279,14 @@ async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettin
             .bind(id)
             .fetch_all(&mut *db)
             .await?;
-    let providers = sqlx::query_as(
+    let mut providers: Vec<ProviderAccount> = sqlx::query_as(
         "SELECT id, provider, name, kinds, key_name, settings, state, version, (SELECT max(received_at) FROM billing.provider_notice WHERE provider_account_id = p.id) AS last_notice_at
          FROM billing.provider_account p WHERE club_id = $1 ORDER BY state DESC, provider",
     )
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
+    refusals::show(db, caller, &mut providers).await?;
     let provider_kinds = PROVIDERS
         .iter()
         .filter(|p| refused(app, p.0).is_none())
@@ -313,7 +318,7 @@ async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettin
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     caller.need_at("billing.read", id)?;
     let mut db = app.pool.acquire().await?;
-    let found = all(&app, &mut db, id).await?;
+    let found = all(&app, &caller, &mut db, id).await?;
     let tag = change::etag(found.settings.version)?;
     Ok(([(axum::http::header::ETAG, tag)], Json(found)).into_response())
 }
@@ -413,7 +418,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if changed == 0 {
         return Err(Error::stale());
     }
-    let after = all(&app, tx, id).await?;
+    let after = all(&app, &caller, tx, id).await?;
     let version = after.settings.version;
     let actor = caller.actor();
     audit(tx, &actor, "billing_settings.updated", ("club", id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&after.settings)?))
@@ -698,7 +703,7 @@ pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     }
     let actor = caller.actor();
     audit(tx, &actor, "billing_settings.updated", ("club", id), None, None, Some(serde_json::to_value(&body)?)).await?;
-    let after = all(&app, tx, id).await?;
+    let after = all(&app, &caller, tx, id).await?;
     event(tx, &actor, "billing_settings.updated", ("club", id), after.settings.version, json!({})).await?;
     let answer = Answer::new(StatusCode::OK, after.settings.version, &after)?;
     change.finish(&app, answer).await

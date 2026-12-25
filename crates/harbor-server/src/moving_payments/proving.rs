@@ -112,7 +112,7 @@ pub async fn heard(tx: &mut PgConnection, run: Uuid, ask: Uuid, look: &Look, sai
     let Some((club, next_run)) = row else { return Ok(()) };
     let held = match said {
         Said::Held(held) => held,
-        Said::Refused { why } | Said::Unknown { why } => {
+        Said::Refused { why, .. } | Said::Unknown { why } => {
             sqlx::query("UPDATE billing.proof_item SET state = 'new', ask_id = NULL WHERE run_id = $1 AND ask_id = $2 AND state = 'asked'")
                 .bind(run)
                 .bind(ask)

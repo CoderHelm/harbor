@@ -30,6 +30,7 @@ use super::invoices::{self, Line, New, hold, use_credit};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
 use super::payments::{self, Began, NOT_OURS, NOT_SAVED, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send};
+use super::refusals::{self, REFUSED};
 use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops, tries};
 use crate::app::{App, Job};
@@ -771,9 +772,10 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
     loop {
         mine.still().await?;
         // One that was billed and not charged is on its own. The others go by group.
-        let work: Vec<(i32, Option<Uuid>)> = sqlx::query_as(
-            "SELECT DISTINCT group_no, CASE WHEN state = 'invoiced' THEN id END FROM billing.run_item WHERE run_id = $1 AND state IN ('new', 'invoiced')
-               AND (first OR NOT (SELECT first_only FROM billing.run WHERE id = $1)) AND NOT (state = 'new' AND group_no = ANY($2)) AND id <> ALL($3) ORDER BY 1 LIMIT 200",
+        // Whoever the provider refused before is asked for once nobody else is left, so that they stop nobody else a second time.
+        let mut work: Vec<(bool, i32, Option<Uuid>)> = sqlx::query_as(
+            "SELECT DISTINCT EXISTS (SELECT 1 FROM billing.untried u WHERE u.run_item_id = run_item.id), group_no, CASE WHEN state = 'invoiced' THEN id END FROM billing.run_item WHERE run_id = $1 AND state IN ('new', 'invoiced')
+               AND (first OR NOT (SELECT first_only FROM billing.run WHERE id = $1)) AND NOT (state = 'new' AND group_no = ANY($2)) AND id <> ALL($3) ORDER BY 1, 2 LIMIT 200",
         )
         .bind(id)
         .bind(&groups)
@@ -783,8 +785,12 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
         if work.is_empty() {
             break;
         }
+        let others = work.iter().filter(|w| !w.0).count();
+        if others > 0 {
+            work.truncate(others);
+        }
         let mut todo = work.into_iter();
-        let mut doing: FuturesUnordered<_> = todo.by_ref().take(AT_ONCE).map(|(group, invoiced)| run.one(group, invoiced)).collect();
+        let mut doing: FuturesUnordered<_> = todo.by_ref().take(AT_ONCE).map(|(_, group, invoiced)| run.one(group, invoiced)).collect();
         let mut end = None;
         while let Some(went) = doing.next().await {
             match went {
@@ -810,7 +816,7 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
                 Went::Late => _ = end.get_or_insert(Pass::Late),
             }
             // After an end nobody new is begun, and the ones being charged are heard out.
-            if let (None, Some((group, invoiced))) = (&end, todo.next()) {
+            if let (None, Some((_, group, invoiced))) = (&end, todo.next()) {
                 doing.push(run.one(group, invoiced));
             }
         }
@@ -887,12 +893,14 @@ const TROUBLE: &str =
 pub async fn pause_on_trouble(app: &App, payment: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     let paused: Option<(Uuid, i32)> = sqlx::query_as(
-        "UPDATE billing.run r SET state = 'paused', failure = $2, updated_at = now(), version = r.version + 1
-         WHERE r.state = 'running' AND r.id = (SELECT i.run_id FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE p.id = $1)
-           AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state IN ('new', 'invoiced'))
+        "UPDATE billing.run r SET state = 'paused', failure = $2, refused = false, updated_at = now(), version = r.version + 1
+         WHERE (r.state = 'running' OR (r.state = 'paused' AND r.refused)) AND r.id = (SELECT i.run_id FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE p.id = $1)
+           AND EXISTS (SELECT 1 FROM billing.run_item i WHERE i.run_id = r.id AND (i.state IN ('new', 'invoiced') OR (i.state = 'declined'
+             AND EXISTS (SELECT 1 FROM billing.payment p JOIN billing.payment_failure f ON f.payment_id = p.id AND f.kind = 'refused' WHERE p.run_item_id = i.id AND p.state = 'missed')
+             AND NOT EXISTS (SELECT 1 FROM billing.untried u WHERE u.run_item_id = i.id AND u.why = 'alike'))))
            AND (SELECT count(*) FILTER (WHERE x.n <= 5 AND x.theirs) >= 5 OR max(x.alike) >= 10 FROM (
              SELECT l.n, l.theirs, count(l.code) OVER (PARTITION BY l.code) AS alike FROM (
-               SELECT row_number() OVER (ORDER BY p.id DESC) AS n, coalesce(p.state = 'unknown' OR f.next = 'nobodys_fault', false) AS theirs, CASE WHEN p.state = 'declined' AND f.next <> 'nobodys_fault' AND f.cause <> 'no_money' THEN f.code END AS code
+               SELECT row_number() OVER (ORDER BY p.id DESC) AS n, coalesce(p.state = 'unknown' OR f.next = 'nobodys_fault' OR f.kind = 'refused', false) AS theirs, CASE WHEN p.state = 'declined' AND f.next <> 'nobodys_fault' AND f.cause <> 'no_money' THEN f.code END AS code
                FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id LEFT JOIN billing.payment_failure f ON f.payment_id = p.id
                WHERE i.run_id = r.id AND p.state <> 'sent' AND p.created_at >= r.updated_at ORDER BY p.id DESC LIMIT 20) l) x)
          RETURNING r.id, r.version",
@@ -904,6 +912,20 @@ pub async fn pause_on_trouble(app: &App, payment: Uuid) -> Result<()> {
     if let Some((run, version)) = paused {
         tracing::warn!(%run, "a billing run paused because its payments met the same trouble");
         event(&mut tx, &harbor(), "billing_run.trouble", ("billing_run", run), version, json!({})).await?;
+        refusals::alike(&mut tx, run).await?;
+    } else {
+        // An answer to a question from before the run paused is one of those alike too.
+        let late: Option<Uuid> = sqlx::query_scalar(
+            "SELECT r.id FROM billing.run r WHERE r.state = 'paused' AND r.failure = $2 AND r.id = (SELECT i.run_id FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id
+                 JOIN billing.payment_failure f ON f.payment_id = p.id AND f.kind = 'refused' WHERE p.id = $1 AND p.state = 'missed') FOR UPDATE",
+        )
+        .bind(payment)
+        .bind(TROUBLE)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(run) = late {
+            refusals::alike(&mut tx, run).await?;
+        }
     }
     tx.commit().await?;
     Ok(())
@@ -1348,6 +1370,11 @@ impl Run<'_> {
                     held_back = true;
                     ("declined", Some("This card or account had been tried on the same day already, so this one waits until the day after."))
                 }
+                // The payer stays as they are, and the run stops for everybody.
+                Began::No(REFUSED) => {
+                    tx.commit().await?;
+                    return refusals::stop_runs(self.app).await;
+                }
                 Began::No(why) => {
                     debts::open(&mut tx, self.club, account).await?;
                     ("declined", Some(why))
@@ -1424,7 +1451,9 @@ pub struct RunRow {
     pub version: i32,
 }
 
-const ROWS: &str = "SELECT r.id, r.club_id, c.name AS club, r.kind, r.period_start, r.period_end, r.state, r.failure, c.currency::text AS currency,
+const ROWS: &str = "SELECT r.id, r.club_id, c.name AS club, r.kind, r.period_start, r.period_end, r.state,
+      CASE WHEN r.refused AND EXISTS (SELECT 1 FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE i.run_id = r.id AND p.state IN ('paid', 'pending', 'unknown'))
+        THEN 'The payment provider does not accept this club''s key any more. Nobody else was charged.' ELSE r.failure END AS failure, c.currency::text AS currency,
     coalesce(t.total, 0)::bigint AS total_minor, coalesce(t.payers, 0) AS payers, r.needs_approval, r.approved_by ->> 'name' AS approved_by, r.started_by ->> 'name' AS started_by, r.first_only, r.left_over, r.previewed_at, r.started_at, r.finished_at, r.created_at, r.version
   FROM billing.run r JOIN platform.club c ON c.id = r.club_id
   LEFT JOIN LATERAL (SELECT sum(total_minor) AS total, count(*) FILTER (WHERE total_minor > 0) AS payers FROM billing.run_item WHERE run_id = r.id) t ON true";
@@ -1454,6 +1483,11 @@ pub struct BillingRun {
     /// By the words on the lines, without tax. All corrections are together under `Corrections`.
     pub by_line: Vec<Tally>,
     pub corrections: RunCorrections,
+    /// Why it cannot be started or go on as things are, such as a payment provider that refuses the club. To let a paused run go on
+    /// is to say that the provider accepts the club again.
+    pub cannot_charge: Option<String>,
+    /// Whether it only stands still because the provider refused the club. `chargeAgain` lets such runs go on together.
+    pub refused: bool,
 }
 
 /// Days that were billed before and cost something else now, with tax.
@@ -1469,7 +1503,7 @@ pub struct RunCorrections {
     pub to_credit_minor: i64,
 }
 
-pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingRun> {
+pub async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingRun> {
     let sql = format!("{ROWS} WHERE r.id = $1");
     let row: RunRow = sqlx::query_as(fixed(sql)).bind(id).fetch_optional(&mut *db).await?.ok_or_else(|| Error::not_found("billing run"))?;
     let (net_minor, tax_minor, previous_minor): (i64, i64, i64) = sqlx::query_as(
@@ -1502,7 +1536,22 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingRun> {
     .await?;
     let mut next = tallies.into_iter();
     let mut take = || next.next().unwrap_or_default();
-    Ok(BillingRun { row, net_minor, tax_minor, previous_minor, by_state: take(), by_how: take(), by_change: take(), odd: take(), by_line: take(), corrections })
+    let refused = sqlx::query_scalar("SELECT refused AND state = 'paused' FROM billing.run WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
+    let cannot_charge = if row.kind == "bill" && ["ready", "paused"].contains(&row.state.as_str()) { refusals::no_way(app, &mut *db, id).await? } else { None };
+    Ok(BillingRun {
+        row,
+        net_minor,
+        tax_minor,
+        previous_minor,
+        by_state: take(),
+        by_how: take(),
+        by_change: take(),
+        odd: take(),
+        by_line: take(),
+        corrections,
+        cannot_charge,
+        refused,
+    })
 }
 
 /// The newest billing run of each club.
@@ -1597,7 +1646,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         .execute(&mut **tx)
         .await?;
     audit(tx, &actor, "billing_run.previewed", ("billing_run", id), None, None, Some(json!({ "month": first }))).await?;
-    let run = one(tx, id).await?;
+    let run = one(&app, tx, id).await?;
     let answer = Answer::new(StatusCode::ACCEPTED, run.row.version, &run)?;
     let answer = change.finish(&app, answer).await?;
     app.start(Job::Preview(id)).await?;
@@ -1610,7 +1659,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<BillingRun>> {
     caller.need_any(&["billing.read"])?;
     let mut db = app.pool.acquire().await?;
-    let run = one(&mut db, id).await?;
+    let run = one(&app, &mut db, id).await?;
     caller.need_of("billing.read", run.row.club_id, "billing run")?;
     Ok(Json(run))
 }
@@ -1794,6 +1843,14 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
             ));
         }
     }
+    if done == "billing_run.resumed" {
+        refusals::ended(tx, &caller, club).await?;
+    }
+    if done == "billing_run.started"
+        && let Some(why) = refusals::no_way(&app, tx, id).await?
+    {
+        return Err(Error::conflict(why));
+    }
     if few {
         let marked = sqlx::query(
             "UPDATE billing.run_item SET first = true WHERE run_id = $1 AND group_no IN (
@@ -1816,7 +1873,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     }
     sqlx::query(
         "UPDATE billing.run SET state = $2, started_by = CASE WHEN $2 = 'running' THEN coalesce(started_by, $3) ELSE started_by END,
-           started_at = CASE WHEN $2 = 'running' THEN coalesce(started_at, now()) ELSE started_at END, failure = CASE WHEN $2 = 'running' THEN NULL ELSE failure END, updated_at = now(), version = version + 1 WHERE id = $1",
+           started_at = CASE WHEN $2 = 'running' THEN coalesce(started_at, now()) ELSE started_at END, failure = CASE WHEN $2 = 'running' THEN NULL ELSE failure END, refused = false, updated_at = now(), version = version + 1 WHERE id = $1",
     )
     .bind(id)
     .bind(to)
@@ -1829,7 +1886,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     let detail = few.then(|| json!({ "first": body.first, "first_accounts": body.first_accounts }));
     audit(tx, &actor, done, ("billing_run", id), None, None, detail).await?;
     event(tx, &actor, done, ("billing_run", id), version + 1, json!({})).await?;
-    let run = one(tx, id).await?;
+    let run = one(&app, tx, id).await?;
     let answer = Answer::new(StatusCode::OK, run.row.version, &run)?;
     let answer = change.finish(&app, answer).await?;
     if to == "running" {

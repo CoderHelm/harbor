@@ -26,8 +26,9 @@ use super::invoices::{self, Payer, hold, limit, put, reason, settle};
 use super::ledger::{self, PAYER, Post, post};
 use super::provider::{
     self, About, Answer as Said, Ask, CAPTURE_FAILED, Charge, Gate, MISSING, Moves, NOT_COLLECTED, Notice, Outcome, PageNow, Refund as RefundAsk,
-    RefundOutcome, What,
+    RefundOutcome, What, Whom,
 };
+use super::refusals::{self, REFUSED};
 use super::settings::{self, Club};
 use super::{accounts, debts, failures, harbor, matching, pay_links, provider_said, stops, terminals};
 use crate::app::{App, Job, Work};
@@ -203,7 +204,7 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
     };
     match stopped {
         Some(why) if first => {
-            record(app.clone(), Heard { ask, said: Said::Refused { why } }).await?;
+            record(app.clone(), Heard { ask, said: Said::refused(why) }).await?;
             return Ok(());
         }
         // One that left before may have gone through, so it is looked for and stays open.
@@ -371,7 +372,7 @@ async fn ask_now(app: App, ask: Ask) -> Result<Taken> {
     let files = app.files.clone();
     let gate = if leaves(&app) { Gate::new(&files, ask.id, tokio::time::Instant::now() + provider::ASKS_FOR) } else { Gate::open() };
     let said = if let Some(why) = provider::refused(&app, &ask.provider) {
-        Said::Refused { why: why.into() }
+        Said::refused(why)
     } else {
         provider::answer(&files, &provider::local_keys(), &ask, &gate).await.unwrap_or_else(|e| {
             tracing::error!(error = %e, "a question about money was not sent");
@@ -488,7 +489,7 @@ async fn heard_until(app: &App, h: &Heard, until: Until) -> Result<Taken> {
     if let What::Notice { .. } = h.ask.what {
         let notices = match &h.said {
             Said::Notices(notices) => notices,
-            Said::Refused { why } => {
+            Said::Refused { why, .. } => {
                 tracing::warn!(account = %h.ask.provider_account, why, "a payment notice was refused");
                 return Ok(Taken::Refused);
             }
@@ -541,7 +542,7 @@ async fn write_answer(app: &App, h: &Heard, wait: Duration) -> Result<Uuid> {
                 .execute(&mut *tx)
                 .await?;
         }
-        (What::StorePage(_), Said::Refused { why } | Said::Unknown { why }) => {
+        (What::StorePage(_), Said::Refused { why, .. } | Said::Unknown { why }) => {
             sqlx::query("UPDATE billing.method_setup SET state = 'failed', failure = $2, updated_at = now() WHERE id = $1 AND state = 'asked'")
                 .bind(subject)
                 .bind(why)
@@ -580,7 +581,7 @@ async fn write_answer(app: &App, h: &Heard, wait: Duration) -> Result<Uuid> {
         Said::Unknown { .. } => "unknown",
     };
     let note = match &h.said {
-        Said::Works { note: why } | Said::Refused { why } | Said::Unknown { why } => Some(why),
+        Said::Works { note: why } | Said::Refused { why, .. } | Said::Unknown { why } => Some(why),
         _ => None,
     };
     // The same question can be answered twice, and what is certain stays.
@@ -605,9 +606,19 @@ async fn write_answer(app: &App, h: &Heard, wait: Duration) -> Result<Uuid> {
         }
         _ => {}
     }
+    let refused = match (&h.ask.what, &h.said) {
+        (What::Charge(_), Said::Refused { why, about: Whom::Club }) => {
+            refusals::note(&mut tx, h.ask.provider_account, h.ask.id, why).await?;
+            true
+        }
+        _ => false,
+    };
     stops::here().await;
     tx.commit().await?;
     stops::here().await;
+    if refused {
+        refusals::stop_runs(app).await?;
+    }
     Ok(subject)
 }
 
@@ -937,6 +948,9 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
     let account: Option<ProviderAccount> =
         sqlx::query_as(fixed(sql)).bind(payer.club_id).bind(&method.provider).bind(&method.kind).fetch_optional(&mut *tx).await?;
     let Some(account) = account else { return Ok(Began::No(failures::says("off"))) };
+    if refusals::is_open(tx, account.id).await? {
+        return Ok(Began::No(REFUSED));
+    }
     if tried_today(tx, payer, method.id, &want).await? {
         return Ok(Began::No(TRIED_TODAY));
     }
@@ -1078,15 +1092,21 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
     }
     let outcome = match said {
         Said::Charge(outcome) => outcome,
-        Said::Refused { why } if open => {
+        Said::Refused { why, about } if open => {
             sqlx::query("UPDATE billing.payment SET state = 'missed', decline_text = $2, look = $2, settled_at = now(), version = version + 1 WHERE id = $1")
                 .bind(id)
                 .bind(why)
                 .execute(&mut *tx)
                 .await?;
+            if *about == Whom::Club {
+                return refusals::undo(tx, id, "club").await;
+            }
             item_said(tx, &pay, "declined", Some(why)).await?;
             if ![NOT_OURS, REMOVED, HELD, SETTLED].contains(&why.as_str()) {
-                failures::note(tx, &pay, failures::Heard { kind: "declined", code: "provider", answer_by: None }).await?;
+                // No bank said anything, so it is no debt until a person has looked.
+                let code = if *about == Whom::Kind { "kind_off" } else { "refused" };
+                failures::note(tx, &pay, failures::Heard { kind: "refused", code, answer_by: None }).await?;
+                return Ok(());
             }
             return debts::look(tx, &club, payer.id).await;
         }
@@ -1479,7 +1499,7 @@ async fn refund_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
         Said::Refund(RefundOutcome::Never) if back.state == "unknown" || (back.state == "sent" && old(back.created_at)) => {
             failed(None, "It never reached the provider, and nothing was given back.".into())
         }
-        Said::Refused { why } if open => failed(None, why.clone()),
+        Said::Refused { why, .. } if open => failed(None, why.clone()),
         // One the provider has taken is waited for, whatever a second question brought.
         Said::Unknown { .. } if back.state == "sent" && back.provider_ref.is_none() => {
             sqlx::query("UPDATE billing.refund SET state = 'unknown', version = version + 1 WHERE id = $1").bind(id).execute(tx).await?;

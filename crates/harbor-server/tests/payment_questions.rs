@@ -285,6 +285,8 @@ async fn what_was_refused_for_good_is_not_asked_for_by_a_late_delivery(pool: PgP
     b.tell(&key).await;
     b.record().await;
     assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len()), ("missed", 0));
+    // Nobody is charged there again until a person says that the keys are right.
+    b.w.done("POST", &format!("/v1/clubs/{}/billing/works-again", b.w.club), json!({})).await;
     let (next, key) = b.charge().await;
     b.tell(&key).await;
     b.record().await;
@@ -484,7 +486,7 @@ async fn the_certain_answer_stays_in_either_order(pool: PgPool) {
     b.record().await;
     assert_eq!((b.state(payment).await.as_str(), b.w.owes(0).await), ("paid", 0));
 
-    let unclear = || [Answer::Unknown { why: "No answer.".into() }, Answer::Refused { why: "The key is wrong.".into() }];
+    let unclear = || [Answer::Unknown { why: "No answer.".into() }, Answer::refused("The key is wrong.")];
     let ask = question(&b, "charge").await;
     for said in unclear() {
         heard(&crate::common::program(&b.w.app).await, &Heard { ask: Ask { what: ask.what.once_more(), ..ask.clone() }, said }).await.unwrap();

@@ -10,11 +10,12 @@ use std::time::Duration;
 
 use adyen_help::{ACCOUNT, Fake, bring, files};
 use axum::http::StatusCode;
-use billing_help::{EVERYTHING, World, club, payer_first};
+use billing_help::{EVERYTHING, World, club, payer_first, send};
 use common::{Browser, app, with_person};
 use harbor::app::{App, Work};
 use harbor::billing::payments::{Heard, heard, left_waiting, tell};
 use harbor::billing::provider::{About, Answer, Ask, Notice, Outcome, Payout, PayoutLine, What};
+use harbor::billing::runs;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -203,6 +204,74 @@ async fn what_was_declined_at_one_club_waits_a_day_at_the_other(pool: PgPool) {
     yesterday(&s.far).await;
     harbor::billing::daily(&crate::common::program(&s.far.app).await).await;
     assert_eq!(s.far.number("SELECT count(*) FROM billing.payment WHERE club_id = $1 AND cause = 'run'").await, 1, "the bill is charged the day after");
+    s.sound().await;
+}
+
+/// The key that both clubs collect with, as it is at the provider.
+async fn key_is(s: &Shared, key: &str) {
+    sqlx::query("UPDATE billing.provider_account SET settings = jsonb_set(settings, '{test_keys,api_key}', to_jsonb($1::text)) WHERE provider = 'adyen'")
+        .bind(key)
+        .execute(&s.near.pool)
+        .await
+        .unwrap();
+}
+
+/// What is held against a member: debts, steps for them, and failed payments that still count.
+const HELD: &str = "SELECT (SELECT count(*) FROM billing.debt_case WHERE club_id = $1)
+    + (SELECT count(*) FROM billing.payment_failure f JOIN billing.account a ON a.id = f.account_id WHERE a.club_id = $1 AND f.lifted_at IS NULL)";
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refused_key_at_one_club_says_nothing_about_the_card_at_the_other(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    key_is(&s, "wrong").await;
+    let run = s.near.started().await;
+    let app = crate::common::program(&s.near.app).await;
+    assert!(runs::bill(&app, run, None).await.unwrap());
+    assert_eq!((s.near.last(0).await.1.as_str(), s.near.number(HELD).await, s.far.number(HELD).await, s.taken()), ("missed", 0, 0, 0));
+
+    // Once it works again both are charged on that very day, since no bank was asked.
+    key_is(&s, "test-key").await;
+    s.near.done("POST", &format!("/v1/clubs/{}/billing/works-again", s.near.club), json!({})).await;
+    s.far.billed().await;
+    assert_eq!((s.far.last(0).await.1.as_str(), s.taken()), ("paid", 1));
+    let version = s.near.get(&format!("/v1/billing/runs/{run}")).await["version"].as_i64();
+    let on = send(&s.near.desk, "POST", &format!("/v1/billing/runs/{run}"), json!({ "action": "resume" }), version).await;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.body);
+    assert!(runs::bill(&app, run, None).await.unwrap());
+    assert_eq!((s.near.last(0).await.1.as_str(), s.taken()), ("paid", 2));
+    s.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_card_declined_at_one_club_stays_a_decline_when_the_key_is_refused_at_the_other(pool: PgPool) {
+    let s = shared(pool, "poor1").await;
+    s.near.billed().await;
+    let debt = "SELECT count(*) FROM billing.debt_case WHERE club_id = $1 AND state = 'open'";
+    assert_eq!((s.near.last(0).await.1.as_str(), s.near.number(debt).await), ("declined", 1));
+    yesterday(&s.near).await;
+
+    key_is(&s, "wrong").await;
+    let run = s.far.started().await;
+    let app = crate::common::program(&s.far.app).await;
+    assert!(runs::bill(&app, run, None).await.unwrap());
+    assert_eq!((s.far.last(0).await.1.as_str(), s.far.number(HELD).await), ("missed", 0), "the other club's bank answer is not theirs");
+    assert_eq!((s.near.last(0).await.1.as_str(), s.near.number(debt).await), ("declined", 1), "and it stays one here");
+    let declines = "SELECT count(*) FROM billing.payment_failure f JOIN billing.account a ON a.id = f.account_id WHERE a.club_id = $1 AND f.kind = 'declined'";
+    assert_eq!((s.near.number(declines).await, s.far.number(declines).await), (1, 0));
+    s.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_that_the_provider_did_not_try_waits_only_at_its_own_club(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    let there = std::mem::take(&mut s.fake.books.lock().unwrap().stored);
+    s.near.billed().await;
+    let waits = "SELECT count(*) FROM billing.payment_failure f JOIN billing.account a ON a.id = f.account_id WHERE a.club_id = $1 AND f.kind = 'refused' AND f.next = 'person' AND f.lifted_at IS NULL";
+    assert_eq!((s.near.number(waits).await, s.taken()), (1, 0));
+    s.fake.books.lock().unwrap().stored = there;
+    s.far.billed().await;
+    assert_eq!((s.far.last(0).await.1.as_str(), s.taken()), ("paid", 1), "no bank was asked, so nothing is known against the card");
+    assert_eq!((s.near.number(waits).await, s.far.number(HELD).await), (1, 0));
     s.sound().await;
 }
 

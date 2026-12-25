@@ -11,7 +11,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::failures::{self, COLLECTS_UNTIL, ReturnRate, TO_ANSWER};
+use super::failures::{self, COLLECTS_UNTIL, ReturnRate, TO_ANSWER, WAITS_LONG};
 use super::ledger::OWING;
 use super::matching::{KEPT, LATE, MatchFind};
 use super::runs::{RunFind, RunRow};
@@ -40,6 +40,8 @@ pub struct Waits {
     pub decide: i64,
     /// Of these, the ones the bank takes an answer for during less than three more days.
     pub answer_soon: i64,
+    /// Payers whose payment the provider did not try, and whom nobody has looked at for a week.
+    pub waits_long: i64,
     /// Payout lines and deposits that do not match.
     pub unmatched: i64,
     /// Taken this month, less what was given back.
@@ -97,7 +99,7 @@ fn waiting() -> String {
     let late = payments::late();
     format!(
         "SELECT c.id AS club_id, coalesce(o.n, 0) AS needs_person, coalesce(w.n, 0) AS write_offs, a.n + coalesce(r.n, 0) AS unanswered, l.n + coalesce(k.n, 0) AS look,
-           coalesce(f.n, 0) AS decide, coalesce(f.soon, 0) AS answer_soon, coalesce(x.n, 0) + e.n AS unmatched, b.n AS late, h.n AS to_deposit, h.kept AS to_deposit_minor, coalesce(z.left_over, 0) + coalesce(({{found}}::jsonb ->> c.id::text)::bigint, 0) AS left_over
+           coalesce(f.n, 0) AS decide, coalesce(f.soon, 0) AS answer_soon, coalesce(g.n, 0) AS waits_long, coalesce(x.n, 0) + e.n AS unmatched, b.n AS late, h.n AS to_deposit, h.kept AS to_deposit_minor, coalesce(z.left_over, 0) + coalesce(({{found}}::jsonb ->> c.id::text)::bigint, 0) AS left_over
          FROM platform.club c CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) day
          LEFT JOIN (SELECT d.club_id, count(*) AS n FROM billing.debt_case d JOIN billing.owing a ON a.account_id = d.account_id WHERE d.state = 'open' AND a.needs_person GROUP BY d.club_id) o ON o.club_id = c.id
          LEFT JOIN (SELECT d.club_id, count(*) AS n FROM billing.write_off w JOIN billing.debt_case d ON d.id = w.case_id WHERE w.state = 'asked' GROUP BY d.club_id) w ON w.club_id = c.id
@@ -108,6 +110,7 @@ fn waiting() -> String {
            JOIN billing.payment p ON p.id = o.id WHERE p.look IS NULL AND ({late} OR {COLLECTS_UNTIL} <= now()) GROUP BY p.club_id) k ON k.club_id = c.id
          LEFT JOIN (SELECT p.club_id, count(*) AS n, count(*) FILTER (WHERE f.answer_by > now() AND f.answer_by < now() + interval '3 days' AND {TO_ANSWER}) AS soon FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id
            WHERE f.lifted_at IS NULL AND f.next IN ('person', 'stop') GROUP BY p.club_id) f ON f.club_id = c.id
+         LEFT JOIN (SELECT p.club_id, count(DISTINCT f.account_id) AS n FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE {WAITS_LONG} GROUP BY p.club_id) g ON g.club_id = c.id
          LEFT JOIN (SELECT v.club_id, count(*) AS n FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id
            WHERE l.problem IS NOT NULL AND l.settled_by IS NULL GROUP BY v.club_id) x ON x.club_id = c.id
          CROSS JOIN LATERAL (SELECT count(*) AS n FROM billing.deposit WHERE club_id = c.id AND state = 'waiting') e
@@ -178,6 +181,8 @@ pub struct ClubBillingRow {
     pub late: i64,
     /// Of the payments that wait for a decision, the ones the bank takes an answer for during less than three more days.
     pub answer_soon: i64,
+    /// Payers whose payment the provider did not try, and whom nobody has looked at for a week.
+    pub waits_long: i64,
     /// Cash, checks and wires that are in no deposit, and what they come to.
     pub to_deposit: i64,
     pub to_deposit_minor: i64,
@@ -259,7 +264,7 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
     let (ids, place) = asked.page(&app.pool).await?;
     // All of them at once, since the first page also says what they come to together.
     let sql = format!(
-        "SELECT r.id, r.name, r.currency::text AS currency, {WAITS} AS waits, w.needs_person, w.write_offs, w.unanswered, w.look, w.decide, w.answer_soon, w.unmatched, w.late, w.to_deposit, w.to_deposit_minor,
+        "SELECT r.id, r.name, r.currency::text AS currency, {WAITS} AS waits, w.needs_person, w.write_offs, w.unanswered, w.look, w.decide, w.answer_soon, w.waits_long, w.unmatched, w.late, w.to_deposit, w.to_deposit_minor,
            {LAST_PAYOUT} AS last_payout_on, {MISSING} AS missing
          FROM platform.club r JOIN ({}) w ON w.club_id = r.id",
         waiting().replace("{clubs}", "$1").replace("{found}", "$2")

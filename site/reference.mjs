@@ -246,6 +246,8 @@ export const REFERENCE = [
       ["readBillingSettings", "Get billing settings", "Returns everything a club decided about its billing."],
       ["changeBillingSettings", "Update billing settings", "Changes a club's billing settings."],
       ["setBillingPart", "Set one part of the settings", "Adds or replaces one part of a club's billing settings. Only a person can change the payment provider."],
+      ["listRunsToGoOn", "List runs to go on", "Returns the billing runs that stand still only because the payment provider refused the club's key, at every club with the same key where you may bill."],
+      ["chargeAgain", "Charge again", "Says that the payment provider accepts the club again after it had refused it, and lets the billing runs you name go on. Only a person can say it."],
       ["testProviderAccount", "Test a provider account", "Tries the keys of a provider account with a call that charges nothing."],
       ["readProviderTest", "Get a provider test", "Returns what came of trying the keys of a provider account."],
     ] },

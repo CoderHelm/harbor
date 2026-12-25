@@ -16,10 +16,11 @@ export const causeWord: Record<string, string> = {
   needs_payer: "The bank wants the payer there", unknown: "A reason Harbor does not know", suspected_fraud: "Suspected fraud", expired: "Expired", wrong_details: "The number is not right",
   closed: "Closed, lost or stolen", disputed: "Disputed", no_permission: "The payer did not agree",
 };
-const kindWord: Record<string, string> = { declined: "Refused", returned: "The bank took it back", inquiry: "The bank asks about it", fraud_report: "Reported as fraud", incoming: "About to be taken back", dispute: "Disputed" };
+const kindWord: Record<string, string> = { refused: "The provider did not try it", declined: "Refused", returned: "The bank took it back", inquiry: "The bank asks about it", fraud_report: "Reported as fraud", incoming: "About to be taken back", dispute: "Disputed" };
 /** What happened. A payment that was not collected is told like a dispute, and nobody disputes it. */
 const happened = (f: PaymentFailure) => f.code === "let_go" ? "Somebody let go of it" : f.missing_since ? "The money never reached the provider" : f.collects_until ? "The provider could not collect it" : kindWord[f.kind] ?? f.kind;
-const cause = (f: PaymentFailure) => f.code === "let_go" ? "Nobody found it at the provider" : causeWord[f.cause] ?? f.cause;
+const kindOff = (f: PaymentFailure) => f.kind === "refused" && f.code === "kind_off";
+const cause = (f: PaymentFailure) => kindOff(f) ? "The club's account at the provider does not take this kind of card or bank account. Ask for another one, or switch it on there." : f.code === "let_go" ? "Nobody found it at the provider" : f.said ? `The provider said: ${f.said}` : causeWord[f.cause] ?? f.cause;
 const noDay = "Last day not reported by the provider";
 const due = (f: PaymentFailure) => Boolean(f.collects_until) && new Date(f.collects_until!) <= new Date();
 const unplaced: Record<string, string> = { not_ours: "Nobody here made it", several: "Fits more than one payer", other_club: "Belongs to another club", unknown: "Harbor does not know what this means", waiting: "Harbor never heard of this payment" };
@@ -40,7 +41,7 @@ export function ToDecide({ club }: { club?: string }) {
         <List label="Payments to decide on" first="Payer" rows={q.data} id={(f) => f.payment_id} name={(f) => f.payer ?? "Unknown"} sub={(f) => f.method} open={(f) => setOpen(f.payment_id)} current={open} columns={[
           { name: "What happened", cell: (f) => <>{happened(f)}<small>{f.missing_since ? <Problem>It can still arrive</Problem> : due(f) ? <Problem>The time is over, ask the provider</Problem> : f.collects_until ? `It still can until ${date(dayOf(f.collects_until))}` : f.cause === "disputed" && f.kind === "dispute" ? null : cause(f)}</small></> },
           { name: "Answer by", cell: (f) => f.answer_by ? <Problem>{date(dayOf(f.answer_by))}</Problem> : f.to_answer && <Problem>{noDay}</Problem> },
-          { name: "Since", right: true, cell: (f) => date(dayOf(f.happened_at)) },
+          { name: "Since", right: true, cell: (f) => <>{date(dayOf(f.happened_at))}{f.waits_long && <small><Problem>Over a week</Problem></small>}</> },
           { name: "Amount", right: true, phone: true, cell: (f) => money(f.amount_minor, f.currency) },
         ]} />
       )}
@@ -147,7 +148,7 @@ function WhatFor({ paid: p, club, account, onClose }: { paid: PaidThere; club: s
   );
 }
 
-type Action = "allow" | "collected" | "not_collected";
+type Action = "allow" | "collected" | "not_collected" | "again" | "ask_for_card";
 
 /** Why a payment did not work, and what a person can decide about it. */
 export function Decision({ payment }: { payment: string }) {
@@ -161,14 +162,15 @@ export function Decision({ payment }: { payment: string }) {
     <div className="part">
       <h3>{f.held ? "Waits for a decision" : "What went wrong"}</h3>
       <Facts rows={[["What happened", happened(f)], ["Why", !f.collects_until && cause(f)], ["Answer by", f.answer_by ? <Problem>{moment(f.answer_by)}</Problem> : f.to_answer && <Problem>{noDay}</Problem>], ["Missing since", f.missing_since && moment(f.missing_since)], [due(f) ? "Could be collected until" : "Can still be collected until", !f.missing_since && f.collects_until && moment(f.collects_until)], ["What to tell them", f.to_say]]} />
-      {f.held && decides && <p className="actions">{f.collects_until ? <><Button small onClick={() => setAsking("collected")}>It was collected</Button><Button small onClick={() => setAsking("not_collected")}>It was not collected</Button></> : <Button small onClick={() => setAsking("allow")}>Allow charging again</Button>}</p>}
+      {f.held && f.kind === "refused" && <p className="quiet settles">The bank was never asked. {!kindOff(f) && "Usually the stored card is gone at the provider, and a new one settles it. "}Nothing is sent to the payer until you decide.</p>}
+      {f.held && decides && <p className="actions">{f.collects_until ? <><Button small onClick={() => setAsking("collected")}>It was collected</Button><Button small onClick={() => setAsking("not_collected")}>It was not collected</Button></> : f.kind === "refused" ? <><Button small onClick={() => setAsking("ask_for_card")}>Ask for another card</Button><Button small onClick={() => setAsking("again")}>Try again</Button></> : <Button small onClick={() => setAsking("allow")}>Allow charging again</Button>}</p>}
       {f.held && <WhoCan to="decide about this" needs={["billing.refund"]} club={f.club_id} />}
       {asking && <Decide failure={f} action={asking} onClose={() => setAsking(undefined)} />}
     </div>
   );
 }
 
-const titles: Record<Action, string> = { allow: "Allow charging again?", collected: "Was it collected?", not_collected: "Was it not collected?" };
+const titles: Record<Action, string> = { allow: "Allow charging again?", collected: "Was it collected?", not_collected: "Was it not collected?", again: "Try it again?", ask_for_card: "Ask for another card?" };
 
 function Decide({ failure: f, action, onClose }: { failure: PaymentFailure; action: Action; onClose: () => void }) {
   const [reason, setReason] = useState(""), [final, setFinal] = useState(false), allow = action === "allow";
@@ -177,11 +179,11 @@ function Decide({ failure: f, action, onClose }: { failure: PaymentFailure; acti
   return (
     <Dialog title={titles[action]} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending) does.mutate(); }}>
-        <p>{allow ? (f.next === "stop" ? "The payer took back their permission or never gave it. Only go on after they agreed again, and write down how and when." : `Harbor charges ${f.code === "let_go" ? f.payer ?? "this payer" : "this way to pay"} by itself again from now on. Nothing is charged this moment.`) : action === "collected" ? `${amount} counts as paid, and nothing is owed for it. See the payment at the provider first.` : `${amount} is owed again. ${f.missing_since ? `The money can still arrive, and if it is charged again, ${f.payer ?? "the payer"} can pay twice. ` : ""}Harbor does not charge it before you allow charging again. Should the provider collect it later all the same, it counts once and you are told.`}</p>
+        <p>{action === "again" ? `Harbor charges what is still open of ${amount} now, once.` : action === "ask_for_card" ? "The bill counts as a debt from today, and the steps for debts begin. This card is not used again." : allow ? (f.next === "stop" ? "The payer took back their permission or never gave it. Only go on after they agreed again, and write down how and when." : `Harbor charges ${f.code === "let_go" ? f.payer ?? "this payer" : "this way to pay"} by itself again from now on. Nothing is charged this moment.`) : action === "collected" ? `${amount} counts as paid, and nothing is owed for it. See the payment at the provider first.` : `${amount} is owed again. ${f.missing_since ? `The money can still arrive, and if it is charged again, ${f.payer ?? "the payer"} can pay twice. ` : ""}Harbor does not charge it before you allow charging again. Should the provider collect it later all the same, it counts once and you are told.`}</p>
         <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />
         {early && <Tick label="The provider says that it will not try again" checked={final} onChange={(e) => setFinal(e.target.checked)} />}
         <Wrong error={does.error} fields={["reason"]} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={does.isPending} disabled={!reason.trim() || (early && !final)}>{allow ? "Allow it" : action === "collected" ? "It was collected" : "It was not collected"}</Button></footer>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={does.isPending} disabled={!reason.trim() || (early && !final)}>{action === "again" ? "Try again" : action === "ask_for_card" ? "Ask for a card" : allow ? "Allow it" : action === "collected" ? "It was collected" : "It was not collected"}</Button></footer>
       </form>
     </Dialog>
   );
