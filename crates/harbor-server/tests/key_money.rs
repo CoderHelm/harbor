@@ -197,6 +197,54 @@ async fn a_key_takes_payments_and_gives_back_only_with_a_permission_for_each(poo
     w.sound().await;
 }
 
+/// A card payment without an answer, and a gift card that was sold before it.
+async fn beside_a_card_payment(pool: PgPool) -> (World, [(String, Value); 2]) {
+    let w = world(app(pool), &["lost"]).await;
+    let account = w.accounts[0];
+    let card = w.done("POST", "/v1/billing/gift-cards", json!({ "account_id": account, "amount_minor": 5_000, "how": "cash" })).await;
+    w.billed().await;
+    assert_eq!((w.last(0).await.1.as_str(), w.owes(0).await), ("unknown", 12_900));
+    let ways = [
+        (format!("/v1/billing/accounts/{account}/gift-card"), json!({ "code": card["code"], "even_if_open": true })),
+        ("/v1/payments".to_string(), json!({ "account_id": account, "amount_minor": 7_900, "how": "cash", "even_if_open": true })),
+    ];
+    (w, ways)
+}
+
+/// A program never knows how a payment ended, whatever it says.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_takes_no_other_money_beside_a_payment_without_an_answer(pool: PgPool) {
+    let (w, ways) = beside_a_card_payment(pool).await;
+    let key = everything(&w).await;
+    for (path, mut body) in ways {
+        for yes in [true, false] {
+            body["even_if_open"] = json!(yes);
+            let no = send(&key, "POST", &path, body.clone(), None).await;
+            assert_eq!((no.status.as_u16(), no.body["type"].as_str()), (409, Some("no_final_answer")), "{path}, yes: {yes}");
+            assert!(no.body["detail"].as_str().unwrap().ends_with("Only a person who signed in can do this. A key cannot."), "{path}, yes: {yes}");
+        }
+    }
+    assert_eq!((w.owes(0).await, w.last(0).await.1.as_str()), (12_900, "unknown"));
+    assert_eq!(w.number("SELECT coalesce(sum(m.amount_minor), 0)::bigint FROM billing.gift_card_move m JOIN billing.gift_card g ON g.id = m.gift_card_id WHERE g.club_id = $1").await, 5_000);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_person_at_the_desk_can_say_that_other_money_is_taken_as_well(pool: PgPool) {
+    let (w, ways) = beside_a_card_payment(pool).await;
+    for ((path, body), left) in ways.into_iter().zip([7_900, 0]) {
+        let mut unsaid = body.clone();
+        unsaid["even_if_open"] = json!(false);
+        let no = send(&w.desk, "POST", &path, unsaid, None).await;
+        assert_eq!((no.status.as_u16(), no.body["type"].as_str()), (409, Some("no_final_answer")), "{path}");
+        assert!(no.body["detail"].as_str().unwrap().ends_with("or say that this is taken as well."), "{path}");
+        let taken = send(&w.desk, "POST", &path, body, None).await;
+        assert!(taken.status.is_success(), "{path}: {}", taken.status);
+        assert_eq!(w.owes(0).await, left, "{path}");
+    }
+    w.sound().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn above_the_limit_a_person_gives_back(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;

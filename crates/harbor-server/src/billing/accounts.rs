@@ -912,7 +912,7 @@ pub struct UseGiftCard {
     /// Use the same amount although it was used for them in the last ten minutes.
     #[serde(default)]
     pub again: bool,
-    /// Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment.
+    /// Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`.
     #[serde(default)]
     pub even_if_open: bool,
     /// Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in.

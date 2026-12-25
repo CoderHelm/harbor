@@ -3210,7 +3210,7 @@ pub struct NewPayment {
     /// Take more than they owe. The rest becomes account credit.
     #[serde(default)]
     pub more_than_owed: bool,
-    /// Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment.
+    /// Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`.
     #[serde(default)]
     pub even_if_open: bool,
     /// Why cash, a check or a wire is taken although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. If that is paid too, they have paid twice and it has to be given back. Only for a person who has just signed in.
@@ -3357,8 +3357,10 @@ const TAKEN_BESIDE: &str =
 
 /// What whoever takes other money knows about a payment without an end, and says about it.
 pub(crate) struct Beside {
-    /// Taken although a payment has no answer.
+    /// Taken although a payment has no answer. A program never knows how one ended, so only a person can say it.
     meant: bool,
+    /// A program is asking.
+    by_key: bool,
     /// Why it is taken beside a page that is still open, or a bank debit the bank has already.
     reason: Option<String>,
     /// The page was paid while Harbor was closing it.
@@ -3389,7 +3391,8 @@ pub(crate) async fn before_other_money(app: &App, caller: &Caller, account: Uuid
         }
     }
     let page_paid = pay_links::close_and_hear(app, account).await?;
-    Ok(Beside { meant, reason, page_paid })
+    let by_key = caller.person().is_err();
+    Ok(Beside { meant: meant && !by_key, by_key, reason, page_paid })
 }
 
 /// A payment without an end, beside which other money is about to be taken.
@@ -3425,23 +3428,28 @@ pub(crate) async fn none_open(tx: &mut PgConnection, payer: &Payer, beside: &Bes
     for (id, amount, state) in open {
         if state != "pending" {
             if !beside.meant && beside.reason.is_none() {
-                return Err(no_final_answer(payer, amount));
+                return Err(no_final_answer(payer, amount, beside));
             }
         } else if still_owed(tx, id, payer.id, amount).await? {
             later.push(Open { id, amount, page: false });
         } else if !beside.meant && beside.reason.is_none() {
-            return Err(no_final_answer(payer, amount));
+            return Err(no_final_answer(payer, amount, beside));
         }
     }
     Ok(later)
 }
 
-fn no_final_answer(payer: &Payer, minor: i64) -> Error {
+fn no_final_answer(payer: &Payer, minor: i64, beside: &Beside) -> Error {
+    let then = if beside.by_key {
+        "To take other money for it as well: Only a person who signed in can do this. A key cannot."
+    } else {
+        "Wait for it, or say that this is taken as well."
+    };
     Error::because(
         409,
         "no_final_answer",
         format!(
-            "A payment of {} {} has no final answer yet and may still be taken. Wait for it, or say that this is taken as well.",
+            "A payment of {} {} has no final answer yet and may still be taken. {then}",
             harbor_core::money::format(minor, &payer.currency),
             payer.currency
         ),
@@ -3462,7 +3470,7 @@ pub(crate) async fn go_on(
     for Open { id, amount, page } in open {
         if !page && still_owed(tx, id, payer.id, amount).await? {
             if !beside.meant && beside.reason.is_none() {
-                return Err(no_final_answer(payer, amount));
+                return Err(no_final_answer(payer, amount, beside));
             }
             continue;
         }
