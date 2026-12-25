@@ -512,7 +512,7 @@ pub struct Waiting {
 /// twenty took no longer, in the ninety days up to the last payout. `first` is the first payout anybody heard of.
 pub const USUAL: &str = "usual AS MATERIALIZED (
   SELECT provider_account_id, first, (percentile_disc(0.95) WITHIN GROUP (ORDER BY took))::int AS days FROM (
-    SELECT o.provider_account_id, o.arrived_on, greatest(o.arrived_on - (p.settled_at AT TIME ZONE c.time_zone)::date, 1) AS took,
+    SELECT o.provider_account_id, o.arrived_on, greatest(o.arrived_on - platform.local(p.settled_at, c.zone_moments, c.zone_offsets)::date, 1) AS took,
       min(o.arrived_on) OVER every AS first, max(o.arrived_on) OVER every AS last
     FROM billing.payout o JOIN billing.payout_line l ON l.payout_id = o.id AND l.kind = 'payment' JOIN billing.payment p ON p.id = l.payment_id JOIN platform.club c ON c.id = p.club_id
     WINDOW every AS (PARTITION BY o.provider_account_id)) x
@@ -588,7 +588,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
                p.taken_minor - (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state = 'done') AS amount_minor,
                p.currency::text AS currency, t.on AS taken_on, t.today - t.on AS days, u.days AS usual_days
              FROM billing.payment p JOIN billing.account a ON a.id = p.account_id JOIN platform.club c ON c.id = p.club_id LEFT JOIN usual u ON u.provider_account_id = p.provider_account_id
-             CROSS JOIN LATERAL (SELECT coalesce(p.received_on, (p.settled_at AT TIME ZONE c.time_zone)::date) AS on, (now() AT TIME ZONE c.time_zone)::date AS today) t
+             CROSS JOIN LATERAL (SELECT coalesce(p.received_on, platform.local(p.settled_at, c.zone_moments, c.zone_offsets)::date) AS on, platform.local(now(), c.zone_moments, c.zone_offsets)::date AS today) t
              WHERE p.club_id = $1 AND p.state = 'paid' AND p.cause <> 'history' AND {filter}) x WHERE amount_minor > 0 ORDER BY taken_on, payment_id LIMIT 300"
         )
     };
