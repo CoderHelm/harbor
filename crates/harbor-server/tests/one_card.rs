@@ -521,6 +521,31 @@ async fn a_notice_that_waits_and_had_to_give_way_is_read(pool: PgPool) {
     assert_eq!(s.taken(), 1);
 }
 
+/// Somebody holds the payer for longer than one wait. What a provider said is written down all the same.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_a_provider_said_outlasts_whoever_holds_the_payer(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    // As for the user of a team, for whom no wait is without an end.
+    let short = "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET lock_timeout = ''1s''', current_database()); END $$";
+    sqlx::raw_sql(short).execute(&s.near.pool).await.unwrap();
+    s.far.billed().await;
+    let (_, ask) = unanswered(&s, &s.near).await;
+    let said = Answer::Charge(Outcome::Paid { provider_ref: "PSPLATE".into(), amount_minor: PRICE, currency: "USD".into() });
+    let about = disputed(s.reference(&s.far).await, "open");
+    let app = crate::common::program(&s.near.app).await;
+    let mut tx = s.near.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(s.near.accounts[0]).execute(&mut *tx).await.unwrap();
+    let holds = async {
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        tx.commit().await.unwrap();
+    };
+    let h = Heard { ask, said };
+    let (written, (), ()) = tokio::join!(heard(&app, &h), s.hears("open", about), holds);
+    written.unwrap();
+    assert_eq!(s.near.number(PAID).await, 1);
+    assert_eq!(s.far.number("SELECT count(*) FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1").await, 1);
+}
+
 const FREE: &str = "SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE NOWAIT";
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

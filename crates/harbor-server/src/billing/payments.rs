@@ -7,7 +7,7 @@
 //! order and any number of times: each is only ever recorded once.
 
 use std::pin::Pin;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -34,7 +34,7 @@ use crate::app::{App, Job, Work};
 use crate::asking;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, event};
-use crate::db::fixed;
+use crate::db::{at_most, fixed};
 use crate::error::{Error, Problem, Result};
 use crate::moving_payments::{history, proving};
 
@@ -292,7 +292,7 @@ pub(super) async fn record_what_waits(app: &App, of: Uuid) -> Result<bool> {
     let mut all = true;
     if leaves(app) {
         for answer in marks(app, of).await?.answers {
-            if let Err(e) = Box::pin(heard_file(app, answer)).await {
+            if let Err(e) = Box::pin(heard_file_until(app, answer, Until::request())).await {
                 tracing::error!(%answer, error = %e, "the answer of a provider could not be recorded");
                 all = false;
             }
@@ -391,9 +391,15 @@ async fn ask_now(app: App, ask: Ask) -> Result<Taken> {
 /// Boxed, since an answer can lead to another question.
 fn record(app: App, h: Heard) -> Pin<Box<dyn Future<Output = Result<Taken>> + Send>> {
     Box::pin(async move {
-        match heard(&app, &h).await {
+        let until = match (&h.ask.what, app.work) {
+            (What::Notice { .. }, _) => Until::notice(),
+            (_, Work::Queue) => Until::request(),
+            // Only this program has the answer.
+            _ => Until::long(),
+        };
+        match heard_until(&app, &h, until).await {
             // Nothing was written, and another connection can. The provider is not asked again.
-            Err(e) if e.old_plan() => heard(&app, &h).await,
+            Err(e) if e.old_plan() => heard_until(&app, &h, until).await,
             done => done,
         }
     })
@@ -407,11 +413,15 @@ pub struct Heard {
 }
 
 pub async fn heard_file(app: &App, answer: Uuid) -> Result<()> {
+    heard_file_until(app, answer, Until::long()).await
+}
+
+async fn heard_file_until(app: &App, answer: Uuid, until: Until) -> Result<()> {
     let key = format!("payments/answers/{answer}.json");
     // No file means it was recorded already.
     let Some(bytes) = app.files.get(&key).await? else { return Ok(()) };
     let h: Heard = serde_json::from_slice(&bytes)?;
-    heard(app, &h).await?;
+    heard_until(app, &h, until).await?;
     let about = provider::settled(&h.ask.what, &h.said);
     sqlx::query(
         "UPDATE billing.payment SET look = nullif(btrim(replace(look, $2, '')), ''), version = version + 1
@@ -435,23 +445,46 @@ pub enum Taken {
     Later,
 }
 
-/// Writes down what a provider said. When the database ended it because it and another waited for each other, it is written
-/// again, since nobody may ever say it a second time.
-async fn until_written<T, F: Future<Output = Result<T>>>(mut write: impl FnMut() -> F) -> Result<T> {
-    let mut tries = 0;
-    loop {
-        match write().await {
-            Err(e) if e.gave_way() && tries < 5 => {
-                tries += 1;
-                tokio::time::sleep(std::time::Duration::from_millis(50 * tries)).await;
+/// Until when it is tried to write down what a provider said. Nothing is lost when that is over: a notice is sent again, an
+/// answer in the bucket stays there, and any other payment without an answer is asked about once more.
+#[derive(Clone, Copy)]
+struct Until(Instant);
+
+impl Until {
+    /// Nobody waits for it.
+    fn long() -> Self {
+        Self(Instant::now() + Duration::from_secs(300))
+    }
+
+    /// A request waits, and a function that answers one ends after 29 seconds.
+    fn request() -> Self {
+        Self(Instant::now() + Duration::from_secs(20))
+    }
+
+    /// Whoever sends a notice waits ten seconds for its answer.
+    fn notice() -> Self {
+        Self(Instant::now() + Duration::from_secs(8))
+    }
+
+    /// Writes down what a provider said. When it had to wait for somebody else for too long, or in a circle, nothing of it was
+    /// saved, and it is written again. `write` is told how long it may wait each time.
+    async fn written<T, F: Future<Output = Result<T>>>(self, mut write: impl FnMut(Duration) -> F) -> Result<T> {
+        loop {
+            let left = self.0.saturating_duration_since(Instant::now());
+            match write((left / 2).clamp(Duration::from_secs(1), Duration::from_secs(10))).await {
+                Err(e) if e.gave_way() && self.0 > Instant::now() + Duration::from_secs(1) => tokio::time::sleep(Duration::from_millis(100)).await,
+                done => return done,
             }
-            done => return done,
         }
     }
 }
 
 /// Records what a provider said. The same answer twice changes nothing the second time.
 pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
+    heard_until(app, h, Until::long()).await
+}
+
+async fn heard_until(app: &App, h: &Heard, until: Until) -> Result<Taken> {
     if let What::Notice { .. } = h.ask.what {
         let notices = match &h.said {
             Said::Notices(notices) => notices,
@@ -462,13 +495,13 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
             _ => return Ok(Taken::Later),
         };
         for notice in notices {
-            until_written(|| Box::pin(take_notice(app, h.ask.provider_account, notice))).await?;
+            until.written(|wait| Box::pin(take_notice(app, h.ask.provider_account, notice, wait, until))).await?;
         }
         return Ok(Taken::Recorded);
     }
-    let subject = until_written(|| Box::pin(write_answer(app, h))).await?;
+    let subject = until.written(|wait| Box::pin(write_answer(app, h, wait))).await?;
     if let Said::Charge(Outcome::Paid { provider_ref, .. }) = &h.said {
-        look_again(app, h.ask.provider_account, Again::Paid { provider_ref, payment: Some(subject) }).await;
+        look_again(app, h.ask.provider_account, Again::Paid { provider_ref, payment: Some(subject) }, until).await;
     }
     app.publish().await;
     super::runs::pause_on_trouble(app, subject).await?;
@@ -488,8 +521,9 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
 }
 
 /// Writes down the answer to a question, and says what the question was about.
-async fn write_answer(app: &App, h: &Heard) -> Result<Uuid> {
+async fn write_answer(app: &App, h: &Heard, wait: Duration) -> Result<Uuid> {
     let mut tx = app.pool.begin().await?;
+    at_most(&mut tx, wait).await?;
     let subject: Option<Uuid> = sqlx::query_scalar("SELECT subject_id FROM billing.provider_ask WHERE id = $1").bind(h.ask.id).fetch_optional(&mut *tx).await?;
     let subject = subject.ok_or_else(|| Error::not_found("question"))?;
     // That a question was turned down says nothing about the money, unless it is the only one there ever was.
@@ -1595,8 +1629,9 @@ async fn gave_back(tx: &mut PgConnection, payer: &Payer, pay: &Pay, id: Uuid, ba
 }
 
 /// Records a notice once, whatever order it comes in.
-async fn take_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
+async fn take_notice(app: &App, account: Uuid, notice: &Notice, wait: Duration, until: Until) -> Result<()> {
     let mut tx = app.pool.begin().await?;
+    at_most(&mut tx, wait).await?;
     let id: String = notice.id.chars().take(200).collect();
     // The insert waits here while another copy of the same notice is being recorded.
     let fresh =
@@ -1651,10 +1686,10 @@ async fn take_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
     stops::here().await;
     match &notice.about {
         About::Charge { reference, outcome: Outcome::Paid { provider_ref, .. }, .. } => {
-            look_again(app, account, Again::Paid { provider_ref, payment: *reference }).await;
+            look_again(app, account, Again::Paid { provider_ref, payment: *reference }, until).await;
         }
         _ if outcome == "waiting" => {
-            look_again(app, account, Again::Waits(&id)).await;
+            look_again(app, account, Again::Waits(&id), until).await;
         }
         _ => {}
     }
@@ -1849,9 +1884,10 @@ async fn read_again(tx: &mut PgConnection, account: Uuid, notice: &str) -> Resul
 
 /// Two notices about one payment can be saved in the same moment, and neither sees the other. So each looks
 /// once more when it is saved, and the later one finds both. What this misses is left to the daily work.
-async fn look_again(app: &App, account: Uuid, heard: Again<'_>) -> bool {
-    let done = until_written(|| async {
+async fn look_again(app: &App, account: Uuid, heard: Again<'_>, until: Until) -> bool {
+    let done = until.written(|wait| async move {
         let mut tx = app.pool.begin().await?;
+        at_most(&mut tx, wait).await?;
         let read = match heard {
             Again::Paid { provider_ref, payment } => waiting(&mut tx, account, provider_ref, payment).await?,
             Again::Waits(notice) => read_again(&mut tx, account, notice).await?,
@@ -1893,7 +1929,7 @@ pub async fn left_waiting(app: &App) -> Result<()> {
     .await?;
     let mut left = 0;
     for (account, notice) in rows {
-        if !look_again(app, account, Again::Waits(&notice)).await {
+        if !look_again(app, account, Again::Waits(&notice), Until::request()).await {
             left += 1;
         }
     }

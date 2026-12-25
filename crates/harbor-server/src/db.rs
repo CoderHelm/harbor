@@ -92,7 +92,12 @@ pub async fn grant(pool: &PgPool) -> anyhow::Result<()> {
 /// From here on this transaction waits at most ten seconds for what somebody else holds, and then
 /// refuses. A request on AWS ends after half a minute, so without this nobody would hear why.
 pub(crate) async fn not_long(tx: &mut sqlx::PgConnection) -> sqlx::Result<()> {
-    sqlx::query("SET LOCAL lock_timeout = '10s'").execute(tx).await.map(drop)
+    at_most(tx, std::time::Duration::from_secs(10)).await
+}
+
+/// The same with another wait.
+pub(crate) async fn at_most(tx: &mut sqlx::PgConnection, wait: std::time::Duration) -> sqlx::Result<()> {
+    sqlx::query("SELECT set_config('lock_timeout', $1, true)").bind(format!("{}ms", wait.as_millis())).execute(tx).await.map(drop)
 }
 
 /// The same for another user, such as the one that belongs to one team. The name comes from this program.
