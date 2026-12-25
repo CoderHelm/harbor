@@ -14,3 +14,4 @@ summary { width: fit-content; padding: 12px 0; color: var(--blue); font-weight: 
 @media (max-width: 1100px) { .match { grid-template-columns: minmax(0, 1fr); gap: 0; } .match > aside { position: static; max-height: none; padding-inline: 0; } .both { gap: 0 40px; } }
 @media (max-width: 820px) { .both { grid-template-columns: minmax(0, 1fr); } .steps { gap: 8px 20px; } .agree :is(td, thead th):last-child { display: none; } .agree :is(td, thead th):nth-last-child(2) { padding-right: 0; } }
 @media (max-width: 560px) { .steps { gap: 8px 12px; } .holds, .matches li { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
+.charged-there { margin-bottom: 20px; }

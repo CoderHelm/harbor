@@ -87,6 +87,21 @@ async fn two_demos_give_the_same_people_the_same_cards(pool: PgPool) {
     let only = |a: &[String], b: &[String]| a.iter().filter(|l| !b.contains(l)).take(20).cloned().collect::<Vec<_>>();
     assert_eq!((only(&one, &two), only(&two, &one), one.len()), (vec![], vec![], two.len()));
 
+    // Nobody is told of a next try on a day that is over.
+    let over: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' ', s.action, s.after_days, 'days after', d.opened_on) FROM billing.debt_case d JOIN platform.club c ON c.id = d.club_id CROSS JOIN LATERAL billing.steps_left(d) s
+         WHERE d.state = 'open' AND d.promised_on IS NULL AND d.opened_on + s.after_days < (now() AT TIME ZONE c.time_zone)::date",
+    )
+    .fetch_all(&first.0)
+    .await
+    .unwrap();
+    let ahead: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM billing.debt_case d CROSS JOIN LATERAL billing.steps_left(d) s WHERE d.state = 'open' AND s.action = 'retry'")
+            .fetch_one(&first.0)
+            .await
+            .unwrap();
+    assert!(over.is_empty() && ahead > 0, "{ahead} tries ahead, and over: {over:?}");
+
     // Whoever opens the list of members meets nobody whose bank gave no answer.
     let top: Vec<String> = sqlx::query_scalar(
         "SELECT coalesce((SELECT string_agg(m.token_ref, ' ') FROM billing.account a JOIN billing.payment_method m ON m.account_id = a.id WHERE a.person_id = p.id), '')

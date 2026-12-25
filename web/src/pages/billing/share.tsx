@@ -8,6 +8,7 @@ import { Button, Choose, DateField, Dialog, Empty, Facts, Failed, Field, LinkBut
 import { addDays } from "../../ui/dates";
 import { useSettled } from "../memberships/data";
 import "../memberships/memberships.css";
+import { apart } from "./apart";
 import { useCan, useDo, WhoCan } from "./shared";
 
 type Shares = Schemas["MembershipShares"];
@@ -80,16 +81,18 @@ export function SharePage() {
 const said: Record<string, (who: string) => string> = { added: (w) => `${w} added`, changed: (w) => `Part of ${w} changed`, ended: (w) => `Part of ${w} ended`, removed: (w) => `${w} removed` };
 
 /** What each one pays, bill by bill, for this membership alone. */
-function Bills({ shares: s }: { shares: Shares }) {
-  return s.bills.map((b, n) => (
-    <div key={b.on} className="part">
+function Bills({ shares: s, before }: { shares: Shares; /** The bills without what is being asked. */ before?: Shares["bills"] }) {
+  return s.bills.map((b, n) => {
+    const less = before ? apart(before, b) : 0;
+    return <div key={b.on} className="part">
       <h3>{n ? `From ${date(b.on)}` : date(b.on)}</h3>
       <Sum lines={b.payers.map((p): [ReactNode, ReactNode] => [
         <>{p.payer ?? "Unknown"}{(p.lines.length > 1 || p.tax_minor !== 0) && <small>{[...p.lines.map((l) => `${local(l.description)} ${money(l.net_minor, s.currency)}`), p.tax_minor !== 0 && `Tax ${money(p.tax_minor, s.currency)}`].filter(Boolean).join(", ")}</small>}</>,
         money(p.total_minor, s.currency),
       ])} total={["Together", money(b.total_minor, s.currency)]} />
-    </div>
-  ));
+      {less !== 0 && <p className="quiet">Each bill rounds its own tax, so together it is {money(Math.abs(less), s.currency)} {less > 0 ? "less" : "more"} than one bill.</p>}
+    </div>;
+  });
 }
 
 /** Asks what a wish would do while it is filled in. The button saves what is shown, so it waits until the two are the same. */
@@ -103,11 +106,11 @@ function usePreview(wish: Wish | null) {
   return { shown, error: wish ? q.error : null, ready: Boolean(shown && settled === text && !q.isPlaceholderData) };
 }
 
-function Outcome({ shown, waits, ready, error, placed }: { shown?: Shares; waits: boolean; ready: boolean; error: unknown; placed: string[] }) {
+function Outcome({ shown, before, waits, ready, error, placed }: { shown?: Shares; before: Shares["bills"]; waits: boolean; ready: boolean; error: unknown; placed: string[] }) {
   const loose = error && !(error instanceof Failure && error.field && placed.includes(error.field));
   return (
     <div className="outcome" aria-busy={waits && !ready}>
-      {loose ? <p role="alert"><Problem>{local((error as Error).message)}</Problem></p> : error ? null : shown ? shown.bills.length ? <Bills shares={shown} /> : <p className="quiet">Nothing more is billed for this membership.</p>
+      {loose ? <p role="alert"><Problem>{local((error as Error).message)}</Problem></p> : error ? null : shown ? shown.bills.length ? <Bills shares={shown} before={before} /> : <p className="quiet">Nothing more is billed for this membership.</p>
         : <p className="quiet">{waits ? "Working it out..." : "Fill in the rest to see what each one pays."}</p>}
     </div>
   );
@@ -161,7 +164,7 @@ function Pays({ shares: s, part, onClose }: { shares: Shares; part?: Part; onClo
           <DateField label="Last day" optional value={to} onChange={setTo} min={from ?? s.opens_on} from={from ?? s.opens_on} error={wrong("ends_on")} />
         </div>
         <Field label="Note" optional value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} autoComplete="off" error={wrong("note")} />
-        <Outcome shown={shown} waits={wish !== null} ready={ready} error={failed} placed={part ? fields.filter((f) => !["person_id", "company_id"].includes(f)) : fields.filter((f) => f !== (kind === "person" ? "company_id" : "person_id"))} />
+        <Outcome shown={shown} before={s.bills} waits={wish !== null} ready={ready} error={failed} placed={part ? fields.filter((f) => !["person_id", "company_id"].includes(f)) : fields.filter((f) => f !== (kind === "person" ? "company_id" : "person_id"))} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!ready}>{part ? "Save" : "Add"}</Button></footer>
       </form>
     </Dialog>
@@ -181,7 +184,7 @@ function Ends({ shares: s, part: p, onClose }: { shares: Shares; part: Part; onC
       <form noValidate onChange={() => save.error && save.reset()} onSubmit={(e) => { e.preventDefault(); if (ready && !save.isPending) save.mutate(wish!); }}>
         {never ? <p>No bill was made for this part yet, so it is taken away.</p>
           : <DateField label="Last day" value={last} onChange={setLast} min={least} max={p.ends_on ?? undefined} from={least} hint="Counts for each bill that begins on this day or earlier." error={failed instanceof Failure && failed.field === "ends_on" ? local(failed.message) : undefined} />}
-        <Outcome shown={shown} waits={wish !== null} ready={ready} error={failed} placed={never ? [] : ["ends_on"]} />
+        <Outcome shown={shown} before={s.bills} waits={wish !== null} ready={ready} error={failed} placed={never ? [] : ["ends_on"]} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!ready}>{never ? "Remove" : "End"}</Button></footer>
       </form>
     </Dialog>
