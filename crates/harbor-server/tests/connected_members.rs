@@ -5,6 +5,7 @@ mod common;
 
 use std::sync::Arc;
 
+use aws_lc_rs::rand::SystemRandom;
 use axum::body::Body;
 use axum::http::Request;
 use chrono::{DateTime, Days, Duration, SubsecRound, Utc};
@@ -17,6 +18,7 @@ use harbor::developer::parts::{CancelOption, ChangeAsk, ChangeEffect, ChangeOpti
 use harbor::error::Error;
 use harbor_core::acting::faults::Fault;
 use harbor_core::acting::pretend::{Membership, Person, Session, System};
+use harbor_core::phone_code::{message, write};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, PgPool};
@@ -310,6 +312,35 @@ async fn an_entry_code_is_on_one_phone_and_moves_only_when_asked(pool: PgPool) {
     assert_eq!(p.cards(&first, false).await.error(), "pass_elsewhere");
     let live: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM access.live_pass").fetch_all(&p.f.pool).await.unwrap();
     assert_eq!(json!(live), json!([moved.body["cards"][0]["pass"]["id"]]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_code_the_phone_makes_opens_harbors_reader_before_and_after_the_switch(pool: PgPool) {
+    let p = phone(pool).await;
+    assert_eq!(p.f.save(1, &["access"]).await.status, 200);
+    let mine = p.tied().await;
+    let card = p.cards(&mine, false).await;
+    assert_eq!(card.status, 200, "{}", card.text);
+    let pass: Uuid = card.body["cards"][0]["pass"]["id"].as_str().unwrap().parse().unwrap();
+    // Each code is a few seconds later than the one before, because a code opens once.
+    let scan = async |later: i64| {
+        let at = u32::try_from(Utc::now().timestamp() + later).unwrap();
+        let signed = mine.0.pair.sign(&SystemRandom::new(), &message(pass, at)).unwrap();
+        let text = write(pass, at, signed.as_ref().try_into().unwrap());
+        let got = p.f.boss.send("POST", "/v1/desk/scan", Some(json!({ "club_id": p.f.club, "text": text }))).await;
+        assert_eq!(got.status, 200, "{}", got.body);
+        sqlx::query("DELETE FROM access.asked").execute(&p.f.pool).await.unwrap();
+        (got.body["entry"]["let_in"].clone(), got.body["said"]["by"].clone())
+    };
+    assert_eq!(scan(0).await, (json!(true), json!("current_system")));
+    let mut system = p.f.system().await.other;
+    system.memberships.clear();
+    p.f.faults(system, &[]).await;
+    assert_eq!(scan(2).await, (json!(false), json!("current_system")), "without a membership there it opens nothing");
+
+    // Harbor decides now. The other system would still refuse her, so nobody asked it.
+    sqlx::raw_sql("SELECT platform.changing_hands(); UPDATE platform.run_by SET runner = 'here' WHERE area = 'access'").execute(&p.f.pool).await.unwrap();
+    assert_eq!(scan(4).await.0, json!(true));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
