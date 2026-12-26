@@ -156,6 +156,8 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "listEmailsToConfirm",
             "confirmEmails",
             "listImportsWithRights",
+            "pageRightsToConfirm",
+            "markRightsToConfirm",
             "readImportedRights",
             "confirmImportedRights",
             "endMemberSignIns",

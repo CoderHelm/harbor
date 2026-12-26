@@ -16,6 +16,7 @@ import { SharePage } from "./pages/billing/share";
 import { Runs } from "./pages/billing/runs";
 import { Setup } from "./pages/billing/setup";
 import { EmailsToConfirm } from "./pages/emails-to-confirm";
+import { RightsOfImport } from "./pages/imported-rights";
 import { Access } from "./pages/desk/access";
 import { Documents } from "./pages/desk/documents";
 import { Entries } from "./pages/desk/entries";
@@ -104,7 +105,7 @@ export const places: Place[] = [
   { area: "Members", name: "Members", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find everyone" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["memberships.write", "billing.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
   { area: "Members", name: "Scheduled changes", to: "/coming", page: Coming, needs: ["memberships.write", "billing.read"], also: "planned freezes leaving upcoming" },
-  { area: "Members", name: "Emails and rights", to: "/emails-to-confirm", page: EmailsToConfirm, needs: ["people.write"], also: "confirm parents sign in undecided" },
+  { area: "Members", name: "Emails and rights", to: "/emails-to-confirm", page: EmailsToConfirm, needs: ["people.write"], inner: { ":id": RightsOfImport }, also: "confirm parents sign in undecided" },
   { area: "Members", name: "Signatures", to: "/documents", page: Documents, needs: ["documents.read"], inner: { "*": Documents }, also: "waiver contract sign letters texts" },
   { area: "Members", name: "Messages", to: "/messages", page: Messages, needs: ["messages.send"], inner: { "*": Messages }, also: "email text quiet hours" },
   { area: "Members", name: "Kept to read", to: "/kept", page: Kept, needs: ["content.read"], inner: { ":kind": Kept, ":kind/:id/*": Entry }, linked: true },

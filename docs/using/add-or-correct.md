@@ -57,11 +57,13 @@ When a family stands there, the desk names the right that nobody has confirmed. 
 
 ### All rights of an import
 
-1. Under **Rights from an import**, press **Look** beside the import.
-2. Read the list. It says how many rights would be confirmed, and how many are left out and why. Those with an email that nobody has confirmed are always left out.
-3. Write how you know and press **Confirm**.
+1. Under **Rights from an import**, open the import. Beside it stands how many rights can be confirmed together and how many need a look one by one.
+2. Look through the table. Search for a name, or filter by club or by what they may do.
+3. Press **Confirm** with the number, write how you know, and press **Confirm** again.
 
-If anything changed since you opened the list, nothing is confirmed and Harbor asks you to look again.
+**One by one** lists those that are left out, with the reason: an email that nobody has confirmed, a holder under 18, or another club that has a say. They also stay on the page **Emails and rights**.
+
+If anything changed since you opened the page, nothing more is confirmed and Harbor asks you to look again. If the work stops half way, the page says how many are confirmed and how many are left. Press **Confirm** to go on. **Activity** has the number that was confirmed, with your name.
 
 When something changes while the page is open, its tick goes and the row says so. Look at it again.
 

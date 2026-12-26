@@ -31,7 +31,7 @@ export type Chosen<T> = { selected: Selected; count: number; question: Question;
 
 type Its<T> = {
   /** The name of the list on the server. */ list: string;
-  title: string; /** One and many, such as member and members. */ noun: [string, string];
+  title: string; /** One plain fact below it. */ about?: ReactNode; /** One and many, such as member and members. */ noun: [string, string];
   first: { name: string; width: number; cell: (row: T) => string; sort?: string; also?: (row: T) => string | null | undefined };
   columns: Col<T>[]; fields: FilterField[]; views: View[]; sort: string; to: (row: T) => string;
   /** What the search field looks in. */ hint: string; actions?: ReactNode;
@@ -50,7 +50,7 @@ type Its<T> = {
  * A page that is a list: views, one row of tools, the table and the panel beside it.
  * All of what is asked stands in the address, so back works and a link shows somebody else the same.
  */
-export function ListPage<T extends { id: string }>({ list: name, title, noun, first, columns, fields, views, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, menu, empty, always, besides, ahead, jump, adds }: Its<T>) {
+export function ListPage<T extends { id: string }>({ list: name, title, about, noun, first, columns, fields, views, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, menu, empty, always, besides, ahead, jump, adds }: Its<T>) {
   const [params, setParams] = useSearchParams(), { pathname } = useLocation();
   const scope = useScope(), layout = useLayout(name, columns);
   // Asked only of a server that says it has them.
@@ -113,7 +113,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
     ...more.map((m, i) => ({ ...m, line: i === 0 })),
   ];
   return (
-    <Page title={title} fill actions={actions} views={all.length > 1 && (
+    <Page title={title} about={about} fill actions={actions} views={all.length > 1 && (
         <ViewLine views={[...(ahead ?? []).map((b) => ({ key: b.to, on: false, ...b })), ...all.map((v) => ({ key: v.id, name: v.name, to: v === views[0] ? pathname : `${pathname}?view=${v.id}`, on: v === view, waits: v.waits, later: v.later, note: v.note })), ...(besides ?? []).map((b) => ({ key: b.to, on: false, ...b }))]} />
       )}>
       <div className="tool-row" role={n ? "region" : "search"} aria-label={n ? "Chosen rows" : title}>

@@ -47,6 +47,8 @@ pub fn routes() -> Vec<Route> {
         ("changeEmail", person(May("people.write", Its)), json!({ "email": "new@example.com", "how": "x" })),
         ("listEmailsToConfirm", BothAtIts("people.write", "people.read"), none()),
         ("listImportsWithRights", BothAtIts("people.write", "people.read"), none()),
+        ("pageRightsToConfirm", BothAtIts("people.write", "people.read"), none()),
+        ("markRightsToConfirm", BothAtIts("people.write", "people.read"), none()),
         ("readImportedRights", BothAtIts("people.write", "people.read"), none()),
         ("confirmImportedRights", person(BothAtIts("people.write", "people.read")), json!({ "ready": 1, "as_of": "2030-01-01T00:00:00Z", "how": "x" })),
         ("confirmEmails", person(BothAtIts("people.write", "people.read")), json!({ "people": [{ "person_id": NOBODY, "emails": [] }], "how": "x" })),

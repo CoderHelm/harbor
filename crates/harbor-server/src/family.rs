@@ -625,10 +625,10 @@ pub(crate) async fn sure(db: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
 }
 
 /// From now on their holders can use these rights. It is no other version of the tie, so that an import does not take it for
-/// a change of what the files said. `how` says how it is known, for the record of both.
-pub(crate) async fn confirm_ties(db: &mut PgConnection, by: &Value, ids: &[Uuid], how: &Value) -> Result<()> {
+/// a change of what the files said. `how` says how it is known, for the record of both. Says how many it were.
+pub(crate) async fn confirm_ties(db: &mut PgConnection, by: &Value, ids: &[Uuid], how: &Value) -> Result<usize> {
     if ids.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     let sure: Vec<(Uuid, Uuid, Uuid, Vec<String>, String, String)> = sqlx::query_as(
         "WITH sure AS (UPDATE people.relationship SET confirmed = true WHERE id = ANY($1) AND NOT confirmed RETURNING *)
@@ -638,6 +638,7 @@ pub(crate) async fn confirm_ties(db: &mut PgConnection, by: &Value, ids: &[Uuid]
     .bind(ids)
     .fetch_all(&mut *db)
     .await?;
+    let many = sure.len();
     let mut lines = Vec::new();
     for (id, from_id, to_id, rights, from, to) in sure {
         let mut after = json!({ "title": "Rights confirmed", "says": format!("{from} can {} {to}.", in_words(&rights)), "rights": rights });
@@ -654,7 +655,7 @@ pub(crate) async fn confirm_ties(db: &mut PgConnection, by: &Value, ids: &[Uuid]
     .bind(Value::Array(lines))
     .execute(db)
     .await?;
-    Ok(())
+    Ok(many)
 }
 
 /// Either of the two is enough: the tie is on both of their pages.

@@ -1145,14 +1145,37 @@ async fn the_rights_of_one_import_are_confirmed_together(pool: PgPool) {
     .await;
     let path = format!("/v1/rights-to-confirm/{id}");
     let all = staff.get("/v1/rights-to-confirm").await.body;
-    assert_eq!((all.as_array().unwrap().len(), &all[0]["id"]), (1, &json!(id)), "{all}");
+    assert_eq!((all.as_array().unwrap().len(), &all[0]["id"], &all[0]["ready"], &all[0]["left_out"]), (1, &json!(id), &json!(1), &json!(1)), "{all}");
     let look = async || staff.get(&path).await.body;
     let shown = look().await;
-    assert_eq!(
-        (&shown["ready"], &shown["email_undecided"], &shown["rights"][0]["holder"], &shown["rights"][0]["person"]),
-        (&json!(1), &json!(1), &json!("Ada Moss"), &json!("Ben Moss")),
-        "{shown}"
-    );
+    assert_eq!((&shown["ready"], &shown["email_undecided"], &shown["confirmed"]), (&json!(1), &json!(1), &json!(0)), "{shown}");
+    let table = async |more: &str| {
+        let page = staff.get(&format!("/v1/rights-to-confirm/page?where=import_id:any:{id}{more}")).await.body;
+        page["rows"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{page}"))
+            .iter()
+            .map(|r| format!("{} for {}: {}", r["holder"].as_str().unwrap(), r["person"].as_str().unwrap(), r["why"].as_str().unwrap()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(table("").await, ["Ada Moss for Ben Moss: ready", "Cal Moss for Ben Moss: email"]);
+    assert_eq!(table("&where=why:any:ready").await, ["Ada Moss for Ben Moss: ready"]);
+    assert_eq!(table("&where=why:any:email,child,club&sort=-club").await, ["Cal Moss for Ben Moss: email"]);
+    assert_eq!(table("&search=cal").await, ["Cal Moss for Ben Moss: email"]);
+    assert_eq!(table("&where=right:any:sign_for").await, Vec::<String>::new());
+    // What the import confirms together does not stand in the other list, and what is left out does, with the reason.
+    let others = async |more: &str| {
+        let list = staff.get(&format!("/v1/emails-to-confirm{more}")).await.body;
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["name"].as_str().unwrap().to_string(), p["rights"].as_array().unwrap().iter().map(|r| r["why"].clone()).collect::<Vec<_>>()))
+            .collect::<Vec<_>>()
+    };
+    let mut apart = others("?apart=true").await;
+    apart.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(apart, [("Ada Moss".into(), vec![json!(null)]), ("Cal Moss".into(), vec![json!("email")])], "the one that staff gave beside the file");
+    assert_eq!(others("").await.iter().map(|p| p.1.len()).sum::<usize>(), 3);
     let body = |shown: &Value| json!({ "ready": shown["ready"], "as_of": shown["as_of"], "how": "Compared with the signed forms" });
 
     // Not a key, not from a screen that was left open, and not others than were counted.
@@ -1177,9 +1200,58 @@ async fn the_rights_of_one_import_are_confirmed_together(pool: PgPool) {
     );
     // The one with an email nobody decided about waits.
     let left = look().await;
-    assert_eq!((&left["ready"], &left["email_undecided"]), (&json!(0), &json!(1)));
-    w.run("DELETE FROM people.relationship WHERE NOT confirmed").await;
+    assert_eq!((&left["ready"], &left["email_undecided"], &left["confirmed"]), (&json!(0), &json!(1), &json!(1)));
+    w.run("DELETE FROM people.relationship").await;
     assert_eq!((staff.get(&path).await.status.as_u16(), staff.get("/v1/rights-to-confirm").await.body), (404, json!([])));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_import_confirmed_half_way_says_what_is_done_and_what_is_left(pool: PgPool) {
+    let w = World::new(pool).await;
+    let staff = w.staff().await;
+    let (id, _) = bring(&w, &browser(&w, &staff), &[("people", THREE), ("relationships", &format!("{TIE}R1,P1,P2,guardian,view,,\n"))]).await;
+    // A thousand more children of the same import, so that it takes two calls.
+    let more = format!(
+        "WITH child AS (INSERT INTO people.person (id, first_name, last_name, birth_date) SELECT gen_random_uuid(), 'Kid', 'Moss ' || n, '2016-01-01' FROM generate_series(1, 1002) n RETURNING id),
+           tie AS (INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) SELECT gen_random_uuid(), p.id, child.id, 'guardian', '{{view}}' FROM child, people.person p WHERE p.first_name = 'Ada' RETURNING id, version)
+         INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, batch_id) SELECT 'more', 'relationships', id::text, 'x', id, version, '{id}' FROM tie"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(more)).execute(&w.app.pool).await.unwrap();
+    unconfirmed(&w).await;
+    let path = format!("/v1/rights-to-confirm/{id}");
+    let look = async || {
+        let n = staff.get(&path).await.body;
+        ((n["ready"].as_i64().unwrap(), n["confirmed"].as_i64().unwrap()), n)
+    };
+    let send = async |ready: i64, n: &Value| staff.post(&path, json!({ "ready": ready, "as_of": n["as_of"], "how": "Compared with the signed forms" })).await;
+    let (counted, first) = look().await;
+    assert_eq!(counted, (1003, 0));
+    let r = send(1003, &first).await;
+    assert_eq!((&r.body["confirmed"], &r.body["left"]), (&json!(1000), &json!(3)), "{}", r.body);
+
+    // It breaks off here. Whoever opens the page sees how far it came.
+    assert_eq!(look().await.0, (3, 1000));
+    let all = staff.get("/v1/rights-to-confirm").await.body;
+    assert_eq!(all[0]["ready"], 3, "{all}");
+    // One of the three is changed meanwhile. Then the rest waits for another look, and nothing is written about it.
+    w.run("UPDATE people.relationship SET rights = '{view,book_for}', version = version + 1, updated_at = now() WHERE id = (SELECT id FROM people.relationship WHERE NOT confirmed LIMIT 1)").await;
+    assert_eq!(send(3, &first).await.status, 409);
+    let (counted, again) = look().await;
+    assert_eq!(counted, (2, 1000));
+    let r = send(2, &again).await;
+    assert_eq!((&r.body["confirmed"], &r.body["left"]), (&json!(2), &json!(0)), "{}", r.body);
+
+    // Activity has what was confirmed, not what was asked for.
+    let told: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT (after ->> 'confirmed')::bigint, (after ->> 'left')::bigint FROM platform.audit_log WHERE action = 'import.rights_confirmed' AND subject_id::text = $1 AND after ->> 'reason' = 'Compared with the signed forms' ORDER BY occurred_at",
+    )
+    .bind(&id)
+    .fetch_all(&w.app.pool)
+    .await
+    .unwrap();
+    assert_eq!(told, [(1000, 3), (2, 0)]);
+    assert_eq!(w.count("SELECT count(*) FROM people.relationship WHERE confirmed").await, 1002);
+    assert_eq!(w.count("SELECT count(DISTINCT subject_id) FROM platform.audit_log WHERE action = 'relationship.confirmed'").await, 1002);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1194,15 +1266,30 @@ async fn the_rights_of_an_import_that_reach_another_club_are_left_out(pool: PgPo
     let north: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater North'").fetch_one(&w.app.pool).await.unwrap();
     let max = Browser::staff(&w.app, "max@example.com", &[("Front desk", Some(vec![north]))]).await;
     let shown = max.get(&format!("/v1/rights-to-confirm/{id}")).await.body;
-    assert_eq!((&shown["ready"], &shown["other_clubs"], &shown["rights"]), (&json!(0), &json!(1), &json!([])), "{shown}");
+    assert_eq!((&shown["ready"], &shown["other_clubs"]), (&json!(0), &json!(1)), "{shown}");
+    let page = max.get(&format!("/v1/rights-to-confirm/page?where=import_id:any:{id}")).await.body;
+    assert_eq!((page["rows"].as_array().unwrap().len(), &page["rows"][0]["why"]), (1, &json!("club")), "{page}");
+    let sent = json!({ "ready": 1, "as_of": shown["as_of"], "how": "x" });
+    assert_eq!(max.post(&format!("/v1/rights-to-confirm/{id}"), sent).await.status, 409);
     let ben = person(&w, "Ben").await;
     let here = async |who: &Browser| who.get(&format!("/v1/desk/people/{ben}/rights?club_id={north}")).await.body;
-    // Who can is named, as far as they look after every club that has a say.
-    Browser::staff(&w.app, "ivy@example.com", &[("Front desk", None)]).await;
+    // Who can is named: staff of this club who look after every club that has a say. Three at most, and nothing but the name.
+    let south: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater South'").fetch_one(&w.app.pool).await.unwrap();
+    w.run("UPDATE platform.staff_user SET disabled_at = now() WHERE name <> 'max'").await;
+    for (who, clubs) in [("sam", Some(vec![south])), ("noa", Some(vec![north])), ("kim", Some(vec![north, south])), ("ivy", None), ("eve", None)] {
+        Browser::staff(&w.app, &format!("{who}@example.com"), &[("Front desk", clubs)]).await;
+    }
+    w.run("UPDATE platform.staff_user SET disabled_at = now() WHERE name = 'eve'").await;
+    Browser::staff(&w.app, "zoe@example.com", &[("Front desk", None)]).await;
+    w.run("UPDATE platform.staff_user SET name = email WHERE name = 'zoe'").await;
     let at = here(&max).await;
-    assert_eq!(at[0]["can_confirm"], false, "{at}");
-    let can = at[0]["who_can"].as_array().unwrap();
-    assert!(can.contains(&json!("ivy")) && !can.contains(&json!("max")), "{at}");
+    assert_eq!((&at[0]["can_confirm"], &at[0]["who_can"], &at[0]["emails"]), (&json!(false), &json!(["ivy", "kim"]), &json!([])), "{at}");
+    for more in ["abe", "bea"] {
+        Browser::staff(&w.app, &format!("{more}@example.com"), &[("Front desk", None)]).await;
+    }
+    let at = here(&max).await;
+    assert_eq!(at[0]["who_can"], json!(["abe", "bea", "ivy"]));
+    assert!(!at.to_string().contains('@'), "{at}");
 
     // Once only their club knows the family, one press at the desk confirms it.
     w.run("DELETE FROM billing.account").await;

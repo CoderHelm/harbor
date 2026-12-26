@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { clock, count, date, dayOf, local, moment, today } from "../format";
+import { clock, count, date, dayOf, local, many, moment, today } from "../format";
 import { useAddress } from "./content/data";
 import { moneyDetail, moneyWords } from "./billing/words";
 import { detail, done } from "./settings/words";
@@ -26,6 +26,7 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "person.email_settled": return `${after.theirs ? `Settled that ${after.email} is theirs` : "Settled which email is right"}. ${after.reason}${own ? "" : ":"}`;
     case "person.email_decided": return `Confirmed the email. ${after.says} ${after.reason}${own ? "" : ":"}`;
     case "import.started": return "Sent files to move in";
+    case "import.rights_confirmed": return `Confirmed ${many(Number(after.confirmed ?? 0), "right")} from an import${after.left ? `, with ${count(Number(after.left))} left` : ""}. ${after.reason}`;
     case "import.same_membership": return `Said that memberships ${after.number} and ${after.other} are the same one`;
     case "import.membership_allowed": return after.other ? `Let in membership ${after.number}, a second one beside ${after.other}` : `Let in membership ${after.number}, which Harbor charges for`;
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;

@@ -9135,6 +9135,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/rights-to-confirm/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page of the rights over somebody that nobody has confirmed. */
+        get: operations["pageRightsToConfirm"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rights-to-confirm/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Places spread over the list of rights to confirm, for moving through it quickly. */
+        get: operations["markRightsToConfirm"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -21530,6 +21564,7 @@ export interface components {
              * @description Send it along when you confirm, so that nobody confirms more than was on the screen.
              */
             version: number;
+            why?: string | null;
         };
         SecretAsk: {
             /** @description True when somebody else may have the secret in use now. */
@@ -21583,32 +21618,25 @@ export interface components {
             by?: string | null;
             /** Format: date-time */
             finished_at?: string | null;
-        };
-        ImportedRight: {
-            /** Format: uuid */
-            id: string;
-            /** Format: uuid */
-            holder_id: string;
-            holder: string;
-            /** Format: uuid */
-            person_id: string;
-            person: string;
-            rights: string[];
-            /** Format: date */
-            ends_on?: string | null;
+            /** Format: int64 */
+            ready: number;
+            /** Format: int64 */
+            left_out: number;
         };
         ImportedRights: {
+            name: string;
             /** Format: int64 */
             ready: number;
             /** Format: date-time */
             as_of: string;
+            /** Format: int64 */
+            confirmed: number;
             /** Format: int64 */
             email_undecided: number;
             /** Format: int64 */
             other_clubs: number;
             /** Format: int64 */
             too_young: number;
-            rights: components["schemas"]["ImportedRight"][];
         };
         ConfirmImported: {
             /** Format: int64 */
@@ -21622,6 +21650,24 @@ export interface components {
             confirmed: number;
             /** Format: int64 */
             left: number;
+        };
+        OpenRight: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            holder_id: string;
+            holder: string;
+            /** Format: uuid */
+            person_id: string;
+            person: string;
+            rights: string[];
+            /** Format: date */
+            ends_on?: string | null;
+            club?: string | null;
+            why: string;
+        };
+        OpenRights: components["schemas"]["ListPlace"] & {
+            rows: components["schemas"]["OpenRight"][];
         };
     };
     responses: never;
@@ -53434,6 +53480,8 @@ export interface operations {
             query?: {
                 /** @description The `person_id` of the last one you have. */
                 after?: string;
+                /** @description `true` leaves out the rights that can be confirmed together with the others of their import, which `listImportsWithRights` counts. */
+                apart?: boolean | null;
             };
             header?: never;
             path?: never;
@@ -54104,9 +54152,7 @@ export interface operations {
     };
     readImportedRights: {
         parameters: {
-            query?: {
-                after?: string;
-            };
+            query?: never;
             header?: never;
             path: {
                 id: string;
@@ -54197,6 +54243,146 @@ export interface operations {
             };
             /** @description It does not fit with how things are now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pageRightsToConfirm: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenRights"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    markRightsToConfirm: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListMarks"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

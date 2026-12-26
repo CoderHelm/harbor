@@ -489,6 +489,8 @@ fn people_routes() -> OpenApiRouter<App> {
         .routes(routes!(crate::emails::change))
         .routes(routes!(crate::emails::to_confirm, crate::emails::confirm))
         .routes(routes!(crate::unconfirmed::imports))
+        .routes(routes!(crate::unconfirmed::page))
+        .routes(routes!(crate::unconfirmed::marks))
         .routes(routes!(crate::unconfirmed::read, crate::unconfirmed::confirm))
         .routes(routes!(crate::unconfirmed::here))
         .routes(routes!(people::add_note))

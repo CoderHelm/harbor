@@ -554,7 +554,8 @@ async fn decide_ties(db: &mut PgConnection, batch: Uuid, by: &Value, rows: Vec<(
         }
     }
     family::sure(db, &quiet).await?;
-    family::confirm_ties(db, by, &told_now, &json!({ "reason": CAME, "with_id": batch })).await
+    family::confirm_ties(db, by, &told_now, &json!({ "reason": CAME, "with_id": batch })).await?;
+    Ok(())
 }
 
 /// One line of the log, for `log`.

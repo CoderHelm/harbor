@@ -17,6 +17,8 @@ use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
 use crate::family;
 use crate::people::{self, Profile};
+use crate::people_find::looked_after_by;
+use crate::unconfirmed::{self, as_it_came, why};
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct EmailFields {
@@ -203,6 +205,8 @@ pub struct RightToConfirm {
     pub name: String,
     pub rights: Vec<String>,
     pub ends_on: Option<NaiveDate>,
+    /// What stands in the way of confirming it as it is: `email`, `child` or `club`, as in `pageRightsToConfirm`. Null when nothing does.
+    pub why: Option<String>,
 }
 
 /// Somebody with something that nobody at the club has decided about: an email, when they act or pay for others, or a right.
@@ -231,6 +235,8 @@ pub struct EmailToConfirm {
 pub struct EmailsFind {
     /// The `person_id` of the last one you have.
     pub after: Option<Uuid>,
+    /// `true` leaves out the rights that can be confirmed together with the others of their import, which `listImportsWithRights` counts.
+    pub apart: Option<bool>,
 }
 
 const PAGE: usize = 100;
@@ -243,25 +249,29 @@ const PAGE: usize = 100;
 pub async fn to_confirm(State(app): State<App>, caller: Caller, Query(q): Query<EmailsFind>) -> Result<Json<Vec<EmailToConfirm>>> {
     let mine = in_both(caller.clubs("people.write")?, caller.clubs("people.read")?);
     let open = "NOT r.confirmed AND r.rights <> '{}' AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL))";
+    let mut db = app.pool.acquire().await?;
+    let others = unconfirmed::others(&mut db, &mine).await?;
+    let (why, mine_too) = (why!("$3::uuid[]"), looked_after_by!("$1::uuid[]"));
+    let shown = format!("{open} AND NOT ($4 AND EXISTS (SELECT 1 FROM platform.import_record i WHERE {}) AND {why} = 'ready')", as_it_came!());
     let sql = format!(
         "WITH found AS (SELECT p.id, p.first_name, p.last_name, p.birth_date, people.undecided_emails(p.id) AS emails, people.from_a_program(p.id) AS from_a_program,
              people.acts_for(p.id) AS acts, people.pays_for(p.id) AS pays
-           FROM people.person p WHERE people.at_clubs(p.id, $1) AND (p.id = $2 OR p.status = 'active' AND (
-             EXISTS (SELECT 1 FROM people.relationship r WHERE r.from_person_id = p.id AND {open})
+           FROM people.person p WHERE ($1::uuid[] IS NULL OR EXISTS (SELECT 1 FROM people.listed r WHERE r.id = p.id AND {mine_too})) AND (p.id = $2 OR p.status = 'active' AND (
+             EXISTS (SELECT 1 FROM people.relationship r JOIN people.person f ON f.id = r.from_person_id WHERE r.from_person_id = p.id AND {shown})
              OR EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND c.ended_at IS NULL
                  AND NOT EXISTS (SELECT 1 FROM people.email_decision d WHERE d.person_id = p.id AND d.email = lower(c.value)))
                AND (people.acts_for(p.id) <> '{{}}' OR people.pays_for(p.id) <> '{{}}'))))
          SELECT f.id AS person_id, f.first_name || ' ' || f.last_name AS name, f.birth_date, f.emails, f.from_a_program,
-           (SELECT coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'version', r.version, 'person_id', o.id, 'name', o.first_name || ' ' || o.last_name, 'rights', r.rights, 'ends_on', r.ends_on)
+           (SELECT coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'version', r.version, 'person_id', o.id, 'name', o.first_name || ' ' || o.last_name, 'rights', r.rights, 'ends_on', r.ends_on, 'why', nullif({why}, 'ready'))
                ORDER BY o.first_name, r.id), '[]') FROM people.relationship r JOIN people.person o ON o.id = r.to_person_id
-             WHERE r.from_person_id = f.id AND {open} AND people.at_clubs(o.id, $1)) AS rights,
+             WHERE r.from_person_id = f.id AND {shown} AND people.at_clubs(o.id, $1)) AS rights,
            ARRAY(SELECT o.first_name || ' ' || o.last_name FROM people.person o WHERE o.id = ANY(f.acts) AND people.at_clubs(o.id, $1) ORDER BY 1) AS acts_for,
            ARRAY(SELECT o.first_name || ' ' || o.last_name FROM people.person o WHERE o.id = ANY(f.pays) AND people.at_clubs(o.id, $1) ORDER BY 1) AS pays_for
          FROM found f WHERE f.id IS DISTINCT FROM $2
            AND ($2 IS NULL OR (NOT f.from_a_program, f.last_name, f.first_name, f.id) > (SELECT NOT l.from_a_program, l.last_name, l.first_name, l.id FROM found l WHERE l.id = $2))
          ORDER BY NOT f.from_a_program, f.last_name, f.first_name, f.id LIMIT {PAGE}"
     );
-    Ok(Json(sqlx::query_as(crate::db::fixed(sql)).bind(mine).bind(q.after).fetch_all(&app.pool).await?))
+    Ok(Json(sqlx::query_as(crate::db::fixed(sql)).bind(mine).bind(q.after).bind(others).bind(q.apart.unwrap_or(false)).fetch_all(&mut *db).await?))
 }
 
 /// The clubs that are in both.

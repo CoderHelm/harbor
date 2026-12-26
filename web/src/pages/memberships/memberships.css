@@ -7,7 +7,6 @@ form:has(.outcome) > footer > .link { flex: 0 1 auto; align-self: center; margin
 .planned li { display: flex; justify-content: space-between; gap: 16px; } .planned li + li { margin-top: 12px; } .planned button { flex: none; align-self: start; }
 .plain-rows li { padding: 14px 0; border-bottom: 1px solid var(--line); } .plain-rows.stacked > li { display: block; } .stacked small { display: block; }
 .log s { color: var(--mute); } .log.headed tbody th { overflow-wrap: break-word; } .log.headed tbody th small { overflow-wrap: anywhere; }
-.scrolls { max-height: min(320px, 40vh); margin: 0 0 16px; padding-right: 12px; overflow-y: auto; border-block: 1px solid var(--line); } .scrolls li:last-child { border-bottom: 0; }
 .pick { max-width: 480px; } .why { margin-top: 24px; }
 .join { display: grid; gap: 28px; max-width: 640px; }
 .plans label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); cursor: pointer; } .plans legend + label { border-top: 1px solid var(--ink); }

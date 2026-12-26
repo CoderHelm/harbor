@@ -6,7 +6,7 @@ import { count, date, many } from "../format";
 import { useKept } from "../kept";
 import { Button, Empty, Failed, Field, Loading, More, Page, Section, TextButton, Tick, toast } from "../ui";
 import { EmailChange } from "./email-change";
-import { FromImports } from "./imported-rights";
+import { FromImports, inTheWay, useImports } from "./imported-rights";
 import { list, seen } from "./memberships/data";
 import { can } from "./memberships/household";
 import { Ask, useSave, wrongIn } from "./memberships/saving";
@@ -16,7 +16,7 @@ import "./move.css";
 type One = Schemas["EmailToConfirm"];
 type Right = Schemas["RightToConfirm"];
 type Refused = Schemas["EmailProblem"] & { name: string };
-const lookAt = (after?: string) => ask(api.GET("/v1/emails-to-confirm", { params: { query: { after } } }));
+const lookAt = (after?: string) => ask(api.GET("/v1/emails-to-confirm", { params: { query: { after, apart: true } } }));
 
 const may = (p: One, r: Right) => `${p.name} may ${can(r.rights)} for ${r.name}${r.ends_on ? ` until ${date(r.ends_on)}` : ""}.`;
 function does(p: One) {
@@ -39,6 +39,7 @@ export function EmailsToConfirm() {
     queryKey: ["emails-to-confirm", "all"], initialPageParam: undefined as string | undefined, refetchOnMount: "always",
     queryFn: ({ pageParam }) => lookAt(pageParam), getNextPageParam: (last) => (last.length === 100 ? last.at(-1)?.person_id : undefined),
   });
+  const imports = useImports();
   const rows = q.data?.pages.flat() ?? [];
   const still = (r: One) => { const was = on[r.person_id]; return was && shown(was) === shown(r) ? was : undefined; };
   const chosen = rows.flatMap((r) => still(r) ?? []);
@@ -70,7 +71,7 @@ export function EmailsToConfirm() {
               <th scope="row">
                 <Tick label={r.emails.length ? r.emails.join(", ") : r.name} checked={Boolean(still(r))} onChange={(e) => tick(r, e.target.checked)} />
                 <small><Link className="link" to={`/members/${r.person_id}`}>{r.name}</Link>, {r.birth_date ? `born ${date(r.birth_date)}` : "no birth date"}. {does(r)}</small>
-                {r.rights.map((x) => <small key={x.id}>Nobody has confirmed that {may(r, x)} <TextButton aria-label={`End what ${r.name} may do for ${x.name}`} onClick={() => setEnd({ of: r, right: x })}>End it</TextButton></small>)}
+                {r.rights.map((x) => <small key={x.id}>Nobody has confirmed that {may(r, x)} {inTheWay(x.why) && `${inTheWay(x.why)}.`} <TextButton aria-label={`End it: what ${r.name} may do for ${x.name}`} onClick={() => setEnd({ of: r, right: x })}>End it</TextButton></small>)}
                 {on[r.person_id] && !still(r) && <small className="problem" role="status">This changed since you ticked it. Look at it again.</small>}
               </th>
               <td className="right">{r.emails.length > 0 && <TextButton aria-label={`Change the email of ${r.name}`} onClick={() => setChange(r.person_id)}>Change</TextButton>}</td>
@@ -83,8 +84,8 @@ export function EmailsToConfirm() {
   return (
     <Page title="Emails and rights" about="These members act or pay for others, with an email or a right that nobody here has confirmed. Until somebody does, they may do nothing for the others.">
       {refused.length > 0 && !asking && <NotConfirmed all={refused} />}
-      <FromImports onDone={again} />
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={5} /> : !rows.length ? !refused.length && <Empty title="Everything is confirmed" /> : (
+      {imports.error ? <Failed error={imports.error} again={() => imports.refetch()} /> : imports.data && imports.data.length > 0 && <FromImports all={imports.data} />}
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data || !imports.data && !imports.error ? <Loading rows={5} /> : !rows.length ? !refused.length && imports.data?.length === 0 && <Empty title="Everything is confirmed" /> : (
         <>
           {table("Look at these first. A key, a feed or a script brought them", rows.filter((r) => r.from_a_program))}
           {table(rows.some((r) => r.from_a_program) ? "The others" : "Members", rows.filter((r) => !r.from_a_program))}
