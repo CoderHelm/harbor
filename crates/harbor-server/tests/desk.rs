@@ -252,6 +252,43 @@ async fn nobody_is_stopped_before_the_days_of_grace_are_over(pool: PgPool) {
     assert_eq!(card().await["decision"]["reason"], "owes", "the same with fresh settings");
 }
 
+/// The door goes by the same days as the steps for a debt, and asks nobody for what the club or the provider has to settle.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_is_stopped_for_a_card_the_provider_did_not_ask_for(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    member(db, p.ada, &[p.ada], p.club, p.plan, "active").await;
+    let a = account(db, p.ada, p.club).await;
+    let rule = json!({ "club_id": p.club, "owes_limit_minor": 0, "code_seconds": 30, "allow_list_hours": 24, "guest_passes_month": 2, "version": 0 });
+    assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule)).await.status, 200);
+    bill(db, a, 4_500, -10).await;
+    let sql = async |sql: &str| sqlx::query(sqlx::AssertSqlSafe(sql.to_string())).bind(a).execute(db).await.unwrap().rows_affected();
+    sql("INSERT INTO billing.provider_account (id, club_id, provider, kinds, key_name, settings, state) SELECT gen_random_uuid(), club_id, 'demo', '{card}', 'one', '{}', 'on' FROM billing.account WHERE id = $1").await;
+    sql("INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind, is_default) VALUES (gen_random_uuid(), $1, 'demo', 'tok_good', 'card', true)").await;
+    let card = async || p.staff.get(&format!("/v1/desk/people/{}?club_id={}", p.ada, p.club)).await.body;
+    let reason = async || card().await["decision"]["reason"].as_str().unwrap().to_string();
+    assert_eq!(reason().await, "owes");
+
+    sql("INSERT INTO billing.provider_refusal (id, provider_account_id, said, began_at) SELECT gen_random_uuid(), o.id, 'No such key.', now() - interval '9 days' FROM billing.provider_account o JOIN billing.account a ON a.club_id = o.club_id WHERE a.id = $1").await;
+    let said = card().await;
+    assert_eq!(
+        (&said["decision"]["reason"], &said["payers"][0]["overdue_minor"]),
+        (&json!("ok"), &json!(4_500)),
+        "the provider refuses the club, and it is shown"
+    );
+    let ends = "UPDATE billing.provider_refusal SET ended_at = now(), ended_by = '{}' WHERE $1::uuid IS NOT NULL";
+    assert_eq!(sql(ends).await, 1);
+    assert_eq!(reason().await, "ok", "those days are no days of grace");
+    assert_eq!(sql("UPDATE billing.provider_refusal SET began_at = now() - interval '2 days' WHERE $1::uuid IS NOT NULL").await, 1);
+    assert_eq!(reason().await, "owes", "enough days are left without them");
+
+    sql("INSERT INTO billing.payment (id, club_id, account_id, method_id, how, amount_minor, currency, state, cause, actor) SELECT gen_random_uuid(), a.club_id, a.id, m.id, 'card', 4500, 'USD', 'missed', 'staff', '{}' FROM billing.account a JOIN billing.payment_method m ON m.account_id = a.id WHERE a.id = $1").await;
+    sql("INSERT INTO billing.payment_failure (id, payment_id, account_id, method_id, kind, code, cause, next) SELECT gen_random_uuid(), id, account_id, method_id, 'refused', 'refused', 'unknown', 'person' FROM billing.payment WHERE account_id = $1").await;
+    assert_eq!(reason().await, "ok", "somebody has to look at it first");
+    assert_eq!(sql("UPDATE billing.payment_failure SET lifted_at = now(), lifted_by = '{}' WHERE account_id = $1").await, 1);
+    assert_eq!(reason().await, "owes");
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn of_a_bill_in_parts_only_the_parts_that_were_due_count(pool: PgPool) {
     let p = place(pool).await;
