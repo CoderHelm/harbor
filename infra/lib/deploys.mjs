@@ -61,7 +61,7 @@ function parts({ name, id, making }) {
       // AWS's own things that a database and a firewall start from.
       arn("rds", "*pg:default.*"), arn("rds", "og:default:*"), arn("wafv2", "global/managedruleset/*/*"),
     ],
-    buckets: [bucket(`${name}-release-*`), bucket(`${name}-files-*`)],
+    buckets: [bucket(`${name}-release-*`), bucket(`${name}-files-*`), bucket(`${name}-kept-*`)],
     roles: iam(`role/${name}-*`),
     tagged, newlyTagged,
     always: [
@@ -105,6 +105,8 @@ function service(stage) {
   const at = forStage(stage), p = parts(at);
   return policy(
     allow(["lambda", "sqs", "sns", "events", "logs", "cloudwatch", "rds", "wafv2", "cloudfront", ...(at.id === "Hosted" ? ["ses"] : [])].map((s) => `${s}:*`), p.named),
+    // How this stack's email is sent and where it is told what came back. Not the sending.
+    allow(["ses:*Configuration*", "ses:*ag*"], arn("ses", `configuration-set/${at.name}`)),
     // The buckets themselves, and of what is in them only the program and the template.
     allow(["s3:CreateBucket", "s3:DeleteBucket*", "s3:GetBucket*", "s3:Get*Configuration", "s3:List*", "s3:PutBucket*", "s3:Put*Configuration", "s3:*agResource"], p.buckets),
     allow("s3:GetObject", [bucket(`${at.name}-release-*/*`), bucket("harbor-install-${AWS::AccountId}-*/*")]),
@@ -121,6 +123,7 @@ function service(stage) {
 
 /** What a role inside the stack can do at most. The product's own limit, without the parts for updating itself, for one stack by its name. */
 function partsLimit(stage) {
+  // A club sends from any address it proved to be its own. These stacks share an account, so hosted sends from its one address and the demo from none.
   const { name, id, making } = forStage(stage);
   // Some of it is only for a server with many teams.
   const all = access().Boundary.Properties.PolicyDocument.Statement.map((s) => (!s["Fn::If"] ? s : stage === "hosted" ? s["Fn::If"][1] : null)).filter(Boolean);
@@ -136,7 +139,7 @@ function partsLimit(stage) {
   const teams = stage === "hosted" ? [
     // Giving a pool the tag would make it Harbor's, so never one that another stack made.
     { Effect: "Deny", Action: "cognito-idp:TagResource", Resource: "*", Condition: { Null: { "aws:ResourceTag/aws:cloudformation:stack-name": "false" }, StringNotEquals: { "aws:ResourceTag/aws:cloudformation:stack-name": name } } },
-    allow("ses:SendEmail", arn("ses", "identity/${HostedHost}")),
+    allow("ses:SendEmail", [arn("ses", "identity/${HostedHost}"), arn("ses", `configuration-set/${name}`)]),
   ] : [];
   return policy(...here, secret, ...teams);
 }

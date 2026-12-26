@@ -689,6 +689,7 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 return Err(Error::conflict("Say first whether the provider collected this payment. Until then nobody knows whether it is paid."));
             }
             over_by(tx, id, &caller.actor(), said).await?;
+            payments::news_is_read(tx, id).await?;
             if next == "stop" {
                 // Only this payer agreed again, at whichever club, and nobody else with the same account.
                 sqlx::query("UPDATE billing.payment_method SET finished = NULL, finished_cause = NULL, version = version + 1, updated_at = now() WHERE id = ANY (billing.same_card($1)) AND finished = 'stop'")

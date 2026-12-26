@@ -357,7 +357,7 @@ test("prices are one row a product, and the clubs without one are named", async 
 
 test("what is for every club stands above what is for some of them", async ({ page }) => {
   await world(page);
-  for (const path of ["/rules", "/paperwork"]) {
+  for (const path of ["/rules", "/kept"]) {
     await page.goto(path);
     await expect(page.locator(".row:not(.wait)").first()).toContainText("Every club");
   }
@@ -634,6 +634,60 @@ test("whatever a club waits for has its words, also where only that waits", asyn
   const says = await page.locator('.row:not(.wait) [data-col="first"]').allTextContents();
   expect(kinds.filter((_, n) => !says[n]!.startsWith("2 "))).toEqual([]);
   expect(new Set(says).size).toBe(kinds.length);
+});
+
+test("the filters keep to one line, and fold into a button where the line is too short", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  const lists = [
+    ["/members", ["status:none:ended", "joined:from:2001-01-01", "age:over:3", "age:under:98", "club_id:any:club-0-3,club-0-4"]],
+    ["/owed", ["late_days:over:1", "owes:over:100", "told_on:from:2020-01-01", "club_id:any:club-0-3,club-0-4"]],
+    ["/invoices", ["issued_on:from:2020-01-01", "due_on:from:2020-01-01", "total:over:100", "club_id:any:club-0-3,club-0-4"]],
+  ] as const;
+  const filters = page.getByRole("group", { name: "Filters", exact: true }), folded = filters.getByRole("button", { name: "Filter 4" });
+  const looks = async (what: string) => {
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    await expect.poll(() => page.locator(".tool-row").first().evaluate((bar) => {
+      const box = bar.getBoundingClientRect(), beside = document.querySelector("#beside > .panel")?.getBoundingClientRect(), end = beside ? Math.min(box.right, beside.left) : box.right, all = [...bar.querySelectorAll(".conditions > :not(.pop), .right-tools button, .search-in")].filter((e) => e.getClientRects().length).map((e) => e.getBoundingClientRect());
+      const line = [...bar.querySelectorAll(".conditions > :not(.pop)")].map((e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2));
+      return { cut: all.filter((r) => r.left < box.left || r.right > end + 0.5).length, lines: Math.max(...line) - Math.min(...line) < 4 ? 1 : 2 };
+    }), what).toEqual({ cut: 0, lines: 1 });
+  };
+  for (const [path, where] of lists) {
+    const query = `${path}?own=1${where.map((w) => `&where=${encodeURIComponent(w)}`).join("")}`;
+    for (const width of [1440, 1024, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(query);
+      await looks(`${path} at ${width}`);
+      if (width === 390) await expect(folded).toBeVisible();
+      // An invoice opens as a page of its own, and on a phone a panel takes the whole screen.
+      if (width === 390 || path === "/invoices") continue;
+      await page.locator(".row:not(.wait)").first().click();
+      await expect(panel(page)).toBeVisible();
+      await looks(`${path} at ${width} with the panel`);
+      await page.screenshot({ path: `shots/big-filters${path.replace("/", "-")}-${width}.png` });
+    }
+  }
+  // Each is changed and taken away in the list behind the button, and the focus comes back to it.
+  await folded.click();
+  const all = page.getByRole("dialog", { name: "Filters of this list" });
+  await expect(all.getByRole("button", { name: /^Remove / })).toHaveCount(4);
+  expect(await problems(page)).toEqual([]);
+  await all.getByRole("button", { name: /^Date/ }).click();
+  await page.keyboard.press("Escape");
+  await expect(all).toBeVisible();
+  await all.getByRole("button", { name: "Remove Date" }).click();
+  const three = filters.getByRole("button", { name: "Filter 3" });
+  await expect(three).toBeFocused();
+  await three.click();
+  await all.getByRole("button", { name: "Add a filter" }).click();
+  await expect(page.getByRole("dialog", { name: "Add a filter" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(three).toBeFocused();
+  // On a wide screen they stand open again.
+  await page.setViewportSize({ width: 1728, height: 900 });
+  await expect(filters.getByRole("button", { name: "Remove Due" })).toBeVisible();
+  await filters.getByRole("button", { name: "Save as a view" }).click();
+  await expect(page.getByRole("dialog", { name: "Save as a view" })).toBeVisible();
 });
 
 test("an amount is asked for in the currency its filter names", async ({ page }) => {
