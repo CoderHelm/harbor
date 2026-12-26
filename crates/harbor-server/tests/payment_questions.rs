@@ -427,7 +427,7 @@ mod s3 {
             .build();
         let app = Router::new().fallback(serve).with_state(kept.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
-        (Files::Bucket { client: aws_sdk_s3::Client::from_conf(config), bucket: "files".into(), lists: true }, kept)
+        (Files::Bucket { client: aws_sdk_s3::Client::from_conf(config), bucket: "files".into(), kept: "files".into(), lists: true }, kept)
     }
 }
 

@@ -15,7 +15,7 @@ Staff use this all day, often with someone standing in front of them. It should 
 - **Frame.** A menu at the left with the areas and their pages, and one thin bar on top with the club somebody works in, the search, what waits for approval, and the account. The settings have a menu of their own, with a search. The menu can be folded, starts folded on a tablet except in the settings, and is behind a button on a phone. It shows only what somebody may open. Every page is one line in `web/src/areas.tsx`; the menu, the search and the addresses all read it.
 - **Choosing.** Whatever can be long, such as clubs, coaches and classes, is found by typing. A list to pick from is only for a few things that never grow.
 - **Type.** One family, Inter. A page title is 20 pixels, a section title 14, text 14 with a mouse and 15 on a phone, and small text 13. Nothing is smaller, and nothing is bolder than 600. Digits have equal widths, so money, dates and counts line up.
-- **Color.** Neutral greys, defined once for light and once for dark in `web/src/styles.css`. Blue is for links and for the button that moves money or finishes a job. Red is for a problem, in words. There is no other color, and a status is always a word.
+- **Color.** Neutral greys, defined once for light and once for dark in `web/src/styles.css`. Blue is for links and for the button that moves money or finishes a job. Red is for a problem, in words. Green is only the answer at the front desk. There is no other color, and a status is always a word.
 - **Rows.** A list is plain rows: a bold first line, a quiet second one, a thin line between. Facts are a label and a value. A box with a border is only for one thing that needs doing now.
 - **Space.** A page uses the whole window beside the menu. Space and a black line separate sections, not boxes.
 - **Buttons.** One black button on a page, for its main action.
@@ -42,7 +42,6 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Products, Prices | Prices | built |
 | Products, Discounts | Discounts, codes and other price rules | built |
 | Products, Policies | Freezes, cancellations, unpaid balances, bookings | built |
-| Products, Paperwork | Documents, forms, signature rules | built |
 | Approvals | What waits for a second person, releases, and a calendar of what goes out when | built |
 | Settings, Club hours | Where each club is, when it is open and how to reach it | built |
 | Products, Images | The image library, each image with words for people who cannot see it | built |
@@ -50,7 +49,16 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Settings, Move data | Bring files, check, preview, load, reconcile, take data out | built |
 | Settings, Activity | The audit log in words | built |
 | Settings, Updates | The running version and the next one | built |
-| Front desk | Scan, see, sell, let in | |
+| Front desk | Scan, see, let in or turn away, sell, count the drawer | built |
+| Front desk, Check-ins | Who came in, and who was not let in | built |
+| Front desk, Sales | Receipts, returns and cash drawers | built |
+| Front desk, Stock | What is sold, counts, deliveries and what is running low | built |
+| Members, Signatures | Who still has to sign, the texts, letters and what must be signed | built |
+| Signing | What a member or a parent signs, on their own phone or at the desk | built |
+| Settings, Access and doors | Entry rules, desks, doors and machines | built |
+| Members, Messages | What was sent and what did not arrive, every kind of message with its text, and how each club writes | built |
+| Stop news | What a link under news opens, without signing in | built |
+| Settings, Webhooks | Addresses, their deliveries and each try | built |
 | Calendar | The day and the week, moving classes, rosters and check in | built |
 | Calendar, Edit the usual week | Classes that repeat, made weeks ahead, published after a look at what changes | built |
 | Calendar, Programs | Seasons, lessons, camps and leagues with enrollment and waitlists | built, payment comes with billing |
@@ -66,12 +74,11 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Billing, Payouts | What the provider paid out and what was brought to the bank, against the payments in it | built |
 | Settings, Billing setup | Numbering, tax, accounts, the payment provider, the steps when somebody owes, bills to companies, and the export | built |
 | Settings, Tax and account codes | Which income account and tax category a sale belongs to | built |
-| Settings, Automatic messages | What is sent, and what sets it off | built |
 | Settings, Staff and Roles | Who may come in, what each role can do, and a check of what one person can do and why | built |
 | Settings, Sign in | Company directories, two step, how long a sign-in lasts | built |
 | Settings, API keys | Keys for other programs | built |
 | Your account | Your role, how you sign in, and where you are signed in | built |
-| Settings, the rest | Clubs, webhooks | |
+| Settings, the rest | Clubs | |
 
 ## Changing a membership
 

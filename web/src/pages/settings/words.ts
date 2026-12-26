@@ -1,9 +1,10 @@
 import type { Schemas } from "../../api";
+import { money } from "../../format";
 import { right } from "./rights";
 
 type Entry = Schemas["AuditEntry"];
-type Given = { role: string; clubs: string[] | null };
-const roles = (v: unknown) => (v as Given[] | undefined)?.map((g) => `${g.role}, ${g.clubs?.join(" and ") ?? "all clubs"}`).join("; ") || "no role";
+type Given = { role: string; clubs: string[] | null; regions?: string[] };
+const roles = (v: unknown) => (v as Given[] | undefined)?.map((g) => `${g.role}, ${g.clubs ? [...g.clubs, ...(g.regions ?? [])].join(" and ") : "all clubs"}`).join("; ") || "no role";
 
 /** What was done to staff, roles, keys and sign-in, in words. */
 export function done(e: Entry): string | undefined {
@@ -37,6 +38,16 @@ export function done(e: Entry): string | undefined {
     case "provider.removed": return `Removed sign-in with ${name}`;
     case "group_rule.added": return `Gave a group in ${name} a role`;
     case "group_rule.removed": return `Took a role from a group in ${name}`;
+    case "group_rule.gained_clubs": return `Moved clubs, so a group in ${name} has a role at more of them`;
+    case "group_rule.lost_clubs": return `Moved clubs, so a group in ${name} has a role at fewer of them`;
+    case "staff.gained_clubs": return `Moved clubs, so ${name} has a role at more of them`;
+    case "staff.lost_clubs": return `Moved clubs, so ${name} has a role at fewer of them`;
+    case "region.added": return `Added the region ${name}`;
+    case "region.changed": return `Changed the region ${name}`;
+    case "region.removed": return `Deleted the region ${name}`;
+    case "club_set.added": return `Added ${name}, a set of clubs`;
+    case "club_set.changed": return `Changed ${name}, a set of clubs`;
+    case "club_set.removed": return `Deleted ${name}, a set of clubs`;
     case "role.added": return `Added the role ${name}`;
     case "role.changed": return `Changed the role ${name}`;
     case "role.removed": return `Deleted the role ${name}`;
@@ -47,6 +58,8 @@ export function done(e: Entry): string | undefined {
     case "team.emptied": return "Took the invented people out";
     case "team.restored": return "Put this organization back to an earlier day";
     case "key.made": return `Added the API key ${name}`;
+    case "drawer.opened": return "Opened a cash drawer";
+    case "drawer.closed": return "Counted a cash drawer";
     case "key.revoked": return `Turned off the API key ${name}`;
   }
   return undefined;
@@ -58,10 +71,23 @@ export function detail(e: Entry): string[] {
   if (e.action === "staff.invited") return [roles(after.roles)];
   if (e.action === "staff.changed" && "roles" in after) return [`${roles(before.roles)}, now ${roles(after.roles)}`];
   if (e.action === "sign_in.rule_changed") return [`Emergency administrator: ${after.emergency ?? "nobody"}`];
+  if (/^(staff|group_rule)\.(gained|lost)_clubs$/.test(e.action)) {
+    const what = (e.after ?? e.before) as unknown as { role: string; clubs: string[]; region: string };
+    return [`${what.role} at ${what.clubs.join(", ")}, through ${what.region}`];
+  }
+  if (e.action === "region.changed" || e.action === "club_set.changed") {
+    const [was, now] = [(before.clubs ?? []) as string[], (after.clubs ?? []) as string[]];
+    const [more, less] = [now.filter((c) => !was.includes(c)), was.filter((c) => !now.includes(c))];
+    return [...(more.length ? [`Now in it: ${more.join(", ")}`] : []), ...(less.length ? [`No longer in it: ${less.join(", ")}`] : [])];
+  }
   if (e.action === "role.changed") {
     const [was, now] = [(before.permissions ?? []) as string[], (after.permissions ?? []) as string[]];
     const [more, less] = [now.filter((p) => !was.includes(p)), was.filter((p) => !now.includes(p))];
     return [...(more.length ? [`Can now: ${more.map(right).join(", ")}`] : []), ...(less.length ? [`Can no longer: ${less.map(right).join(", ")}`] : [])];
+  }
+  if (e.action === "drawer.closed") {
+    const off = Number(after.amount_minor) - Number(before.amount_minor);
+    return off ? [`${money(Math.abs(off), String(after.currency))} ${off < 0 ? "short" : "over"}`, ...(typeof after.reason === "string" ? [after.reason] : [])] : ["It matched"];
   }
   return [];
 }

@@ -13,7 +13,6 @@ The guide is [Signing in](../sign-in.md). This is what holds.
 - **Client secrets** are sealed before they leave the API and kept encrypted where only the directory function can read them. That function sends a secret only to the addresses that were checked with it, over TLS, to public addresses, and follows no redirect.
 - **Roles by club.** A role is a named list of permissions, held for every club or for named ones. A test asks every route as people with and without the permission, and as someone who has it at one club only. It fails when [a route](../routes.md) does not say what it needs.
 - **Nobody can raise their own rights,** or give anyone what they do not hold. The database refuses to lose the last administrator, also when two are removed at the same moment.
-- **Members.** A separate OpenID Connect provider. A member's login can never open the back office.
 - **Systems.** API keys with named permissions, clubs and an end date, shown once and stored as a hash. A key can never decide who comes in.
 
 A staff session is a random value in a cookie that scripts cannot read, sent only to the same site, and stored as a hash. It is a new one at every sign in. It locks without use, ends after twelve hours at most, and the directory is asked about the person every hour. The most serious actions need a sign in from the last ten minutes. Changes made with a session must also carry a header that another site cannot send.
@@ -25,15 +24,68 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - Card and bank account numbers are never accepted. Imports refuse anything that looks like one.
 - Logs carry ids and never names, emails, phone numbers, tokens or request bodies.
 - Events carry ids only.
+- **Entry codes** change every 30 seconds and are signed. A door holds only the public half of the key, so a stolen machine cannot make a code.
+- **Machines** have their own key for one club. The allow list they keep for when the link is down holds card fingerprints and no names, is signed, and runs out within a day unless the club says otherwise.
+- **Links to sign** work for seven days, or an hour at the desk, and close half an hour after the last paper is signed. A link shows only what its signer may still sign for: it ends when a guardian's right ends or changes, or the child turns 18. Harbor emails it and shows it to nobody else. When staff copy one to pass it on, the list and the paper say who did, and a club can switch that off.
+- **Who signs alone** needs a birth date that makes them an adult, or the word of staff on how they know.
+- **Ways to send messages** are added and switched by whoever manages settings, and not by whoever writes messages. Links to sign go only by email that a signed in person has approved for it, never through a program of your own. Everybody who runs Harbor is told of each change, by the ways that were in use before it.
+- **Messages** never hold an answer about health, a card number or a birth date. Words that staff write are escaped, and buttons lead only to pages that were set up. A link that does something for whoever holds it is taken out of what staff can read later.
+- **An address that came back or complained** is left alone until somebody says why it works again. Whoever texts STOP can only take it back themselves.
+- **What a desk sees** is its own club. It knows the people of that club, those whose plan opens every club, and whoever came in there in the last day. For those from another club it opens only what serves them at the door: name, photo, whether they may come in, and what this club asks them to sign. Their page, papers, health answers, cards and what they owe elsewhere stay shut.
+- **Money at the desk** goes back the way it came and no more than came in that way. Anything else needs the right to refund.
+- **What is shown once**, such as a secret or a link to sign, is not kept for a repeated request.
+- **Answers about health** need their own permission, and each opening of them is in the audit log.
+- **Webhooks** refuse private network addresses, both when saved and at each connection.
 - Files uploaded for an import are deleted after seven days. Refused rows keep the file, line, old id and reason, not the row.
 - Traffic is expected to arrive over TLS. Harbor marks its cookie secure unless it is told it runs on a developer's machine.
 - Responses set a strict content security policy. The back office loads nothing from another site.
+
+## Signed papers
+
+**What is kept.** The exact text with every name filled in, its fingerprint and that of the file, who signed, when, from which address and device, and how the link reached them. The database refuses to change any of it. A changed contract is a new version, and what was signed before stays as it was.
+
+**Who signed.**
+
+- A link alone proves that somebody could read a mailbox. A club can ask for a code as well: six digits, for ten minutes, five tries. Until it is typed in, the page shows only the name of the club, and it opens in that one browser. The code goes to the signer's email, so it stops a link that was passed on, and not somebody who can read that mailbox.
+- Signing on a screen is agreed to first, as a step of its own, with paper offered beside it. The words that were read and the time are kept. Whoever signed can save the copy at once, and gets a link to it by email when the club sends messages.
+- For a child, the signer says that they are a parent or guardian. A club can ask staff to write down what they saw before anybody signs. On the 18th birthday a guardian's signature stops counting, and the person signs for themselves.
+- One guardian's signature is enough. When the other does not agree, or a signature is in doubt, staff stop the paper from counting, with a reason. It is kept, and asked for again.
+- Two links open at once make one paper. A shared screen goes back to the desk by itself after signing or five minutes of nothing, and keeps nothing of the signer.
+- Links nobody made are counted for each address and refused after a few.
+
+**Who did what.** Every change leaves a line in the audit log, saved with the change itself. Its action names what happened, such as `pass.given`, `document.sent` or `block.lifted`, and the line says why where a reason was asked for, at which club, how much money, and what else it was about. When a parent signs, the parent is the one who did it and the child is the one it is about. Opening a signed paper, an attached file or an answer about health leaves a line too, and so does being refused one, once an hour for the same person and the same thing. No line holds an answer about health, a code or a key.
+
+**That nothing changed.** On AWS signed files lie in a bucket of their own, where the storage refuses to change one or delete it before its day. Each file is checked against its fingerprint whenever it is opened. The audit log holds both fingerprints, and is sealed every hour. Each seal covers the one before, with a copy in the same bucket. Harbor looks at old seals again every hour and tells you when a row was changed, added late or removed. `harbor check-audit` looks at all of them. The newest hour is not sealed yet.
+
+**How long.** Each kind of paper has its number of years, counted from the last of these: the day of the paper, the day it runs out, the end of the last membership, and the 18th birthday. The numbers Harbor starts with are not legal advice.
+
+**Deleting when a person asks.**
+
+- It takes the rights to change documents and settings, and a second member of staff who is signed in and agrees. A program can ask and cannot agree. Somebody who runs a club alone can do both.
+- What is past its time is deleted then. Staff see what stays and until when, and it goes by itself on its day.
+- Nothing goes while there is a hold for a claim, or while a bank asks about a payment of theirs or of whoever pays for them, since the signed paper may be the proof.
+- The database refuses to delete a paper early, and on AWS the storage does as well.
+- A line stays in the audit log: which kind of paper, its title and day, the fingerprint, when it went, who asked, who agreed and why. Nothing that was in it. The log is only added to, so its seals still fit.
+- A kind of paper can also be set to go by itself when its time is up. That is off when you begin.
+- Backups of the database are kept for 35 days on AWS, and a deleted paper is in them until then.
+
+**Files staff add.** The type is read from the content, and only PDF, JPEG and PNG of up to 4 MB are taken. Harbor decides what each file is, whatever its name or label says. It is sent to be saved, in a sandbox and with a name that fits its kind, so nothing in it runs at the address of Harbor. Photos are sent the same way, and a page can still show them as pictures. Taking a file off needs a reason. It is hidden at once and deleted after 30 days, and a hold or an open dispute keeps it longer. An identity paper or something about health can be marked private: it needs the right to read about health, and each look is in the audit log.
+
+**From the system before.** Papers signed there can be written down with their dates. They count, and each says for good in which system it was signed and who brought it in. The database refuses one that looks as though it was signed here: it has no text, no file, no signer known to Harbor and no agreement to sign on a screen. A club that has just moved in can choose a day until which a missing paper only reminds.
+
+**The limits.**
+
+- Uploaded files are not checked for viruses, and staff see that beside each one. A club can add a check: listen for `attachment.added` with a webhook, read the file with `GET /v1/attachments/{id}/file`, and take it off with `POST /v1/attachments/{id}/remove` and a reason when something is found. Somebody can open the file before the answer is there. The key for it needs the rights to read and change documents, and cannot read files marked as private. On AWS, Amazon GuardDuty can look at each new file under `documents/attachments/` in the bucket. Harbor does not read what it finds.
+- Files come from the same address as the back office, as a download that no browser runs, and not from an address of their own.
+- The lock on the storage can be lifted by an administrator of the AWS account who sets out to. Harbor itself has no right to.
+- A code goes by email only. There is no check of an identity paper and no qualified signature.
+- Papers written down from before have no scan of the old paper beside them. Add it as a file.
 
 ## The install
 
 - **Every function has its own role** and can do only its own job. A boundary caps all of them, and the role that applies updates cannot loosen it.
 - **The database** is encrypted, has no public address and takes no password from Harbor: functions sign in with short lived passes. The program that serves requests cannot change the database's structure or edit the audit log and ledger.
-- **Buckets** are private, encrypted and refuse plain HTTP.
+- **Buckets** are private, encrypted and refuse plain HTTP. The one with signed papers and seals keeps every version and stays when the install is deleted.
 - **The account's number** is left out of the names people see in a new install. The signed addresses for uploads and downloads still carry an access key id, from which it can be worked out. Only someone who is signed in gets one.
 - **Requests** that did not come through the front door are refused.
 - **Releases** are built by a public workflow, with a signature and a build record that anyone can check. `install.sh` checks the signature before it runs anything. The installer and the updater check that the template is the one the release published, and the template pins the exact program by its hash. The updater itself does not check the signature.
@@ -44,13 +96,15 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - **Off unless asked for**, and refused where the database holds a real club or person. None of its routes exist in a normal install.
 - **A database for each visitor.** Which one a request or a job belongs to is decided in one place, from a secret cookie or a file name only the program writes. A session or API key of one copy is unknown in every other, and files are kept apart too.
 - **Who comes in cannot be changed.** Users, roles, sign-in, API keys and updates can be looked at. The program refuses every change to them, and the database of each copy does too.
-- **Nothing goes out.** A copy sends no events, takes no updates and calls nobody.
+- **Nothing goes out.** A copy sends no events, email, text messages or webhooks, takes no updates and calls nobody. The messages it would send are written down to be read there, in a state that no sender looks at and without their links. How messages leave cannot be changed there. A link to sign works only together with the cookie of the copy it was made in.
+- **Papers stay in the copy.** One that is signed there is not locked and goes with the copy. Photos of members and files from outside are refused.
 - **The program that answers visitors cannot make or remove databases.** Another one does, and it alone may.
 - **Limits** on copies, addresses, uploads and requests. An address is stored as a hash until its copy ends.
 
 ## Personal data
 
-- **Access.** A person's record can be exported.
+- **Access.** Everything Harbor holds about one person can be written out as one zip, with their signed papers and files. The tables come from the database itself, so a new one is never forgotten. It needs the right to read about health.
+- **Erasure.** Papers and files can be deleted, as said above.
 - **Children.** A child's record is visible to staff and to people with an explicit right over them.
 - **No reports home.** Harbor sends nothing to this project or anyone else.
 

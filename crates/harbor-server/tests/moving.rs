@@ -24,6 +24,11 @@ async fn an_export_loaded_elsewhere_exports_the_same(pool: PgPool) {
     let app = app(pool.clone());
     let done = run_folder(&app, &demo::tidewater(300, false, day()), "demo", false, &actor()).await.unwrap();
     assert_eq!((done.state.as_str(), sums(&done).4), ("done", 0), "{:?}", done.failure);
+    // What staff said about people without a birth date moves too: yes, no, and nothing said.
+    sqlx::query("UPDATE people.person p SET birth_date = NULL, adult_said = x.said FROM (SELECT id, (ARRAY[true, false, NULL])[row_number() OVER (ORDER BY id)] AS said FROM people.person ORDER BY id LIMIT 3) x WHERE p.id = x.id")
+        .execute(&pool)
+        .await
+        .unwrap();
     let (first, rows) = export::folder(&pool).await.unwrap();
     assert!(rows > 1_000);
 
@@ -38,8 +43,10 @@ async fn an_export_loaded_elsewhere_exports_the_same(pool: PgPool) {
     .unwrap();
     assert_eq!(number(&pool, "SELECT count(*) FROM memberships.membership").await, 0);
 
+    let said = "SELECT count(*) FILTER (WHERE adult_said) * 10 + count(*) FILTER (WHERE NOT adult_said) FROM people.person";
     let back = run_folder(&app, &first, "export", false, &actor()).await.unwrap();
     assert_eq!((back.state.as_str(), sums(&back).0, sums(&back).4), ("done", rows, 0), "{:?}", back.failure);
+    assert_eq!(number(&pool, said).await, 11);
     let (second, _) = export::folder(&pool).await.unwrap();
     for (name, bytes) in &first {
         assert!(second[name] == *bytes, "{name} differs");
@@ -66,7 +73,10 @@ async fn the_same_folder_twice_changes_nothing(pool: PgPool) {
 async fn work_done_in_harbor_is_kept_unless_told_otherwise(pool: PgPool) {
     let app = app(pool.clone());
     run_folder(&app, &folder(&[]), "one", false, &actor()).await.unwrap();
-    sqlx::query("UPDATE people.person SET preferred_name = 'Addie', version = version + 1 WHERE first_name = 'Ada'").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE people.person SET preferred_name = 'Addie', adult_said = true, version = version + 1 WHERE first_name = 'Ada'")
+        .execute(&pool)
+        .await
+        .unwrap();
     let newer = folder(&[("people", "id,first_name,last_name,birth_date\nP1,Adaline,Moss,1980-02-03\nP2,Benjamin,Moss,2016-05-06\n")]);
 
     let (_, plan) = preview_folder(&app, &newer, false).await.unwrap();
@@ -78,7 +88,8 @@ async fn work_done_in_harbor_is_kept_unless_told_otherwise(pool: PgPool) {
 
     let over = run_folder(&app, &newer, "three", true, &actor()).await.unwrap();
     assert_eq!((over.counts[1].updated, over.counts[1].kept, over.counts[1].same), (1, 0, 1));
-    assert_eq!(number(&pool, "SELECT count(*) FROM people.person WHERE first_name = 'Adaline'").await, 1);
+    // Files without the column take back nothing that staff said.
+    assert_eq!(number(&pool, "SELECT count(*) FROM people.person WHERE first_name = 'Adaline' AND adult_said").await, 1);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

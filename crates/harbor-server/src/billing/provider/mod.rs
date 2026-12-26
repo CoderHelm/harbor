@@ -11,6 +11,7 @@ pub(crate) use stripe::EVENTS as STRIPE_EVENTS;
 pub use demo::sign as sign_demo_notice;
 
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -687,7 +688,9 @@ fn in_time(what: &What) -> What {
 /// An error means that nothing was sent this time.
 pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask, gate: &Gate<'_>) -> anyhow::Result<Answer> {
     let ask = Ask { what: in_time(&ask.what), ..ask.clone() };
-    let said = asked(files, keys, &ask, gate).await;
+    // Its type ends here, so that the work around it does not grow with everything a provider's client is made of.
+    let asked: Pin<Box<dyn Future<Output = anyhow::Result<Answer>> + Send + '_>> = Box::pin(asked(files, keys, &ask, gate));
+    let said = asked.await;
     // A clear answer counts as being asked until it is recorded.
     if !said.as_ref().is_ok_and(|said| !settled(&ask.what, said).is_empty()) {
         gate.round_over(&ask.what).await;

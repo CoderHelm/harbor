@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{By, ItemAnswer, Kinds, Stored, by_code, covers, hold, ids_in, item, kind_of, known_links, names, reach, said, stored, title, who};
+use super::{By, ItemAnswer, Kinds, Stored, by_code, covers, hold, ids_in, item, kind_of, known_links, names, reach, said, still_written, stored, title, who};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
@@ -72,6 +72,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     let tx = &mut change.tx;
     let kinds = by_code(tx).await?;
     let kind = kind_of(&kinds, &body.kind)?;
+    still_written(&kind.code, kind.ended)?;
     let mut values = kind.start();
     let sent = shaped(&kinds, &body.kind, &body.values)?;
     known_links(tx, &caller, kind, &sent).await?;

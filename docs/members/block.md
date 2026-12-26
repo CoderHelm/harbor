@@ -1,5 +1,5 @@
 ---
-description: Stop a person from buying, with a reason that the desk sees.
+description: Stop a person from coming in, booking, buying or signing in online, with a reason.
 order: 30
 who: Any role that can edit members
 also: ban refuse stop suspend door access behavior
@@ -7,10 +7,10 @@ also: ban refuse stop suspend door access behavior
 
 # Block a person
 
-A blocked person cannot buy a membership until the block ends or is lifted, and everyone who opens their page sees why.
+A blocked person cannot do what you ticked until the block ends or is lifted, and everyone who opens their page sees why.
 
 1. Open the person and press the three dots at the top, then **Block**.
-2. Tick what to stop. Harbor refuses a sale by itself. For coming in and booking it shows the block, and the desk says no.
+2. Tick what to stop: coming in, booking, buying or signing in online.
 3. Write the reason. The desk sees it.
 4. Choose one club or every club.
 5. If it should end by itself, tick **Ends by itself** and choose the last day.
@@ -18,4 +18,13 @@ A blocked person cannot buy a membership until the block ends or is lifted, and 
 
 ![The box for a block, with what to stop, a reason and where](../images/block-wide-light.webp)
 
-The block stands in red at the top of the person's page. To end it, press **Lift the block** there.
+The block stands in red at the top of the person's page. To end it, press **Lift the block** there. It ends at once.
+
+## What each one stops
+
+| You tick | What happens |
+| --- | --- |
+| Coming in | No card and no code opens a door, and the desk cannot let them in anyway. |
+| Booking | No class and no program, also when staff book for them. Places they already have stay theirs. |
+| Buying | No membership, and nothing at the desk. |
+| Signing in online | No app or website of your club lets them in. Where they are signed in, they are signed out. |
