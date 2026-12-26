@@ -186,7 +186,7 @@ input[list]:not([type="checkbox"], [type="radio"]) { padding-right: 36px; backgr
   /* A row is its name, and at the right the one thing most needed */
   .right + :is(th, td):not(.right) { padding-left: 8px; } .headed:not(.list) :is(th, td):not(:last-child) { padding-right: 8px; }
   .list :is(td, thead th):not(:first-child, .phone) { display: none; } .list tbody > tr > * { padding-block: 14px; } .list tbody th { min-width: 0; } .list .phone { text-align: right; padding-right: 0; white-space: nowrap; } .list .phone small { white-space: normal; } .list .phone.wraps { width: 50%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
-  .log tr > :last-child { display: none; } .log.confirms tr > :last-child { display: table-cell; } .log .by { display: block; }
+  .log tr > :last-child { display: none; } .log .by { display: block; }
   dialog, dialog.large { width: 100%; max-width: none; margin: auto 0 0; border-width: 1px 0 0; border-radius: 8px 8px 0 0; } .dialog > header { padding: 20px 12px 0 20px; } .dialog-body { padding: 16px 20px 20px; } .dialog footer { flex-direction: column-reverse; } .dialog-body .actions:last-child { flex-flow: column-reverse; align-items: stretch; } .palette { width: 100%; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; } .palette ul { max-height: calc(100dvh - 60px); }
   .drawer { inset: 0; width: 100%; border: 0; z-index: 7; } .toast { width: calc(100vw - 32px); } .toast p { flex: 1; } .finish { flex-direction: column; align-items: stretch; gap: 10px; } .finish .button { flex: 1; } body:has(.finish) .toast { bottom: 128px; }
 }

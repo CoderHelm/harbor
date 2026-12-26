@@ -516,7 +516,7 @@ async fn a_team_lets_in_no_website_no_app_and_no_member(pool: PgPool) {
     }
     assert_eq!(everything(&s.app("tidewater").await.pool).await, before);
     // The staff of the team still settle the emails of its members, and read about the API.
-    for path in ["/v1/email-changes", "/v1/emails-to-confirm", "/v1/rights-to-confirm", "/v1/reference"] {
+    for path in ["/v1/email-changes", "/v1/emails-to-confirm/page", "/v1/rights-to-confirm", "/v1/reference"] {
         assert_eq!(a.get(path).await.status, 200, "{path}");
     }
     a.host = BASE.into();

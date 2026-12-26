@@ -73,7 +73,7 @@ async fn go_on(w: &World) -> harbor::error::Result<()> {
 /// What is kept of those who wait is what it is made of.
 async fn kept_right(w: &World) {
     let off = "SELECT (SELECT count(*) FROM (TABLE people.open_right EXCEPT TABLE people.to_open_right) x) + (SELECT count(*) FROM (TABLE people.to_open_right EXCEPT TABLE people.open_right) x)
-      + (SELECT count(*) FROM (TABLE people.open_email EXCEPT TABLE people.to_open_email) x) + (SELECT count(*) FROM (TABLE people.to_open_email EXCEPT TABLE people.open_email) x) + (SELECT count(*) FROM people.list_later)";
+      + (SELECT count(*) FROM (TABLE people.open_person EXCEPT TABLE people.to_open_person) x) + (SELECT count(*) FROM (TABLE people.to_open_person EXCEPT TABLE people.open_person) x) + (SELECT count(*) FROM people.list_later)";
     assert_eq!(w.count(off).await, 0);
 }
 
@@ -81,6 +81,13 @@ async fn kept_right(w: &World) {
 async fn log(w: &World, action: &str) -> Vec<(String, Value, Value)> {
     let sql = "SELECT p.first_name || ' ' || coalesce(l.actor ->> 'kind', ''), coalesce(l.before, 'null'), l.after FROM platform.audit_log l JOIN people.person p ON p.id = l.person_id WHERE l.action = $1 ORDER BY p.first_name, l.id";
     sqlx::query_as(sql).bind(action).fetch_all(&w.app.pool).await.unwrap()
+}
+
+/// Those whose emails or rights nobody at the club has decided about.
+async fn to_confirm(who: &Browser, ask: &str) -> Value {
+    let r = who.get(&format!("/v1/emails-to-confirm/page{ask}")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    r.body["rows"].clone()
 }
 
 async fn waiting(me: &Client, id: &str) -> Vec<(Uuid, String)> {
@@ -244,7 +251,7 @@ async fn nobody_becomes_an_adult_by_a_file_that_a_key_brings(pool: PgPool) {
         ),
         (vec![("people", people(",,")), ("relationships", ties("guardian"))], vec![("people", people(",,")), ("relationships", ties("payer"))]),
     ] {
-        w.run("TRUNCATE people.household_member, people.household, people.relationship").await;
+        w.run("TRUNCATE documents.right_proof, people.household_member, people.household, people.relationship").await;
         w.run("DELETE FROM people.person_external_ref WHERE value = 'P3'").await;
         w.run("DELETE FROM platform.import_record WHERE source_key IN ('P3', 'H1', 'M1', 'M2', 'R1')").await;
         w.run("DELETE FROM people.person WHERE first_name = 'Cal'").await;
@@ -346,7 +353,7 @@ async fn only_whoever_sent_the_files_decides_about_them(pool: PgPool) {
         let done = load(&w, &ivy, &id, false).await;
         assert_eq!((done["waiting"].as_i64(), rights(&w).await, &done["decided_by"]), (Some(1), vec![], &Value::Null));
         assert_eq!(waiting(&ivy, &id).await[0].1, "Ada Moss can see the details of Ben Moss.");
-        w.run("TRUNCATE people.relationship, platform.import_ask").await;
+        w.run("TRUNCATE documents.right_proof, people.relationship, platform.import_ask").await;
         w.run("DELETE FROM platform.import_record WHERE file = 'relationships'").await;
     }
     // Their own, and it is written down on both records who it was.
@@ -434,7 +441,7 @@ async fn the_command_line_lets_rights_wait_too(pool: PgPool) {
     let told = run(&[]);
     assert_eq!(rights(&w).await, Vec::<String>::new());
     assert!(told.contains("Waiting for a person to allow it, on the page of this import under Move data: 1"), "{told}");
-    w.run("TRUNCATE people.relationship, platform.import_ask").await;
+    w.run("TRUNCATE documents.right_proof, people.relationship, platform.import_ask").await;
     w.run("DELETE FROM platform.import_record WHERE file = 'relationships'").await;
     let told = run(&["--allow-rights"]);
     assert_eq!((rights(&w).await, told.contains("Waiting")), (vec!["view".to_string()], false), "{told}");
@@ -516,7 +523,7 @@ async fn nobody_who_can_sign_in_becomes_a_child_by_a_file_that_a_key_brings(pool
         let r = settle(&staff, &id, &asks, true).await;
         assert_eq!((r.body["settled"].as_i64(), w.count(GROWN).await), (Some(1), 0), "{what}: {}", r.body);
         w.run("UPDATE people.person SET adult_said = NULL, category = NULL WHERE first_name = 'Cal'").await;
-        w.run("TRUNCATE people.household_member, people.household, people.relationship, platform.import_ask").await;
+        w.run("TRUNCATE documents.right_proof, people.household_member, people.household, people.relationship, platform.import_ask").await;
         w.run("DELETE FROM platform.import_record WHERE source_key IN ('H1', 'M1', 'M2', 'R1')").await;
         assert_eq!(w.count(GROWN).await, 1, "{what}");
         bring(&w, &key, &[("people", &was), ("contacts", &mail)]).await;
@@ -645,7 +652,7 @@ async fn ending_the_rights_first_hides_no_email(pool: PgPool) {
         assert_eq!(waiting(&key, &id).await.iter().map(|a| a.1.as_str()).collect::<Vec<_>>(), vec![says.as_str()], "{by_file}");
         assert_eq!(sees(&w, "cal@example.com").await, Vec::<String>::new());
         w.run("UPDATE people.person_contact SET ended_at = now(), is_primary = false WHERE value = 'cal@example.com'").await;
-        w.run("TRUNCATE people.relationship, platform.import_ask").await;
+        w.run("TRUNCATE documents.right_proof, people.relationship, platform.import_ask").await;
         w.run("DELETE FROM platform.import_record WHERE source_key IN ('R1', 'E3')").await;
     }
 }
@@ -925,7 +932,7 @@ async fn rights_that_nobody_at_the_club_gave_open_nothing_after_an_update(pool: 
     }
     assert_eq!(seen, vec!["child-of-oda"]);
     let staff = w.staff().await;
-    let list = staff.get("/v1/emails-to-confirm").await.body;
+    let list = to_confirm(&staff, "").await;
     let row = |r: &Value| {
         (r["name"].as_str().unwrap().to_string(), r["rights"][0]["name"].as_str().unwrap_or_default().to_string(), r["from_a_program"].as_bool().unwrap())
     };
@@ -1001,7 +1008,7 @@ async fn rights_are_confirmed_at_a_club_that_another_system_runs(pool: PgPool) {
     bring(&w, &browser(&w, &staff), &[("people", PEOPLE), ("relationships", &format!("{TIE}R1,P1,P2,guardian,view,,\n"))]).await;
     unconfirmed(&w).await;
     members_run(&w, "there").await;
-    let right = staff.get("/v1/emails-to-confirm").await.body[0]["rights"][0].clone();
+    let right = to_confirm(&staff, "").await[0]["rights"][0].clone();
     let one =
         json!({ "people": [{ "person_id": person(&w, "Ada").await, "rights": [{ "id": right["id"], "version": right["version"] }] }], "how": "Signed form" });
     let r = staff.post("/v1/emails-to-confirm", one).await;
@@ -1104,7 +1111,7 @@ async fn staff_confirm_rights_as_they_were_on_the_screen(pool: PgPool) {
     bring(&w, &key, &[("relationships", &tie)]).await;
     assert_eq!(sees(&w, "ada@example.com").await, Vec::<String>::new());
 
-    let list = staff.get("/v1/emails-to-confirm").await.body;
+    let list = to_confirm(&staff, "").await;
     let right = &list[0]["rights"][0];
     assert_eq!(
         (list.as_array().unwrap().len(), &list[0]["emails"], &right["name"], &right["rights"]),
@@ -1117,7 +1124,7 @@ async fn staff_confirm_rights_as_they_were_on_the_screen(pool: PgPool) {
     assert_eq!((r.body["confirmed"].as_i64(), sees(&w, "ada@example.com").await), (Some(0), vec![]), "{}", r.body);
     let r = staff.post("/v1/emails-to-confirm", one(version)).await;
     assert_eq!((r.body["confirmed"].as_i64(), sees(&w, "ada@example.com").await), (Some(1), vec!["Ben".to_string()]), "{}", r.body);
-    assert_eq!(staff.get("/v1/emails-to-confirm").await.body, json!([]));
+    assert_eq!(to_confirm(&staff, "").await, json!([]));
     let told = log(&w, "relationship.confirmed").await;
     assert_eq!(told.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), vec!["Ada staff", "Ben staff"], "{told:?}");
     assert_eq!((&told[0].2["says"], &told[0].2["reason"]), (&json!("Ada Moss can see the details of Ben Moss."), &json!("Signed form")));
@@ -1181,14 +1188,14 @@ async fn the_rights_of_one_import_are_confirmed_together(pool: PgPool) {
     assert_eq!(table("&where=right:any:sign_for").await, Vec::<String>::new());
     // What the import confirms together does not stand in the other list, and what is left out does, with the reason.
     let others = async |more: &str| {
-        let list = staff.get(&format!("/v1/emails-to-confirm{more}")).await.body;
+        let list = to_confirm(&staff, more).await;
         list.as_array()
             .unwrap()
             .iter()
             .map(|p| (p["name"].as_str().unwrap().to_string(), p["rights"].as_array().unwrap().iter().map(|r| r["why"].clone()).collect::<Vec<_>>()))
             .collect::<Vec<_>>()
     };
-    let mut apart = others("?apart=true").await;
+    let mut apart = others("?where=apart:is:yes").await;
     apart.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(apart, [("Ada Moss".into(), vec![json!(null)]), ("Cal Moss".into(), vec![json!("email")])], "the one that staff gave beside the file");
     assert_eq!(others("").await.iter().map(|p| p.1.len()).sum::<usize>(), 3);
@@ -1243,6 +1250,14 @@ async fn an_import_confirmed_half_way_says_what_is_done_and_what_is_left(pool: P
     );
     sqlx::raw_sql(sqlx::AssertSqlSafe(more)).execute(&w.app.pool).await.unwrap();
     unconfirmed(&w).await;
+    // Two more of somebody whose email nobody has decided about, at the end.
+    let cals = format!(
+        "WITH tie AS (INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) SELECT ('ffffffff-ffff-4fff-bfff-fffffffffff' || row_number() OVER ())::uuid, p.id, c.id, 'guardian', '{{view}}' FROM people.person p, people.person c
+           WHERE p.first_name = 'Cal' AND c.first_name IN ('Ada', 'Ben') RETURNING id, version)
+         INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, batch_id) SELECT 'more', 'relationships', id::text, 'x', id, version, '{id}' FROM tie;
+         INSERT INTO people.person_contact (id, person_id, kind, value) SELECT gen_random_uuid(), id, 'email', 'cal@example.com' FROM people.person WHERE first_name = 'Cal'"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(cals)).execute(&w.app.pool).await.unwrap();
     let path = format!("/v1/rights-to-confirm/{id}");
     let look = async || {
         let n = staff.get(&path).await.body;
@@ -1256,7 +1271,7 @@ async fn an_import_confirmed_half_way_says_what_is_done_and_what_is_left(pool: P
 
     // It breaks off at the very last one. Whoever opens the page sees how far it came, and that it is not done.
     w.run("CREATE FUNCTION people.breaks() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'broken'; END $$").await;
-    let last = "(SELECT id FROM people.relationship ORDER BY id DESC LIMIT 1)";
+    let last = "(SELECT id FROM people.relationship WHERE NOT id::text LIKE 'ffffffff-ffff%' ORDER BY id DESC LIMIT 1)";
     let stop = format!(
         "DO $$ BEGIN EXECUTE format('CREATE TRIGGER breaks BEFORE UPDATE OF confirmed ON people.relationship FOR EACH ROW WHEN (NEW.id = %L) EXECUTE FUNCTION people.breaks()', {last}); END $$"
     );
@@ -1272,7 +1287,7 @@ async fn an_import_confirmed_half_way_says_what_is_done_and_what_is_left(pool: P
 
     // One of the three is changed before it goes on. Nobody has looked at it like this, so it is left out.
     w.run("DROP TRIGGER breaks ON people.relationship").await;
-    w.run("UPDATE people.relationship SET rights = '{view,book_for}', version = version + 1, updated_at = now() WHERE id = (SELECT id FROM people.relationship WHERE NOT confirmed LIMIT 1)").await;
+    w.run("UPDATE people.relationship SET rights = '{view,book_for}', version = version + 1, updated_at = now() WHERE id = (SELECT id FROM people.relationship WHERE NOT confirmed ORDER BY id LIMIT 1)").await;
     w.run("UPDATE people.right_run SET worked_at = now() - interval '6 minutes'").await;
     harbor::unconfirmed::carry_on(&crate::common::program(&w.app).await).await.unwrap();
     go_on(&w).await.unwrap();
@@ -1280,17 +1295,65 @@ async fn an_import_confirmed_half_way_says_what_is_done_and_what_is_left(pool: P
     assert_eq!((now, &n["run"]["left"]), ((0, 1002, Some("done".into())), &json!(1)), "{n}");
 
     // Activity has what was confirmed, not what was asked for.
-    let told: Vec<(i64, i64, String)> = sqlx::query_as(
-        "SELECT (after ->> 'confirmed')::bigint, (after ->> 'left')::bigint, after ->> 'reason' FROM platform.audit_log WHERE action = 'import.rights_confirmed' AND subject_id::text = $1",
+    let told: Vec<(Value, bool)> = sqlx::query_as(
+        "SELECT l.after, l.actor ->> 'name' = u.name FROM platform.audit_log l JOIN people.right_run r ON r.import_id = l.subject_id JOIN platform.staff_user u ON u.id = (r.asked_by ->> 'id')::uuid
+         WHERE l.action = 'import.rights_confirmed' AND l.subject_id::text = $1",
     )
     .bind(&id)
     .fetch_all(&w.app.pool)
     .await
     .unwrap();
-    assert_eq!(told, [(1002, 1, "Compared with the signed forms".into())]);
+    let import: String = sqlx::query_scalar("SELECT name FROM platform.import_batch WHERE id::text = $1").bind(&id).fetch_one(&w.app.pool).await.unwrap();
+    // One changed on the way, and two were left out from the start.
+    let line = json!({ "import": import, "confirmed": 1002, "left_out": 3, "stopped": false, "reason": "Compared with the signed forms" });
+    assert_eq!(told, [(line, true)]);
     assert_eq!(w.count("SELECT count(*) FROM people.relationship WHERE confirmed").await, 1002);
     assert_eq!(w.count("SELECT count(DISTINCT subject_id) FROM platform.audit_log WHERE action = 'relationship.confirmed'").await, 1002);
     kept_right(&w).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_people_who_confirm_one_import_at_the_same_moment_begin_it_once(pool: PgPool) {
+    let w = World::new(pool).await;
+    let staff = w.staff().await;
+    let (id, _) = bring(&w, &browser(&w, &staff), &[("people", THREE), ("relationships", &format!("{TIE}R1,P1,P2,guardian,view,,\n"))]).await;
+    unconfirmed(&w).await;
+    w.run("UPDATE people.person SET home_club_id = (SELECT id FROM platform.club)").await;
+    let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&w.app.pool).await.unwrap();
+    let (ivy, max) = (
+        Browser::staff(&w.app, "ivy@example.com", &[("Front desk", None)]).await,
+        Browser::staff(&w.app, "max@example.com", &[("Front desk", Some(vec![club]))]).await,
+    );
+    let path = format!("/v1/rights-to-confirm/{id}");
+    let (one, two) = (ivy.get(&path).await.body, max.get(&path).await.body);
+    let body = |n: &Value, how: &str| json!({ "ready": n["ready"], "as_of": n["as_of"], "how": how });
+    assert_eq!((&one["ready"], &two["ready"], &two["running"]), (&json!(1), &json!(1), &json!(false)));
+
+    // The import is held until both have asked, so that they really meet.
+    let mut held = w.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM platform.import_batch WHERE id::text = $1 FOR UPDATE").bind(&id).execute(&mut *held).await.unwrap();
+    let let_go = async {
+        while w.count("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").await < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        held.commit().await.unwrap();
+    };
+    let (a, b, ()) = tokio::join!(ivy.post(&path, body(&one, "Asked by one")), max.post(&path, body(&two, "Asked by the other")), let_go);
+    let mut answers = [a.status.as_u16(), b.status.as_u16()];
+    answers.sort_unstable();
+    assert_eq!(answers, [202, 409], "{} {}", a.body, b.body);
+    assert_eq!(w.count("SELECT count(*) FROM people.right_run").await, 1);
+    // Both see that it goes on, also whoever does not look after all the clubs it was begun for.
+    for who in [&ivy, &max] {
+        assert_eq!(who.get(&path).await.body["running"], true);
+    }
+    let first = if a.status == 202 { "ivy" } else { "max" };
+    let run = ivy.get(&path).await.body["run"].clone();
+    assert_eq!((&run["state"], &run["by"], &run["asked"]), (&json!("running"), &json!(first), &json!(1)), "{run}");
+    go_on(&w).await.unwrap();
+    assert_eq!(w.count("SELECT count(*) FROM platform.audit_log WHERE action = 'import.rights_confirmed'").await, 1);
+    assert_eq!(w.count("SELECT count(DISTINCT id) FROM platform.audit_log WHERE action = 'relationship.confirmed'").await, 2, "one for each of the two people");
+    assert_eq!(ivy.get(&path).await.body["running"], false);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1302,7 +1365,7 @@ async fn confirming_an_import_ends_when_whoever_began_it_may_not_any_more(pool: 
     let path = format!("/v1/rights-to-confirm/{id}");
     let n = staff.get(&path).await.body;
     assert_eq!(staff.post(&path, json!({ "ready": 1, "as_of": n["as_of"], "how": "Compared" })).await.status, 202);
-    let other = Browser::staff(&w.app, "ivy@example.com", &[("Front desk", None)]).await;
+    let other = Browser::staff(&w.app, "sam@example.com", &[("Administrator", None)]).await;
     w.run("UPDATE platform.staff_user SET disabled_at = now() WHERE id = (SELECT (asked_by ->> 'id')::uuid FROM people.right_run)").await;
     go_on(&w).await.unwrap();
     let n = other.get(&path).await.body;
@@ -1335,7 +1398,7 @@ async fn the_rights_of_an_import_that_reach_another_club_are_left_out(pool: PgPo
     let here = async |who: &Browser| who.get(&format!("/v1/desk/people/{ben}/rights?club_id={north}")).await.body;
     // Who can is named: staff of this club who look after every club that has a say. Three at most, and nothing but the name.
     let south: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater South'").fetch_one(&w.app.pool).await.unwrap();
-    w.run("UPDATE platform.staff_user SET disabled_at = now() WHERE name <> 'max'").await;
+    w.run("UPDATE platform.staff_user SET disabled_at = now() WHERE name NOT IN ('max', 'ivy')").await;
     for (who, clubs) in [("sam", Some(vec![south])), ("noa", Some(vec![north])), ("kim", Some(vec![north, south])), ("ivy", None), ("eve", None)] {
         Browser::staff(&w.app, &format!("{who}@example.com"), &[("Front desk", clubs)]).await;
     }
@@ -1444,7 +1507,7 @@ async fn staff_see_whose_email_nobody_decided_about_and_confirm_several(pool: Pg
     let w = World::new(pool).await;
     let (cal, dee) = two_to_confirm(&w).await;
     let staff = w.staff().await;
-    let list = staff.get("/v1/emails-to-confirm").await.body;
+    let list = to_confirm(&staff, "").await;
     let said = |p: &Value| (p["name"].as_str().unwrap().to_string(), p["emails"].clone(), p["acts_for"].clone(), p["from_a_program"].as_bool().unwrap());
     assert_eq!(
         list.as_array().unwrap().iter().map(said).collect::<Vec<_>>(),
@@ -1454,9 +1517,19 @@ async fn staff_see_whose_email_nobody_decided_about_and_confirm_several(pool: Pg
         ],
         "those from a key first: {list}"
     );
-    let more = staff.get(&format!("/v1/emails-to-confirm?after={cal}")).await.body;
-    assert_eq!((more.as_array().unwrap().len(), &more[0]["person_id"]), (1, &json!(dee)));
-    assert_eq!(staff.get(&format!("/v1/emails-to-confirm?after={dee}")).await.body, json!([]));
+    assert_eq!((&list[0]["id"], &list[0]["email"], &list[0]["shared"], &list[0]["why"]), (&json!(cal), &json!("cal@example.com"), &json!([]), &json!(null)));
+    let first = staff.get("/v1/emails-to-confirm/page?limit=1").await.body;
+    assert_eq!((&first["rows"][0]["id"], &first["total"]), (&json!(cal), &json!({ "count": 2, "exact": true })), "{first}");
+    let next = to_confirm(&staff, &format!("?after={}", first["next"].as_str().unwrap())).await;
+    assert_eq!((next.as_array().unwrap().len(), &next[0]["id"]), (1, &json!(dee)));
+    let found =
+        async |more: &str| to_confirm(&staff, more).await.as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(found("?search=dee@example").await, ["Dee Ames"]);
+    assert_eq!(found("?sort=name").await, ["Dee Ames", "Cal Moss"]);
+    assert_eq!(found("?where=from_a_program:is:yes").await, ["Cal Moss"]);
+    assert_eq!(found("?where=open:any:right").await, Vec::<String>::new());
+    assert_eq!(found("?where=open:any:email&where=why:any:ready&where=right:any:view").await, ["Cal Moss", "Dee Ames"]);
+    assert_eq!(found("?where=why:any:child,club").await, Vec::<String>::new());
 
     let both = |cals: &[&str]| json!({ "people": [{ "person_id": cal, "emails": cals }, { "person_id": dee, "emails": ["Dee@example.com"] }], "how": "Compared with the signed forms" });
     let by_key = with_key(&w.app, LOADS).await.with("idempotency-key", A_NEW_KEY);
@@ -1469,7 +1542,7 @@ async fn staff_see_whose_email_nobody_decided_about_and_confirm_several(pool: Pg
     assert_eq!((sees(&w, "cal@example.com").await, sees(&w, "dee@example.com").await), (vec![], vec!["Ben".to_string()]));
     let r = staff.post("/v1/emails-to-confirm", both(&["cal@example.com", "cal.too@example.com"])).await;
     assert_eq!((r.body["confirmed"].as_i64(), sees(&w, "cal.too@example.com").await), (Some(2), vec!["Ben".to_string()]), "{}", r.body);
-    assert_eq!(staff.get("/v1/emails-to-confirm").await.body, json!([]));
+    assert_eq!(to_confirm(&staff, "").await, json!([]));
     let told = log(&w, "person.email_decided").await;
     assert_eq!(told.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), vec!["Cal staff", "Dee staff"], "one line each: {told:?}");
     assert!(told.iter().all(|l| l.2["reason"] == "Compared with the signed forms"));
@@ -1484,8 +1557,13 @@ async fn confirming_emails_takes_a_fresh_sign_in_and_every_club(pool: PgPool) {
     w.run("UPDATE people.person SET home_club_id = (SELECT id FROM platform.club WHERE name = 'Tidewater North') WHERE first_name = 'Cal'").await;
     let north: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater North'").fetch_one(&w.app.pool).await.unwrap();
     let max = Browser::staff(&w.app, "max@example.com", &[("Front desk", Some(vec![north]))]).await;
-    let list = max.get("/v1/emails-to-confirm").await.body;
-    assert_eq!((list.as_array().unwrap().len(), &list[0]["person_id"], &list[0]["acts_for"]), (1, &json!(cal), &json!([])), "Ben is of another club: {list}");
+    let list = to_confirm(&max, "").await;
+    assert_eq!(
+        (list.as_array().unwrap().len(), &list[0]["id"], &list[0]["acts_for"], &list[0]["why"]),
+        (1, &json!(cal), &json!([]), &json!("club")),
+        "Ben is of another club: {list}"
+    );
+    assert_eq!(to_confirm(&max, "?where=why:any:ready").await, json!([]));
     let one = json!({ "people": [{ "person_id": cal, "emails": ["cal@example.com"] }], "how": "x" });
     let r = max.post("/v1/emails-to-confirm", one.clone()).await;
     assert_eq!((r.body["confirmed"].as_i64(), sees(&w, "cal@example.com").await), (Some(0), vec![]), "{}", r.body);
@@ -1682,17 +1760,22 @@ async fn answers_keep_the_name_of_whoever_gave_them(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_list_tells_nothing_about_another_club(pool: PgPool) {
     let w = World::new(pool).await;
-    let (cal, dee) = two_to_confirm(&w).await;
+    let (_, dee) = two_to_confirm(&w).await;
     w.run("INSERT INTO platform.club (id, name, time_zone, currency, country) SELECT gen_random_uuid(), 'Tidewater South', time_zone, currency, country FROM platform.club").await;
     w.run("UPDATE people.person SET home_club_id = (SELECT id FROM platform.club WHERE name = CASE first_name WHEN 'Cal' THEN 'Tidewater South' ELSE 'Tidewater North' END)").await;
     let north: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater North'").fetch_one(&w.app.pool).await.unwrap();
     let max = Browser::staff(&w.app, "max@example.com", &[("Front desk", Some(vec![north]))]).await;
-    let list = max.get("/v1/emails-to-confirm").await.body;
-    assert_eq!((list.as_array().unwrap().len(), &list[0]["person_id"]), (1, &json!(dee)), "{list}");
-    // Whom they do not know answers nothing, also as the place to go on from.
-    assert_eq!(max.get(&format!("/v1/emails-to-confirm?after={cal}")).await.body, json!([]));
+    let list = to_confirm(&max, "").await;
+    assert_eq!((list.as_array().unwrap().len(), &list[0]["id"]), (1, &json!(dee)), "{list}");
+    assert_eq!(to_confirm(&max, "?search=cal").await, json!([]));
+    // An email that somebody of the other club has too is not counted with them.
+    w.run("INSERT INTO people.person_contact (id, person_id, kind, value) SELECT gen_random_uuid(), id, 'email', 'dee@example.com' FROM people.person WHERE first_name = 'Cal'").await;
+    assert_eq!(to_confirm(&max, "").await[0]["shared"], json!([]));
+    let all = to_confirm(&w.staff().await, "?search=dee").await;
+    assert_eq!(all[0]["shared"], json!([{ "email": "dee@example.com", "people": 2 }]), "{all}");
+    kept_right(&w).await;
     let writes = with_key(&w.app, &["people.write"]).await;
-    assert_eq!(writes.get("/v1/emails-to-confirm").await.status, 403);
+    assert_eq!(writes.get("/v1/emails-to-confirm/page").await.status, 403);
     // The answer to a confirmation names emails too.
     w.run("INSERT INTO platform.role (name, permissions) VALUES ('Writes', '{people.write}')").await;
     let kit = Browser::staff(&w.app, "kit@example.com", &[("Writes", Some(vec![north]))]).await;

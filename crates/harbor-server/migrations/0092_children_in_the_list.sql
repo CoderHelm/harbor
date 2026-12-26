@@ -86,18 +86,46 @@ CREATE TABLE people.open_right (
   changed_at   timestamptz NOT NULL
 );
 CREATE INDEX open_right_name ON people.open_right (last_name, first_name, id);
-CREATE INDEX open_right_first ON people.open_right ((NOT from_program), last_name, first_name, holder_id);
 CREATE INDEX open_right_holder ON people.open_right (holder_id);
 CREATE INDEX open_right_person ON people.open_right (person_id);
 CREATE INDEX open_right_import ON people.open_right (import_id, id);
 
-CREATE TABLE people.open_email (
+-- Each of these people once.
+CREATE TABLE people.open_person (
   id           uuid PRIMARY KEY,
   last_name    text NOT NULL,
   first_name   text NOT NULL,
-  from_program boolean NOT NULL
+  -- their names and emails. Whom they act for may be known at another club only
+  words        text NOT NULL,
+  home_club_id uuid,
+  from_program boolean NOT NULL,
+  -- nobody has decided whose an email of theirs is
+  email_open   boolean NOT NULL,
+  -- all that they may do for others, confirmed or not
+  rights       text[] NOT NULL,
+  -- the last day of the rights that wait, and of those among them that no import brought as they are. Minus infinity when there is none
+  open_until   date NOT NULL,
+  alone_until  date NOT NULL,
+  -- the first day on which they are old enough, and the last day of the rights that need it
+  grown_on     date NOT NULL,
+  grown_until  date NOT NULL,
+  -- as in people.open_right
+  clubs        uuid[] NOT NULL,
+  one_club     uuid,
+  plan_ids     uuid[] NOT NULL,
+  by_day       boolean NOT NULL
 );
-CREATE INDEX open_email_first ON people.open_email ((NOT from_program), last_name, first_name, id);
+CREATE INDEX open_person_name ON people.open_person (last_name, first_name, id);
+CREATE INDEX open_person_first ON people.open_person ((CASE WHEN from_program THEN '0' ELSE '1' END), last_name, first_name, id);
+
+-- Who has a say about what somebody may do for others.
+CREATE VIEW people.has_a_say AS
+  SELECT f.id, say.* FROM people.person f
+    CROSS JOIN LATERAL (SELECT coalesce(array_agg(DISTINCT c ORDER BY c) FILTER (WHERE c IS NOT NULL), '{}') AS clubs, coalesce(array_agg(DISTINCT l ORDER BY l) FILTER (WHERE l IS NOT NULL), '{}') AS plan_ids, coalesce(bool_or(x.by_day), false) AS by_day,
+        coalesce(bool_and(cardinality(x.clubs) > 0), false) AS all_placed
+      FROM (SELECT f.id, false AS by_day UNION ALL SELECT t.to_person_id, t.ends_on IS NOT NULL FROM people.relationship t WHERE t.from_person_id = f.id AND t.rights <> '{}') w (id, ends)
+        CROSS JOIN LATERAL (SELECT clubs, plan_ids, leaves_one OR w.ends AS by_day FROM people.listed WHERE id = w.id) x
+        LEFT JOIN LATERAL unnest(x.clubs, x.plan_ids) u (c, l) ON true) say;
 
 CREATE VIEW people.to_open_right AS
   SELECT r.id, f.id AS holder_id, o.id AS person_id, lower(f.last_name) AS last_name, lower(f.first_name) AS first_name, lower(o.last_name) AS person_last, lower(o.first_name) AS person_first,
@@ -110,20 +138,25 @@ CREATE VIEW people.to_open_right AS
     (SELECT i.batch_id FROM platform.import_record i WHERE i.target_id = r.id AND i.file = 'relationships' AND i.gone_at IS NULL AND i.target_version = r.version ORDER BY i.batch_id DESC LIMIT 1) AS import_id,
     r.updated_at AS changed_at
   FROM people.relationship r JOIN people.person f ON f.id = r.from_person_id AND f.status = 'active' JOIN people.person o ON o.id = r.to_person_id AND o.status = 'active'
-    CROSS JOIN LATERAL (SELECT coalesce(array_agg(DISTINCT c ORDER BY c) FILTER (WHERE c IS NOT NULL), '{}') AS clubs, coalesce(array_agg(DISTINCT l ORDER BY l) FILTER (WHERE l IS NOT NULL), '{}') AS plan_ids, coalesce(bool_or(x.by_day), false) AS by_day,
-        coalesce(bool_and(cardinality(x.clubs) > 0), false) AS all_placed
-      FROM (SELECT f.id, false AS by_day UNION ALL SELECT t.to_person_id, t.ends_on IS NOT NULL FROM people.relationship t WHERE t.from_person_id = f.id AND t.rights <> '{}') w (id, ends)
-        CROSS JOIN LATERAL (SELECT clubs, plan_ids, leaves_one OR w.ends AS by_day FROM people.listed WHERE id = w.id) x
-        LEFT JOIN LATERAL unnest(x.clubs, x.plan_ids) u (c, l) ON true) say
+    JOIN people.has_a_say say ON say.id = f.id
   WHERE NOT r.confirmed AND r.rights <> '{}';
 
-CREATE VIEW people.to_open_email AS
-  SELECT p.id, lower(p.last_name) AS last_name, lower(p.first_name) AS first_name, people.from_a_program(p.id) AS from_program
-  FROM people.person p
-  WHERE p.status = 'active' AND EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND c.ended_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM people.email_decision d WHERE d.person_id = p.id AND d.email = lower(c.value)))
-    AND (EXISTS (SELECT 1 FROM people.relationship t WHERE t.from_person_id = p.id AND t.rights <> '{}')
-      OR EXISTS (SELECT 1 FROM billing.account a JOIN memberships.membership m ON m.account_id = a.id AND m.state <> 'ended' JOIN memberships.membership_person mp ON mp.membership_id = m.id AND mp.person_id <> p.id WHERE a.person_id = p.id));
+CREATE VIEW people.to_open_person AS
+  SELECT p.id, lower(p.last_name) AS last_name, lower(p.first_name) AS first_name,
+    lower(concat_ws(' ', p.first_name, p.last_name, (SELECT string_agg(value, ' ' ORDER BY value) FROM people.person_contact WHERE person_id = p.id AND kind = 'email' AND ended_at IS NULL))) AS words,
+    p.home_club_id, people.from_a_program(p.id) AS from_program, mail.open AND (does.rights <> '{}' OR pays.others) AS email_open,
+    ARRAY(SELECT unnest(does.rights) UNION SELECT 'pay_for' WHERE pays.others ORDER BY 1) AS rights,
+    coalesce(waits.open_until, '-infinity') AS open_until, coalesce(waits.alone_until, '-infinity') AS alone_until, coalesce(waits.grown_on, '-infinity') AS grown_on, coalesce(waits.grown_until, '-infinity') AS grown_until,
+    say.clubs, CASE WHEN say.all_placed AND cardinality(say.clubs) = 1 THEN say.clubs[1] END AS one_club, say.plan_ids, say.by_day
+  FROM people.person p JOIN people.has_a_say say ON say.id = p.id
+    CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND c.ended_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM people.email_decision d WHERE d.person_id = p.id AND d.email = lower(c.value))) AS open) mail
+    CROSS JOIN LATERAL (SELECT ARRAY(SELECT DISTINCT unnest(rights) FROM people.relationship WHERE from_person_id = p.id ORDER BY 1) AS rights) does
+    CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM billing.account a JOIN memberships.membership m ON m.account_id = a.id AND m.state <> 'ended' JOIN memberships.membership_person mp ON mp.membership_id = m.id AND mp.person_id <> p.id
+      WHERE a.person_id = p.id) AS others) pays
+    CROSS JOIN LATERAL (SELECT max(coalesce(ends_on, 'infinity')) AS open_until, max(coalesce(ends_on, 'infinity')) FILTER (WHERE import_id IS NULL) AS alone_until,
+      max(grown_on) AS grown_on, max(coalesce(ends_on, 'infinity')) FILTER (WHERE grown_on > '-infinity') AS grown_until FROM people.open_right WHERE holder_id = p.id) waits
+  WHERE p.status = 'active' AND (waits.open_until IS NOT NULL OR mail.open AND (does.rights <> '{}' OR pays.others));
 
 -- Whoever holds a right over one of these people is worked out with them.
 CREATE FUNCTION people.open_again(who uuid[]) RETURNS void LANGUAGE plpgsql SET plan_cache_mode = force_generic_plan AS $$
@@ -138,9 +171,13 @@ BEGIN
       = (excluded.holder_id, excluded.person_id, excluded.last_name, excluded.first_name, excluded.person_last, excluded.person_first, excluded.words, excluded.home_club_id, excluded.rights, excluded.ends_on,
          excluded.email_open, excluded.grown_on, excluded.from_program, excluded.clubs, excluded.one_club, excluded.all_placed, excluded.plan_ids, excluded.by_day, excluded.import_id, excluded.changed_at)
     WHERE (r.*) IS DISTINCT FROM (excluded.*);
-  DELETE FROM people.open_email e WHERE e.id = ANY (them) AND NOT EXISTS (SELECT 1 FROM people.to_open_email t WHERE t.id = e.id);
-  INSERT INTO people.open_email AS e SELECT * FROM people.to_open_email WHERE id = ANY (them) ORDER BY id
-    ON CONFLICT (id) DO UPDATE SET (last_name, first_name, from_program) = (excluded.last_name, excluded.first_name, excluded.from_program) WHERE (e.*) IS DISTINCT FROM (excluded.*);
+  -- These are worked out from the rights above.
+  DELETE FROM people.open_person e WHERE e.id = ANY (them) AND NOT EXISTS (SELECT 1 FROM people.to_open_person t WHERE t.id = e.id);
+  INSERT INTO people.open_person AS e SELECT * FROM people.to_open_person WHERE id = ANY (them) ORDER BY id
+    ON CONFLICT (id) DO UPDATE SET (last_name, first_name, words, home_club_id, from_program, email_open, rights, open_until, alone_until, grown_on, grown_until, clubs, one_club, plan_ids, by_day)
+      = (excluded.last_name, excluded.first_name, excluded.words, excluded.home_club_id, excluded.from_program, excluded.email_open, excluded.rights, excluded.open_until, excluded.alone_until, excluded.grown_on, excluded.grown_until,
+         excluded.clubs, excluded.one_club, excluded.plan_ids, excluded.by_day)
+    WHERE (e.*) IS DISTINCT FROM (excluded.*);
 END $$;
 
 CREATE TRIGGER touch AFTER INSERT OR UPDATE OR DELETE ON people.email_decision FOR EACH ROW EXECUTE FUNCTION people.touch('person_id');
@@ -154,7 +191,7 @@ CREATE FUNCTION people.touch_brought() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   who uuid := CASE NEW.file WHEN 'contacts' THEN (SELECT person_id FROM people.person_contact WHERE id = NEW.target_id) ELSE (SELECT from_person_id FROM people.relationship WHERE id = NEW.target_id) END;
 BEGIN
-  IF EXISTS (SELECT 1 FROM people.open_right WHERE holder_id = who) OR EXISTS (SELECT 1 FROM people.open_email WHERE id = who) THEN
+  IF EXISTS (SELECT 1 FROM people.open_right WHERE holder_id = who) OR EXISTS (SELECT 1 FROM people.open_person WHERE id = who) THEN
     INSERT INTO people.touched (person_id, owes) VALUES (who, false) ON CONFLICT DO NOTHING;
     IF FOUND THEN
       INSERT INTO people.touching DEFAULT VALUES ON CONFLICT DO NOTHING;
@@ -176,6 +213,8 @@ CREATE TABLE people.right_run (
   -- what changed after this moment was not seen by them and is left out
   as_of       timestamptz NOT NULL,
   asked       bigint NOT NULL,
+  -- those of the import that had to be looked at one by one
+  left_out    bigint NOT NULL,
   confirmed   bigint NOT NULL DEFAULT 0,
   -- the last one that was looked at
   after       uuid,
@@ -188,6 +227,6 @@ CREATE UNIQUE INDEX right_run_one ON people.right_run (import_id) WHERE state = 
 CREATE INDEX right_run_import ON people.right_run (import_id, started_at DESC);
 
 INSERT INTO people.open_right SELECT * FROM people.to_open_right;
-INSERT INTO people.open_email SELECT * FROM people.to_open_email;
+INSERT INTO people.open_person SELECT * FROM people.to_open_person;
 SELECT people.list_again(ARRAY(SELECT p.id FROM people.person p WHERE p.merged_into IS NULL AND (p.birth_date IS NULL
   OR EXISTS (SELECT 1 FROM people.relationship t WHERE t.to_person_id = p.id AND 'sign_for' = ANY (t.rights) AND NOT t.confirmed))));

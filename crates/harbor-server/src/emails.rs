@@ -2,13 +2,13 @@
 //! other way: the one before is told and can object, what stood on it ends, and money waits for the new one.
 
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Connection, FromRow, PgConnection};
-use utoipa::{IntoParams, ToSchema};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::App;
@@ -16,6 +16,7 @@ use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
 use crate::family;
+use crate::lists::{Ask, Asked, Field, Holds, List, ListMarks, ListPlace};
 use crate::people::{self, Profile};
 use crate::people_find::looked_after_by;
 use crate::unconfirmed::{self, open, others_say, why};
@@ -209,17 +210,38 @@ pub struct RightToConfirm {
     pub why: Option<String>,
 }
 
+/// An email that several people have.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SharedEmail {
+    #[schema(example = "family@example.com")]
+    pub email: String,
+    /// How many people whom your clubs know have it, with this one.
+    pub people: i64,
+}
+
 /// Somebody with something that nobody at the club has decided about: an email, when they act or pay for others, or a right.
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct EmailToConfirm {
-    pub person_id: Uuid,
+    /// Who it is.
+    pub id: Uuid,
     #[schema(example = "Ada Moss")]
     pub name: String,
     pub birth_date: Option<NaiveDate>,
+    /// Where they are at home.
+    pub club: Option<String>,
+    /// Their first email.
+    pub email: Option<String>,
+    /// Emails of theirs that nobody has decided about.
     pub emails: Vec<String>,
+    /// Those of their emails that others have too. Whoever reads such an email can sign in as any of them.
+    #[schema(value_type = Vec<SharedEmail>)]
+    pub shared: sqlx::types::Json<Vec<SharedEmail>>,
     /// Rights they hold that nobody confirmed, over people whom your clubs know.
     #[schema(value_type = Vec<RightToConfirm>)]
     pub rights: sqlx::types::Json<Vec<RightToConfirm>>,
+    /// All that they may do for others once everything is confirmed.
+    #[schema(example = json!(["view", "sign_for"]))]
+    pub may: Vec<String>,
     /// Whom they hold rights over, now or from a later day, as far as your clubs know them.
     #[schema(example = json!(["Ben Moss"]))]
     pub acts_for: Vec<String>,
@@ -228,53 +250,115 @@ pub struct EmailToConfirm {
     /// A key, a feed or a script brought their record, an email or a right they hold. Look at these first. Harbor knows only
     /// the last import of each, so false does not say that nothing of it came that way.
     pub from_a_program: bool,
+    /// Why you cannot confirm it. `child`: they are under 18 and would sign or pay for somebody. `club`: a club that you do not
+    /// look after knows them or somebody they act for. Null when you can.
+    pub why: Option<String>,
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct EmailsFind {
-    /// The `person_id` of the last one you have.
-    pub after: Option<Uuid>,
-    /// `true` leaves out the rights that can be confirmed together with the others of their import, which `listImportsWithRights` counts.
-    pub apart: Option<bool>,
+#[derive(Serialize, ToSchema)]
+pub struct EmailsToConfirm {
+    pub rows: Vec<EmailToConfirm>,
+    #[serde(flatten)]
+    pub place: ListPlace,
 }
 
 const PAGE: usize = 100;
 
-/// Emails of people who act or pay for others, and rights over somebody, that nobody at the club has decided about: 100
-/// people at a time. With such an email somebody signs in and sees what is theirs. They act for nobody, and freeze or cancel
-/// no membership that others are on. With such a right they act for nobody it is over. Somebody is here without a name in
-/// `acts_for`, `pays_for` or `rights` when it is about a person whom only other clubs know.
-#[utoipa::path(get, path = "/v1/emails-to-confirm", operation_id = "listEmailsToConfirm", tag = "People", params(EmailsFind), responses((status = 200, body = [EmailToConfirm])))]
-pub async fn to_confirm(State(app): State<App>, caller: Caller, Query(q): Query<EmailsFind>) -> Result<Json<Vec<EmailToConfirm>>> {
-    let mine = in_both(caller.clubs("people.write")?, caller.clubs("people.read")?);
-    let mut db = app.pool.acquire().await?;
-    let others = unconfirmed::others(&mut db, &mine).await?;
-    // Who they are comes from the two lists that are kept of them, and all about them from what those are made of.
-    let (known, held) = if mine.is_some() {
-        (
-            concat!("e.id IN (SELECT r.id FROM people.listed r WHERE ", looked_after_by!("$1::uuid[]"), ")"),
-            concat!("r.holder_id IN (SELECT r.id FROM people.listed r WHERE ", looked_after_by!("$1::uuid[]"), ")"),
+/// Everybody of `people.open_person` who has something open on this day.
+macro_rules! waits {
+    ($sample:literal) => {
+        concat!(
+            "people.open_person r ",
+            $sample,
+            " JOIN (SELECT platform.today(NULL) AS day OFFSET 0) d ON r.open_until >= d.day
+               OR r.email_open AND (NOT r.by_day OR people.acts_for(r.id) <> '{}' OR people.pays_for(r.id) <> '{}')"
         )
-    } else {
-        ("$1::uuid[] IS NULL", "$1::uuid[] IS NULL")
     };
-    let who = format!(
-        "WITH last AS (SELECT NOT people.from_a_program(id) AS later, lower(last_name) AS last_name, lower(first_name) AS first_name, id FROM people.person WHERE id = $2)
-         SELECT id FROM (
-           (SELECT NOT e.from_program AS later, e.last_name, e.first_name, e.id FROM people.open_email e WHERE {known} AND ($2 IS NULL OR (NOT e.from_program, e.last_name, e.first_name, e.id) > (SELECT * FROM last))
-              AND (people.acts_for(e.id) <> '{{}}' OR people.pays_for(e.id) <> '{{}}') ORDER BY 1, 2, 3, 4 LIMIT {PAGE})
-           UNION
-           (SELECT DISTINCT NOT r.from_program AS later, r.last_name, r.first_name, r.holder_id FROM {} WHERE {held} AND ($2 IS NULL OR (NOT r.from_program, r.last_name, r.first_name, r.holder_id) > (SELECT * FROM last))
-              AND (NOT $4 OR r.import_id IS NULL OR r.email_open OR r.grown_on > $5 OR {}) ORDER BY 1, 2, 3, 4 LIMIT {PAGE})) x
-         ORDER BY later, last_name, first_name, id LIMIT {PAGE}",
-        open!(""),
-        others_say!("$3::uuid[]"),
-    );
-    let (apart, today) = (q.apart.unwrap_or(false), crate::db::today(&mut db, None).await?);
-    let who: Vec<Uuid> = sqlx::query_scalar(crate::db::fixed(who)).bind(&mine).bind(q.after).bind(&others).bind(apart).bind(today).fetch_all(&mut *db).await?;
+}
+
+/// Whether these clubs look after them. The last part is the exact one.
+macro_rules! known {
+    ($clubs:literal) => {
+        concat!(
+            "(r.one_club = ANY(",
+            $clubs,
+            ") OR r.one_club IS NULL AND (r.clubs && ",
+            $clubs,
+            " OR r.plan_ids && ARRAY(SELECT plan_id FROM catalog.plan_reach WHERE cardinality(clubs) = 0 OR clubs && ",
+            $clubs,
+            ")) AND (SELECT count(*) FROM (SELECT r.id) x (who) JOIN people.listed r ON r.id = x.who AND ",
+            looked_after_by!($clubs),
+            ") = 1)"
+        )
+    };
+}
+
+macro_rules! too_young {
+    ($day:literal) => {
+        concat!("(r.grown_on > ", $day, " AND r.grown_until >= ", $day, ")")
+    };
+}
+
+const LIST: List = List {
+    name: "emails-to-confirm",
+    from: waits!("{sample}"),
+    mine: known!("{}"),
+    at: known!("{}"),
+    search: "r.words LIKE {}",
+    short: "r.last_name LIKE {} OR r.first_name LIKE {}",
+    fields: &[
+        Field::new("first", Holds::Text).sort(&["CASE WHEN r.from_program THEN '0' ELSE '1' END", "r.last_name", "r.first_name"]),
+        Field::new("name", Holds::Text).sort(&["r.last_name", "r.first_name"]),
+        Field::new("club", Holds::Text).join("LEFT JOIN platform.club home ON home.id = r.home_club_id").sort(&[
+            "coalesce(lower(home.name), '')",
+            "r.last_name",
+            "r.first_name",
+        ]),
+        Field::new("club_id", Holds::Id).is("r.home_club_id = ANY({})"),
+        Field::new("right", Holds::OneOf(&["view", "book_for", "pay_for", "sign_for", "pick_up"])).is("r.rights && {}"),
+        Field::new("open", Holds::OneOf(&["email", "right"])).is("'email' = ANY({}) AND r.email_open OR 'right' = ANY({}) AND r.open_until >= {today}"),
+        Field::new("why", Holds::OneOf(&["ready", "child", "club"])).is(concat!(
+            "'child' = ANY({}) AND ",
+            too_young!("{today}"),
+            " OR 'club' = ANY({}) AND NOT ",
+            too_young!("{today}"),
+            " AND ",
+            others_say!("ARRAY(SELECT jsonb_array_elements_text({found})::uuid)", "r.id"),
+            " OR 'ready' = ANY({}) AND NOT ",
+            too_young!("{today}"),
+            " AND NOT ",
+            others_say!("ARRAY(SELECT jsonb_array_elements_text({found})::uuid)", "r.id")
+        )),
+        Field::new("from_a_program", Holds::Yes).is("r.from_program"),
+        // Without those who only have rights that are confirmed together with the others of their import.
+        Field::new("apart", Holds::Yes).is(concat!(
+            "r.email_open OR r.alone_until >= {today} OR ",
+            too_young!("{today}"),
+            " OR ",
+            others_say!("ARRAY(SELECT jsonb_array_elements_text({found})::uuid)", "r.id")
+        )),
+    ],
+    usual: "first",
+    sums: &[],
+};
+
+/// A page of the emails of people who act or pay for others, and of rights over somebody, that nobody at the club has decided
+/// about. With such an email somebody signs in and sees what is theirs. They act for nobody, and freeze or cancel no
+/// membership that others are on. With such a right they act for nobody it is over. Somebody is here without a name in
+/// `acts_for`, `pays_for` or `rights` when it is about a person whom only other clubs know. `where=apart:is:yes` leaves out the
+/// rights that can be confirmed together with the others of their import, which `listImportsWithRights` counts.
+#[utoipa::path(get, path = "/v1/emails-to-confirm/page", operation_id = "pageEmailsToConfirm", tag = "People", params(Ask),
+    responses((status = 200, body = EmailsToConfirm), (status = 422, body = Problem)))]
+pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<EmailsToConfirm>> {
+    let (asked, mine, others) = question(&app, &caller, &ask).await?;
+    let (ids, place) = asked.page(&app.pool).await?;
     let sql = concat!(
-        "SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, p.birth_date, people.undecided_emails(p.id) AS emails, people.from_a_program(p.id) AS from_a_program,
+        "SELECT p.id, p.first_name || ' ' || p.last_name AS name, p.birth_date, home.name AS club, people.undecided_emails(p.id) AS emails, r.from_program AS from_a_program, r.rights AS may,
+           (SELECT value FROM people.person_contact WHERE person_id = p.id AND kind = 'email' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1) AS email,
+           (SELECT coalesce(jsonb_agg(jsonb_build_object('email', s.email, 'people', s.people) ORDER BY s.email), '[]') FROM (
+              SELECT c.email, (SELECT count(DISTINCT o.id) FROM people.person_contact x JOIN people.person o ON o.id = x.person_id AND o.status = 'active'
+                WHERE lower(x.value) = c.email AND x.kind = 'email' AND x.ended_at IS NULL AND people.at_clubs(o.id, $1)) AS people
+              FROM (SELECT DISTINCT lower(value) AS email FROM people.person_contact WHERE person_id = p.id AND kind = 'email' AND ended_at IS NULL) c) s WHERE s.people > 1) AS shared,
            (SELECT coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'version', t.version, 'person_id', o.id, 'name', o.first_name || ' ' || o.last_name, 'rights', t.rights, 'ends_on', t.ends_on, 'why', nullif(x.why, 'ready'))
                ORDER BY o.first_name, x.id), '[]') FROM (SELECT r.id, r.import_id, ",
         why!("$3::uuid[]"),
@@ -283,10 +367,32 @@ pub async fn to_confirm(State(app): State<App>, caller: Caller, Query(q): Query<
         " WHERE r.holder_id = p.id) x JOIN people.relationship t ON t.id = x.id JOIN people.person o ON o.id = t.to_person_id
              WHERE NOT ($4 AND x.import_id IS NOT NULL AND x.why = 'ready') AND people.at_clubs(o.id, $1)) AS rights,
            ARRAY(SELECT o.first_name || ' ' || o.last_name FROM people.person o WHERE o.id = ANY(people.acts_for(p.id)) AND people.at_clubs(o.id, $1) ORDER BY 1) AS acts_for,
-           ARRAY(SELECT o.first_name || ' ' || o.last_name FROM people.person o WHERE o.id = ANY(people.pays_for(p.id)) AND people.at_clubs(o.id, $1) ORDER BY 1) AS pays_for
-         FROM people.person p WHERE p.id = ANY($2) ORDER BY array_position($2, p.id)"
+           ARRAY(SELECT o.first_name || ' ' || o.last_name FROM people.person o WHERE o.id = ANY(people.pays_for(p.id)) AND people.at_clubs(o.id, $1) ORDER BY 1) AS pays_for,
+           CASE WHEN ",
+        too_young!("d.day"),
+        " THEN 'child' WHEN ",
+        others_say!("$3::uuid[]", "r.id"),
+        " THEN 'club' END AS why FROM ",
+        waits!(""),
+        " JOIN people.person p ON p.id = r.id LEFT JOIN platform.club home ON home.id = r.home_club_id WHERE r.id = ANY($2) ORDER BY array_position($2, r.id)"
     );
-    Ok(Json(sqlx::query_as(sql).bind(mine).bind(who).bind(others).bind(apart).fetch_all(&mut *db).await?))
+    let rows = sqlx::query_as(sql).bind(mine).bind(ids).bind(others).bind(ask.uses(&["apart"])).fetch_all(&app.pool).await?;
+    Ok(Json(EmailsToConfirm { rows, place }))
+}
+
+/// Places spread over the list of emails to confirm, for moving through it quickly.
+#[utoipa::path(get, path = "/v1/emails-to-confirm/marks", operation_id = "markEmailsToConfirm", tag = "People", params(Ask),
+    responses((status = 200, body = ListMarks), (status = 422, body = Problem)))]
+pub async fn marks(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListMarks>> {
+    let (asked, ..) = question(&app, &caller, &ask).await?;
+    Ok(Json(asked.marks(&app.pool).await?))
+}
+
+async fn question(app: &App, caller: &Caller, ask: &Ask) -> Result<(Asked, Option<Vec<Uuid>>, Vec<Uuid>)> {
+    let mine = in_both(caller.clubs("people.write")?, caller.clubs("people.read")?);
+    let mut db = app.pool.acquire().await?;
+    let others = unconfirmed::others(&mut db, &mine).await?;
+    Ok((LIST.read(&mut db, ask, mine.clone()).await?.with(json!(others)), mine, others))
 }
 
 /// The clubs that are in both.
@@ -325,7 +431,7 @@ pub struct TheirsConfirmed {
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct EmailsConfirmed {
-    /// Up to 100 people, each with every email that `listEmailsToConfirm` gave for them, and with those of the rights that
+    /// Up to 100 people, each with every email that `pageEmailsToConfirm` gave for them, and with those of the rights that
     /// they do hold. A right you leave out goes on waiting. End one that is wrong with `endRelationship`.
     pub people: Vec<TheirsConfirmed>,
     /// How you know. It stays in the history of each of them, with your name and the time.

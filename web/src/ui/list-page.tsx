@@ -26,8 +26,8 @@ const round = (n: number) => { const by = 10 ** Math.max(0, Math.floor(Math.log1
 export type View = { id: string; name: string; where?: string[]; sort?: string; search?: string; /** How many wait, only where that is work. */ waits?: number; /** The columns in the order this view needs them, while nobody has put them in another. */ order?: string[]; /** Columns that say nothing here. */ without?: string[]; /** Found behind the button for more views. */ later?: boolean };
 type Saved = { id: string; name: string; shared: boolean; mine: boolean; query: string };
 /** What is to be done to the chosen rows. It opens a dialog with the count, the list and what will happen. */
-export type Bulk<T> = { name: string; /** What the server calls it. No button without it. */ action: string; /** Also done to one row, by this key and by a button under the mouse. */ key?: string; run: (what: Chosen<T>) => void };
-export type Chosen<T> = { selected: Selected; count: number; question: Question; rows: T[] };
+export type Bulk<T> = { name: string; /** What the server calls it. No button without it. */ action: string; /** Also done to one row, by this key and by a button under the mouse. */ key?: string; run: (what: Chosen<T>) => void; /** The page does it to the rows that were read, so it needs nothing of the server and is never for all that match. It says which rows can be chosen for it. */ may?: (row: T) => boolean };
+export type Chosen<T> = { selected: Selected; count: number; question: Question; rows: T[]; /** Once it is done. */ clear: () => void };
 
 type Its<T> = {
   /** The name of the list on the server. */ list: string;
@@ -56,7 +56,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, about, n
   // Asked only of a server that says it has them.
   const has = useSession().data?.has ?? [];
   const can = useQuery({ enabled: has.includes("bulk"), queryKey: ["bulk", "actions"], queryFn: () => read<string[]>("/v1/bulk"), staleTime: Infinity, retry: false }).data;
-  const able = wanted?.filter((b) => Array.isArray(can) && can.includes(b.action)), bulk = able?.length ? able : undefined;
+  const able = wanted?.filter((b) => b.may || (Array.isArray(can) && can.includes(b.action))), bulk = able?.length ? able : undefined, may = bulk?.find((b) => b.may)?.may;
   const saved = useQuery({ enabled: has.includes("views"), queryKey: ["views", name], queryFn: () => read<Saved[]>("/v1/views", { list: name }), staleTime: 60_000, retry: false });
   const all: (View & { note?: string })[] = [...views, ...(Array.isArray(saved.data) ? saved.data : []).map((v) => { const q = new URLSearchParams(v.query); return { id: v.id, name: v.name, where: q.getAll("where"), sort: q.get("sort") ?? undefined, search: q.get("search") ?? undefined, later: true, note: v.shared && !v.mine ? "Shared" : "Saved" }; })];
   // Once something is changed the address says all of it, and the view is only where it began. A link that asks the same as a view is that view.
@@ -88,7 +88,8 @@ export function ListPage<T extends { id: string }>({ list: name, title, about, n
   const meant = views.includes(view) ? view.where ?? [] : [], said = where.filter((w) => !meant.includes(w));
   const [selected, setSelected] = useState<Selected>(nobody);
   useEffect(() => setSelected(nobody), [list.answers]);
-  const total = list.total?.count ?? 0, n = howMany(selected, total), some = !("all" in selected);
+  const total = list.total?.count ?? 0, n = howMany(selected, total), some = !("all" in selected) && !may, clear = () => setSelected(nobody);
+  const choose = (next: Selected) => setSelected(may && "all" in next ? { ids: new Set(list.loaded().filter(may).map((r) => r.id)) } : next);
 
   // The row in the panel is remembered whole, so it stays when the list changes under it.
   const openId = params.get("open");
@@ -121,7 +122,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, about, n
           <>
             <b role="status">{"all" in selected && list.total?.exact === false ? `About ${count(round(n))}` : count(n)} chosen</b>
             {some && n < total && <button type="button" className="link" onClick={() => setSelected({ all: true, except: new Set() })}>Choose all {list.total?.exact === false ? "that match" : count(total)}</button>}
-            <span className="bulk">{bulk?.map((a) => <Button key={a.name} onClick={() => a.run({ selected, count: n, question, rows: list.loaded().filter((r) => ("all" in selected ? !selected.except.has(r.id) : selected.ids.has(r.id))) })}>{a.name}</Button>)}</span>
+            <span className="bulk">{bulk?.map((a) => <Button key={a.name} onClick={() => a.run({ selected, count: n, question, rows: list.loaded().filter((r) => ("all" in selected ? !selected.except.has(r.id) : selected.ids.has(r.id))), clear })}>{a.name}</Button>)}</span>
             <button type="button" className="link" onClick={() => setSelected(nobody)}>Choose none</button>
           </>
         ) : (
@@ -141,7 +142,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, about, n
       <div className="table-box" ref={box}>
         {list.error && !list.ready ? <State error={list.error} again={list.again} />
           : list.ready && !total ? (asked ? <State title={`No ${noun[0]} fits`} action={<Button onClick={() => { setTyped(""); set({ where: [], search: "" }); }}>Clear search and filters</Button>}>{scope.kind === "all" ? undefined : `Only ${scope.name} is searched.`}</State> : <State {...empty} />)
-          : <Table label={title} list={list} first={first} columns={shown} layout={layout.layout} onLayout={layout.set} sort={sort === usual ? usual.split(",")[0] : sort} onSort={(s) => setParams((p) => { if (s === usual) p.delete("sort"); else p.set("sort", s); return p; }, { replace: true })} selected={bulk ? selected : undefined} onSelected={bulk ? setSelected : undefined} acts={bulk?.flatMap((a) => (a.key ? [{ name: a.name, key: a.key, run: (r: T) => a.run({ selected: { ids: new Set([r.id]) }, count: 1, question, rows: [r] }) }] : []))} menu={menu} current={beside?.id} foot={(n) => `${n} ${total === 1 ? noun[0] : noun[1]}${adds?.(where, total) ?? ""}`} onOpen={panel ? show : undefined} to={to} />}
+          : <Table label={title} list={list} first={first} columns={shown} layout={layout.layout} onLayout={layout.set} sort={sort === usual ? usual.split(",")[0] : sort} onSort={(s) => setParams((p) => { if (s === usual) p.delete("sort"); else p.set("sort", s); return p; }, { replace: true })} selected={bulk ? selected : undefined} onSelected={bulk ? choose : undefined} may={may} acts={bulk?.flatMap((a) => (a.key ? [{ name: a.name, key: a.key, run: (r: T) => a.run({ selected: { ids: new Set([r.id]) }, count: 1, question, rows: [r], clear }) }] : []))} menu={menu} current={beside?.id} foot={(n) => `${n} ${total === 1 ? noun[0] : noun[1]}${adds?.(where, total) ?? ""}`} onOpen={panel ? show : undefined} to={to} />}
       </div>
       {beside && panel && <Guard turn={beside.id} broken={(again) => <Panel title={PART_NOT_SHOWN} onClose={() => show()}><PartBroken again={again} /></Panel>}><Beside draw={() => panel(beside, () => show())} /></Guard>}
       {saving && <SaveView list={name} query={query(search, where, sort)} onClose={() => setSaving(false)} onSaved={(id) => setParams(new URLSearchParams({ view: id }))} />}

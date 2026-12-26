@@ -89,7 +89,7 @@ type Its<T> = {
   first: { name: string; width: number; cell: (row: T) => string; sort?: string; /** Tells two with one name apart. */ also?: (row: T) => string | null | undefined };
   columns: Col<T>[]; layout: Layout; onLayout: (next: Partial<Layout>) => void;
   sort?: string; onSort: (sort: string) => void;
-  selected?: Selected; onSelected?: (next: Selected) => void;
+  selected?: Selected; onSelected?: (next: Selected) => void; /** Whether a row can be chosen. Every one when it is left out. */ may?: (row: T) => boolean;
   /** What the sums below are the sums of, with how many rows there are. */ foot?: (n: string) => string;
   /** What is done most often to one row. */ acts?: { name: string; key: string; run: (row: T) => void }[];
   /** All that can be done to one row. */ menu?: (row: T) => Action[];
@@ -100,7 +100,7 @@ type Its<T> = {
  * The table of every list. It draws only the rows in sight, so a million are as quick as ten, and the scroll bar says where one is.
  * Up and down walk through the rows and the panel follows. Enter opens the page, x chooses, Shift with a press chooses all between.
  */
-export function Table<T extends { id: string }>({ label, list, first, columns: every, layout, onLayout, sort, onSort, selected, onSelected, acts, menu, current, onOpen, to, foot = (n) => `Sum of ${n}` }: Its<T>) {
+export function Table<T extends { id: string }>({ label, list, first, columns: every, layout, onLayout, sort, onSort, selected, onSelected, may, acts, menu, current, onOpen, to, foot = (n) => `Sum of ${n}` }: Its<T>) {
   const phone = usePhone(), id = useId();
   const box = useRef<HTMLDivElement>(null), [room, setRoom] = useState(0);
   const columns = phone ? every : every.filter((c) => !layout.away.includes(c.key));
@@ -158,9 +158,9 @@ export function Table<T extends { id: string }>({ label, list, first, columns: e
 
   const pick = (n: number, range: boolean) => {
     const r = list.row(n);
-    if (!selected || !onSelected || !r) return;
+    if (!selected || !onSelected || !r || (may && !may(r))) return;
     const on = range || !chosen(selected, r.id), all = "all" in selected;
-    const ids = range && anchor.current >= 0 ? Array.from({ length: Math.abs(n - anchor.current) + 1 }, (_, i) => list.row(Math.min(n, anchor.current) + i)?.id).filter((x) => x !== undefined) : [r.id];
+    const ids = range && anchor.current >= 0 ? Array.from({ length: Math.abs(n - anchor.current) + 1 }, (_, i) => list.row(Math.min(n, anchor.current) + i)).flatMap((x) => (x && (!may || may(x)) ? [x.id] : [])) : [r.id];
     const set = new Set(all ? selected.except : selected.ids);
     for (const x of ids) if (on !== all) set.add(x); else set.delete(x);
     onSelected(all ? { all: true, except: set } : { ids: set });
@@ -229,7 +229,7 @@ export function Table<T extends { id: string }>({ label, list, first, columns: e
     >
       <div className="table-in" style={{ width: phone ? undefined : `max(100%, ${width}px)` }}>
         <div role="row" className={phone ? "table-head hidden" : "table-head"} aria-rowindex={1} style={{ gridTemplateColumns: track }}>
-          {choose && <span role="columnheader" className="pick"><input type="checkbox" aria-label="Choose all that match" checked={n > 0 && n === total} ref={(e) => { if (e) e.indeterminate = n > 0 && n < total; }} disabled={!total} onChange={() => onSelected?.(n > 0 ? nobody : { all: true, except: new Set() })} /></span>}
+          {choose && <span role="columnheader" className="pick"><input type="checkbox" aria-label={may ? "Choose all that were read" : "Choose all that match"} checked={n > 0 && n === total} ref={(e) => { if (e) e.indeterminate = n > 0 && n < total; }} disabled={!total} onChange={() => onSelected?.(n > 0 ? nobody : { all: true, except: new Set() })} /></span>}
           <Head name={first.name} by={first.sort} sort={sort} onSort={onSort} lead onWidth={(w) => onLayout({ widths: { ...layout.widths, "*first": w } })} />
           {columns.map((c) => <Head key={c.key} name={c.name} by={c.sort} right={c.right} says={c.first} sort={sort} onSort={onSort} onWidth={(w) => onLayout({ widths: { ...layout.widths, [c.key]: w } })} col={c.key} onPlace={(k) => { const down = layout.order.indexOf(k) < layout.order.indexOf(c.key), order = layout.order.filter((x) => x !== k); order.splice(order.indexOf(c.key) + (down ? 1 : 0), 0, k); onLayout({ order }); }} />)}
           {list.busy && <span className="moving" role="presentation" />}
@@ -243,7 +243,7 @@ export function Table<T extends { id: string }>({ label, list, first, columns: e
             const looks = ["row", i === at && "hand", on && "on", current === r.id && "open"].filter(Boolean).join(" ");
             return (
               <div key={i} id={`${id}-${i}`} data-row={r.id} role="row" aria-rowindex={i + 2} aria-selected={choose ? on : undefined} aria-current={current === r.id || undefined} className={looks} style={{ top, height: row, gridTemplateColumns: phone ? undefined : track }} onClick={(e) => press_(e, i, r)}>
-                {choose && <span role="gridcell" className="pick" onClick={(e) => { e.stopPropagation(); pick(i, e.shiftKey); }}><input type="checkbox" tabIndex={-1} aria-label={`Choose ${name}`} checked={on} readOnly /></span>}
+                {choose && <span role="gridcell" className="pick" onClick={(e) => { e.stopPropagation(); pick(i, e.shiftKey); }}><input type="checkbox" tabIndex={-1} aria-label={`Choose ${name}`} checked={on} disabled={may && !may(r)} readOnly /></span>}
                 <span role="gridcell" className="lead" data-col="*first"><Link to={to(r)} tabIndex={-1} title={name} onClick={(e) => { if ((onOpen || (e.shiftKey && choose)) && !e.metaKey && !e.ctrlKey && !full_.current) e.preventDefault(); }}>{name}</Link>{also && !phone && <small>{also}</small>}</span>
                 {phone ? <>{right && <span role="gridcell" className="right">{(right.small ?? right.cell)(r)}</span>}<span role="gridcell" className="below">{also && <span>{also}</span>}{below.map((c) => <span key={c.key}>{(c.small ?? c.cell)(r)}</span>)}</span></>
                   : columns.map((c) => <span key={c.key} role="gridcell" data-col={c.key} className={c.right ? "right" : undefined}>{c.cell(r)}</span>)}

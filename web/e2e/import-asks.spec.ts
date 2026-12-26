@@ -138,51 +138,44 @@ test("staff look through the emails nobody has confirmed and confirm several", a
 
   await page.goto("/emails-to-confirm");
   await expect(page.getByRole("heading", { name: "Emails and rights" })).toBeVisible();
-  const ines = page.getByLabel(`ines.${now}@example.com`), otis = page.getByLabel(`otis.${now}@example.com`);
-  await expect(ines).not.toBeChecked();
-  await expect(page.getByRole("row").filter({ has: ines }).getByText(`Pays for Pia ${last}.`)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Confirm" })).toBeDisabled();
+  // The names of this run only, so that whatever else waits is not in the way.
+  await page.getByRole("searchbox").fill(String(now));
+  const row = (who: string) => page.locator(".row:not(.wait)").filter({ has: page.getByRole("link", { name: `${who} ${last}` }) }), tick = (who: string) => row(who).getByRole("checkbox");
+  await expect(tick("Ines")).not.toBeChecked();
+  await expect(row("Ines")).toContainText(`Pia ${last}`);
+  await expect(page.getByRole("button", { name: "Confirm" })).toHaveCount(0);
   await look(page, "emails-to-confirm");
-  await ines.check();
-  await otis.check();
-  // Another email behind the open page: nobody has looked at that one, so the tick goes, and what is asked is what was seen.
-  await page.getByRole("button", { name: "Confirm 2" }).click();
+  await row("Ines").getByRole("link").click();
+  await expect(page.getByRole("complementary", { name: `Ines ${last}` })).toContainText("Pays for");
+  await page.getByRole("complementary").getByRole("button", { name: "Close" }).click();
+  await tick("Ines").click();
+  await tick("Otis").click();
+  // Another email behind the open page. What is asked and sent is what was seen.
+  const chosen = page.getByRole("region", { name: "Chosen rows" });
+  await chosen.getByRole("button", { name: "Confirm" }).click();
   const dialog = page.getByRole("dialog"), asked = dialog.getByRole("list", { name: "What you confirm" });
   await expect(asked).toContainText(`ines.${now}@example.com is the email of Ines ${last}.`);
   await brings("second");
-  const read = page.waitForResponse((r) => r.url().includes("/v1/emails-to-confirm") && r.request().method() === "GET");
-  await page.clock.install();
-  await page.clock.fastForward(20_000);
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
-  await read;
-  await expect(asked).not.toContainText("Otis");
+  await expect(asked).toContainText(`otis.${now}@example.com is the email of Otis ${last}.`);
   await expect(asked).not.toContainText("second.");
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  const both = page.getByLabel(new RegExp(`second.${now}@example.com`));
-  await expect(both).not.toBeChecked();
-  await expect(page.getByRole("row").filter({ has: both }).getByText("This changed since you ticked it. Look at it again.")).toBeVisible();
-  await both.check();
-  await page.getByRole("button", { name: "Confirm 2" }).click();
   await dialog.getByRole("button", { name: "This is right" }).click();
   await expect(dialog.getByText("Say how you know, in up to 200 characters.")).toBeVisible();
   await dialog.getByLabel("How do you know?").fill("Compared with the signed forms");
-  // One more email that the open page has not read. Only that member is refused, by name and with the reason.
-  await brings("third");
+  // Only the member who got another email meanwhile is refused, by name and with the reason.
   await dialog.getByRole("button", { name: "This is right" }).click();
-  await expect(dialog).toHaveCount(0);
   await expect(page.getByText("1 person confirmed, 1 not.")).toBeVisible();
-  const not = page.getByRole("group", { name: "Not confirmed" }), otisNow = not.getByRole("listitem").filter({ hasText: `Otis ${last}` });
-  await expect(not.getByRole("heading", { name: "1 person was not confirmed" })).toBeVisible();
+  const not = page.getByRole("dialog", { name: "1 person was not confirmed" }), otisNow = not.getByRole("listitem").filter({ hasText: `Otis ${last}` });
   await expect(not.getByRole("listitem")).toHaveCount(1);
-  await expect(otisNow).toContainText(`third.${now}@example.com`);
-  await expect(ines).toHaveCount(0);
-  const all = page.getByLabel(new RegExp(`third.${now}@example.com`));
-  await expect(all).not.toBeChecked();
+  await expect(otisNow).toContainText(`second.${now}@example.com`);
   await look(page, "not-confirmed");
+  await not.getByRole("button", { name: "Close" }).last().click();
+  await expect(row("Ines")).toHaveCount(0);
+  await expect(row("Otis")).toContainText("and 1 more");
+  await expect(tick("Otis")).not.toBeChecked();
 
   // Made one with another record behind the open page, so no longer on the list, and still named.
-  await all.check();
-  await page.getByRole("button", { name: "Confirm 1" }).click();
+  await tick("Otis").click();
+  await chosen.getByRole("button", { name: "Confirm" }).click();
   await dialog.getByLabel("How do you know?").fill("Compared with the signed forms");
   const una = await add({ first_name: "Una", birth_date: "1985-04-01" });
   const pair = (await (await page.request.get(`/v1/people/${una}/merge/${parents.Otis}`)).json()) as { keep: { version: number }; other: { version: number }; undecided: string[] };
@@ -190,10 +183,9 @@ test("staff look through the emails nobody has confirmed and confirm several", a
   const joined = await page.request.post(`/v1/people/${una}/merge`, { headers: { ...headers, "if-match": `"${pair.keep.version}"` }, data: { other_id: parents.Otis, other_version: pair.other.version, reason: "Same card", emails: pair.undecided } });
   expect(joined.ok(), await joined.text()).toBe(true);
   await dialog.getByRole("button", { name: "This is right" }).click();
-  await expect(dialog).toHaveCount(0);
   await expect(otisNow).toContainText("Their record was made one with another. Look at them again.");
-  await expect(all).toHaveCount(0);
-  await expect(page.getByText("Everything is confirmed")).toHaveCount(0);
+  await not.getByRole("button", { name: "Close" }).last().click();
+  await expect(row("Otis")).toHaveCount(0);
   await expect(page.getByText("1 person confirmed.")).toHaveCount(0);
   await key.dispose();
 });

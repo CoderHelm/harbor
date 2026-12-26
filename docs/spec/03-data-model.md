@@ -19,7 +19,7 @@ Tables marked **built** exist. The others are the agreed shape for whoever build
 | Table | One row is | |
 | --- | --- | --- |
 | `person` | A human being, for life | built |
-| `open_right`, `open_email` | Rights and emails that nobody at the club has decided about, worked out from the other tables | built |
+| `open_right`, `open_person` | Rights that nobody at the club has decided about, and the people who hold them or act with an email nobody has decided about, worked out from the other tables | built |
 | `right_run` | Confirming the rights of one import together, and how far it is | built |
 | `person_contact` | An email, a phone or an address | built |
 | `person_external_ref` | A person's key in another system | built |

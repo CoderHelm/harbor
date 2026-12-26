@@ -115,9 +115,12 @@ pub async fn here(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
 // --------------------------------------------------------- those of a whole import
 
 /// Whether one of these other clubs has a say about a right `r` of `people.open_right`, because it looks after the holder or
-/// somebody they act for. It is asked about a holder whom the caller looks after, so a single club is never one of the others.
+/// somebody they act for. The same for a row of `people.open_person`, with who that is. It is asked about a holder whom the caller looks after, so a single club is never one of the others.
 macro_rules! others_say {
     ($others:literal) => {
+        others_say!($others, "r.holder_id")
+    };
+    ($others:literal, $holder:literal) => {
         concat!(
             "(cardinality(",
             $others,
@@ -125,7 +128,11 @@ macro_rules! others_say {
             $others,
             " OR r.plan_ids && ARRAY(SELECT plan_id FROM catalog.plan_reach WHERE cardinality(clubs) = 0 OR clubs && ",
             $others,
-            ")) AND (NOT r.by_day OR EXISTS (SELECT 1 FROM unnest(people.acts_for(r.holder_id) || r.holder_id) who WHERE people.at_clubs(who, ",
+            ")) AND (NOT r.by_day OR EXISTS (SELECT 1 FROM unnest(people.acts_for(",
+            $holder,
+            ") || ",
+            $holder,
+            ") who WHERE people.at_clubs(who, ",
             $others,
             "))))"
         )
@@ -352,7 +359,9 @@ pub struct ImportedRights {
     pub other_clubs: i64,
     /// Left out: the holder is under 18 and would sign or pay for somebody.
     pub too_young: i64,
-    /// The last time they were confirmed together, which may still go on.
+    /// Whether rights of this import are being confirmed right now, by you or somebody else.
+    pub running: bool,
+    /// The last time they were confirmed together, which may still go on. Null when that also reached clubs you do not look after.
     #[schema(value_type = Option<RightsRun>)]
     pub run: Option<RightsRun>,
 }
@@ -403,10 +412,22 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
         .await?;
     let run: Option<RightsRun> =
         sqlx::query_as(fixed(format!("{RUN} WHERE {ours} ORDER BY started_at DESC, id DESC LIMIT 1"))).bind(id).bind(&mine).fetch_optional(&mut *tx).await?;
+    let running: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people.right_run WHERE import_id = $1 AND state = 'running')").bind(id).fetch_one(&mut *tx).await?;
     if n.ready + n.email + n.club + n.child == 0 && run.is_none() {
         return Err(missing());
     }
-    Ok(Json(ImportedRights { name, ready: n.ready, as_of: n.as_of, confirmed, email_undecided: n.email, other_clubs: n.club, too_young: n.child, run }))
+    Ok(Json(ImportedRights {
+        name,
+        ready: n.ready,
+        as_of: n.as_of,
+        confirmed,
+        email_undecided: n.email,
+        other_clubs: n.club,
+        too_young: n.child,
+        running,
+        run,
+    }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -452,7 +473,7 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
         return Err(Error::conflict("Something changed since these were counted. Look at them again."));
     }
     let run = Uuid::now_v7();
-    sqlx::query("INSERT INTO people.right_run (id, import_id, asked_by, how, clubs, as_of, asked) VALUES ($1, $2, $3, $4, $5, $6, $7)")
+    sqlx::query("INSERT INTO people.right_run (id, import_id, asked_by, how, clubs, as_of, asked, left_out) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
         .bind(run)
         .bind(id)
         .bind(caller.actor())
@@ -460,6 +481,7 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
         .bind(&mine)
         .bind(body.as_of)
         .bind(n.ready)
+        .bind(n.email + n.club + n.child)
         .execute(&mut **tx)
         .await?;
     let shown: RightsRun = sqlx::query_as(fixed(format!("{RUN} WHERE id = $1"))).bind(run).fetch_one(&mut **tx).await?;
@@ -480,7 +502,7 @@ pub async fn run(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool>
         }
         let mut tx = app.pool.begin().await?;
         let now: Option<Run> =
-            sqlx::query_as("SELECT import_id, asked_by, how, clubs, as_of, asked, confirmed, after FROM people.right_run WHERE id = $1 AND state = 'running' FOR UPDATE SKIP LOCKED")
+            sqlx::query_as("SELECT import_id, asked_by, how, clubs, as_of, asked, left_out, confirmed, after FROM people.right_run WHERE id = $1 AND state = 'running' FOR UPDATE SKIP LOCKED")
                 .bind(id)
                 .fetch_optional(&mut *tx)
                 .await?;
@@ -513,7 +535,9 @@ pub async fn run(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool>
                 .bind(may)
                 .execute(&mut *tx)
                 .await?;
-                let told = json!({ "confirmed": now.confirmed, "left": now.asked - now.confirmed, "reason": now.how });
+                let name: String = sqlx::query_scalar("SELECT name FROM platform.import_batch WHERE id = $1").bind(now.import_id).fetch_one(&mut *tx).await?;
+                let left_out = now.left_out + now.asked - now.confirmed;
+                let told = json!({ "import": name, "confirmed": now.confirmed, "left_out": left_out, "stopped": !may, "reason": now.how });
                 change::audit(&mut tx, &now.asked_by, "import.rights_confirmed", ("import", now.import_id), None, None, Some(told)).await?;
             }
         }
@@ -532,6 +556,7 @@ struct Run {
     clubs: Option<Vec<Uuid>>,
     as_of: DateTime<Utc>,
     asked: i64,
+    left_out: i64,
     confirmed: i64,
     after: Option<Uuid>,
 }

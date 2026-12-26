@@ -43,7 +43,8 @@ export const REFERENCE = [
     { slug: "member-emails", name: "Member emails", object: "EmailChange", about: "The emails of members: the ones that were changed, and the ones a person at the club still has to confirm.", routes: [
       ["listEmailChanges", "List changed emails", "Lists emails that were changed, whether the old one was told, and whether somebody objected."],
       ["settleEmailChange", "Settle a changed email", "Records that the emails on a person's record are right."],
-      ["listEmailsToConfirm", "List emails to confirm", "Lists emails and rights of people who act or pay for others, which nobody at the club has confirmed. 100 people at a time."],
+      ["pageEmailsToConfirm", "List emails and rights to confirm by page", "Returns one page of the people who act or pay for others with an email or a right that nobody at the club has confirmed."],
+      ["markEmailsToConfirm", "Get places in the list of emails to confirm", "Returns places spread over the list, for moving through it quickly."],
       ["confirmEmails", "Confirm emails and rights", "Records that you looked at these emails and rights and that they are right. From then on these people act for others."],
       ["listImportsWithRights", "List imports with rights to confirm", "Lists imports that brought rights over somebody which nobody at the club has confirmed."],
       ["pageRightsToConfirm", "List rights to confirm by page", "Returns one page of the rights that nobody has confirmed, with the filters and the order you ask for."],
@@ -965,7 +966,7 @@ export const SAMPLES = {
   "MemberSignIn.app": "Tidewater website", "MemberSignIn.device": "Safari on iPhone", "MemberSignIn.blocked": false,
   "EmailFields.how": "Showed their passport at the desk.", "AdultAsk.how": "Their parent says that they are 15.", "EmailSettled.how": "Called them on the number we have.", "EmailsConfirmed.how": "Asked each of them at the desk.",
   "EmailChange.name": "June Harrow", "EmailChange.email": "june.new@example.com", "EmailChange.before": ["june.harrow@example.com"], "EmailChange.changes": 1, "EmailChange.not_sent": false,
-  "EmailToConfirm.name": "June Harrow", "EmailToConfirm.emails": ["june.harrow@example.com"], "EmailToConfirm.acts_for": ["Theo Harrow"], "EmailToConfirm.pays_for": ["Theo Harrow"], "RightToConfirm.name": "Theo Harrow", "RightToConfirm.rights": ["view", "book_for"],
+  "EmailToConfirm.name": "June Harrow", "EmailToConfirm.emails": ["june.harrow@example.com"], "EmailToConfirm.acts_for": ["Theo Harrow"], "EmailToConfirm.pays_for": ["Theo Harrow"], "EmailToConfirm.club": "Tidewater North", "EmailToConfirm.email": "june.harrow@example.com", "EmailToConfirm.shared": [], "EmailToConfirm.may": ["view", "book_for"], "EmailToConfirm.why": null, "ImportedRights.running": false, "RightToConfirm.name": "Theo Harrow", "RightToConfirm.rights": ["view", "book_for"],
   "TheirsConfirmed.emails": ["june.harrow@example.com"], "EmailsDone.confirmed": 1, "EmailsDone.refused": [], "AsksDone.settled": 1, "AsksDone.refused": [], "MoveRest.owed_minor": 12900,
   "AskPerson.name": "June Harrow", "AskPerson.is_new": false, "ImportAsk.says": "June Harrow may see and book for Theo Harrow.",
 

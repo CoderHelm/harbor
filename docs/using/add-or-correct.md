@@ -45,9 +45,13 @@ A phone number is given when somebody is added.
 
 Whoever reads the email of a parent can act for the child. So with an email that a key, a feed or a script brought, or that nobody can tell about, a member does nothing for others until somebody here confirms it. The same goes for one you typed when your last sign-in was more than ten minutes ago, and for rights that nobody at the club is known to have given.
 
-1. Open **Members**, **Emails and rights**. Each row says whom the member acts or pays for, and which rights nobody has confirmed.
-2. Tick what you know is right. Press **Change** beside a wrong email, and **End it** beside a right that should not be there.
-3. Press **Confirm**, read the emails and rights once more, and write how you know. Harbor may ask you to sign in again first.
+1. Open **Members**, **Emails and rights**. Each row is a member, with the email, what they may do and for whom. **Open** says what waits: the email, a right or both.
+2. Press a row for the rest: the birth date, every right, and how many people have the same email. There you press **Change** for a wrong email, and **End it** for a right that should not be there.
+3. Tick those you know are right and press **Confirm**. Read the emails and rights once more, and write how you know. Harbor may ask you to sign in again first.
+
+A row without a tick is not yours to confirm. Either another club has a say, because it looks after the member or somebody they act for, or the member is under 18 and would sign or pay for somebody.
+
+When several people have one email, whoever reads it can sign in as any of them. Give each their own before you confirm rights.
 
 Until a right is confirmed, the pages of the member and the child say **Not confirmed yet**. The holder signs nothing for the child, and nothing goes on their account. Messages about the child still reach them, without a link to sign. When it is about picking up a child, ask a manager before handing the child over.
 
@@ -57,7 +61,7 @@ When a family stands there, the desk names the right that nobody has confirmed. 
 
 ### All rights of an import
 
-1. Under **Rights from an import**, open the import. Beside it stands how many rights can be confirmed together and how many need a look one by one.
+1. At the top of **Emails and rights**, open the import. Beside it stands how many rights can be confirmed together and how many need a look one by one.
 2. Look through the table. Search for a name, or filter by club or by what they may do.
 3. Press **Confirm** with the number, write how you know, and press **Confirm** again.
 
@@ -65,9 +69,9 @@ When a family stands there, the desk names the right that nobody has confirmed. 
 
 If anything changed since you opened the page, nothing is confirmed and Harbor asks you to look again.
 
-Harbor then goes on by itself, also when you close the page. The page of the import says how many are confirmed so far. A right that somebody changes in the meantime is left out and stays on the list. If you lose the right to confirm before it is done, Harbor stops. **Activity** has the number that was really confirmed, with your name.
+Harbor then goes on by itself, also when you close the page. The page of the import says how many are confirmed so far. A right that somebody changes in the meantime is left out and stays on the list. If you lose the right to confirm before it is done, Harbor stops. **Activity** has your name, the import, your reason, how many were confirmed and how many were left out. When somebody else is confirming the same import already, you see how far it is.
 
-When something changes while the page is open, its tick goes and the row says so. Look at it again.
+When something changes while the page is open, that member is not confirmed. Harbor names them with the reason, and they stay on the list.
 
 Those that a key, a feed or a script brought come first. Every member you confirm has a line in **History** with your name.
 
