@@ -400,7 +400,7 @@ async fn in_harbor(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid
     .await?;
     let known: HashMap<Listed, Uuid> = known.into_iter().map(|(file, key, id)| (Listed { file, key }, id)).collect();
 
-    let today = settings::club(db, club).await?.today;
+    let today = settings::as_it_is(db, club).await?.today;
     let mut found: Vec<(PayersApart, Sides<Uuid>)> = Vec::new();
     let mut strangers: HashMap<Uuid, String> = HashMap::new();
     for m in &memberships {

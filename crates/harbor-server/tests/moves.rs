@@ -5111,7 +5111,9 @@ async fn a_move_is_read_as_it_was_at_one_moment(pool: PgPool) {
             sqlx::query("UPDATE platform.move SET state = 'switched', switched_at = now()").execute(&mut *switch).await.unwrap();
             switch.commit().await.unwrap();
         };
-        let (seen, ()) = tokio::join!(boss.get(&path), done);
+        let both = async { tokio::join!(boss.get(&path), done) };
+        // A reader that fails before it comes to the turns would be waited for without end.
+        let (seen, ()) = tokio::time::timeout(std::time::Duration::from_secs(60), both).await.unwrap_or_else(|_| panic!("{path} never came to its turns"));
         assert_eq!(seen.status, 200, "{}", seen.body);
         let seen = if seen.body.is_array() { seen.body[0].clone() } else { seen.body };
         assert_eq!(seen["state"] == "switched", seen["turns"][0]["state"] == "switched", "{path}: {} and {}", seen["state"], seen["turns"][0]["state"]);
@@ -5136,6 +5138,11 @@ async fn read_all(pool: &PgPool, boss: &Client, north: &str, turn: Option<&str>,
         "/v1/moves".to_string(),
         format!("/v1/moves/{north}"),
         format!("/v1/moves/{north}/plan.csv"),
+        format!("/v1/moves/{north}/who-pays"),
+        format!("/v1/moves/{north}/sample"),
+        format!("/v1/moves/{north}/proofs"),
+        format!("/v1/moves/{north}/payers"),
+        format!("/v1/moves/{north}/parts"),
         format!("/v1/clubs/{club}/moving/last-run"),
         format!("/v1/clubs/{club}/moving/ready"),
         format!("/v1/clubs/{club}/moving/open"),
