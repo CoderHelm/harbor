@@ -6,7 +6,7 @@ import { Calendar, OneRelease, Releases, Reviews } from "./pages/content/going";
 import { Images } from "./pages/content/images";
 import { ClubHours } from "./pages/lists/club-hours";
 import { Prices } from "./pages/lists/prices";
-import { Discounts, Messages, Paperwork, Rules, Sell, TaxCodes } from "./pages/lists/records";
+import { Discounts, Kept, Rules, Sell, TaxCodes } from "./pages/lists/records";
 import { Entry } from "./pages/content/record";
 import { InvoicePage } from "./pages/billing/invoices";
 import { Matching, PayoutPage } from "./pages/billing/matching";
@@ -15,6 +15,14 @@ import { RunPage } from "./pages/billing/run";
 import { SharePage } from "./pages/billing/share";
 import { Runs } from "./pages/billing/runs";
 import { Setup } from "./pages/billing/setup";
+import { Access } from "./pages/desk/access";
+import { Documents } from "./pages/desk/documents";
+import { Entries } from "./pages/desk/entries";
+import { FrontDesk } from "./pages/desk/front";
+import { Messages } from "./pages/desk/messages";
+import { Sales } from "./pages/desk/sales";
+import { Stock } from "./pages/desk/stock";
+import { Webhook, Webhooks } from "./pages/desk/webhooks";
 import { Member } from "./pages/member";
 import { Members } from "./pages/lists/members";
 import { Companies } from "./pages/lists/companies";
@@ -82,6 +90,10 @@ const oneMember = ["accounts.read"];
 export const places: Place[] = [
   { area: "Overview", name: "Overview", to: "/", page: Today, needs: ["people.read"], menu: ["billing.read"], also: "overview home start today" },
   { area: "Overview", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], when: (s) => s?.coach === true, also: "coach teach own classes" },
+  { area: "Front desk", name: "Front desk", to: "/desk", page: FrontDesk, needs: ["desk.use"], alone: true, also: "check in scan sell guest front desk" },
+  { area: "Front desk", name: "Check-ins", to: "/entries", page: Entries, needs: ["desk.use"], also: "visits door log entries who came in refused" },
+  { area: "Front desk", name: "Sales", to: "/sales", page: Sales, needs: ["desk.use", "billing.read"], also: "receipts returns cash drawer desk" },
+  { area: "Front desk", name: "Stock", to: "/stock", page: Stock, needs: ["desk.use"], also: "items barcode prices shop" },
   { area: "Calendar", name: "Calendar", to: "/schedule", page: Classes, needs: ["schedule.read"], also: "timetable calendar week check in classes" },
   { area: "Calendar", name: "Edit the usual week", to: "/weekly", page: Weekly, needs: ["schedule.write"], also: "pattern repeat series" },
   { area: "Calendar", name: "Programs", to: "/programs", page: Programs, needs: ["schedule.read"], menu: ["schedule.write"], inner: { ":id": Program }, also: "seasons camps leagues lessons teams" },
@@ -91,6 +103,9 @@ export const places: Place[] = [
   { area: "Members", name: "Members", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find everyone" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["memberships.write", "billing.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
   { area: "Members", name: "Scheduled changes", to: "/coming", page: Coming, needs: ["memberships.write", "billing.read"], also: "planned freezes leaving upcoming" },
+  { area: "Members", name: "Signatures", to: "/documents", page: Documents, needs: ["documents.read"], inner: { "*": Documents }, also: "waiver contract sign letters texts" },
+  { area: "Members", name: "Messages", to: "/messages", page: Messages, needs: ["messages.send"], inner: { "*": Messages }, also: "email text quiet hours" },
+  { area: "Members", name: "Kept to read", to: "/kept", page: Kept, needs: ["content.read"], inner: { ":kind": Kept, ":kind/:id/*": Entry }, linked: true },
   { area: "Billing", name: "Billing runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage, "pretend-pay/:id": PretendToPay }, below: { "share/:id": oneMember, "stored/:id": oneMember, "pretend/:id": oneMember, "pretend-pay/:id": oneMember }, also: "bill month charge" },
   { area: "Billing", name: "Unpaid", to: "/owed", page: Unpaid, needs: ["billing.read"], also: "debt late failed payments declined" },
   { area: "Billing", name: "Invoices", to: "/invoices", page: Invoices, needs: ["billing.read"], inner: { ":id": InvoicePage }, below: { ":id": oneMember }, also: "bills credit notes" },
@@ -100,7 +115,6 @@ export const places: Place[] = [
   { area: "Products", name: "Discounts", to: "/discounts", page: Discounts, needs: ["content.read"], inner: { ":kind": Discounts, ":kind/:id/*": Entry }, also: "offers codes promotions price rules" },
   { area: "Products", name: "Prices", to: "/prices", page: Prices, needs: ["content.read"], inner: { ":kind": Prices, ":kind/:id/*": Entry }, also: "price list cost" },
   { area: "Products", name: "Policies", to: "/rules", page: Rules, needs: ["content.read"], inner: { ":kind": Rules, ":kind/:id/*": Entry }, also: "freeze cancel unpaid booking policy signature rules agreements" },
-  { area: "Products", name: "Paperwork", to: "/paperwork", page: Paperwork, needs: ["content.read"], inner: { ":kind": Paperwork, ":kind/:id/*": Entry }, also: "documents waivers contracts forms signatures" },
   { area: "Products", name: "Images", to: "/images", page: Images, needs: ["content.read"], menu: ["content.write"], also: "photos pictures media library" },
   { area: "Products", name: "Price changes", to: "/price-increases", page: Increases, needs: ["memberships.write", "billing.read"], inner: { ":id": Increase } },
   { area: "Products", name: "Approvals", to: "/changes", page: Reviews, needs: ["content.read"], inner: { releases: Releases, "releases/:id": OneRelease, calendar: Calendar }, also: "review approve publish release calendar changes yes second person", linked: true },
@@ -115,10 +129,11 @@ export const places: Place[] = [
   { area: "Settings", part: "People", name: "Sign in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
   { area: "Settings", part: "People", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
   { area: "Settings", part: "Rules", name: "Schedule and booking", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications set up" },
-  { area: "Settings", part: "Rules", name: "Automatic messages", to: "/settings/messages", page: Messages, needs: ["content.read"], inner: { ":kind": Messages, ":kind/:id/*": Entry }, also: "email text templates reminders" },
+  { area: "Settings", part: "Rules", name: "Access and doors", to: "/access", page: Access, needs: ["access.manage"], inner: { "*": Access }, also: "doors machines cards rules" },
   { area: "Settings", part: "Money", name: "Tax and account codes", to: "/settings/tax-codes", page: TaxCodes, needs: ["content.read"], inner: { ":kind": TaxCodes, ":kind/:id/*": Entry }, also: "accounting revenue ledger category" },
   { area: "Settings", part: "Money", name: "Billing setup", to: "/billing-setup", page: Setup, needs: ["billing.read"], inner: { "*": Setup }, also: "provider tax accounts journal export settings income accounts" },
   { area: "Settings", part: "Connections and data", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs developers" },
+  { area: "Settings", part: "Connections and data", name: "Webhooks", to: "/webhooks", page: Webhooks, needs: ["webhooks.manage"], inner: { ":id": Webhook }, also: "events deliveries secret" },
   { area: "Settings", part: "Connections and data", name: "Move data", to: "/move", page: MoveData, needs: ["imports.run", "export.read"], inner: { ":id": Import, "club/:id/*": MoveOf }, also: "import export files copy download" },
   { area: "Settings", part: "Connections and data", name: "Moving payments", to: "/moving-payments", page: MovingPayments, needs: ["billing.read"], inner: { ":view": MovingPayments }, also: "cards switch provider old system charge import" },
 ];

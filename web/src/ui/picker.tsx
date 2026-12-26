@@ -32,6 +32,8 @@ function Finder({ at, label, find, value, onChange, many, known, typed, onClose,
   const [search, setSearch] = useState(typed);
   const [held] = useState(value);
   const [hand, setHand] = useState(0);
+  const [still, setStill] = useState<Found[]>();
+  const [due, setDue] = useState(false);
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const what = String(find.key[1]), own = find.key[0] === "among";
@@ -42,15 +44,23 @@ function Finder({ at, label, find, value, onChange, many, known, typed, onClose,
   const got = q.data?.rows ?? [];
   const on = many && !search ? held.flatMap((h) => { const f = known.current.get(h); return f ? [{ ...f, group: "chosen" }] : []; }).slice(0, 50) : [];
   const last = search || own || got.some((r) => r.group) ? [] : recent(what).filter((r) => !held.includes(r.id)).map((r) => ({ ...(got.find((g) => g.id === r.id) ?? r), group: "recent" }));
-  const rows: Found[] = [...on, ...last, ...got.filter((g) => ![...on, ...last].some((l) => l.id === g.id))].slice(0, 50);
+  const rows: Found[] = still ?? [...on, ...last, ...got.filter((g) => ![...on, ...last].some((l) => l.id === g.id))].slice(0, 50);
   const names = [...new Set(rows.map((r) => r.group ?? ""))];
   const ordered = names.flatMap((g) => rows.filter((r) => (r.group ?? "") === g));
   const now = Math.max(0, Math.min(hand, ordered.length - 1));
   useEffect(() => { document.getElementById(`${id}-${now}`)?.scrollIntoView({ block: "nearest" }); }, [id, now]);
+  // The rows stand still from the press to the click, whatever answer comes between.
+  useEffect(() => {
+    if (!still) return;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const go = () => { t = setTimeout(() => setStill(undefined), 60); };
+    window.addEventListener("pointerup", go, true);
+    window.addEventListener("pointercancel", go, true);
+    return () => { clearTimeout(t); window.removeEventListener("pointerup", go, true); window.removeEventListener("pointercancel", go, true); };
+  }, [still]);
   const take = (n: number) => {
     const f = ordered[n];
-    // What stands there while a new word is on its way is not what was asked for.
-    if (!f || q.isPlaceholderData || (f.can === false && !value.includes(f.id))) return;
+    if (!f || (f.can === false && !value.includes(f.id))) return;
     known.current.set(f.id, f);
     if (!own) remember(what, f);
     const next = many ? (value.includes(f.id) ? value.filter((v) => v !== f.id) : [...value, f.id]) : [f.id];
@@ -58,10 +68,13 @@ function Finder({ at, label, find, value, onChange, many, known, typed, onClose,
     if (!many) onClose(true);
     else if (text) { setText(""); setHand(0); }
   };
+  // What stands there while a new word is on its way is not what Enter asks for. It waits for the answer.
+  const waits = text.trim() !== search || q.isPlaceholderData || q.isPending;
+  useEffect(() => { if (due && !waits) { setDue(false); take(now); } }, [due, waits]);
   const press = (e: KeyboardEvent) => {
     const to = { ArrowDown: now + 1, ArrowUp: now - 1, PageDown: now + 8, PageUp: now - 8 }[e.key];
-    if (to !== undefined) { e.preventDefault(); setHand(Math.max(0, Math.min(ordered.length - 1, to))); }
-    else if (e.key === "Enter" && e.target === input.current) { e.preventDefault(); if (e.metaKey || e.ctrlKey) onClose(true); else take(now); }
+    if (to !== undefined) { e.preventDefault(); setDue(false); setHand(Math.max(0, Math.min(ordered.length - 1, to))); }
+    else if (e.key === "Enter" && e.target === input.current) { e.preventDefault(); if (e.metaKey || e.ctrlKey) onClose(true); else if (waits) setDue(text.trim() !== ""); else take(now); }
     else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(true); }
     else if (e.key === "Tab" && !many) onClose(false);
     else if (e.key === "Backspace" && !text && many && value.length) onChange(value.slice(0, -1), value.slice(0, -1).flatMap((v) => known.current.get(v) ?? []));
@@ -81,9 +94,10 @@ function Finder({ at, label, find, value, onChange, many, known, typed, onClose,
     <Pop at={at} onClose={() => onClose(false)} className="finder" onKeyDown={press}>
       <div className="finder-top">
         <Icon name="search" size={16} />
-        <input ref={input} role="combobox" aria-expanded="true" aria-controls={id} aria-autocomplete="list" aria-activedescendant={ordered.length ? `${id}-${now}` : undefined} aria-label={`Find: ${label}`} placeholder="Name or number" value={text} autoComplete="off" spellCheck={false} onChange={(e) => { setText(e.target.value); setHand(0); }} />
+        <input ref={input} role="combobox" aria-expanded="true" aria-controls={id} aria-autocomplete="list" aria-activedescendant={ordered.length ? `${id}-${now}` : undefined} aria-label={`Find: ${label}`} placeholder="Name or number" value={text} autoComplete="off" spellCheck={false} onChange={(e) => { setText(e.target.value); setHand(0); setDue(false); setStill(undefined); }} />
       </div>
-      <ul id={id} role="listbox" aria-label={label} aria-multiselectable={many || undefined} aria-busy={q.isFetching} className={q.isPlaceholderData ? "old" : undefined}>
+      <ul id={id} role="listbox" aria-label={label} aria-multiselectable={many || undefined} aria-busy={q.isFetching} className={q.isPlaceholderData ? "old" : undefined}
+        onPointerDown={(e) => { if ((e.target as Element).closest('[role="option"]')) setStill(ordered); }}>
         {!q.data && !q.error
           ? Array.from({ length: 6 }, (_, i) => <li key={i} className="wait" role="presentation"><span className="who"><i style={{ width: `${34 + ((i * 17) % 30)}%` }} /><i style={{ width: `${50 + ((i * 23) % 30)}%` }} /></span></li>)
           : names.map((g) => { const its = ordered.filter((r) => (r.group ?? "") === g); return g ? <li key={g} role="presentation"><ul role="group" aria-label={groups[g] ?? g}><li className="group-name" role="presentation" aria-hidden="true">{groups[g] ?? g}</li>{its.map(row)}</ul></li> : its.map(row); })}

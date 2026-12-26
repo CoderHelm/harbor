@@ -1020,7 +1020,10 @@ async fn a_club_nobody_charges_is_said_from_the_first_day(pool: PgPool) {
         let all = m.get("/v1/billing/nobody-charges").await;
         let one = &all[0];
         assert_eq!((all.as_array().unwrap().len(), &one["why"], &one["memberships"], &one["monthly_minor"]), (1, &json!(why), &json!(3), &json!(PRICE * 3)));
-        assert_eq!(m.get("/v1/overview").await["nobody_charges"], all);
+        let overview = m.get("/v1/overview").await;
+        assert_eq!(overview["nobody_charges"], all);
+        let club = overview["clubs"].as_array().unwrap().iter().find(|c| c["id"] == json!(m.club)).unwrap();
+        assert_eq!(club["monthly_minor"], one["monthly_minor"], "the two sums on Today follow one rule");
         assert_eq!(&m.get(&format!("/v1/billing?club_id={}", m.club)).await["nobody_charges"], one);
     };
     said("nobody_said").await;

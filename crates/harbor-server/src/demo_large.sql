@@ -45,6 +45,19 @@ SELECT pg_temp.id('staff', n), r.id, CASE WHEN n <= 12 THEN NULL WHEN n % 23 = 0
 FROM generate_series(1, 6000) x(n) JOIN (SELECT id, row_number() OVER (ORDER BY name) - 1 AS k, count(*) OVER () AS many FROM platform.role WHERE NOT everything) r ON r.k = x.n % r.many
 WHERE n % 31 <> 0;
 INSERT INTO platform.role_grant (staff_user_id, role_id) SELECT pg_temp.id('staff', 1), id FROM platform.role WHERE everything;
+-- Twelve regions in four countries, and 40 people who look after one of them.
+INSERT INTO platform.region (id, name)
+VALUES (pg_temp.id('country', 1), 'United States'), (pg_temp.id('country', 2), 'United Kingdom'), (pg_temp.id('country', 3), 'Canada'), (pg_temp.id('country', 4), 'Ireland');
+INSERT INTO platform.region (id, name, inside)
+SELECT pg_temp.id('region', n), name, pg_temp.id('country', CASE WHEN n <= 6 THEN 1 WHEN n <= 9 THEN 2 WHEN n <= 11 THEN 3 ELSE 4 END)
+FROM unnest('{Northeast,Mid Atlantic,Southeast,Midwest,Mountain,Pacific,London,Midlands,Scotland,Ontario,Quebec,Leinster}'::text[]) WITH ORDINALITY x (name, n);
+INSERT INTO platform.club_region (club_id, region_id)
+SELECT id, pg_temp.id('region', CASE country WHEN 'US' THEN 1 + n % 6 WHEN 'GB' THEN 7 + n % 3 WHEN 'CA' THEN 10 + n % 2 ELSE 12 END) FROM large_club;
+INSERT INTO platform.club_set (id, name) VALUES (pg_temp.id('set', 1), 'Clubs with a pool'), (pg_temp.id('set', 2), 'Open all night');
+INSERT INTO platform.club_in_set (set_id, club_id) SELECT pg_temp.id('set', 1 + n % 2), id FROM large_club WHERE n % 7 < 3;
+INSERT INTO platform.role_over (staff_user_id, role_id, region_id)
+SELECT pg_temp.id('staff', n), r.id, CASE WHEN n % 10 = 0 THEN pg_temp.id('country', 1 + n / 10 % 4) ELSE pg_temp.id('region', 1 + n % 12) END
+FROM generate_series(13, 52) n JOIN platform.role r ON r.name = 'Club manager';
 INSERT INTO platform.staff_session (token_hash, staff_user_id, expires_at, ended_at, created_at, last_seen_at, device)
 SELECT 'none ' || n || ' ' || d, pg_temp.id('staff', n), now() + interval '8 hours', CASE WHEN d > 0 THEN now() - make_interval(days => d) END, now() - make_interval(days => d), now() - make_interval(days => d, mins => n % 400), 'Chrome on Windows'
 FROM generate_series(1, 6000) n CROSS JOIN generate_series(0, 29) d WHERE n % 29 <> 0 AND n % 37 <> 0 AND (n + d) % 3 = 0;

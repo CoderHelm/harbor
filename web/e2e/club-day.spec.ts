@@ -175,6 +175,17 @@ test.describe("before the clubs are known", () => {
       await expect(page.locator("dt", { hasText: /Jan 8, 2030.*, 11:00/ })).toBeVisible();
     });
 
+    test("the front desk shows the hour the server goes by", async ({ page }) => {
+      const { id, time_zone } = (await get<Club[]>(page, "/v1/clubs")).find((c) => c.name === "Tidewater Harbour")!;
+      await page.addInitScript((club) => localStorage.setItem("harbor-club", club), id);
+      const known = (await get<{ time_zone: string; moments: number[]; offsets: number[] }[]>(page, "/v1/clubs/clocks")).find((c) => c.time_zone === time_zone)!;
+      await page.route("**/v1/clubs/clocks", (route) => route.fulfill({ json: [{ ...known, offsets: known.offsets.map((o) => o + 1800) }] }));
+      const hour = () => new Intl.DateTimeFormat("en-US", { timeStyle: "short", timeZone: time_zone }).format(Date.now() + 1_800_000);
+      await page.goto("/desk");
+      // It moves on every five seconds.
+      await expect.poll(async () => (await page.locator(".desk-clock").textContent())?.replace(/\s/g, " ") === hour().replace(/\s/g, " "), { timeout: 15_000 }).toBe(true);
+    });
+
     test("a link to pay ends on the club's day", async ({ page }) => {
       const { debts } = await get<{ debts: { person_id: string | null; in_flight: boolean }[] }>(page, "/v1/billing/debts?limit=100");
       const debt = await own(debts, (d) => !d.in_flight);

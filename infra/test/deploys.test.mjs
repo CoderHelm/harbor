@@ -205,6 +205,27 @@ test("whatever a function of the product is given, its limit allows", () => {
   }
 });
 
+test("only the program that deletes a team may set the day of a signed paper aside", () => {
+  for (const s of services(filled())) for (const as of ["keeper", "worker", "api", "migrate", "operator", "team-files", "keeper-2", undefined]) {
+    const has = as && { "aws:PrincipalArn": `arn:aws:iam::${ACCOUNT}:role/${s.name}-${as}` };
+    assert.equal(may(s.parts, "s3:BypassGovernanceRetention", `arn:aws:s3:::${s.name}-kept-x/kept/team/paper`, has), s.stage === "hosted" && as === "keeper", `${s.name}: ${as}`);
+    assert.ok(!may(s.parts, "s3:PutBucketPolicy", `arn:aws:s3:::${s.name}-kept-x`, has) && !may(s.parts, "s3:DeleteBucketPolicy", `arn:aws:s3:::${s.name}-kept-x`, has), `${s.name}: ${as}`);
+  }
+});
+
+test("the demo sends no email, and hosted sends from its own address only", () => {
+  for (const s of services(filled())) for (const [from, sends] of [[usual.HostedHost, s.stage === "hosted"], [usual.DemoHost, false], ["example.org", false]]) {
+    assert.equal(may(s.parts, "ses:SendEmail", at("ses", `identity/${from}`)), sends, `${s.name}: ${from}`);
+  }
+  // How it is sent is set up by the role that changes the stack, for that stack alone, and by nothing that runs in it.
+  for (const s of services(filled())) for (const action of ["ses:CreateConfigurationSet", "ses:PutConfigurationSetDeliveryOptions", "ses:UpdateConfigurationSetEventDestination", "ses:DeleteConfigurationSet", "ses:TagResource", "ses:ListTagsForResource"]) {
+    const set = (name) => at("ses", `configuration-set/${name}`);
+    assert.ok(s.can(action, set(s.name)), `${s.name}: ${action}`);
+    assert.ok(!s.can(action, set("other")) && !s.can(action, set(`${s.name}-other`)) && !may(s.parts, action, set(s.name)), `${s.name}: ${action}`);
+    assert.ok(!s.can("ses:SendEmail", set(s.name)), s.name);
+  }
+});
+
 /** An account with these roles in it. `denied` is a GitHub role from before it could look. */
 function inAws(r, { denied = false, gateway = "demogate01" } = {}) {
   const calls = [], said = [];
