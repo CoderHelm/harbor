@@ -136,7 +136,7 @@ const SHOTS = {
   invite: { at: "/settings/staff/invite", every: true, go: async (p) => { await p.getByLabel("Name", { exact: true }).fill("Iris Vale"); await p.getByLabel("Work email").fill("iris.vale@tidewater.example.com"); }, high: 560, phone: 720 },
   role: { at: "/settings/roles", every: true, go: (p) => p.getByRole("link", { name: "Front desk" }).click(), high: 640, phone: 650 },
   "sign-in": { at: "/settings/sign-in", every: true, high: 580, phone: 640 },
-  key: { at: "/settings/keys/new", every: true, go: (p) => p.getByLabel("What it is for").fill("Website"), high: 610, phone: 600 },
+  key: { at: "/settings/keys/new", every: true, go: (p) => p.getByLabel("Name", { exact: true }).fill("Website"), high: 610, phone: 600 },
   activity: { at: "/activity", go: work, high: 560, phone: 560 },
   match: { at: "/move", go: async (p) => { await p.locator("input[type=file]").first().setInputFiles({ name: "members.csv", mimeType: "text/csv", buffer: Buffer.from(EXPORT) }); await p.getByRole("button", { name: "Check every row" }).waitFor({ timeout: 30_000 }); }, high: 820, phone: 740 },
   proof: { at: `/move/${(await loaded()).id}`, high: 760, phone: 760 },

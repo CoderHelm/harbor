@@ -19,7 +19,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::moves::owner;
 
 /// Someone who teaches a session.
@@ -418,7 +418,9 @@ pub struct NewSession {
 /// Add a session to the schedule.
 #[utoipa::path(post, path = "/v1/schedule/sessions", operation_id = "addSession", tag = "Schedule", request_body = NewSession,
     responses((status = 201, body = Session), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewSession>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewSession>) -> Result<Answer> {
+    caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     caller.need_at("schedule.write", body.club_id)?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/schedule/sessions");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
@@ -613,8 +615,9 @@ pub async fn remove_staff(tx: &mut PgConnection, session: Uuid, instructor: Uuid
 #[utoipa::path(patch, path = "/v1/schedule/sessions/{id}", operation_id = "changeSession", tag = "Schedule",
     params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = SessionChange,
     responses((status = 200, body = Session), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SessionChange>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SessionChange>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PATCH /v1/schedule/sessions/{id} {expected}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
@@ -658,8 +661,9 @@ pub async fn call_off(tx: &mut PgConnection, actor: &By, s: &Session, reason: &s
 /// Cancel a session. It needs a reason.
 #[utoipa::path(post, path = "/v1/schedule/sessions/{id}/cancel", operation_id = "cancelSession", tag = "Schedule", params(("id" = Uuid, Path)), request_body = Cancelling,
     responses((status = 200, body = Session), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Cancelling>) -> Result<Answer> {
+pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Cancelling>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let reason = filled("reason", &body.reason)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/cancel"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));

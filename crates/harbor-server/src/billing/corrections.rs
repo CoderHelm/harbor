@@ -25,7 +25,7 @@ use super::stops;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::memberships::{Known, known};
 
 /// The first day of each membership that a correction may look at. Every place that asks which billed
@@ -570,11 +570,13 @@ pub struct CreditAbout {
 }
 
 /// Say what a credit was for, when Harbor cannot tell. Give the id of the credit, the credit note or the debt that was written off.
-/// A credit for billed days counts when those days are corrected, so nobody gets the money twice.
+/// A credit for billed days counts when those days are corrected, so nobody gets the money twice. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/credits/{id}", operation_id = "sayWhatCreditWasFor", tag = "Billing", params(("id" = Uuid, Path)), request_body = CreditAbout,
     responses((status = 200, body = CreditAbout), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn about(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CreditAbout>) -> Result<Answer> {
+pub async fn about(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<CreditAbout>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/credits/{id}"));
     let tx = &mut change.tx;
     let account: Option<Uuid> = sqlx::query_scalar(

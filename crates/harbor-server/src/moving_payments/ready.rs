@@ -22,7 +22,7 @@ use crate::billing::invoices::reason;
 use crate::billing::ledger::PAYER;
 use crate::change::{Answer, audit, begin_change};
 use crate::db::{fixed, one_moment};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct RuleCount {
@@ -493,9 +493,10 @@ pub async fn exceptions(State(app): State<App>, caller: Caller, Path(id): Path<U
 /// Take on listed people by name, so that they no longer stop the switch. Needs `billing.refund`.
 #[utoipa::path(post, path = "/v1/clubs/{id}/moving/exceptions", operation_id = "acceptSwitchExceptions", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = NewExceptions,
     responses((status = 201, body = [SwitchException]), (status = 422, body = Problem)))]
-pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewExceptions>) -> Result<Answer> {
+pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewExceptions>) -> Result<Answer> {
     caller.need_at("billing.refund", id)?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let note = body.note.trim();
     if note.is_empty() {
         return Err(Error::invalid("note", "Say why this is fine, or who takes care of it."));
@@ -555,9 +556,10 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     change.finish(&app, answer).await
 }
 
-/// Take an exception back, so that it stops the switch again.
+/// Take an exception back, so that it stops the switch again. Only a person can.
 #[utoipa::path(delete, path = "/v1/switch-exceptions/{id}", operation_id = "withdrawSwitchException", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 204)))]
 pub async fn withdraw(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<StatusCode> {
+    caller.person()?;
     caller.need_any(&["billing.refund"])?;
     let mut tx = app.pool.begin().await?;
     let row: Option<(Uuid, String, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
@@ -647,9 +649,10 @@ pub struct SettleUnseen {
 /// Say that the old system charges nobody of a club any more, so that nobody has to compare. Needs `billing.refund`.
 #[utoipa::path(post, path = "/v1/switch-exceptions/{id}/settle", operation_id = "settleUnseenCharges", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = SettleUnseen,
     responses((status = 200, body = SettleUnseen), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettleUnseen>) -> Result<Answer> {
+pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SettleUnseen>) -> Result<Answer> {
     caller.need_any(&["billing.refund"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.switch_exception WHERE id = $1 AND problem = $2")
         .bind(id)

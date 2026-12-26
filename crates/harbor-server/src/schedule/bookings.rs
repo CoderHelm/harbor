@@ -20,7 +20,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::{fixed, not_long};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 /// Someone's place in a session, or on its waitlist.
@@ -371,8 +371,9 @@ async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) ->
 /// Book a place for a person.
 #[utoipa::path(post, path = "/v1/bookings", operation_id = "addBooking", tag = "Bookings", request_body = NewBooking,
     responses((status = 201, body = Place), (status = 403, body = Problem), (status = 409, description = "Full, or already booked", body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewBooking>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewBooking>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
+    let Json(mut body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/bookings");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let now = sessions::one(tx, body.session_id).await?;
@@ -477,15 +478,19 @@ pub(super) async fn refund(tx: &mut PgConnection, booking: Uuid) -> Result<()> {
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct CancelBooking {
-    /// Why staff let a late cancel go without its cost.
+    /// Why staff let a late cancel go without its cost. Only a person can.
     pub waive: Option<String>,
 }
 
 /// Cancel a booking, or leave the waitlist. Cancelling late costs what the booking rule says, unless staff let it go.
 #[utoipa::path(post, path = "/v1/bookings/{id}/cancel", operation_id = "cancelBooking", tag = "Bookings", params(("id" = Uuid, Path)), request_body = CancelBooking,
     responses((status = 200, body = Place), (status = 409, body = Problem)))]
-pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CancelBooking>) -> Result<Answer> {
+pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<CancelBooking>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
+    let Json(body) = body?;
+    if optional(&body.waive).is_some() {
+        caller.person()?;
+    }
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/bookings/{id}/cancel"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let session = place(tx, id).await?.session_id;
@@ -589,8 +594,9 @@ pub struct SpotChoice {
 /// Move someone to another seat, bike or mat.
 #[utoipa::path(post, path = "/v1/bookings/{id}/spot", operation_id = "chooseSpot", tag = "Bookings", params(("id" = Uuid, Path)), request_body = SpotChoice,
     responses((status = 200, body = Place), (status = 409, body = Problem)))]
-pub async fn choose_spot(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SpotChoice>) -> Result<Answer> {
+pub async fn choose_spot(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SpotChoice>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
+    let Json(body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/bookings/{id}/spot"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let session = place(tx, id).await?.session_id;
@@ -630,8 +636,9 @@ pub struct Marks {
 /// Check people in, or mark them as not there.
 #[utoipa::path(post, path = "/v1/schedule/sessions/{id}/attendance", operation_id = "markAttendance", tag = "Bookings", params(("id" = Uuid, Path)), request_body = Marks,
     responses((status = 200, body = [Place]), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn attendance(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Marks>) -> Result<Answer> {
+pub async fn attendance(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Marks>) -> Result<Answer> {
     caller.need_any(&["bookings.write", "schedule.own"])?;
+    let Json(body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/attendance"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let club = sessions::one(tx, id).await?.club_id;
@@ -887,7 +894,9 @@ pub struct NewAppointment {
 /// Book an instructor's time.
 #[utoipa::path(post, path = "/v1/appointments", operation_id = "bookAppointment", tag = "Bookings", request_body = NewAppointment,
     responses((status = 201, body = Place), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn book_appointment(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewAppointment>) -> Result<Answer> {
+pub async fn book_appointment(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewAppointment>) -> Result<Answer> {
+    caller.need_any(&["bookings.write"])?;
+    let Json(mut body) = body?;
     caller.need_at("bookings.write", body.club_id)?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/appointments");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));

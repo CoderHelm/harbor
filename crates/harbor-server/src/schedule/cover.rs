@@ -16,7 +16,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, Deserialize, ToSchema, Clone, Debug, PartialEq)]
 pub struct Candidate {
@@ -105,8 +105,9 @@ pub struct AskCover {
 /// Ask for someone to take a session over.
 #[utoipa::path(post, path = "/v1/schedule/sessions/{id}/cover", operation_id = "askCover", tag = "Instructors", params(("id" = Uuid, Path)), request_body = AskCover,
     responses((status = 201, body = Cover), (status = 409, body = Problem)))]
-pub async fn ask(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AskCover>) -> Result<Answer> {
+pub async fn ask(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AskCover>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/cover"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     caller.need_of("schedule.write", sessions::one(tx, id).await?.club_id, "session")?;
@@ -170,8 +171,9 @@ async fn held(tx: &mut PgConnection, id: Uuid) -> Result<Cover> {
 /// Take a session over. The first to accept has it.
 #[utoipa::path(post, path = "/v1/cover/{id}/take", operation_id = "takeCover", tag = "Instructors", params(("id" = Uuid, Path)), request_body = TakeCover,
     responses((status = 200, body = Cover), (status = 409, body = Problem)))]
-pub async fn take(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TakeCover>) -> Result<Answer> {
+pub async fn take(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<TakeCover>) -> Result<Answer> {
     caller.need_any(&["schedule.own", "schedule.read", "schedule.write"])?;
+    let Json(body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/cover/{id}/take"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     // Someone may take it for themselves. Giving it to somebody else is a change to the schedule.

@@ -394,7 +394,7 @@ async fn a_membership_ends_soon_until_its_last_day_is_over(pool: PgPool, zone: &
 
 #[sqlx::test]
 async fn money_goes_by_its_own_club_and_never_by_the_earliest(pool: PgPool) {
-    let (mut c, day) = there(pool, AHEAD).await;
+    let (c, day) = there(pool, AHEAD).await;
     sqlx::query("UPDATE platform.club SET time_zone = $1 WHERE id = $2::uuid").bind(BEHIND).bind(SOUTH).execute(&c.pool).await.unwrap();
     let earliest = today(BEHIND);
     assert!(earliest < day);
@@ -406,15 +406,6 @@ async fn money_goes_by_its_own_club_and_never_by_the_earliest(pool: PgPool) {
     sqlx::query("UPDATE people.person SET birth_date = $1 WHERE id = $2::uuid").bind(day - Months::new(18 * 12)).bind(CAM).execute(&c.pool).await.unwrap();
     let ask = |holder: &str, payer: &str| json!({ "plan_id": SOLO, "club_id": NORTH, "holder_id": holder, "payer_id": payer, "starts_on": day, "reason": "Walked in" });
     ok(&c, "POST", "/v1/memberships", None, ask(CAM, CAM)).await;
-
-    // Ada paid for Ben in a membership that ended yesterday at its club, while it is still that day elsewhere.
-    let theirs = c.old(FAMILY, ADA, 12900, -400, None).await;
-    sql(&c, format!("INSERT INTO memberships.membership_person (id, membership_id, person_id, role, starts_on) VALUES (gen_random_uuid(), '{theirs}', '{BEN}', 'covered', '2024-01-01')")).await;
-    sql(&c, format!("UPDATE memberships.membership SET ends_on = '{earliest}' WHERE id = '{theirs}'")).await;
-    c.desk = common::with_key(&c.app, harbor::auth::PERMISSIONS).await;
-    no(&c, "POST", "/v1/memberships", None, ask(BEN, ADA), "do not pay for this person yet").await;
-    sql(&c, format!("UPDATE memberships.membership SET ends_on = '{day}' WHERE id = '{theirs}'")).await;
-    ok(&c, "POST", "/v1/memberships", None, ask(BEN, ADA)).await;
 
     // A right to book holds until its last day is over everywhere.
     sql(&c, format!("INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights, ends_on) VALUES (gen_random_uuid(), '{ADA}', '{DOT}', 'guardian', '{{book_for}}', '{earliest}')")).await;

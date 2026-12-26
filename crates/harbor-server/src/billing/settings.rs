@@ -18,7 +18,7 @@ use super::provider::{PROVIDERS, STRIPE_EVENTS, refused};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// The steps a club starts with. It can change every one.
 const STEPS: &[(i32, &str, Option<&str>)] = &[
@@ -369,10 +369,11 @@ fn days(field: &str, n: Option<i32>) -> Result<()> {
 /// Change a club's billing settings. Needs `If-Match` with the version you read.
 #[utoipa::path(patch, path = "/v1/clubs/{id}/billing", operation_id = "changeBillingSettings", tag = "Billing", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = SettingsChange,
     responses((status = 200, body = BillingSettings), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettingsChange>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SettingsChange>) -> Result<Answer> {
     caller.need_at("settings.manage", id)?;
     // The refund limit is here, and no key may raise its own.
     caller.person()?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     days("terms_days", body.terms_days)?;
     days("grace_days", body.grace_days)?;
@@ -530,11 +531,13 @@ fn code(field: &str, value: &str) -> Result<()> {
     if fine { Ok(()) } else { Err(Error::invalid(field, "Use lower case letters, digits and underscores, starting with a letter.")) }
 }
 
-/// Add or replace one part of a club's billing settings. Only a person can change the payment provider and the debt steps.
+/// Add or replace one part of a club's billing settings. Only a person can.
 #[utoipa::path(post, path = "/v1/clubs/{id}/billing", operation_id = "setBillingPart", tag = "Billing", params(("id" = Uuid, Path)), request_body = SettingsPart,
     responses((status = 200, body = BillingSettings), (status = 422, body = Problem)))]
-pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettingsPart>) -> Result<Answer> {
+pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SettingsPart>) -> Result<Answer> {
+    caller.person()?;
     caller.need_at("settings.manage", id)?;
+    let Json(body) = body?;
     if matches!(body, SettingsPart::Provider { .. } | SettingsPart::Steps(_)) {
         caller.proved_person()?;
     }

@@ -143,10 +143,6 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         for b in lacking {
             let r = ask(b).await;
             assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without what it needs: {}", r.body);
-            if *method != "GET" && path.starts_with("/v1/moves") {
-                let r = b.send(method, path, Some(1), Some(json!({}))).await;
-                assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without what it needs, and nothing in it: {}", r.body);
-            }
         }
         for way in ways(asks) {
             let (everywhere, at_one) = &with[&way];
@@ -163,6 +159,181 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     for (upload, needs) in [(format!("/v1/imports/{NOBODY}/files/0"), "imports.run"), (format!("/v1/content/images/{NOBODY}/file"), "content.write")] {
         assert_eq!(guest.send("PUT", &upload, None, None).await.status, 401);
         assert_eq!(without[needs].send("PUT", &upload, None, None).await.status, 403);
+    }
+}
+
+/// Opened without a sign in, by a password, a link or the secret in the request. So they read it first.
+const OPEN: [&str; 7] = ["signInWithLink", "beginSignIn", "finishSignIn", "signOut", "readMethodLink", "openMethodLink", "backFromMethodLink"];
+
+/// A key may do part of these, and which part stands in the request. A key may pause a run, and only a person starts one.
+const READ_FOR_A_KEY: [&str; 1] = ["changeBillingRun"];
+
+/// Freezing takes another permission than the other changes, and which one it is stands in the request.
+const READ_FOR_THE_KIND: [&str; 1] = ["changeMembership"];
+
+/// Whoever may not do something does not learn what it asks for.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refusal_comes_before_the_request_is_read(pool: PgPool) {
+    let app = app(pool);
+    Browser::staff(&app, "ada@example.com", &[]).await;
+    let (table, spec) = (routes::all(), spec());
+    let line = |name: &str| table.iter().find(|r| r.0 == name).unwrap_or_else(|| panic!("{name} has no line in tests/routes"));
+    let mut without = HashMap::new();
+    for p in auth::PERMISSIONS {
+        let others: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|x| x != p).collect();
+        without.insert(*p, someone(&app, &format!("no {p}"), &others).await);
+    }
+    // It may read one list, which is as little as a key can have.
+    let (guest, nobody, reader) = (Browser::new(&app), Browser::new(&app), someone(&app, "reader", &["audit.read"]).await);
+    nobody.link("nobody@example.com").await;
+    let (all, little) = (common::with_key(&app, auth::PERMISSIONS).await, common::with_key(&app, &["audit.read"]).await);
+    let (mut open, mut wrong) = (BTreeSet::new(), Vec::new());
+    for (method, path, name) in spec.iter().filter(|r| r.0 != "GET") {
+        let asks = &line(name).1;
+        let needs: &[&str] = match inside(asks) {
+            Nothing => {
+                open.insert(name.as_str());
+                continue;
+            }
+            May(p, _) => &[*p],
+            Both(p, q) => &[*p, *q],
+            Bills(_) => &["billing.write", "billing.read"],
+            Report(p) => &["reports.read", *p],
+            Any(list) => list,
+            _ => &[],
+        };
+        for body in [None, Some(json!({}))] {
+            let mut answers = vec![("no sign in", 401, guest.send(method, path, Some(1), body.clone()).await)];
+            if *inside(asks) != SignedIn {
+                answers.push(("no role", 403, nobody.send(method, path, Some(1), body.clone()).await));
+            }
+            let key = async |key: &Client| {
+                let sent = Client { app: app.clone(), headers: key.headers.clone() }.with("idempotency-key", name).with("if-match", "\"1\"");
+                sent.send(method, path, body.clone()).await
+            };
+            if matches!(asks, PersonOnly(_)) && !READ_FOR_A_KEY.contains(&name.as_str()) {
+                answers.push(("a key", 403, key(&all).await));
+            }
+            if !needs.is_empty() && !needs.contains(&"audit.read") {
+                answers.push(("a key with little", 403, key(&little).await));
+                answers.push(("a role with little", 403, reader.send(method, path, Some(1), body.clone()).await));
+            }
+            if let May(p, _) = inside(asks)
+                && !READ_FOR_THE_KIND.contains(&name.as_str())
+            {
+                answers.push(("a role without it", 403, without[p].send(method, path, Some(1), body.clone()).await));
+            }
+            for (who, status, r) in answers {
+                if r.status != status {
+                    wrong.push(format!("{name} by {who}: {} {}", r.status, r.body));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "take body: Sent<T> and read it after the permission, as docs/routes.md says:\n{}", wrong.join("\n"));
+    assert_eq!(open, OPEN.into(), "these read a request before they know who sent it");
+}
+
+/// What a key can still do with money, and why it may: a person decides after it, the payer acts on the provider's own page,
+/// or it writes down what already happened. Everything else that takes money or changes what somebody owes is for a person.
+const MONEY_FOR_A_KEY: [&str; 24] = [
+    // It works something out. A person starts it.
+    "previewBillingRun",
+    "compareBillingRun",
+    "previewSplit",
+    "readStoredFile",
+    "changeProving",
+    "addBillingProof",
+    // An account, and a bill for one that Harbor does not charge by itself, as tests/key_money.rs shows.
+    "openAccount",
+    "changeCompanyBilling",
+    "createInvoice",
+    // The payer does the rest where the provider asks for a card. The last two only work in a demo.
+    "storePaymentMethod",
+    "makeMethodLinks",
+    "makePayLink",
+    "pretendToStore",
+    "pretendToPay",
+    // Paid elsewhere: cash, a check or a wire. With a way to pay on file it is refused, as tests/key_money.rs shows.
+    "takePayment",
+    "sellGiftCard",
+    "takeOnOldPayment",
+    "recordDeposit",
+    "matchDeposit",
+    "settlePayoutLine",
+    // It takes nothing: a question, a promise that gives more time, or a payment that is stopped.
+    "askAboutPayment",
+    "cancelPayment",
+    "promiseToPay",
+    "askToWriteOff",
+];
+
+#[test]
+fn what_a_key_can_do_with_money_is_named() {
+    let (table, spec) = (routes::all(), spec());
+    let asks = |route: &routes::Route, permission: &str| match inside(&route.1) {
+        May(p, _) => *p == permission,
+        Both(p, q) => [*p, *q].contains(&permission),
+        Bills(_) => permission == "billing.write",
+        Report(p) => ["reports.read", *p].contains(&permission),
+        Any(list) => list.contains(&permission),
+        _ => false,
+    };
+    let for_people = |route: &routes::Route| matches!(route.1, PersonOnly(_));
+    let changes = |route: &routes::Route| spec.iter().any(|r| r.2 == route.0 && r.0 != "GET");
+    let money = ["billing.write", "billing.refund", "memberships.sell", "memberships.write"];
+    let open: BTreeSet<&str> = table.iter().filter(|r| changes(r) && !for_people(r) && money.iter().any(|p| asks(r, p))).map(|r| r.0).collect();
+    assert_eq!(open, MONEY_FOR_A_KEY.into(), "write person(...) in tests/routes and ask for caller.person() first, or say here why a key may");
+    // A permission that only opens what a person has to do is worth nothing to a key, so none can have it.
+    // `memberships.except` is asked for beside another one, so no line names it. Where one of several is enough, it counts only
+    // if none of the others can be given to a key.
+    let by_another =
+        |route: &routes::Route, p: &str| matches!(inside(&route.1), Any(list) if list.iter().any(|q| *q != p && !auth::NEVER_FOR_A_KEY.contains(q)));
+    for p in auth::PERMISSIONS.iter().filter(|p| !["schedule.own", "memberships.except"].contains(*p)) {
+        let with: Vec<_> = table.iter().filter(|r| asks(r, p) && !by_another(r, p)).collect();
+        let empty = !with.is_empty() && with.iter().all(|r| for_people(r));
+        assert_eq!(empty, auth::NEVER_FOR_A_KEY.contains(p), "{p} in NEVER_FOR_A_KEY");
+    }
+}
+
+/// Harmless for a program: it reads what the desk sees, or changes what a member can undo.
+const HARMLESS: [&str; 11] = [
+    "people.read",
+    "content.read",
+    "content.write",
+    "memberships.read",
+    "schedule.read",
+    "schedule.write",
+    "bookings.write",
+    "desk.use",
+    "documents.read",
+    "documents.write",
+    "audit.read",
+];
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_form_hears_from_the_server_what_is_sensitive(pool: PgPool) {
+    for p in auth::PERMISSIONS {
+        let lists = [auth::NEVER_FOR_A_KEY.contains(p), auth::SENSITIVE.contains(p), HARMLESS.contains(p)];
+        assert_eq!(lists.iter().filter(|l| **l).count(), 1, "{p} is in one of NEVER_FOR_A_KEY, SENSITIVE and HARMLESS");
+        // What is private or reaches far ends, and so does what changes something.
+        let changes = ["content.write", "schedule.write", "bookings.write", "desk.use", "documents.write"].contains(p);
+        if !auth::NEVER_FOR_A_KEY.contains(p) {
+            assert_eq!(auth::needs_a_last_day(p), auth::SENSITIVE.contains(p) || changes, "whether a key with {p} needs a last day");
+        }
+        assert!(!(auth::SENSITIVE.contains(p) && auth::WITHOUT_A_LAST_DAY.contains(p)), "{p} is sensitive, so it is not for good");
+    }
+    for p in auth::NEVER_FOR_A_KEY.iter().chain(auth::SENSITIVE).chain(auth::WITHOUT_A_LAST_DAY).chain(&HARMLESS) {
+        assert!(auth::PERMISSIONS.contains(p), "there is no {p} any more");
+    }
+    let app = common::app(pool);
+    let r = common::with_person(&app, auth::PERMISSIONS).await.get("/v1/keys/permissions").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let said: Vec<(&str, bool)> = r.body.as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap(), p["sensitive"].as_bool().unwrap())).collect();
+    let all: Vec<(&str, bool)> = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| (*p, !HARMLESS.contains(p))).collect();
+    assert_eq!(said, all);
+    for p in r.body.as_array().unwrap() {
+        assert_eq!(p["needs_last_day"], auth::needs_a_last_day(p["name"].as_str().unwrap()), "{p}");
     }
 }
 
@@ -428,12 +599,14 @@ async fn nobody_can_give_more_than_they_have(pool: PgPool) {
     assert_eq!(keeper.send("PUT", &format!("/v1/roles/{desk}"), Some(1), Some(less)).await.status, 403);
     assert_eq!(keeper.send("DELETE", &format!("{boss}/sessions"), None, None).await.status, 403);
     let settings = someone(app, "settings keeper", &["settings.manage", "people.read"]).await;
-    assert_eq!(settings.post("/v1/keys", json!({ "name": "K", "permissions": ["people.read", "export.read"] })).await.status, 403);
+    let until = chrono::Utc::now() + chrono::Duration::days(30);
+    let key = json!({ "name": "K", "permissions": ["people.read", "export.read"], "expires_at": until });
+    assert_eq!(settings.post("/v1/keys", key).await.status, 403);
 
     // Whoever may read about health can put it in a role. Only an administrator can give it to a key.
     let nurse = someone(app, "nurse", &["settings.manage", "staff.manage", "people.read", "health.read"]).await;
-    let ask = |permission: &str| json!({ "name": "Forms", "permissions": [permission] });
-    assert_eq!(nurse.post("/v1/roles", ask("health.read")).await.status, 201);
+    let ask = |permission: &str| json!({ "name": "Forms", "permissions": [permission], "expires_at": until });
+    assert_eq!(nurse.post("/v1/roles", json!({ "name": "Forms", "permissions": ["health.read"] })).await.status, 201);
     assert_eq!(nurse.post("/v1/keys", ask("people.read")).await.status, 201);
     let refused = nurse.post("/v1/keys", ask("health.read")).await;
     assert_eq!(refused.status, 403);

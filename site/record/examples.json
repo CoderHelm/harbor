@@ -4823,45 +4823,47 @@
   "body": {
    "account_id": "{account}",
    "invoice_id": "{invoice}",
-   "amount_minor": 13020,
-   "how": "stored"
+   "amount_minor": 2000,
+   "how": "cash"
   },
   "key": true,
   "status": 201,
   "answer": {
    "account_id": "01a2a01f-e192-768f-9964-65d1eab55ff3",
-   "amount_minor": 13020,
+   "amount_minor": 2000,
    "cause": "staff",
    "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
-   "created_at": "2026-12-22T23:39:38.378272Z",
+   "collects_until": null,
+   "created_at": "2026-12-23T17:15:57.013486Z",
    "currency": "USD",
    "decline_text": null,
    "disputes": [],
-   "how": "card",
-   "id": "01a2a01f-f411-70b6-8805-381140a29888",
+   "found_ref": null,
+   "how": "cash",
+   "id": "01a2a3e7-08e4-7474-8567-448b6b6ac218",
    "in_bank_on": null,
-   "label": "Visa ending 4056",
+   "label": null,
    "look": null,
    "to_do": null,
    "paid": [
     {
-     "amount_minor": 13020,
+     "amount_minor": 2000,
      "invoice_id": "01a2a01f-f3cc-76b2-a21c-aa2f634027ac",
      "number": "INV-00203"
     }
    ],
    "payer": "June Harrow",
    "person_id": "01a2a01f-e05d-7055-8d8f-b4d3fe0fd41f",
-   "provider": "demo",
-   "provider_ref": "demo_01a2a01ff41170b68805381140a29888",
+   "provider": null,
+   "provider_ref": null,
    "reference": null,
    "refunded_minor": 0,
    "refunds": [],
-   "settled_at": "2026-12-22T23:39:38.405048Z",
+   "settled_at": "2026-12-23T17:15:57.013486Z",
    "state": "paid",
-   "taken_minor": 13020,
+   "taken_minor": 2000,
    "to_credit_minor": 0,
-   "version": 2
+   "version": 1
   }
  },
  "undoMembershipChange": {

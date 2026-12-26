@@ -15,7 +15,7 @@ use super::{By, ItemAnswer, Kinds, Stored, by_code, covers, hold, ids_in, item, 
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, Deserialize, ToSchema)]
 #[schema(as = NewContent)]
@@ -63,8 +63,9 @@ async fn insert(
 /// Start a new record. Nothing is published.
 #[utoipa::path(post, path = "/v1/content", operation_id = "addContent", tag = "Content", request_body = NewItem,
     responses((status = 201, body = ItemAnswer), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewItem>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewItem>) -> Result<Answer> {
     caller.need_any(&["content.write"])?;
+    let Json(body) = body?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/content").await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
@@ -172,8 +173,9 @@ pub struct DraftChange {
 /// the version of the draft you read. An approval counts only for the version it was given for.
 #[utoipa::path(patch, path = "/v1/content/{id}/draft", operation_id = "changeContentDraft", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = DraftChange,
     responses((status = 200, body = ItemAnswer), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save_draft(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<DraftChange>) -> Result<Answer> {
+pub async fn save_draft(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<DraftChange>) -> Result<Answer> {
     caller.need_any(&["content.write"])?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/content/{id}/draft {expected}")).await? {
         Begin::New(change) => change,
@@ -283,8 +285,9 @@ fn note(text: &Option<String>) -> Result<Option<String>> {
 /// Ask a second person to look at a draft.
 #[utoipa::path(post, path = "/v1/content/{id}/ask", operation_id = "askContentReview", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AskReview,
     responses((status = 200, body = ItemAnswer), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn ask_review(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AskReview>) -> Result<Answer> {
+pub async fn ask_review(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AskReview>) -> Result<Answer> {
     caller.need_any(&["content.write"])?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let note = note(&body.note)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/content/{id}/ask {expected}")).await? {
@@ -335,8 +338,9 @@ pub(super) fn cannot_answer(caller: &Caller, draft: &Stored) -> Option<String> {
 /// your answer is for exactly that. Nobody can approve what they wrote any part of.
 #[utoipa::path(post, path = "/v1/content/{id}/answer", operation_id = "answerContentReview", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = ReviewAnswer,
     responses((status = 200, body = ItemAnswer), (status = 403, body = Problem), (status = 412, body = Problem)))]
-pub async fn answer_review(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ReviewAnswer>) -> Result<Answer> {
+pub async fn answer_review(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ReviewAnswer>) -> Result<Answer> {
     caller.need_any(&["content.publish"])?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let note = note(&body.note)?;
     if !body.approved && note.is_none() {
@@ -385,8 +389,9 @@ pub struct Restore {
 /// Bring back an earlier version, as a new draft. Nothing is published by this.
 #[utoipa::path(post, path = "/v1/content/{id}/restore", operation_id = "restoreContent", tag = "Content", params(("id" = Uuid, Path)), request_body = Restore,
     responses((status = 200, body = ItemAnswer), (status = 409, body = Problem)))]
-pub async fn restore(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Restore>) -> Result<Answer> {
+pub async fn restore(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Restore>) -> Result<Answer> {
     caller.need_any(&["content.write"])?;
+    let Json(body) = body?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/content/{id}/restore")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),

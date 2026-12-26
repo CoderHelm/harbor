@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Club {
@@ -42,8 +42,9 @@ pub struct NewClub {
 /// Add a club. The first one is how a new Harbor begins when nothing is brought from another system.
 #[utoipa::path(post, path = "/v1/clubs", operation_id = "addClub", tag = "Clubs", request_body = NewClub,
     responses((status = 201, body = Club), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add_club(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewClub>) -> Result<Answer> {
+pub async fn add_club(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewClub>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    let Json(body) = body?;
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 200 {
         return Err(Error::invalid("name", "Give the club a name."));

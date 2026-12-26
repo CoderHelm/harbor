@@ -11,19 +11,19 @@ pub fn routes() -> Vec<Route> {
     let other = "0190a000-0000-7000-8000-000000000001";
     let money = &["memberships.write", "billing.read"];
     vec![
-        ("previewMembership", May("memberships.sell", Named), sell()),
-        ("joinMembership", May("memberships.sell", Named), sell()),
+        ("previewMembership", May("memberships.read", Named), sell()),
+        ("joinMembership", person(May("memberships.sell", Named)), sell()),
         ("readMembership", May("memberships.read", Its), none()),
-        ("previewMembershipChange", May("memberships.write", Its), json!({ "kind": "cancel" })),
-        ("changeMembership", May("memberships.write", Its), json!({ "kind": "cancel", "reason": "x" })),
-        ("previewUndo", Any(&["memberships.sell", "memberships.write"]), none()),
-        ("undoMembershipChange", Any(&["memberships.sell", "memberships.write"]), none()),
+        ("previewMembershipChange", May("memberships.read", Its), json!({ "kind": "cancel" })),
+        ("changeMembership", person(May("memberships.write", Its)), json!({ "kind": "cancel", "reason": "x" })),
+        ("undoMembershipChange", person(Any(&["memberships.sell", "memberships.write"])), none()),
+        ("previewUndo", May("memberships.read", Its), none()),
         ("listEndlessFreezes", May("memberships.read", Its), none()),
         ("readMembershipChoices", May("memberships.read", Its), none()),
         ("readPersonMemberships", May("memberships.read", Its), none()),
         // It needs people.read as well, which everyone in the test holds.
         ("readTimeline", May("memberships.read", Its), none()),
-        ("draftPriceIncrease", May("memberships.write", Named), rise),
+        ("draftPriceIncrease", person(May("memberships.write", Named)), rise),
         // These need memberships.read as well, which everyone in the test holds.
         ("listPriceIncreases", Any(money), none()),
         ("pagePriceIncreases", Any(money), none()),
@@ -33,9 +33,9 @@ pub fn routes() -> Vec<Route> {
         ("markUpcomingChanges", Any(money), none()),
         ("readPriceIncrease", Any(money), none()),
         ("listPriceIncreaseMembers", Any(money), none()),
-        ("leaveOutOfPriceIncrease", May("memberships.write", Its), json!({ "membership_id": NOBODY, "left_out": true })),
-        ("commitPriceIncrease", May("memberships.write", Its), none()),
-        ("dropPriceIncrease", May("memberships.write", Its), none()),
+        ("leaveOutOfPriceIncrease", person(May("memberships.write", Its)), json!({ "membership_id": NOBODY, "left_out": true })),
+        ("commitPriceIncrease", person(May("memberships.write", Its)), none()),
+        ("dropPriceIncrease", person(May("memberships.write", Its)), none()),
         ("readFamily", May("people.read", Its), none()),
         ("startHousehold", May("people.write", Its), json!({ "name": "x", "person_id": NOBODY })),
         ("renameHousehold", May("people.write", Its), json!({ "name": "x" })),
@@ -49,7 +49,7 @@ pub fn routes() -> Vec<Route> {
         ("liftBlock", May("people.write", Its), none()),
         // A merge moves what someone has at every club.
         ("comparePeople", May("people.write", Every), none()),
-        ("mergePeople", May("people.write", Every), json!({ "other_id": other, "other_version": 1, "reason": "x" })),
+        ("mergePeople", person(May("people.write", Every)), json!({ "other_id": other, "other_version": 1, "reason": "x" })),
         // A company belongs to every club. Someone at one club reads it with their own people on its list.
         ("listCompanyAgreements", May("people.read", Its), none()),
         ("listCompanies", Any(money), none()),
@@ -57,15 +57,15 @@ pub fn routes() -> Vec<Route> {
         ("markCompanies", Any(money), none()),
         ("findCompany", Any(money), none()),
         ("readCompany", Any(money), none()),
-        ("addCompany", Both("people.write", "memberships.write"), company()),
-        ("changeCompany", Both("people.write", "memberships.write"), company()),
+        ("addCompany", person(Both("people.write", "memberships.write")), company()),
+        ("changeCompany", person(Both("people.write", "memberships.write")), company()),
         (
             "addAgreement",
             person(Both("people.write", "memberships.write")),
             json!({ "name": "x", "who_qualifies": "x", "basis_points": 5000, "starts_on": "2030-01-07" }),
         ),
-        ("changeAgreement", Both("people.write", "memberships.write"), json!({ "who_qualifies": "x", "family_allowed": 0 })),
-        ("addEmployees", Both("people.write", "memberships.write"), json!({ "people": [{ "name": "x" }] })),
-        ("removeEmployee", Both("people.write", "memberships.write"), none()),
+        ("changeAgreement", person(Both("people.write", "memberships.write")), json!({ "who_qualifies": "x", "family_allowed": 0 })),
+        ("addEmployees", person(Both("people.write", "memberships.write")), json!({ "people": [{ "name": "x" }] })),
+        ("removeEmployee", person(Both("people.write", "memberships.write")), none()),
     ]
 }

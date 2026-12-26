@@ -43,7 +43,7 @@ One install serves one organization. It can hold many clubs and many legal entit
 6. **Changes have a date and a reason.** Freezes, cancellations, price changes and transfers are scheduled records. History is not overwritten.
 7. **Rules are records.** A price, a policy or a required document is edited by staff, approved by a second person and published as a version that is never edited. What a member bought keeps the terms it was sold under.
 8. **Every change leaves an event and an audit entry,** saved in the same transaction as the change.
-9. **Everything staff can do in a club, a key can do.** The back office uses the public API and nothing else. Only who may come in, and what they may do, takes a person.
+9. **Everything has an API.** The back office uses the public API and nothing else. A key reads, books and records for a program. What a member or a colleague has to answer for, such as selling a membership or charging a card, takes a person who signed in.
 10. **Your data leaves as easily as it arrived.** Export writes the same format that import reads.
 
 ## Run it yourself, or have it hosted

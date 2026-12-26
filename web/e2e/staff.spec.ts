@@ -142,12 +142,30 @@ test("a key is shown once", async ({ page }) => {
   await page.goto("/settings/keys");
   await works(page, "keys");
   await page.getByRole("link", { name: "Add a key" }).click();
-  await page.getByLabel("What it is for").fill(`Lobby screen ${unique}`);
-  await page.getByLabel("See the schedule").check();
-  await expect(page.getByRole("checkbox", { name: /See answers about health.*Sensitive/ })).toBeEnabled();
-  // Money is off until somebody chooses it, is marked, and says what it means for a program.
-  for (const words of [/Send bills and take payments.*gives nothing back.*Sensitive/, /Give money back.*up to the limit of the club.*Sensitive/]) await expect(page.getByRole("checkbox", { name: words })).not.toBeChecked();
-  await expect(page.getByText("a person who just signed in has to approve, start or go on with a billing run")).toBeVisible();
+  await page.getByLabel("Name").fill(`Lobby screen ${unique}`);
+  // It starts with the schedule, at one club. More, and every club, is chosen by somebody.
+  await expect(page.getByLabel("See the schedule")).toBeChecked();
+  const may = page.locator(".rights").getByRole("checkbox", { checked: true });
+  await expect(may).toHaveCount(1);
+  await expect(page.getByRole("checkbox", { name: "All clubs" })).not.toBeChecked();
+  await expect(page.getByRole("group", { name: "Clubs", exact: true }).getByRole("checkbox", { checked: true })).toHaveCount(1);
+  await expect(page.getByRole("checkbox", { name: /See answers about health.*Sensitive/ })).not.toBeChecked();
+  for (const words of [/Edit members/, /Move data in/, /Take a copy of everything/, /Approve and publish/, /Send events to other systems/]) await expect(page.getByRole("checkbox", { name: words })).toHaveAccessibleName(/Sensitive/);
+  for (const words of ["Start, freeze, change and end memberships", /Give back more/, /their own classes/]) await expect(page.getByRole("checkbox", { name: words })).toHaveCount(0);
+  await expect(page.getByText("A key cannot sell or change a membership, charge a card or give money back.")).toBeVisible();
+  // Only one that looks at nothing sensitive can go without a last day.
+  const lasts = page.getByLabel("Expires");
+  const never = lasts.getByRole("option", { name: "No end date" });
+  await lasts.selectOption("");
+  const copy = page.getByRole("checkbox", { name: /Take a copy of everything/ });
+  await copy.check();
+  await expect(lasts).toHaveValue("365");
+  await expect(never).toHaveCount(0);
+  await copy.uncheck();
+  await expect(lasts).toHaveValue("");
+  await page.getByRole("checkbox", { name: /Send bills, and record cash.*Sensitive/ }).check();
+  await expect(lasts).toHaveValue("365");
+  await expect(never).toHaveCount(0);
   await works(page, "new key");
   await page.getByRole("button", { name: "Add key" }).click();
   const key = await page.getByLabel("Secret key", { exact: true }).inputValue();

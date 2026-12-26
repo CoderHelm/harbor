@@ -18,7 +18,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 const MAX_PHOTO: usize = 1_000_000;
 
@@ -236,19 +236,20 @@ pub struct InstructorForm {
 /// Add an instructor.
 #[utoipa::path(post, path = "/v1/instructors", operation_id = "addInstructor", tag = "Instructors", request_body = InstructorForm,
     responses((status = 201, body = Instructor), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<InstructorForm>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<InstructorForm>) -> Result<Answer> {
     save(app, caller, None, headers, body).await
 }
 
 /// Change an instructor's profile. Needs `If-Match`.
 #[utoipa::path(put, path = "/v1/instructors/{id}", operation_id = "changeInstructor", tag = "Instructors", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = InstructorForm,
     responses((status = 200, body = Instructor), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<InstructorForm>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<InstructorForm>) -> Result<Answer> {
     save(app, caller, Some(id), headers, body).await
 }
 
-async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: InstructorForm) -> Result<Answer> {
+async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: Sent<InstructorForm>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let name = filled("name", &body.name)?;
     if body.club_ids.is_empty() {
         return Err(Error::invalid("club_ids", "Choose at least one club."));
@@ -403,8 +404,9 @@ async fn note(tx: &mut PgConnection, actor: &By, id: Uuid, action: &str, about: 
 /// Record a qualification someone holds. A newer one of the same kind takes the place of the old one.
 #[utoipa::path(post, path = "/v1/instructors/{id}/qualifications", operation_id = "addInstructorQualification", tag = "Instructors", params(("id" = Uuid, Path)), request_body = NewHolds,
     responses((status = 200, body = Instructor), (status = 422, body = Problem)))]
-pub async fn add_qualification(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewHolds>) -> Result<Answer> {
+pub async fn add_qualification(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewHolds>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let level = body.level.unwrap_or(1);
     within("level", level, 1, 9)?;
     if body.issued_on.zip(body.expires_on).is_some_and(|(a, b)| b < a) {
@@ -466,8 +468,9 @@ pub struct AllHours {
 /// Set the hours people may book an instructor's time. This replaces the hours they had.
 #[utoipa::path(put, path = "/v1/instructors/{id}/hours", operation_id = "setInstructorHours", tag = "Instructors", params(("id" = Uuid, Path)), request_body = AllHours,
     responses((status = 200, body = Instructor), (status = 422, body = Problem)))]
-pub async fn set_hours(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AllHours>) -> Result<Answer> {
+pub async fn set_hours(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AllHours>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PUT /v1/instructors/{id}/hours"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let who = one(tx, id).await?;
@@ -507,8 +510,9 @@ pub struct NewAway {
 /// Mark an instructor as away. Sessions they teach then must be given to someone else first.
 #[utoipa::path(post, path = "/v1/instructors/{id}/away", operation_id = "addInstructorAway", tag = "Instructors", params(("id" = Uuid, Path)), request_body = NewAway,
     responses((status = 200, body = Instructor), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add_away(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewAway>) -> Result<Answer> {
+pub async fn add_away(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewAway>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     if body.last_day < body.first_day {
         return Err(Error::invalid("last_day", "This is before the first day."));
     }
@@ -576,8 +580,9 @@ pub struct NewRate {
 /// Set what an instructor is paid from a day on. Sessions not taught yet take it over. Taught ones keep the rate they had.
 #[utoipa::path(post, path = "/v1/instructors/{id}/rates", operation_id = "addPayRate", tag = "Instructors", params(("id" = Uuid, Path)), request_body = NewRate,
     responses((status = 200, body = Instructor), (status = 422, body = Problem)))]
-pub async fn add_rate(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewRate>) -> Result<Answer> {
+pub async fn add_rate(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewRate>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     if !["session", "hour"].contains(&body.basis.as_str()) {
         return Err(Error::invalid("basis", "Pay by session or by hour."));
     }

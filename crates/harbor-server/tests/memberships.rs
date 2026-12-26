@@ -294,11 +294,14 @@ async fn transfers_move_who_pays_and_where(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn only_a_person_changes_whose_card_is_charged(pool: PgPool) {
-    let mut c = open(pool).await;
+async fn a_change_of_who_pays_takes_somebody_who_just_signed_in(pool: PgPool) {
+    let c = open(pool).await;
     let id = c.join(FAMILY, ADA, &[], 0).await;
-    let person = std::mem::replace(&mut c.desk, with_key(&c.app, harbor::auth::PERMISSIONS).await);
-    let refused = |r: common::Reply| assert!(r.status == 403 && r.body.to_string().contains("person"), "{} {}", r.status, r.body);
+    let proved = async |how: &'static str| sqlx::query(how).execute(&c.pool).await.unwrap();
+    let (long_ago, now) =
+        ("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'", "UPDATE platform.staff_session SET proved_at = now()");
+    let refused = |r: common::Reply| assert!(r.status == 403 && r.body["type"] == "prove_again", "{} {}", r.status, r.body);
+    proved(long_ago).await;
     // Now or later, by itself or because somebody else holds it from then on.
     for change in [
         json!({ "kind": "change_payer", "payer_id": EVE }),
@@ -313,20 +316,13 @@ async fn only_a_person_changes_whose_card_is_charged(pool: PgPool) {
     c.made(&id, json!({ "kind": "transfer_person", "person_id": BEN, "payer_id": ADA })).await;
 
     // Taking it back would charge the other one again.
-    let key = std::mem::replace(&mut c.desk, person);
+    proved(now).await;
     let made = c.made(&id, json!({ "kind": "change_payer", "payer_id": EVE, "on": day(20) })).await;
     let undo = format!("/v1/membership-changes/{}/undo", made["id"].as_str().unwrap());
-    sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&c.pool).await.unwrap();
-    let r = c.post(&undo, made["version"].as_i64(), json!({})).await;
-    assert!(r.status == 403 && r.body.to_string().contains("prove_again"), "{} {}", r.status, r.body);
-    c.desk = key;
+    proved(long_ago).await;
     refused(c.post(&undo, made["version"].as_i64(), json!({})).await);
-
-    // A key sells with a payer who is not the holder only when they pay for the holder already. Ada pays for Ben.
-    let sell = |payer: &str| json!({ "plan_id": SOLO, "club_id": NORTH, "holder_id": BEN, "payer_id": payer, "starts_on": day(0), "reason": "Walked in" });
-    refused(c.post("/v1/memberships", None, sell(EVE)).await);
-    let r = c.post("/v1/memberships", None, sell(ADA)).await;
-    assert_eq!(r.status, 201, "{}", r.body);
+    proved(now).await;
+    assert_eq!(c.post(&undo, made["version"].as_i64(), json!({})).await.status, 200);
 }
 
 #[sqlx::test]
@@ -450,8 +446,11 @@ async fn only_those_who_may_and_only_their_clubs(pool: PgPool) {
     let reader = with_key(&c.app, &["memberships.read", "people.read"]).await;
     assert_eq!(reader.get(&format!("/v1/memberships/{id}")).await.status, 200);
     let ask = json!({ "kind": "cancel", "reason": "x" });
-    assert_eq!(reader.send("POST", &format!("/v1/memberships/{id}/changes/preview"), Some(ask)).await.status, 403);
+    let look = format!("/v1/memberships/{id}/changes/preview");
+    assert_eq!(reader.send("POST", &look, Some(ask.clone())).await.status, 200, "whoever may read a membership may look at a change");
+    assert_eq!(c.count("SELECT count(*) FROM memberships.membership_change").await, 0, "and changes nothing by it");
     let other = with_key(&c.app, &["export.read"]).await;
+    assert_eq!(other.send("POST", &look, Some(ask)).await.status, 403);
     for path in [
         format!("/v1/memberships/{id}"),
         format!("/v1/people/{ADA}/memberships"),

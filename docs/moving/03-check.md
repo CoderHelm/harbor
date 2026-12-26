@@ -30,6 +30,7 @@ With several clubs, each has its own list. A row holds up the clubs it is about:
 | Memberships belong to people who are not on the list. | The export of people was filtered. Ask for everyone. |
 | The same person is there twice. | Decide in your current system which one stays. Harbor does not join people by itself. |
 | New memberships stay out. | Harbor charges this club already, so a person decides about each one that costs something. Open the import and answer under **New memberships Harbor would charge for**. When one may be a membership Harbor has under another number, it shows both. |
+| A change of price or terms stays out. | Harbor charges this membership already, so a person decides. Open the import and answer under **Changes to what Harbor charges**. Until then the old terms stay and are billed. |
 | The last billed day is missing, or earlier than the one Harbor has. | At a club Harbor charges the row stays out, because those days would be billed again. Correct the day in the export. If days were given back, give the member a credit in Harbor. |
 | Every club waits for a few rows. | They name no club, or one that is not in the files. Write the club in your current system and export again. If they should stay out, one reason counts for all clubs. |
 | An email address is not valid. | The person comes over without it, with a warning. Ask them at the desk. |

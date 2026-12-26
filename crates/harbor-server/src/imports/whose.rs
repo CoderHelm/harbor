@@ -224,8 +224,8 @@ pub(super) async fn note(db: &mut PgConnection, batch: Uuid, checked: &Checked) 
     if checked.source == HARBOR_SOURCE {
         return Ok(());
     }
-    let problems: Vec<(i64, String, Option<i64>, String, i64)> = sqlx::query_as(
-        "SELECT id, file, line, coalesce(their_file, file), coalesce(their_line, line, -id) FROM platform.import_problem WHERE batch_id = $1 AND severity = 'refused'",
+    let problems: Vec<(i64, String, Option<i64>, String, i64, Option<String>)> = sqlx::query_as(
+        "SELECT id, file, line, coalesce(their_file, file), coalesce(their_line, line, -id), source_key FROM platform.import_problem WHERE batch_id = $1 AND severity = 'refused'",
     )
     .bind(batch)
     .fetch_all(&mut *db)
@@ -240,12 +240,30 @@ pub(super) async fn note(db: &mut PgConnection, batch: Uuid, checked: &Checked) 
             *place = Some(row);
         }
     }
-    let refused: Vec<(&str, &Row)> = at.iter().filter_map(|((file, _), row)| Some((*file, (*row)?))).collect();
+    // A price that a complete export no longer has is on no line. Harbor knows its membership.
+    let gone: Vec<&str> = problems.iter().filter(|p| p.1 == "price_changes" && p.2.is_none()).filter_map(|p| p.5.as_deref()).collect();
+    let gone: HashMap<String, Row> = sqlx::query_as::<_, (String, String)>(
+        "SELECT r.source_key, m.source_key FROM platform.import_record r JOIN memberships.brought_price b ON b.id = r.target_id
+         JOIN platform.import_record m ON m.source = r.source AND m.file = 'memberships' AND m.target_id = b.membership_id
+         WHERE r.source = $1 AND r.file = 'price_changes' AND r.source_key = ANY($2)",
+    )
+    .bind(&checked.source)
+    .bind(gone)
+    .fetch_all(&mut *db)
+    .await?
+    .into_iter()
+    .map(|(id, membership)| (id.clone(), Row { line: 0, id, values: [("membership_id".to_string(), json!(membership))].into_iter().collect() }))
+    .collect();
+    let mut refused: Vec<(&str, &Row)> = at.iter().filter_map(|((file, _), row)| Some((*file, (*row)?))).collect();
+    refused.extend(gone.values().map(|r| ("price_changes", r)));
     let known = Known::read(db, checked, &refused).await?;
 
     let mut lines: HashMap<(&str, i64), Option<Clubs>> = HashMap::new();
-    for (_, file, line, their_file, their_line) in &problems {
-        let row = line.and_then(|l| at.get(&(file.as_str(), l)).copied().flatten());
+    for (_, file, line, their_file, their_line, id) in &problems {
+        let row = match line {
+            Some(l) => at.get(&(file.as_str(), *l)).copied().flatten(),
+            None => id.as_deref().filter(|_| file == "price_changes").and_then(|id| gone.get(id)),
+        };
         let clubs = row.and_then(|r| known.of(file, r));
         let all = lines.entry((their_file, *their_line)).or_insert_with(|| Some(Clubs::new()));
         *all = all.take().zip(clubs).map(|(mut a, b)| {
@@ -254,7 +272,7 @@ pub(super) async fn note(db: &mut PgConnection, batch: Uuid, checked: &Checked) 
         });
     }
     let told: Vec<Value> =
-        problems.iter().filter_map(|(id, _, _, file, line)| Some(json!({ "id": id, "keys": lines.get(&(file.as_str(), *line))?.as_ref()? }))).collect();
+        problems.iter().filter_map(|(id, _, _, file, line, _)| Some(json!({ "id": id, "keys": lines.get(&(file.as_str(), *line))?.as_ref()? }))).collect();
     for chunk in told.chunks(5_000) {
         sqlx::query("UPDATE platform.import_problem p SET club_keys = t.keys FROM jsonb_to_recordset($1) t(id bigint, keys text[]) WHERE p.id = t.id")
             .bind(Value::Array(chunk.to_vec()))

@@ -21,7 +21,7 @@ use crate::app::App;
 use crate::auth::{self, Caller, Came, Cookie, PROOF_LASTS, Someone, hash, secret};
 use crate::change::audit;
 use crate::directory::{self, Answer, PASSWORD, Question, TroubleKind, Who};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::providers;
 use crate::sign_in_rule::{self, EMERGENCY_HOURS, EmergencyNotice, Entry};
 
@@ -1241,11 +1241,12 @@ pub async fn settings(State(app): State<App>, caller: Caller) -> Result<Response
 
 #[utoipa::path(put, path = "/v1/sign-in/settings", operation_id = "saveSignInSettings", tag = "Administration", request_body = SignInSettings,
     params(("If-Match" = String, Header)), responses((status = 200, body = SignInSettings), (status = 412, body = Problem)))]
-pub async fn save_settings(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<SignInSettings>) -> Result<crate::change::Answer> {
+pub async fn save_settings(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<SignInSettings>) -> Result<crate::change::Answer> {
     use crate::change::{self, Begin};
     caller.need("settings.manage")?;
     caller.person()?;
     caller.just_proved()?;
+    let Json(body) = body?;
     if !(5..=240).contains(&body.idle_minutes) {
         return Err(Error::invalid("idle_minutes", "Choose from 5 to 240 minutes."));
     }

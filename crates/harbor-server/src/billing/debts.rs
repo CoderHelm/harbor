@@ -23,7 +23,7 @@ use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 async fn overdue(db: &mut PgConnection, account: Uuid, before: NaiveDate) -> Result<i64> {
     Ok(sqlx::query_scalar("SELECT billing.overdue($1, $2)").bind(account).bind(before).fetch_one(db).await?)
@@ -586,13 +586,21 @@ pub struct NewPromise {
 /// Write down that they promised to pay. No step is taken until that day has passed.
 #[utoipa::path(post, path = "/v1/billing/debts/{id}/promise", operation_id = "promiseToPay", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewPromise,
     responses((status = 200, body = DebtNow), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn promise(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewPromise>) -> Result<Answer> {
+pub async fn promise(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewPromise>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/debts/{id}/promise"));
     let tx = &mut change.tx;
     let (payer, club) = held(tx, &caller, id, "billing.write", "debt").await?;
     if body.on.is_some_and(|on| on < club.today || on > club.today + Days::new(90)) {
         return Err(Error::invalid("on", "Choose a day from today and no more than 90 days away."));
+    }
+    // Harbor tries the card again once the day has passed, so a sooner day takes the money sooner.
+    if caller.is_key() && payer.collect == "charge" {
+        let promised: Option<NaiveDate> = sqlx::query_scalar("SELECT promised_on FROM billing.debt_case WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
+        if promised.is_some_and(|p| body.on.is_none_or(|on| on < p)) {
+            return Err(Error::forbidden("This account is charged automatically. A person has to make this promise sooner or take it back."));
+        }
     }
     let due = overdue(tx, payer.id, club.today + Days::new(1)).await?;
     let amount = within(body.amount_minor, due, &payer.currency)?;
@@ -622,10 +630,11 @@ pub async fn promise(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     change.finish(&app, answer).await
 }
 
-/// Charge what is due now, on the usual way to pay.
+/// Charge what is due now, on the usual way to pay. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/debts/{id}/charge", operation_id = "chargeDebt", tag = "Billing", params(("id" = Uuid, Path)),
     responses((status = 200, body = DebtNow), (status = 409, body = Problem)))]
 pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
     let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/billing/debts/{id}/charge"));
     let tx = &mut change.tx;
@@ -660,8 +669,9 @@ pub struct NewWriteOff {
 /// Ask to give up on a debt. Somebody else has to approve it.
 #[utoipa::path(post, path = "/v1/billing/debts/{id}/write-off", operation_id = "askToWriteOff", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewWriteOff,
     responses((status = 200, body = DebtNow), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn write_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewWriteOff>) -> Result<Answer> {
+pub async fn write_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewWriteOff>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/debts/{id}/write-off"));
     let tx = &mut change.tx;
@@ -698,9 +708,10 @@ pub struct DebtDecision {
 /// Approve or refuse a write off that somebody else asked for. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/write-offs/{id}", operation_id = "decideWriteOff", tag = "Billing", params(("id" = Uuid, Path)), request_body = DebtDecision,
     responses((status = 200, body = DebtNow), (status = 403, body = Problem), (status = 409, body = Problem)))]
-pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<DebtDecision>) -> Result<Answer> {
+pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<DebtDecision>) -> Result<Answer> {
     caller.need_any(&["billing.refund"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/write-offs/{id}"));
     let tx = &mut change.tx;
     let case: Option<Uuid> = sqlx::query_scalar("SELECT case_id FROM billing.write_off WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;

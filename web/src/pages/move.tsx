@@ -16,7 +16,7 @@ import "./move.css";
 type Import = Schemas["Import"];
 type Counts = Schemas["Counts"];
 const title = (file: string) => (file.charAt(0).toUpperCase() + file.slice(1)).replaceAll("_", " ");
-const sum = (counts: Counts[], of: keyof Omit<Counts, "file" | "waiting">) => counts.reduce((n, c) => n + (c[of] ?? 0), 0);
+const sum = (counts: Counts[], of: keyof Omit<Counts, "file" | "waiting" | "needs_person">) => counts.reduce((n, c) => n + (c[of] ?? 0), 0);
 const words: Record<string, string> = { receiving: "Not finished", checking: "Checking", mapping: "Waiting for you", ready: "Ready to load", loading: "Loading", done: "Loaded", failed: "Stopped" };
 
 export function MoveData() {
@@ -113,7 +113,7 @@ export function Import() {
   const [last, setLast] = useState(false);
   const moves = useMoves();
   const load = useMutation({
-    mutationFn: () => sure(() => api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite, last_for: last ? ending?.id : undefined } })),
+    mutationFn: (i: Import) => sure(() => api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite, last_for: last ? ending?.id : undefined, files_sum: i.files_sum } })),
     onSuccess: (i) => { client.setQueryData(["import", id], i); for (const key of ["overview", "people", "plans", "clubs", "person", "audit", "imports", "moves", "move", "feeds"]) client.invalidateQueries({ queryKey: [key] }); },
   });
   if (q.error) return <Page title="Import"><Failed error={q.error} again={() => q.refetch()} /></Page>;
@@ -124,33 +124,34 @@ export function Import() {
   const matching = i.state === "mapping" || (again && i.state === "ready");
   const at = i.state === "done" ? steps.length : steps.indexOf(matching ? "Match" : i.state === "failed" && i.rows_done > 0 ? "Load" : reached[i.state] ?? "Send");
   const counts = i.state === "done" || i.rows_done > 0 ? i.counts : i.preview ?? [];
-  const refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept");
+  const refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept"), asks = waits(i).length;
   return (
-    <Page title={i.name} about={`${i.source ? `From ${i.source}. ` : ""}${i.started_by}, ${ago(i.created_at)}`}>
+    <Page title={i.name} about={`${i.source ? `From ${i.source}. ` : ""}${i.started_by}, ${ago(i.created_at)}${i.allowed_by ? `. Loaded by ${i.allowed_by}` : ""}`}>
       <ol className="steps" aria-label="Progress">{steps.map((s, n) => <li key={s} className={n < at ? "done" : undefined} aria-current={n === at ? "step" : undefined}>{n + 1}. {s}{n < at && <span className="hidden">, done</span>}</li>)}</ol>
       {matching && <Match id={id} onSaved={(saved) => { setAgain(false); client.setQueryData(["import", id], saved); }} />}
       {i.state === "checking" && <Working text="Reading every row and every link between files." />}
       {i.state === "loading" && <Working text={`${count(i.rows_done)} of ${count(i.rows_total)} rows. You can leave this page.`} value={i.rows_done} max={i.rows_total} />}
       {i.state === "receiving" && <Empty title="The files did not all arrive" action={<LinkButton kind="main" to="/move">Send them again</LinkButton>} />}
-      {i.state === "failed" && <Now problem title="The import stopped" action={i.rows_done > 0 ? <Button kind="blue" busy={load.isPending} onClick={() => load.mutate()}>Carry on</Button> : <LinkButton to="/move">Send files again</LinkButton>}><p role="alert">{i.failure}</p></Now>}
+      {i.state === "failed" && <Now problem title="The import stopped" action={i.rows_done > 0 ? <Button kind="blue" busy={load.isPending} onClick={() => load.mutate(i)}>Carry on</Button> : <LinkButton to="/move">Send files again</LinkButton>}><p role="alert">{i.failure}</p></Now>}
       {load.error && <Failed error={load.error} />}
       {i.state === "ready" && !matching && (
         <Now
-          title={fresh + changed === 0 ? "There is nothing new to load" : refused ? `${many(fresh + changed, "row is", "rows are")} ready, ${count(refused)} ${refused === 1 ? "is" : "are"} refused` : `All ${count(fresh + changed + same + kept)} rows are good`}
+          title={fresh + changed === 0 ? (asks ? `${many(asks, "membership waits", "memberships wait")} for your answer` : "There is nothing new to load") : refused ? `${many(fresh + changed, "row is", "rows are")} ready, ${count(refused)} ${refused === 1 ? "is" : "are"} refused` : `All ${count(fresh + changed + same + kept)} rows are good`}
           action={<>
             {i.mapped && <Button onClick={() => setAgain(true)}>Change the matching</Button>}
-            {(fresh + changed + (overwrite ? kept : 0) > 0 || last) && <Button kind="blue" busy={load.isPending} onClick={() => load.mutate()}>Load {many(fresh + changed + (overwrite ? kept : 0), "row")}</Button>}
+            {(fresh + changed + (overwrite ? kept : 0) > 0 || last) && <Button kind="blue" busy={load.isPending} onClick={() => load.mutate(i)}>Load {many(fresh + changed + (overwrite ? kept : 0), "row")}</Button>}
           </>}
         >
-          <p>{[fresh && `${count(fresh)} new`, changed && `${count(changed)} changed`, same && `${count(same)} the same as before`, kept && `${count(kept)} changed in Harbor since`].filter(Boolean).join(", ")}.{refused > 0 && " Refused rows are listed below with the reason. Fix them in your old system's export and send it again, or load the rest now."}</p>
+          <p>{[fresh && `${count(fresh)} new`, changed && `${count(changed)} changed`, same && `${count(same)} the same as before`, kept && `${count(kept)} changed in Harbor since`].filter(Boolean).join(", ")}.{asks > 0 && " What waits for your answer is below, and nothing of it is loaded before."}{refused > asks && (asks ? " Every refused row is listed with its reason." : " Refused rows are listed below with the reason. Fix them in your old system's export and send it again, or load the rest now.")}</p>
           {i.held_why.map((w) => <p key={w}><Problem>{local(w)}</Problem></p>)}
+          {!i.held_why.length && i.sent_by_program && i.needs_person.length > 0 && <p>A program sent these files, and they change what members pay at {i.needs_person.join(", ")}. Look at them before you load them.</p>}
           {ending && <label className="tick"><input type="checkbox" checked={last} onChange={(e) => setLast(e.target.checked)} />This is the last import for {ending.name} before the switch</label>}
           {kept > 0 && <label className="tick"><input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />Replace the {many(kept, "record")} that staff changed in Harbor</label>}
         </Now>
       )}
       {i.charged_there.length > 0 && <p>Harbor charges nobody at {i.charged_there.join(", ")} yet. The system before goes on charging there until somebody switches.</p>}
       {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
-      {["ready", "done"].includes(i.state) && !matching && <Waiting import={i} />}
+      {["ready", "done"].includes(i.state) && !matching && <><Changes import={i} /><Waiting import={i} /></>}
       {counts.length > 0 && !matching && <Section title={i.state === "done" ? "What was done" : "File by file"}><Files counts={counts} /></Section>}
       {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <Problems import={i} />}
     </Page>
@@ -159,15 +160,74 @@ export function Import() {
 
 const cadences: Record<string, string> = { monthly: "a month", yearly: "a year", once: "once" };
 
+const parts: Record<string, string> = { price: "price", cadence: "how often it is paid", later_prices: "later prices", plan: "plan", payer: "payer", people: "people", club: "club", starts_on: "first day", ends_on: "last day", billed_through: "last billed day" };
+const said = (v: string) => cadences[v] ?? v.replace(/\b(\d+)\.(\d\d) ([A-Z]{3})\b/g, (_, whole, cents, currency) => money(Number(whole + cents), currency)).replace(/\b\d{4}-\d\d-\d\d\b/g, (d) => date(d));
+/** What was different when somebody answered. */
+const since = (c: Schemas["ArrivalChange"]) => `${parts[c.what] ?? c.what} was ${said(c.before)}`;
+
+/** What waits, once for each number: one change can be in the list of plans and in the memberships. */
+const waits = (i: Import) => [...new Map((i.state === "done" ? i.counts : i.preview ?? []).flatMap((c) => c.waiting ?? []).map((d) => [d.number, d])).values()];
+
+/** Sends the answers, after which the files are checked again. */
+function useAnswers(i: Import, done: () => void) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (choices: Schemas["ArrivalChoice"][]) => sure(() => api.POST("/v1/imports/{id}/arrivals", { params: { path: { id: i.id } }, body: { choices, files_sum: i.files_sum } })),
+    onSuccess: (saved) => { done(); client.setQueryData(["import", i.id], saved); client.invalidateQueries({ queryKey: ["problems", i.id] }); },
+  });
+}
+
+/** What the files change of memberships Harbor charges already. Harbor goes on as it is until a person says yes. */
+function Changes({ import: i }: { import: Import }) {
+  const [yes, setYes] = useState<Record<string, boolean>>({}), [most, setMost] = useState(100);
+  const save = useAnswers(i, () => setYes({}));
+  const rows = waits(i).filter((d) => d.differs?.length);
+  if (!rows.length) return null;
+  // Only a price in the same currency can be answered with one press. Everything else is looked at one by one.
+  const alike = rows.filter((d) => d.was && d.was.currency === d.currency && d.cadence !== "once" && d.was.cadence !== "once" && d.differs?.some((c) => ["price", "cadence"].includes(c.what)));
+  const plain = alike.filter((d) => d.differs?.every((c) => c.what === "price"));
+  const month = (minor: number, cadence: string) => (cadence === "yearly" ? Math.round(minor / 12) : minor);
+  const more = (d: (typeof rows)[number]) => month(d.amount_minor, d.cadence) - month(d.was?.amount_minor ?? 0, d.was?.cadence ?? d.cadence);
+  const signed = (minor: number, currency: string) => (minor === 0 ? "the same" : `${money(Math.abs(minor), currency)} ${minor > 0 ? "more" : "less"}`);
+  const sums = new Map<string, number>();
+  for (const d of plain) sums.set(d.currency, (sums.get(d.currency) ?? 0) + more(d));
+  const choices = rows.filter((d) => yes[d.number]).map((d) => ({ number: d.number, other: d.other, same: false }));
+  const side = (d: (typeof rows)[number], now: boolean) => d.differs?.map((c) => <small key={c.what}>{(parts[c.what] ?? c.what).replace(/^./, (l) => l.toUpperCase())}: {said(now ? c.now : c.before)}</small>);
+  return (
+    <Section title="Changes to what Harbor charges">
+      <p>Harbor charges these members already. They stay as they are in Harbor until you say yes.{i.state === "done" && " Your answers count when you send the files again."}</p>
+      {plain.length > 1 && (
+        <p>
+          {plain.length === rows.length ? `All ${count(plain.length)}` : `${count(plain.length)} of them`} change only the price. Together that is {[...sums].map(([currency, minor]) => signed(minor, currency)).join(" and ")} a month. <TextButton onClick={() => setYes((s) => ({ ...s, ...Object.fromEntries(plain.map((d) => [d.number, true])) }))}>Change these {count(plain.length)}</TextButton>
+        </p>
+      )}
+      <List
+        label="Changes to what Harbor charges" first="Member" rows={rows.slice(0, most)} id={(d) => d.number} name={(d) => d.person || d.payer || d.number} sub={(d) => <>{d.plan} <span className="code">{d.number}</span>{d.changed?.length ? <Problem>Changed since the last answer: {d.changed.map(since).join(", ")}</Problem> : null}</>}
+        short={(d) => <>{d.differs?.map((c) => <span key={c.what}>{parts[c.what] ?? c.what}: {said(c.before)}, now {said(c.now)}<br /></span>)}</>}
+        columns={[
+          { name: "In Harbor", cell: (d) => side(d, false) },
+          { name: "In the files", cell: (d) => side(d, true) },
+          { name: "A month", right: true, cell: (d) => (alike.includes(d) ? signed(more(d), d.currency) : "") },
+          { name: "Your answer", phone: true, right: true, cell: (d) => (
+            <select aria-label={`Change of ${d.number} of ${d.person}`} value={yes[d.number] ? "yes" : ""} onChange={(e) => setYes({ ...yes, [d.number]: e.target.value === "yes" })}>
+              <option value="">Leave it</option>
+              <option value="yes">Change it</option>
+            </select>
+          ) },
+        ]}
+      />
+      {rows.length > most && <More busy={false} load={() => setMost(most + 100)} />}
+      {save.error && <Failed error={save.error} />}
+      <div className="after-list"><Button disabled={!choices.length} busy={save.isPending} onClick={() => save.mutate(choices)}>Save {choices.length ? many(choices.length, "answer") : "answers"}</Button></div>
+    </Section>
+  );
+}
+
 /** New memberships at a club that Harbor charges. Nobody is charged because of a file alone, so a person says yes to them. */
 function Waiting({ import: i }: { import: Import }) {
-  const client = useQueryClient();
   const [said, setSaid] = useState<Record<string, string>>({}), [most, setMost] = useState(100);
-  const save = useMutation({
-    mutationFn: (choices: Schemas["ArrivalChoice"][]) => sure(() => api.POST("/v1/imports/{id}/arrivals", { params: { path: { id: i.id } }, body: { choices } })),
-    onSuccess: (saved) => { setSaid({}); client.setQueryData(["import", i.id], saved); client.invalidateQueries({ queryKey: ["problems", i.id] }); },
-  });
-  const rows = (i.state === "done" ? i.counts : i.preview ?? []).flatMap((c) => c.waiting ?? []);
+  const save = useAnswers(i, () => setSaid({}));
+  const rows = waits(i).filter((d) => !d.differs?.length);
   if (!rows.length) return null;
   // Only what is plain can be answered with one press: nobody has the same plan already, and the files say how far it is billed.
   const plain = rows.filter((d) => !d.other && d.billed_through), sums = new Map<string, { minor: number; currency: string; cadence: string }>();
@@ -185,13 +245,13 @@ function Waiting({ import: i }: { import: Import }) {
         </p>
       )}
       <List
-        label="New memberships Harbor would charge for" first="Member" rows={rows.slice(0, most)} id={(d) => d.number} name={(d) => d.person} sub={(d) => d.plan}
+        label="New memberships Harbor would charge for" first="Member" rows={rows.slice(0, most)} id={(d) => d.number} name={(d) => d.person} sub={(d) => <>{d.plan}{d.payer !== d.person && <>, paid by {d.payer}</>}{d.changed?.length ? <Problem>Changed since the last answer: {d.changed.map(since).join(", ")}</Problem> : null}</>}
         short={(d) => <>{money(d.amount_minor, d.currency)} {cadences[d.cadence]}{d.other && <><br />May be {d.other}</>}{!d.billed_through && <><br />No last billed day</>}</>}
         columns={[
           { name: "Number", cell: (d) => <><span className="code">{d.number}</span><small>From {date(d.starts_on)}</small></> },
           { name: "Billed up to", cell: (d) => (d.billed_through ? date(d.billed_through) : "Not in the files") },
           { name: "May be the same as", cell: (d) => d.other && <><span className="code">{d.other}</span>{d.other_starts_on && <small>From {date(d.other_starts_on)}</small>}</> },
-          { name: "Price", right: true, cell: (d) => <>{money(d.amount_minor, d.currency)}<small>{cadences[d.cadence]}</small></> },
+          { name: "Price", right: true, cell: (d) => <>{money(d.amount_minor, d.currency)}<small>{cadences[d.cadence]}</small>{d.later_prices?.map((p) => <small key={p.starts_on}>{money(p.amount_minor, d.currency)} from {date(p.starts_on)}</small>)}</> },
           { name: "Your answer", phone: true, right: true, cell: (d) => (
             <select aria-label={`Membership ${d.number} of ${d.person}`} value={said[d.number] ?? ""} onChange={(e) => setSaid({ ...said, [d.number]: e.target.value })}>
               <option value="">Leave out</option>
@@ -224,7 +284,7 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
       </div>
       {r.money.length > 0 && (
         <Section title="Money, in your files and in Harbor">
-          <div className="scroll"><table className="headed few agree">
+          <div className="scroll" role="region" aria-label="Money, in your files and in Harbor" tabIndex={0}><table className="headed few agree">
             <thead><tr><th scope="col">Club</th><th scope="col" className="right">Your files</th><th scope="col" className="right">Harbor</th><th scope="col"><span className="hidden">Result</span></th></tr></thead>
             <tbody>
               {r.money.map((m, n) => {
@@ -243,10 +303,10 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
 }
 
 function Files({ counts }: { counts: Counts[] }) {
-  const columns: [keyof Omit<Counts, "file" | "waiting">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"], ["held", "Run by Harbor"], ["left", "Not chosen"]];
+  const columns: [keyof Omit<Counts, "file" | "waiting" | "needs_person">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"], ["held", "Run by Harbor"], ["left", "Not chosen"]];
   const used = columns.filter(([c]) => ["rows", "created", "refused"].includes(c) || sum(counts, c) > 0);
   return (
-    <div className="scroll"><table className={used.length < 4 ? "headed few" : "headed"}>
+    <div className="scroll" role="region" aria-label="The files, row by row" tabIndex={0}><table className={used.length < 4 ? "headed few" : "headed"}>
       <thead><tr><th scope="col">File</th>{used.map(([c, w]) => <th key={c} scope="col" className="right">{w}</th>)}</tr></thead>
       <tbody>{counts.map((f) => <tr key={f.file}><th scope="row">{title(f.file)}</th>{used.map(([c]) => <td key={c} className={!f[c] ? "right quiet" : c === "refused" ? "right problem" : "right"}>{count(f[c] ?? 0)}</td>)}</tr>)}</tbody>
     </table></div>

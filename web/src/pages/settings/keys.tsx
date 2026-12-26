@@ -2,22 +2,23 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router";
 import api, { ask, Failure, type Schemas, sure } from "../../api";
+import { useClub } from "../../club";
 import { useKept } from "../../kept";
 import { moment } from "../../format";
 import { useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Section, TextButton, toast } from "../../ui";
-import { ClubPicker, Copy, RightsPicker, useClubs, when } from "./parts";
-import { clubNames, rightOfKey, sensitive } from "./rights";
+import { ClubPicker, Copy, RightsPicker, useClubs, useKeyRights, when } from "./parts";
+import { clubNames, rightOfKey, toStart } from "./rights";
 
 type Key = Schemas["ApiKey"];
-/** Only a person decides who comes in and what goes against the rules, so a key is not offered these. */
-const never = ["staff.manage", "settings.manage", "memberships.except"];
+/** Only a person decides who comes in, so a key is not offered these either. */
+const never = ["staff.manage", "settings.manage"];
 const gone = (k: Key) => Boolean(k.revoked_at) || Boolean(k.expires_at && new Date(k.expires_at) < new Date());
 
 export function Keys() {
   const client = useQueryClient();
   const keys = useQuery({ queryKey: ["keys"], queryFn: () => ask(api.GET("/v1/keys")), refetchOnMount: "always" });
-  const clubs = useClubs();
+  const [clubs, rights] = [useClubs(), useKeyRights()];
   const [ending, setEnding] = useState<Key>();
   const revoke = useKept(
     (k: Key, key) => sure(() => api.DELETE("/v1/keys/{id}", { params: { path: { id: k.id } }, headers: key })),
@@ -29,17 +30,17 @@ export function Keys() {
     <List
       label={label} rows={rows} id={(k) => k.id} name={(k) => k.name} sub={(k) => <><span className="code">{k.key_prefix}…</span> made by {String((k.made_by as { name?: string } | null)?.name ?? "the command line")}</>}
       columns={[
-        { name: "Can do", cell: (k) => k.permissions.map((p) => <span key={p} className="own-line">{rightOfKey(p)}{sensitive.includes(p) && <small>Sensitive</small>}</span>) },
+        { name: "Permissions", cell: (k) => (rights.data ?? []).filter((r) => k.permissions.includes(r.name)).map((r) => <span key={r.name} className="own-line">{rightOfKey(r.name)}{r.sensitive && <small>Sensitive</small>}</span>) },
         { name: "Clubs", cell: (k) => clubNames(k.clubs, clubs.data ?? []) },
         { name: "Last used", cell: (k) => <span title={k.last_used_at ? moment(k.last_used_at) : undefined}>{when(k.last_used_at)}</span> },
-        { name: "Ends", phone: off, cell: (k) => (k.revoked_at ? `Turned off ${when(k.revoked_at)}` : when(k.expires_at)) },
+        { name: off ? "Ended" : "Expires", phone: off, cell: (k) => (k.revoked_at ? `Turned off ${when(k.revoked_at)}` : when(k.expires_at, "No end date")) },
         ...(off ? [] : [{ name: "Turn off", quiet: true, right: true, phone: true, cell: (k: Key) => <TextButton aria-label={`Turn off ${k.name}`} onClick={() => { revoke.reset(); setEnding(k); }}>Turn off</TextButton> }]),
       ]}
     />
   );
   return (
     <Page title="API keys" about="Each key lets one program work with Harbor, and do only what you choose." actions={<LinkButton kind="main" to="/settings/keys/new">Add a key</LinkButton>}>
-      {keys.error ? <Failed error={keys.error} again={() => keys.refetch()} /> : !keys.data ? <Loading rows={5} /> : (
+      {keys.error || rights.error ? <Failed error={keys.error ?? rights.error} again={() => { keys.refetch(); rights.refetch(); }} /> : !keys.data || !rights.data ? <Loading rows={5} /> : (
         <>
           <div className="section tidy">{working.length ? list("Keys that work", working) : <Empty title="No keys yet" />}</div>
           {old.length > 0 && <Section title="No longer working">{list("Keys that no longer work", old, true)}</Section>}
@@ -61,14 +62,19 @@ export function Keys() {
 export function NewKey() {
   const go = useNavigate();
   const client = useQueryClient();
-  const [session, clubs] = [useSession(), useClubs()];
-  const [form, setForm] = useState({ name: "", permissions: [] as string[], clubs: null as string[] | null, days: "365" });
+  const [session, clubs, here, rights] = [useSession(), useClubs(), useClub(), useKeyRights()];
+  const [form, setForm] = useState<{ name: string; days: string; permissions?: string[]; clubs?: string[] | null }>({ name: "", days: "365" });
   const [made, setMade] = useState<string>();
+  const every = (rights.data ?? []).map((r) => r.name).filter((p) => !never.includes(p));
+  const permissions = form.permissions ?? toStart.filter((p) => every.includes(p));
+  // One club to start with. All of them is a choice somebody makes.
+  const at = form.clubs === undefined ? (clubs.data ?? []).filter((c, _, all) => c.id === (here.club ?? all[0])?.id).map((c) => c.id) : form.clubs;
+  const ends = Boolean(rights.data?.some((r) => r.needs_last_day && permissions.includes(r.name)));
+  const days = form.days || (ends ? "365" : "");
   const make = useKept(
     (_: void, key) => {
-      const { days, ...rest } = form;
       const expires_at = days ? new Date(Date.now() + Number(days) * 86_400_000).toISOString() : null;
-      return sure(() => api.POST("/v1/keys", { headers: key, body: { ...rest, expires_at } }));
+      return sure(() => api.POST("/v1/keys", { headers: key, body: { name: form.name, permissions, clubs: at, expires_at } }));
     },
     (r) => { setMade(r.key ?? ""); client.invalidateQueries({ queryKey: ["keys"] }); },
   );
@@ -81,17 +87,17 @@ export function NewKey() {
       </div>
     </Page>
   );
-  if (!session.data || !clubs.data) return <Page title="Add a key"><Loading /></Page>;
-  const every = Object.keys(session.data.permissions).filter((p) => !never.includes(p));
+  if (rights.error) return <Page title="Add a key"><Failed error={rights.error} again={() => rights.refetch()} /></Page>;
+  if (!session.data || !clubs.data || !rights.data) return <Page title="Add a key"><Loading /></Page>;
   return (
     <Page title="Add a key">
       <form className="narrow" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (!make.isPending) make.mutate(); }}>
-        <Field label="What it is for" hint="Such as the name of the program." value={form.name} error={wrong("name")} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <Choose label="Works for" value={form.days} error={wrong("expires_at")} onChange={(e) => setForm({ ...form, days: e.target.value })}><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option><option value="">Until you turn it off</option></Choose>
-        <ClubPicker clubs={clubs.data} at={form.clubs} error={wrong("clubs")} onChange={(at) => setForm({ ...form, clubs: at })} />
-        <Section title="Can do">
-          {(every.includes("billing.write") || every.includes("memberships.sell") || every.includes("memberships.write") || every.includes("people.write")) && <p>Whatever you choose, a person who just signed in has to approve, start or go on with a billing run, approve a write-off, change the payment provider or who pays or shares a bill, write down what a company agreed to pay, and give back more than the limit of the club.</p>}
-          <RightsPicker forKey every={every} chosen={form.permissions} session={session.data} onChange={(permissions) => setForm({ ...form, permissions })} />
+        <Field label="Name" hint="The program that uses this key" value={form.name} error={wrong("name")} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        <Choose label="Expires" value={days} hint={ends ? "A key that can change something or see something sensitive expires within a year." : undefined} error={wrong("expires_at")} onChange={(e) => setForm({ ...form, days: e.target.value })}><option value="30">In 30 days</option><option value="90">In 90 days</option><option value="365">In 1 year</option>{!ends && <option value="">No end date</option>}</Choose>
+        <ClubPicker clubs={clubs.data} at={at} error={wrong("clubs")} onChange={(chosen) => setForm({ ...form, clubs: chosen })} />
+        <Section title="Permissions">
+          <p>A key cannot sell or change a membership, charge a card or give money back. Only a person who signed in can.</p>
+          <RightsPicker forKey={rights.data} every={every} chosen={permissions} session={session.data} onChange={(chosen) => setForm({ ...form, permissions: chosen })} />
         </Section>
         {make.error && !wrong("name") && !wrong("clubs") && !wrong("expires_at") && <Failed error={make.error} />}
         <div className="actions end"><LinkButton to="/settings/keys">Cancel</LinkButton><Button type="submit" kind="main" busy={make.isPending}>Add key</Button></div>

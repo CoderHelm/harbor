@@ -24,7 +24,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{self, Error, Problem, Result};
 
 const OLD_NOTE: &str = "Taken by the system the club used before";
 
@@ -672,10 +672,11 @@ pub struct Settle {
 /// Settle a line of a payout that does not match, by saying what it was.
 #[utoipa::path(post, path = "/v1/billing/payout-lines/{id}/settle", operation_id = "settlePayoutLine", tag = "Billing", params(("id" = Uuid, Path)), request_body = Settle,
     responses((status = 200, body = PayoutLine), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn settle_line(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Settle>) -> Result<Answer> {
+pub async fn settle_line(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: error::Sent<Settle>) -> Result<Answer> {
     for permission in caller.bills_a_club() {
         caller.need_any(&[permission])?;
     }
+    let Json(body) = body?;
     let note = super::invoices::reason(&body.note)?;
     if !["differences", "fees", "other_income"].contains(&body.to.as_str()) {
         return Err(Error::invalid("to", "Choose where this money belongs."));
@@ -731,7 +732,11 @@ async fn deposit_row(db: &mut PgConnection, id: Uuid) -> Result<DepositRow> {
 /// Record money that reached the bank by hand, and the payments it is made of.
 #[utoipa::path(post, path = "/v1/billing/deposits", operation_id = "recordDeposit", tag = "Billing", request_body = NewDeposit,
     responses((status = 201, body = DepositRow), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn deposit(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewDeposit>) -> Result<Answer> {
+pub async fn deposit(State(app): State<App>, caller: Caller, headers: HeaderMap, body: error::Sent<NewDeposit>) -> Result<Answer> {
+    for permission in caller.bills_a_club() {
+        caller.need_any(&[permission])?;
+    }
+    let Json(body) = body?;
     for permission in caller.bills_a_club() {
         caller.need_at(permission, body.club_id)?;
     }
@@ -824,10 +829,11 @@ pub struct Whose {
 /// Say whose money a waiting deposit was. It pays what they owe.
 #[utoipa::path(post, path = "/v1/billing/deposits/{id}/match", operation_id = "matchDeposit", tag = "Billing", params(("id" = Uuid, Path)), request_body = Whose,
     responses((status = 200, body = DepositRow), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn whose(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Whose>) -> Result<Answer> {
+pub async fn whose(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: error::Sent<Whose>) -> Result<Answer> {
     for permission in caller.bills_a_club() {
         caller.need_any(&[permission])?;
     }
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/deposits/{id}/match"));
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;

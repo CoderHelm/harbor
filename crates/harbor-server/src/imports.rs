@@ -1,6 +1,6 @@
 //! Bringing data in: receive files, check them, preview, load, and prove the load.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, Secret, audit, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::files::Upload;
 use crate::hosted;
 use crate::moves::choose::Chosen;
@@ -35,10 +35,12 @@ use crate::moves::owner::{Reach, Stand, keep_incoming, reach};
 use crate::moves::{self, feeds};
 use crate::schedule::outside::Ref;
 
+mod changed;
+pub(crate) mod program;
 pub mod twice;
 mod whose;
 
-use twice::Listed;
+use twice::{Listed, Refusal};
 
 /// The most a folder may hold, unpacked.
 pub const MAX_BYTES: usize = 150 * 1024 * 1024;
@@ -327,9 +329,13 @@ pub struct Counts {
     /// Not about anyone who was chosen, or the same membership under a second number.
     #[serde(default)]
     pub left: i64,
-    /// New memberships that Harbor would charge for. They stay out until a person says so.
+    /// New memberships that Harbor would charge for, and changes of those it charges already. They wait until a person says yes.
+    /// One can stand in more than one file, and one answer counts for all of them.
     #[serde(default)]
     pub waiting: Vec<twice::Arrival>,
+    /// Clubs Harbor charges where these rows change what somebody pays. A program cannot load them.
+    #[serde(default)]
+    pub needs_person: BTreeSet<String>,
 }
 
 impl Counts {
@@ -372,10 +378,22 @@ struct Around {
     listed: Listed,
 }
 
+/// Files whose rows can change what Harbor charges for a membership.
+const ASKED: [&str; 3] = ["plans", "memberships", "price_changes"];
+
+/// About prices for a time that the files no longer have, so there is no line to name.
+fn gone_prices(severity: &str, all: impl IntoIterator<Item = (String, String, Option<&'static str>)>) -> Vec<Value> {
+    let mut all: Vec<_> = all.into_iter().collect();
+    all.sort();
+    all.into_iter()
+        .map(|(id, message, kind)| json!({ "severity": severity, "file": "price_changes", "old_id": id, "message": message, "kind": kind, "value": kind.map(|_| &id) }))
+        .collect()
+}
+
 /// What a load would do. Writes nothing.
 async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, around: &Around, links: &Links) -> Result<(Vec<Counts>, Vec<Value>)> {
     let mut out = Vec::new();
-    let mut refused = Vec::new();
+    let (mut refused, mut told) = (Vec::new(), Vec::new());
     for file in &checked.files {
         let mut counts = Counts { file: file.spec.name.into(), rows: file.total as i64, refused: (file.total - file.rows.len()) as i64, ..Default::default() };
         for chunk in file.rows.chunks(5_000) {
@@ -383,24 +401,33 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
             let mut here = here(db, &checked.source, file.spec.name, &keys, false).await?;
             mark_settled(db, file.spec.name, &mut here).await?;
             let mut written = Vec::new();
+            let mut touched = Vec::new();
             for row in chunk {
                 let what = fate(&checked.source, file.spec.name, here.get(&row.id), &row.fingerprint(), overwrite);
-                match around.reach.of(file.spec.name, &row.id) {
+                let stand = around.reach.of(file.spec.name, &row.id);
+                if stand == Stand::Take && matches!(what, Fate::New | Fate::Changed) {
+                    touched.push((row, here.get(&row.id).map(|h| h.target)));
+                }
+                match stand {
                     Stand::NotChosen => counts.left += 1,
                     Stand::Here | Stand::Frozen if what != Fate::Same => counts.held += 1,
-                    _ if file.spec.name == "memberships" && matches!(what, Fate::New | Fate::Changed) => written.push((row, what)),
+                    _ if ASKED.contains(&file.spec.name) && matches!(what, Fate::New | Fate::Changed) => written.push((row, what)),
                     _ => counts.add(what),
                 }
             }
+            counts.needs_person.append(&mut program::clubs(db, &around.listed, links, file.spec.name, &touched).await?);
             if !written.is_empty() {
-                let rows: Vec<_> = written.iter().map(|(r, _)| (r.id.as_str(), here.get(&r.id).map(|h| h.target))).collect();
-                let mut found = around.listed.look(db, &checked.source, None, links, &rows).await?;
+                let rows: Vec<_> = written.iter().map(|(r, _)| (*r, here.get(&r.id).map(|h| h.target))).collect();
+                let mut found = around.listed.look_at(db, &checked.source, None, links, file.spec.name, &rows).await?;
                 counts.waiting.append(&mut found.waiting);
                 for (row, what) in written {
+                    if let Some(message) = found.told.remove(&row.id) {
+                        told.push(json!({ "severity": "warning", "file": file.spec.name, "line": row.line, "old_id": row.id, "message": message }));
+                    }
                     match found.refused.remove(&row.id) {
-                        Some((column, message)) => {
+                        Some(Refusal { column, message, kind }) => {
                             counts.refused += 1;
-                            refused.push(json!({ "severity": "refused", "file": file.spec.name, "line": row.line, "old_id": row.id, "column": column, "message": message }));
+                            refused.push(json!({ "severity": "refused", "file": file.spec.name, "line": row.line, "old_id": row.id, "column": column, "message": message, "kind": kind, "value": row.id }));
                         }
                         None => counts.add(what),
                     }
@@ -409,9 +436,18 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
         }
         if around.whole {
             counts.missing = missing(db, checked, file.spec.name, &file.rows).await?;
+            counts.needs_person.append(&mut program::gone(db, checked, file.spec.name).await?);
+            if file.spec.name == "price_changes" {
+                let (_, mut found) = around.listed.look_at_gone(db, checked, None, links).await?;
+                counts.waiting.append(&mut found.waiting);
+                refused.extend(gone_prices("refused", found.refused.into_iter().map(|(id, r)| (id, r.message, Some(r.kind)))));
+                told.extend(gone_prices("warning", found.told.into_iter().map(|(id, message)| (id, message, None))));
+            }
         }
         out.push(counts);
     }
+    // Refusals first, so the limit never hides one behind the rest.
+    refused.append(&mut told);
     Ok((out, refused))
 }
 
@@ -433,9 +469,13 @@ async fn missing(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[R
 }
 
 /// Marks what a complete export no longer has, and what is in it again. The records stay as they are.
-async fn mark_gone(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row]) -> Result<()> {
-    let keys: Vec<&str> =
-        rows.iter().map(|r| r.id.as_str()).chain(checked.problems.iter().filter(|p| p.file == file).filter_map(|p| p.old_id.as_deref())).collect();
+async fn mark_gone(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row], stay: &BTreeSet<String>) -> Result<()> {
+    let keys: Vec<&str> = rows
+        .iter()
+        .map(|r| r.id.as_str())
+        .chain(stay.iter().map(String::as_str))
+        .chain(checked.problems.iter().filter(|p| p.file == file).filter_map(|p| p.old_id.as_deref()))
+        .collect();
     sqlx::query(
         "UPDATE platform.import_record r SET gone_at = CASE WHEN k.key IS NULL THEN now() END
          FROM platform.import_record x LEFT JOIN (SELECT DISTINCT unnest($3::text[]) AS key) k ON k.key = x.source_key
@@ -628,6 +668,8 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
 }
 
 struct Writing<'a> {
+    /// A person allowed it.
+    allowed: bool,
     batch: Uuid,
     source: &'a str,
     spec: &'static File,
@@ -731,6 +773,7 @@ fn refusal(e: &sqlx::Error) -> Option<String> {
         "brought_price_once" | "brought_price_from_once" => "Another change of this membership's price is in Harbor for the same days.".into(),
         "membership_person_once" => "This person is covered by this membership twice at the same time.".into(),
         "membership_freeze_once" => "This membership has another freeze on some of these days.".into(),
+        "billed_days_stay" => "This membership is billed further than the row says. Harbor would bill those days again.".into(),
         "" => "Harbor could not store one of the values in this row.".into(),
         other => format!("This row breaks a rule Harbor keeps ({other})."),
     })
@@ -756,6 +799,8 @@ struct Refused {
     id: String,
     column: Option<&'static str>,
     message: String,
+    /// The same sentence for every row that waits for this, when `message` names somebody.
+    kind: Option<&'static str>,
 }
 
 /// Loads one chunk in one transaction, together with the count of what was done.
@@ -835,7 +880,7 @@ async fn load_chunk(
         };
         match w.resolve(row, target, links) {
             Ok(values) => ready.push((what, Ready { row, target, fingerprint, values })),
-            Err((column, message)) => refused.push(Refused { line: row.line, id: row.id.clone(), column: Some(column), message }),
+            Err((column, message)) => refused.push(Refused { line: row.line, id: row.id.clone(), column: Some(column), message, kind: None }),
         }
     }
     ready.retain(|(what, r)| {
@@ -845,20 +890,32 @@ async fn load_chunk(
             let message = format!(
                 "A {what} was added in Harbor and may be this one. Under Changed in Harbor, write this number beside it, or say that it is only in Harbor."
             );
-            refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("id"), message });
+            refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("id"), message, kind: None });
         }
         !ask
     });
-    if w.spec.name == "memberships" && !ready.is_empty() {
+    if program::matters(w.spec.name) && !ready.is_empty() {
         // Who charges a club stays as it is until these rows are written.
         sqlx::query("SELECT platform.steady()").execute(&mut *db).await?;
-        let rows: Vec<_> = ready.iter().map(|(what, r)| (r.row.id.as_str(), (!matches!(what, Fate::New)).then_some(r.target))).collect();
-        let mut found = around.listed.look(db, w.source, Some(w.batch), links, &rows).await?;
+        if !w.allowed {
+            let rows: Vec<_> = ready.iter().map(|(what, r)| (r.row, (!matches!(what, Fate::New)).then_some(r.target))).collect();
+            let clubs = program::clubs(db, &around.listed, links, w.spec.name, &rows).await?;
+            if !clubs.is_empty() {
+                return Err(program::needs_person(&clubs));
+            }
+        }
+    }
+    if ASKED.contains(&w.spec.name) && !ready.is_empty() {
+        let rows: Vec<_> = ready.iter().map(|(what, r)| (r.row, (!matches!(what, Fate::New)).then_some(r.target))).collect();
+        let mut found = around.listed.look_at(db, w.source, Some(w.batch), links, w.spec.name, &rows).await?;
         counts.waiting.append(&mut found.waiting);
         ready.retain_mut(|(_, r)| {
-            if let Some((column, message)) = found.refused.remove(&r.row.id) {
-                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some(column), message });
+            if let Some(Refusal { column, message, kind }) = found.refused.remove(&r.row.id) {
+                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some(column), message, kind: Some(kind) });
                 return false;
+            }
+            if let Some(message) = found.told.remove(&r.row.id) {
+                told.push(Told { line: r.row.line, id: r.row.id.clone(), message });
             }
             if let Some(day) = found.billed.remove(&r.row.id) {
                 r.values["billed_through"] = json!(day);
@@ -877,7 +934,7 @@ async fn load_chunk(
             let held = of(r).is_some_and(|m| changed.contains(&m));
             if held {
                 let message = "This membership was changed in Harbor since. Make this change there.".into();
-                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("membership_id"), message });
+                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("membership_id"), message, kind: None });
             }
             !held
         });
@@ -897,7 +954,7 @@ async fn load_chunk(
             let same = r.values["currency"].as_str() == Some(theirs);
             if !same {
                 let message = format!("This membership is paid in {theirs}.");
-                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("currency"), message });
+                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("currency"), message, kind: None });
             }
             same
         });
@@ -931,7 +988,7 @@ async fn load_chunk(
                     Err(e) => {
                         alone.rollback().await?;
                         let Some(message) = refusal(&e) else { return Err(e.into()) };
-                        refused.push(Refused { line: one[0].row.line, id: one[0].row.id.clone(), column: None, message });
+                        refused.push(Refused { line: one[0].row.line, id: one[0].row.id.clone(), column: None, message, kind: None });
                         written.push(false);
                     }
                 }
@@ -990,7 +1047,7 @@ async fn write_classes(db: &mut PgConnection, w: &Writing<'_>, ready: &mut [Read
     }
     for n in left {
         let row = ready[n].row;
-        refused.push(Refused { line: row.line, id: row.id.clone(), column: None, message: why.remove(&n).unwrap_or_default() });
+        refused.push(Refused { line: row.line, id: row.id.clone(), column: None, message: why.remove(&n).unwrap_or_default(), kind: None });
     }
     Ok(written)
 }
@@ -1043,7 +1100,7 @@ pub async fn check(app: &App, batch: Uuid) -> Result<()> {
 
 /// What the files of an import turned out to be.
 enum Found {
-    Rows(Box<Checked>, Links, Origin),
+    Rows(Box<Checked>, Links, Origin, String),
     /// Another system's files, which a person has to look at first.
     Theirs(Vec<bring::Sketch>),
 }
@@ -1071,6 +1128,7 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let told = |e: check::Unreadable| Error::invalid("files", e.0);
     let mut folder = stored_folder(app, batch).await?;
     let mut origin = Origin::default();
+    let mut sum = program::sum(&folder, None);
     if !folder.contains_key(format::MANIFEST) {
         let beside = bring::own(&mut folder);
         let (recipe, made_at): (Option<Value>, DateTime<Utc>) =
@@ -1082,6 +1140,7 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
             }
             (None, None) => feeds::recipe(app, batch, &folder).await?,
         };
+        sum = program::sum(&folder, recipe.as_ref().map(|r| json!(r)).as_ref());
         // The day the import was made, so that a check and a load after midnight agree.
         let made = tokio::task::spawn_blocking(move || {
             let tables = bring::read(&folder)?;
@@ -1107,12 +1166,12 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let known = links.known();
     // Reading a large folder is all processor work, so it is kept off the request threads.
     let checked = tokio::task::spawn_blocking(move || check::check(&folder, &known)).await.map_err(|e| Error::Broken(e.into()))?.map_err(told)?;
-    Ok(Found::Rows(Box::new(checked), links, origin))
+    Ok(Found::Rows(Box::new(checked), links, origin, sum))
 }
 
 async fn check_now(app: &App, batch: Uuid) -> Result<()> {
-    let (checked, mut links, origin) = match read_and_check(app, batch).await? {
-        Found::Rows(checked, links, origin) => (checked, links, origin),
+    let (checked, mut links, origin, files_sum) = match read_and_check(app, batch).await? {
+        Found::Rows(checked, links, origin, sum) => (checked, links, origin, sum),
         Found::Theirs(sketches) => return crate::mapping::ask(app, batch, sketches).await,
     };
     let mut tx = app.pool.begin().await?;
@@ -1142,12 +1201,13 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     let total: usize = checked.files.iter().map(|f| f.rows.len()).sum();
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'ready', source = $2, preview = $3, rows_total = $4, rows_done = 0, counts = '[]', reconcile = NULL,
-           more_refused = $5, failure = NULL, updated_at = now() WHERE id = $1 AND state = 'checking'",
+           files_sum = $5, more_refused = $6, failure = NULL, updated_at = now() WHERE id = $1 AND state = 'checking'",
     )
     .bind(batch)
     .bind(&checked.source)
     .bind(json!(preview))
     .bind(total as i32)
+    .bind(&files_sum)
     .bind(refused > MAX_REFUSED)
     .execute(&mut *tx)
     .await?;
@@ -1162,7 +1222,8 @@ async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked, links: &m
     // Leaving people out is not the same as their being gone.
     let whole = whole && chosen.as_ref().is_none_or(Chosen::is_empty);
     let mut reach = reach(db, checked, last_for, chosen.as_ref()).await?;
-    let listed = Listed::read(db, checked).await?;
+    let mut listed = Listed::read(db, checked).await?;
+    listed.whole = whole;
     listed.leave_out(checked, &mut reach, links);
     Ok(Around { reach, open: Open::read(db, &checked.source).await?, whole, listed })
 }
@@ -1172,8 +1233,28 @@ async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked, links: &m
 pub async fn load(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<bool> {
     match load_now(app, batch, deadline).await {
         Ok(done) => Ok(done),
+        Err(e) if program::is_for_a_person(&e) => hold(app, batch, e).await.map(|()| true),
         Err(e) => fail(app, batch, e).await.map(|()| true),
     }
+}
+
+/// Puts a load that only a person may do back to where one can look at it. One that wrote rows already says that it stopped.
+async fn hold(app: &App, batch: Uuid, e: Error) -> Result<()> {
+    let why = e.to_string();
+    let mut tx = app.pool.begin().await?;
+    let actor: Option<Value> = sqlx::query_scalar(
+        "UPDATE platform.import_batch SET state = CASE rows_done WHEN 0 THEN 'ready' ELSE 'failed' END, held_why = ARRAY[$2],
+           failure = CASE rows_done WHEN 0 THEN NULL ELSE $2 END, updated_at = now() WHERE id = $1 AND state = 'loading' RETURNING started_by",
+    )
+    .bind(batch)
+    .bind(why)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(actor) = actor {
+        event(&mut tx, &actor, "import.held", ("import", batch), 1, json!({ "reasons": 1 })).await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// How long a turn waits for another that holds the source before it hands the job back.
@@ -1213,24 +1294,29 @@ async fn load_now(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<b
 
 async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instant>) -> Result<bool> {
     // Read only now that nobody else is loading. It may have been finished in the meantime.
-    let Some(row) = sqlx::query("SELECT overwrite, rows_done, counts, started_by FROM platform.import_batch WHERE id = $1 AND state = 'loading'")
-        .bind(batch)
-        .fetch_optional(&app.pool)
-        .await?
+    let Some(row) =
+        sqlx::query("SELECT overwrite, rows_done, counts, started_by, allowed_by, files_sum FROM platform.import_batch WHERE id = $1 AND state = 'loading'")
+            .bind(batch)
+            .fetch_optional(&app.pool)
+            .await?
     else {
         return Ok(true);
     };
     let overwrite: bool = row.get("overwrite");
-    let actor: Value = row.get("started_by");
+    let allowed_by: Option<Value> = row.get("allowed_by");
+    let allowed = allowed_by.is_some();
+    // Whoever allowed it stands for what comes in.
+    let actor: Value = allowed_by.unwrap_or_else(|| row.get("started_by"));
+    let files_sum: Option<String> = row.get("files_sum");
     let done: i32 = row.get("rows_done");
     let counts: Value = row.get("counts");
     let mut done = done as usize;
     let mut all: Vec<Counts> = serde_json::from_value(counts)?;
 
-    let Found::Rows(checked, mut links, origin) = read_and_check(app, batch).await? else {
+    let Found::Rows(checked, mut links, origin, sum) = read_and_check(app, batch).await? else {
         return Err(Error::conflict("Say what the files are before loading them."));
     };
-    if checked.source != source {
+    if checked.source != source || files_sum.is_some_and(|s| s != sum) {
         return Err(Error::conflict("The files changed since they were checked. Check them again."));
     }
     let mut tx = app.pool.begin().await?;
@@ -1239,6 +1325,14 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         links.add(file, key, id);
     }
     around.listed.renumber(&mut tx, source, batch, &mut links).await?;
+    if !allowed && done == 0 {
+        // As a whole, so nothing of it is in Harbor when a person has to look first.
+        let (counts, _) = Box::pin(preview(&mut tx, &checked, overwrite, &around, &links)).await?;
+        let clubs: BTreeSet<String> = counts.into_iter().flat_map(|c| c.needs_person).collect();
+        if !clubs.is_empty() {
+            return Err(program::needs_person(&clubs));
+        }
+    }
     tx.commit().await?;
     let mut start = 0;
     let mut moved = false;
@@ -1256,7 +1350,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             moved = true;
             let from = done - start;
             let chunk = &file.rows[from..(from + CHUNK).min(file.rows.len())];
-            let writing = Writing { batch, source, spec: file.spec, actor: &actor };
+            let writing = Writing { allowed, batch, source, spec: file.spec, actor: &actor };
             let mut tx = app.pool.begin().await?;
             follow(&mut tx).await?;
             let (refused, told) = Box::pin(load_chunk(&mut tx, &writing, chunk, &mut links, &mut all[at], overwrite, &around)).await?;
@@ -1265,7 +1359,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             save_problems(&mut tx, batch, &told).await?;
             let refused: Vec<Value> = refused
                 .into_iter()
-                .map(|r| json!({ "severity": "refused", "file": file.spec.name, "line": r.line, "old_id": r.id, "column": r.column, "message": r.message }))
+                .map(|r| json!({ "severity": "refused", "file": file.spec.name, "line": r.line, "old_id": r.id, "column": r.column, "message": r.message, "kind": r.kind, "value": r.kind.map(|_| &r.id) }))
                 .map(|p| origin.mark(p))
                 .collect();
             save_problems(&mut tx, batch, &refused).await?;
@@ -1287,9 +1381,27 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
 
     let mut tx = app.pool.begin().await?;
     if around.whole {
+        if !allowed {
+            sqlx::query("SELECT platform.steady()").execute(&mut *tx).await?;
+        }
         for file in &checked.files {
+            let clubs = if allowed { BTreeSet::new() } else { program::gone(&mut tx, &checked, file.spec.name).await? };
+            if !clubs.is_empty() {
+                return Err(program::needs_person(&clubs));
+            }
             let n = missing(&mut tx, &checked, file.spec.name, &file.rows).await?;
-            mark_gone(&mut tx, &checked, file.spec.name, &file.rows).await?;
+            let mut stay = BTreeSet::new();
+            if file.spec.name == "price_changes" {
+                let (keys, mut found) = around.listed.look_at_gone(&mut tx, &checked, Some(batch), &links).await?;
+                stay = keys;
+                let mut told = gone_prices("refused", found.refused.into_iter().map(|(id, r)| (id, r.message, Some(r.kind))));
+                told.extend(gone_prices("warning", found.told.into_iter().map(|(id, message)| (id, message, None))));
+                save_problems(&mut tx, batch, &told).await?;
+                if let Some(c) = all.iter_mut().find(|c| c.file == file.spec.name) {
+                    c.waiting.append(&mut found.waiting);
+                }
+            }
+            mark_gone(&mut tx, &checked, file.spec.name, &file.rows, &stay).await?;
             // An empty file says nothing about what is still on.
             if !file.rows.is_empty() {
                 follow(&mut tx).await?;
@@ -1302,6 +1414,12 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         }
         around.open.seen_gone(&mut tx, &checked).await?;
     }
+    // An answer was for this load. The next change is asked about again.
+    sqlx::query("UPDATE platform.incoming_change SET settled_at = NULL WHERE source = $1 AND file = 'memberships' AND fingerprint = $2")
+        .bind(source)
+        .bind(twice::AGREED)
+        .execute(&mut *tx)
+        .await?;
     Box::pin(whose::note(&mut tx, batch, &checked)).await?;
     let proof = reconcile(&mut tx, &checked, &around.reach).await?;
     sqlx::query(
@@ -1489,7 +1607,8 @@ pub async fn preview_folder(app: &App, folder: &Folder, overwrite: bool) -> Resu
     let (checked, mut links) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
     let mut reach = reach(&mut db, &checked, None, None).await?;
-    let listed = Listed::read(&mut db, &checked).await?;
+    let mut listed = Listed::read(&mut db, &checked).await?;
+    listed.whole = true;
     listed.leave_out(&checked, &mut reach, &mut links);
     let around = Around { reach, open: Open::read(&mut db, &checked.source).await?, whole: true, listed };
     let (counts, _) = Box::pin(preview(&mut db, &checked, overwrite, &around, &links)).await?;
@@ -1525,16 +1644,17 @@ pub async fn run_folder(app: &App, folder: &Folder, name: &str, overwrite: bool,
         ));
     }
     if state == "ready" {
-        begin_load(&mut *app.pool.acquire().await?, id, &LoadChoice { overwrite, ..Default::default() }).await?;
+        begin_load(&mut *app.pool.acquire().await?, id, &LoadChoice { overwrite, ..Default::default() }, Some(actor)).await?;
         app.run(Job::Load(id), None).await?;
     }
     fetch(app, id).await
 }
 
-pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadChoice) -> Result<()> {
+/// `by` is the person who loads it, or nobody when a program does.
+pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadChoice, by: Option<&Value>) -> Result<()> {
     use sqlx::Connection;
     let mut tx = db.begin().await?;
-    let row = sqlx::query("SELECT source, state, rows_total FROM platform.import_batch WHERE id = $1 FOR UPDATE")
+    let row = sqlx::query("SELECT source, state, started_by, files_sum, preview FROM platform.import_batch WHERE id = $1 FOR UPDATE")
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
@@ -1546,6 +1666,25 @@ pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadCho
     if !matches!(state.as_str(), "ready" | "failed") {
         return Err(Error::conflict("This import is not waiting to be loaded."));
     }
+    let files_sum: Option<String> = row.get("files_sum");
+    let seen: Vec<Counts> = row.get::<Option<Value>, _>("preview").map(serde_json::from_value).transpose()?.unwrap_or_default();
+    let clubs: BTreeSet<String> = seen.into_iter().flat_map(|c| c.needs_person).collect();
+    let sent_by = row.get::<Value, _>("started_by");
+    match by {
+        None if choice.overwrite => return Err(Error::forbidden("Only a person who signed in can replace what was changed in Harbor. A key cannot.")),
+        None if !clubs.is_empty() => return Err(program::needs_person(&clubs)),
+        // They allow the files they saw, and not what a program sent since.
+        Some(_) if choice.files_sum.is_some() && choice.files_sum != files_sum => {
+            return Err(Error::conflict("The files changed since you looked at them. Look at them again."));
+        }
+        Some(_) if choice.files_sum.is_none() && files_sum.is_some() && !clubs.is_empty() && program::is_program(&sent_by) => {
+            return Err(Error::invalid(
+                "files_sum",
+                "A program sent these files, and they change what members pay. Send the files_sum of the import you looked at.",
+            ));
+        }
+        _ => {}
+    }
     moves::before_load(&mut tx, id, &source, choice.last_for).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("start {source}"))).execute(&mut *tx).await?;
     let busy: Option<(String,)> =
@@ -1555,14 +1694,19 @@ pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadCho
     }
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'loading', overwrite = $2, last_for = coalesce($3, last_for), chosen = coalesce($4, chosen), held_why = '{}', failure = NULL,
-           updated_at = now() WHERE id = $1",
+           allowed_by = $5, updated_at = now() WHERE id = $1",
     )
         .bind(id)
         .bind(choice.overwrite)
         .bind(choice.last_for)
         .bind(choice.chosen.as_ref().map(|c| json!(c)))
+        .bind(by)
         .execute(&mut *tx)
         .await?;
+    if let Some(by) = by.filter(|_| program::is_program(&sent_by)) {
+        let after = json!({ "source": source, "files_sum": files_sum, "clubs": clubs });
+        audit(&mut tx, by, "import.allowed", ("import", id), None, None, Some(after)).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -1578,6 +1722,8 @@ pub struct Import {
     /// `receiving`, `checking`, `mapping` (say what the files are), `ready`, `loading`, `done` or `failed`.
     pub state: String,
     pub started_by: String,
+    /// An API key or a regular delivery sent it, and no person.
+    pub sent_by_program: bool,
     pub overwrite: bool,
     pub preview: Option<Vec<Counts>>,
     pub counts: Vec<Counts>,
@@ -1592,8 +1738,14 @@ pub struct Import {
     pub whole: bool,
     /// When the export was made in the other system.
     pub taken_at: Option<DateTime<Utc>>,
-    /// Why this delivery waits for a person. Nothing of it was loaded.
+    /// Why this waits for a person. Nothing of it was loaded.
     pub held_why: Vec<String>,
+    /// Clubs Harbor charges where this changes what somebody pays. Only a person can load it.
+    pub needs_person: BTreeSet<String>,
+    /// Stands for exactly these files, as they were checked. Send it with the load.
+    pub files_sum: Option<String>,
+    /// The person who loaded what a program sent.
+    pub allowed_by: Option<String>,
     pub chosen: Option<Chosen>,
     pub last_for: Option<Uuid>,
     /// Clubs of this source where Harbor charges nobody, because the system before still does until somebody switches.
@@ -1609,14 +1761,20 @@ const COLUMNS: &str =
 
 pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
     let counts: Value = r.get("counts");
+    let preview: Option<Vec<Counts>> = r.get::<Option<Value>, _>("preview").map(serde_json::from_value).transpose()?;
+    let (started_by, allowed_by): (Value, Option<Value>) = (r.get("started_by"), r.get("allowed_by"));
     Ok(Import {
         id: r.get("id"),
         name: r.get("name"),
         source: r.get("source"),
         state: r.get("state"),
-        started_by: r.get::<Value, _>("started_by")["name"].as_str().unwrap_or("Harbor").into(),
+        sent_by_program: program::is_program(&started_by),
+        started_by: started_by["name"].as_str().unwrap_or("Harbor").into(),
+        needs_person: preview.iter().flatten().flat_map(|c| c.needs_person.clone()).collect(),
+        files_sum: r.get("files_sum"),
+        allowed_by: allowed_by.filter(|_| program::is_program(&started_by)).and_then(|a| a["name"].as_str().map(Into::into)),
         overwrite: r.get("overwrite"),
-        preview: r.get::<Option<Value>, _>("preview").map(serde_json::from_value).transpose()?,
+        preview,
         counts: if counts.is_array() { serde_json::from_value(counts)? } else { Vec::new() },
         rows_total: r.get("rows_total"),
         rows_done: r.get("rows_done"),
@@ -1704,8 +1862,9 @@ pub struct Receiving {
 
 /// Start an import. Answers with where to send each file.
 #[utoipa::path(post, path = "/v1/imports", operation_id = "newImport", tag = "Moving data", request_body = NewImport, responses((status = 201, body = Receiving), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewImport>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewImport>) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     if body.files.is_empty() || body.files.len() > 40 {
         return Err(Error::invalid("files", "Choose the spreadsheets from your old system, or one zip of them."));
     }
@@ -1802,19 +1961,22 @@ pub async fn start_check(State(app): State<App>, caller: Caller, Path(id): Path<
 
 #[derive(Default, Serialize, Deserialize, ToSchema)]
 pub struct LoadChoice {
-    /// Replace records that were changed in Harbor since they were loaded.
+    /// Replace records that were changed in Harbor since they were loaded. Never taken from a key.
     #[serde(default)]
     pub overwrite: bool,
     /// The move for which this is the last import before the switch.
     pub last_for: Option<Uuid>,
     /// Bring only these people, with everyone who has to come with them.
     pub chosen: Option<Chosen>,
+    /// The `files_sum` of the import you looked at. Needed when a program sent the files and they change what members pay.
+    pub files_sum: Option<String>,
 }
 
-/// Load what was checked. Read the import again until it is `done`.
-#[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 409, body = Problem)))]
-pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LoadChoice>) -> Result<(StatusCode, Json<Import>)> {
+/// Load what was checked. Read the import again until it is `done`. A key cannot load what changes what somebody pays at a club that Harbor charges, and never sends `overwrite`.
+#[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<LoadChoice>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     let mut db = app.pool.acquire().await?;
     let cards: Option<bool> =
         sqlx::query_scalar("SELECT coalesce(preview, '[]') @> '[{\"file\": \"payment_methods\"}]' FROM platform.import_batch WHERE id = $1")
@@ -1825,7 +1987,8 @@ pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<U
     if cards == Some(true) {
         caller.proved_person()?;
     }
-    begin_load(&mut db, id, &body).await?;
+    let person = (!caller.is_key()).then(|| caller.actor());
+    begin_load(&mut db, id, &body, person.as_ref()).await?;
     drop(db);
     app.start(Job::Load(id)).await?;
     Ok((StatusCode::ACCEPTED, Json(fetch(&app, id).await?)))

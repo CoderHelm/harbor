@@ -13,15 +13,14 @@ export const rights: { group: string; items: [string, string][] }[] = [
   { group: "Data", items: [["imports.run", "Move data in"], ["export.read", "Take a copy of everything"], ["reports.read", "See reports about whole clubs"], ["audit.read", "See activity"]] },
   { group: "Settings", items: [["staff.manage", "Invite people and change roles"], ["settings.manage", "Change sign-in, API keys and updates"], ["webhooks.manage", "Send events to other systems"]] },
 ];
-/** Off unless somebody chooses them for a key, and marked wherever they show. */
-export const sensitive = ["health.read", "accounts.read", "billing.read", "billing.write", "billing.refund", "reports.read"];
 /** Only someone who may do everything can give these to a key. */
 export const guarded = ["health.read"];
 /** What some mean for a key, which can do less with them than a person. */
 const forKeys: Record<string, string> = {
-  "billing.write": "Send bills and take payments, also from a card on file. It gives nothing back",
-  "billing.refund": "Give money back: refunds, credit and credit notes, up to the limit of the club",
+  "billing.write": "Send bills, and record cash, checks and wires",
 };
+/** What a new key starts with: the least there is. Whoever makes it adds what the program needs. */
+export const toStart = ["schedule.read"];
 /** The same in a word or two, for a table where the area stands at the left. */
 const short: Record<string, string> = {
   "people.read": "See", "people.write": "Edit",

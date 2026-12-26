@@ -36,7 +36,7 @@ use crate::app::{App, Job};
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::{fixed, not_long};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 const CHANGED: &str = "This changed after the preview, so it was not billed.";
 
@@ -1547,7 +1547,11 @@ pub struct NewRun {
 /// Work out a month without billing anyone. A preview nobody started is dropped for the new one.
 #[utoipa::path(post, path = "/v1/billing/runs", operation_id = "previewBillingRun", tag = "Billing", request_body = NewRun,
     responses((status = 202, body = BillingRun), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewRun>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewRun>) -> Result<Answer> {
+    for permission in caller.bills_a_club() {
+        caller.need_any(&[permission])?;
+    }
+    let Json(body) = body?;
     for permission in caller.bills_a_club() {
         caller.need_at(permission, body.club_id)?;
     }
@@ -1743,10 +1747,11 @@ pub struct RunAction {
 /// Approve, start, pause, resume or drop a run. Needs `If-Match`, so nobody starts a run they have not seen.
 #[utoipa::path(post, path = "/v1/billing/runs/{id}", operation_id = "changeBillingRun", tag = "Billing", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = RunAction,
     responses((status = 200, body = BillingRun), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RunAction>) -> Result<Answer> {
+pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<RunAction>) -> Result<Answer> {
     for permission in caller.bills_a_club() {
         caller.need_any(&[permission])?;
     }
+    let Json(body) = body?;
     if ["approve", "start", "resume"].contains(&body.action.as_str()) {
         caller.proved_person()?;
     }

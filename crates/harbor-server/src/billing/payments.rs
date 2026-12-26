@@ -36,7 +36,7 @@ use crate::asking;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, event};
 use crate::db::{at_most, fixed, lock_key};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::moving_payments::{history, proving};
 
 #[derive(FromRow, Clone)]
@@ -3207,12 +3207,16 @@ pub(crate) async fn none_open(tx: &mut PgConnection, payer: &Payer, meant: bool)
     }
 }
 
-/// Take a payment. One on file is charged, and the answer says how that went. On a hosted
-/// install the answer can take a few seconds: read the payment again while it is `sent`.
+/// Take a payment. One on file is charged, which only a person can do, and the answer says how that went. A key can write down
+/// what was paid by cash, check or wire. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`.
 #[utoipa::path(post, path = "/v1/payments", operation_id = "takePayment", tag = "Billing", request_body = NewPayment,
     responses((status = 201, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPayment>) -> Result<Answer> {
+pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewPayment>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
+    if body.how == "stored" {
+        caller.person()?;
+    }
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000_000 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
     }
@@ -3386,12 +3390,14 @@ fn yes() -> bool {
     true
 }
 
-/// Give back a payment or part of it, the way it was paid.
+/// Give back a payment or part of it, the way it was paid. Only a person can.
 #[utoipa::path(post, path = "/v1/payments/{id}/refunds", operation_id = "refundPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewRefund,
     responses((status = 201, body = Payment), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewRefund>) -> Result<Answer> {
-    caller.need_any(&[caller.gives_back()])?;
+pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewRefund>) -> Result<Answer> {
+    caller.person()?;
+    caller.need_any(&["billing.write"])?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     let mut change = match crate::change::begin(&app, &caller, &headers, &body, &format!("POST /v1/payments/{id}/refunds")).await? {
         crate::change::Begin::New(change) => change,
@@ -3399,7 +3405,7 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     };
     let tx = &mut change.tx;
     let (payer, pay) = held(tx, id).await?;
-    caller.need_of(caller.gives_back(), pay.club_id, "payment")?;
+    caller.need_of("billing.write", pay.club_id, "payment")?;
     let club = settings::club(tx, pay.club_id).await?;
     let Some(taken) = pay.taken_minor else { return Err(Error::conflict("This payment did not go through, so there is nothing to give back.")) };
     let disputed: Option<i32> =
@@ -3494,9 +3500,10 @@ async fn cards_used(tx: &mut PgConnection, payment: Uuid) -> Result<i64> {
     Ok(used)
 }
 
-/// Clears the mark on a payment that somebody has looked at.
+/// Clears the mark on a payment that somebody has looked at. Only a person can.
 #[utoipa::path(post, path = "/v1/payments/{id}/looked", operation_id = "markPaymentLookedAt", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Payment), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn looked(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Payment>> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
     let mut tx = app.pool.begin().await?;
     let (payer, pay) = held(&mut tx, id).await?;

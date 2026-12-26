@@ -52,8 +52,30 @@ pub const PERMISSIONS: &[&str] = &[
     "messages.send",
     "webhooks.manage",
 ];
-/// What is decided by a person every time, so no key is ever given it.
-pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.except"];
+/// What no key can be given: it lets somebody do only what a person has to answer for, or see a day of their own.
+pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.sell", "memberships.write", "memberships.except", "billing.refund", "schedule.own"];
+/// What a program should have only when it needs it: it reaches far, reads what is private, or lets somebody in.
+pub const SENSITIVE: &[&str] = &[
+    "people.write",
+    "content.publish",
+    "reports.read",
+    "accounts.read",
+    "billing.read",
+    "billing.books",
+    "billing.write",
+    "access.manage",
+    "imports.run",
+    "export.read",
+    "staff.manage",
+    "settings.manage",
+    "health.read",
+    "messages.send",
+    "webhooks.manage",
+];
+/// What a key can keep for good, because it only reads what is not sensitive. Whatever is not here needs a last day.
+pub const WITHOUT_A_LAST_DAY: &[&str] = &["people.read", "content.read", "memberships.read", "schedule.read", "documents.read", "audit.read"];
+/// How long a key that needs a last day works at most: a year, also a leap year.
+pub const KEY_LASTS: Duration = Duration::days(366);
 /// How long after proving who they are someone can do the most serious things.
 pub const PROOF_LASTS: Duration = Duration::minutes(10);
 /// A header another site's page cannot send, asked for on every change made with a session.
@@ -274,7 +296,7 @@ impl Caller {
         Err(Error::forbidden("This would give more than you may do yourself. Ask someone who has all of it."))
     }
 
-    /// Staff, for what a key may never do: decide who comes in and what they may do.
+    /// Staff, for what a key may never do: decide who comes in, take money from somebody or change what they owe.
     pub fn person(&self) -> Result<Uuid> {
         match self {
             Caller::Staff { id, .. } => Ok(*id),
@@ -282,16 +304,15 @@ impl Caller {
         }
     }
 
+    /// Whether a program asks, where it depends on what it asks for.
+    pub fn is_key(&self) -> bool {
+        matches!(self, Caller::Key { .. })
+    }
+
     /// For what a program may never do with money, such as starting a billing run: somebody who proved who they are a moment ago.
     pub fn proved_person(&self) -> Result<()> {
         self.person()?;
         self.just_proved()
-    }
-
-    /// The permission to give money away within the club's limit: a refund, a credit note or credit. Staff who take payments
-    /// may do it, and a key only when it was given that by itself.
-    pub fn gives_back(&self) -> &'static str {
-        if matches!(self, Caller::Key { .. }) { "billing.refund" } else { "billing.write" }
     }
 
     /// What billing a whole club takes, such as a run, a payout or a deposit: a person sees all of it too. A key was given
@@ -579,6 +600,27 @@ pub fn known(permissions: &[String]) -> Result<()> {
     }
 }
 
+/// Whether a key can be given these, for this long.
+pub fn fit_for_a_key(permissions: &[String], expires: Option<DateTime<Utc>>) -> Result<()> {
+    known(permissions)?;
+    if let Some(p) = permissions.iter().find(|p| NEVER_FOR_A_KEY.contains(&p.as_str())) {
+        return Err(Error::invalid("permissions", format!("A key cannot be given {p}. Only a person who signed in can do that.")));
+    }
+    if permissions.iter().any(|p| needs_a_last_day(p)) && expires.is_none_or(|e| e > Utc::now() + KEY_LASTS) {
+        return Err(Error::invalid("expires_at", "A key that can change something or see something sensitive needs a last day, at most one year from now."));
+    }
+    Ok(())
+}
+
+pub fn needs_a_last_day(permission: &str) -> bool {
+    SENSITIVE.contains(&permission) || !WITHOUT_A_LAST_DAY.contains(&permission)
+}
+
+/// Until when a key works that nobody chose a last day for.
+pub fn a_year_if_needed(permissions: &[String]) -> Option<DateTime<Utc>> {
+    permissions.iter().any(|p| needs_a_last_day(p)).then(|| Utc::now() + Duration::days(365))
+}
+
 /// A new key, and its id. Only its fingerprint is kept.
 pub async fn make_key(
     db: &mut PgConnection,
@@ -588,10 +630,7 @@ pub async fn make_key(
     expires: Option<DateTime<Utc>>,
     by: &Value,
 ) -> Result<(Uuid, String)> {
-    known(permissions)?;
-    if permissions.iter().any(|p| NEVER_FOR_A_KEY.contains(&p.as_str())) {
-        return Err(Error::invalid("permissions", "Only a person can make an exception to the rules, so a key cannot be given that."));
-    }
+    fit_for_a_key(permissions, expires)?;
     let (id, key) = (Uuid::now_v7(), format!("hbr_{}", secret()));
     sqlx::query(
         "INSERT INTO platform.api_key (id, name, key_prefix, key_hash, permissions, clubs, expires_at, made_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -609,10 +648,10 @@ pub async fn make_key(
     Ok((id, key))
 }
 
-/// A key for every club that does not expire, from the command line.
+/// A key for every club, from the command line. One that can change something or see something sensitive works for a year.
 pub async fn create_key(pool: &PgPool, name: &str, permissions: &[String]) -> Result<String> {
     let by = json!({ "kind": "command", "name": "Command line" });
-    Ok(make_key(&mut *pool.acquire().await?, name, permissions, None, None, &by).await?.1)
+    Ok(make_key(&mut *pool.acquire().await?, name, permissions, None, a_year_if_needed(permissions), &by).await?.1)
 }
 
 #[cfg(test)]

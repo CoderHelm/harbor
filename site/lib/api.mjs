@@ -29,6 +29,7 @@ for (const file of readdirSync(table)) for (const [, id, rest] of readFileSync(j
   const upTo = rest.split(/,\s*(?:json!|none|NOBODY|query|\{)/)[0];
   ASKS.set(id, { names: [...upTo.matchAll(/"([a-z_]+\.[a-z_]+)"/g)].map((m) => m[1]), all: /Both\(/.test(upTo), person: /^person\(/.test(upTo), open: /^Nothing/.test(upTo), signedIn: /^(SignedIn|AnyRole)/.test(upTo) });
 }
+export const forPeople = (id) => Boolean(ASKS.get(id)?.person);
 
 /** Every route by its operation, and the resources with theirs. A route nobody has placed gets a resource of its own, so that the site still builds. `npm test` says so. */
 const BY_ID = new Map(Object.entries(spec.paths).flatMap(([path, methods]) => Object.entries(methods).map(([m, op]) => [op.operationId, { id: op.operationId, path, method: m.toUpperCase(), op }])));

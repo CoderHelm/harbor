@@ -25,7 +25,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, Secret, audit, begin_change, event, expected_version};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -243,7 +243,9 @@ pub struct NewAccount {
 
 /// Open an account for somebody who has not paid anything here yet. Gives back the one there is.
 #[utoipa::path(post, path = "/v1/billing/accounts", operation_id = "openAccount", tag = "Billing", request_body = NewAccount, responses((status = 201, body = BillingAccount), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewAccount>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewAccount>) -> Result<Answer> {
+    caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     caller.need_at("billing.write", body.club_id)?;
     if body.person_id.is_some() == body.company_id.is_some() {
         return Err(Error::invalid("person_id", "Choose a person or a company."));
@@ -330,11 +332,13 @@ pub struct AccountChange {
     pub po_number: Option<String>,
 }
 
-/// Change how an account is collected. Needs `If-Match` with the version you read.
+/// Change how an account is collected. Needs `If-Match` with the version you read. Only a person can, because it says whether a card is charged.
 #[utoipa::path(patch, path = "/v1/billing/accounts/{id}", operation_id = "changeAccount", tag = "Billing", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AccountChange,
     responses((status = 200, body = BillingAccount), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AccountChange>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AccountChange>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     if !["charge", "invoice"].contains(&body.collect.as_str()) {
         return Err(Error::invalid("collect", "Choose to charge at once or to send an invoice."));
@@ -412,14 +416,9 @@ pub struct CompanyBilling {
 /// Change what a company's bills say and where they go. Needs `If-Match` with the company's version.
 #[utoipa::path(put, path = "/v1/companies/{id}/billing", operation_id = "changeCompanyBilling", tag = "Billing", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = CompanyBilling,
     responses((status = 200, body = PayingCompany), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn company_billing(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<CompanyBilling>,
-) -> Result<Answer> {
+pub async fn company_billing(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<CompanyBilling>) -> Result<Answer> {
     caller.need("billing.write")?;
+    let Json(body) = body?;
     let kept = |t: &Option<String>| t.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(String::from);
     let email = kept(&body.bill_email)
         .map(|e| harbor_core::check::email(&e).ok_or_else(|| Error::invalid("bill_email", "This is not an email address.")))
@@ -477,8 +476,13 @@ pub struct NewMethod {
 /// Ask the club's provider for a page where a card or bank account can be stored.
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/methods", operation_id = "storePaymentMethod", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewMethod,
     responses((status = 201, body = StoreSetup), (status = 409, body = Problem)))]
-pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewMethod>) -> Result<Answer> {
+pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewMethod>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
+    // What a payer agrees to at the desk, somebody there has seen. A program sends them a link.
+    if body.kind == "bank" || body.agreed.is_some() {
+        caller.person()?;
+    }
     if !["card", "bank"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose a card or a bank account."));
     }
@@ -584,8 +588,9 @@ pub struct Pretend {
 /// Finish the demo provider's pretend page. It sends the same signed notice a real provider would.
 #[utoipa::path(post, path = "/v1/billing/setups/{id}/pretend", operation_id = "pretendToStore", tag = "Billing", params(("id" = Uuid, Path)), request_body = Pretend,
     responses((status = 200, body = StoreSetup), (status = 409, body = Problem)))]
-pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<Pretend>) -> Result<Json<StoreSetup>> {
+pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<Pretend>) -> Result<Json<StoreSetup>> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     if !["good", "declined", "stolen", "timeout"].contains(&body.behaves.as_str()) {
         return Err(Error::invalid("behaves", "Choose good, declined, stolen or timeout."));
     }
@@ -646,11 +651,13 @@ async fn choose(tx: &mut PgConnection, payer: &Payer, id: Uuid, label: Option<&s
     event(tx, actor, "payment_method.chosen", ("account", payer.id), 1, json!({ "payment_method_id": id })).await
 }
 
-/// Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen.
+/// Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/methods/{id}", operation_id = "changePaymentMethod", tag = "Billing", params(("id" = Uuid, Path)), request_body = MethodAction,
     responses((status = 200, body = BillingAccount), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<MethodAction>) -> Result<Answer> {
+pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<MethodAction>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/methods/{id}"));
     let tx = &mut change.tx;
     let account: Option<Uuid> = sqlx::query_scalar("SELECT account_id FROM billing.payment_method WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
@@ -731,12 +738,14 @@ pub struct GiveCredit {
     pub something_else: bool,
 }
 
-/// Give somebody account credit. It pays what they owe first, and then the next bills.
+/// Give somebody account credit. It pays what they owe first, and then the next bills. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/credit", operation_id = "giveCredit", tag = "Billing", params(("id" = Uuid, Path)), request_body = GiveCredit,
     responses((status = 200, body = BillingAccount), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<GiveCredit>) -> Result<Answer> {
-    caller.need_any(&[caller.gives_back()])?;
+pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<GiveCredit>) -> Result<Answer> {
+    caller.person()?;
+    caller.need_any(&["billing.write"])?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000_000 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
@@ -744,7 +753,7 @@ pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/accounts/{id}/credit"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
-    caller.need_of(caller.gives_back(), payer.club_id, "account")?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     limit(&caller, &club, body.amount_minor)?;
     let (source, actor) = (Uuid::now_v7(), caller.actor());
@@ -799,14 +808,14 @@ pub struct GiftCard {
 const GIFT_CARDS: &str = "SELECT g.id, g.ends_with, (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.gift_card_move WHERE gift_card_id = g.id) AS left_minor, g.currency::text AS currency,
     coalesce((SELECT open_minor <= 0 FROM billing.invoice_standing WHERE id = g.invoice_id), true) AS usable, g.created_at FROM billing.gift_card g";
 
-/// Sell or give a gift card. Its code is shown once.
+/// Sell or give a gift card. Its code is shown once. Only a person can give one as a present.
 #[utoipa::path(post, path = "/v1/billing/gift-cards", operation_id = "sellGiftCard", tag = "Billing", request_body = NewGiftCard,
     responses((status = 201, body = GiftCard), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewGiftCard>) -> Result<Answer> {
-    let may = if body.how == "given" { caller.gives_back() } else { "billing.write" };
-    caller.need_any(&[may])?;
+pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewGiftCard>) -> Result<Answer> {
+    caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     if body.how == "given" {
-        caller.just_proved()?;
+        caller.proved_person()?;
     }
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
@@ -817,7 +826,14 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/gift-cards");
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
-    caller.need_of(may, payer.club_id, "account")?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
+    if body.how == "bill" {
+        invoices::may_bill(&caller, &payer)?;
+    }
+    // Credit pays for it before anything else does, and whoever makes the card gets its code.
+    if caller.is_key() && invoices::paid_ahead(tx, payer.id).await? + ledger::credit(tx, payer.id).await? > 0 {
+        return Err(Error::forbidden("This account has credit, which would pay for the gift card. A person has to sell it."));
+    }
     let club = settings::club(tx, payer.club_id).await?;
     let (id, actor) = (Uuid::now_v7(), caller.actor());
     let mut invoice = None;
@@ -918,11 +934,13 @@ pub struct UseGiftCard {
     pub even_if_open: bool,
 }
 
-/// Pay with a gift card.
+/// Pay with a gift card. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/gift-card", operation_id = "useGiftCard", tag = "Billing", params(("id" = Uuid, Path)), request_body = UseGiftCard,
     responses((status = 200, body = BillingAccount), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<UseGiftCard>) -> Result<Answer> {
+pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<UseGiftCard>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     payments::close_page(&app, &caller, id).await?;
     // The code is left out of what is kept for a repeat.
     let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor, "even_if_open": body.even_if_open, "again": body.again });

@@ -328,6 +328,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(staff::change_role, staff::remove_role))
         .routes(routes!(staff::role_directory))
         .routes(routes!(keys::list, keys::make))
+        .routes(routes!(keys::permissions))
         .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
         .routes(routes!(reports::list))

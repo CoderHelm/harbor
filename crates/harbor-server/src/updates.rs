@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::app::{App, Work};
 use crate::auth::Caller;
 use crate::change::audit;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct Release {
@@ -91,8 +91,9 @@ pub struct UpdateTo {
 
 /// Update this install.
 #[utoipa::path(post, path = "/v1/updates", operation_id = "startUpdate", tag = "Updates", request_body = UpdateTo, responses((status = 202, body = Updates), (status = 409, body = Problem)))]
-pub async fn start(State(app): State<App>, caller: Caller, Json(body): Json<UpdateTo>) -> Result<(StatusCode, Json<Updates>)> {
+pub async fn start(State(app): State<App>, caller: Caller, body: Sent<UpdateTo>) -> Result<(StatusCode, Json<Updates>)> {
     staff_only(&caller)?;
+    let Json(body) = body?;
     let now = status(&app).await?;
     if !now.can_update {
         return Err(Error::conflict("This copy of Harbor is not installed on AWS, so it cannot update itself."));

@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{self, Answer, Begin, Secret, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct ApiKey {
@@ -52,24 +52,45 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Api
     Ok(Json(sqlx::query_as(crate::db::fixed(format!("{ROW} ORDER BY revoked_at IS NOT NULL, created_at DESC, id"))).fetch_all(&app.pool).await?))
 }
 
+#[derive(Serialize, ToSchema)]
+pub struct KeyPermission {
+    pub name: String,
+    /// Give it only to a program that needs it.
+    pub sensitive: bool,
+    /// A key with it needs a last day, at most one year ahead.
+    pub needs_last_day: bool,
+}
+
+/// What a key can be given. What is missing here is only for people.
+#[utoipa::path(get, path = "/v1/keys/permissions", operation_id = "listKeyPermissions", tag = "Administration", responses((status = 200, body = [KeyPermission])))]
+pub async fn permissions(caller: Caller) -> Result<Json<Vec<KeyPermission>>> {
+    caller.need("settings.manage")?;
+    let for_keys = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p));
+    Ok(Json(
+        for_keys.map(|p| KeyPermission { name: p.to_string(), sensitive: auth::SENSITIVE.contains(p), needs_last_day: auth::needs_a_last_day(p) }).collect(),
+    ))
+}
+
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewKey {
     /// What it is for.
     pub name: String,
+    /// Not `memberships.sell`, `memberships.write`, `memberships.except`, `billing.refund` or `schedule.own`, which are for people.
     pub permissions: Vec<String>,
     /// Left out for every club.
     pub clubs: Option<Vec<Uuid>>,
-    /// Left out for a key that does not expire.
+    /// Left out for a key that does not expire. A key that can change something or see something sensitive needs it, at most one year ahead.
     pub expires_at: Option<DateTime<Utc>>,
 }
 
 /// Make a key. It is in this answer and nowhere else.
 #[utoipa::path(post, path = "/v1/keys", operation_id = "makeKey", tag = "Administration", request_body = NewKey,
     responses((status = 201, body = MadeKey), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn make(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewKey>) -> Result<Answer> {
+pub async fn make(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewKey>) -> Result<Answer> {
     caller.need("settings.manage")?;
     caller.person()?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let name = body.name.trim();
     if name.is_empty() || name.len() > 100 {
         return Err(Error::invalid("name", "Say what the key is for, in up to 100 characters."));
@@ -77,10 +98,10 @@ pub async fn make(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     if body.permissions.is_empty() {
         return Err(Error::invalid("permissions", "Choose at least one thing the key can do."));
     }
-    auth::known(&body.permissions)?;
     if body.expires_at.is_some_and(|e| e <= Utc::now()) {
         return Err(Error::invalid("expires_at", "Choose a day in the future."));
     }
+    auth::fit_for_a_key(&body.permissions, body.expires_at)?;
     caller.may_give(false, &body.permissions, body.clubs.as_deref())?;
     // Nobody stands behind a key to say why it looked.
     if body.permissions.iter().any(|p| p == "health.read") && caller.may_give(true, &[], None).is_err() {

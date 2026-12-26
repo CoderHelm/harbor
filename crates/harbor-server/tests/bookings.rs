@@ -325,7 +325,10 @@ async fn a_pack_pays_and_gets_back_what_the_rules_say(pool: PgPool) {
     let gone = cancel(&t, &b, json!({})).await;
     assert_eq!((gone["late"].clone(), gone["penalty"].clone(), used(&t).await), (json!(true), json!("lose_session"), 1));
     let b = book(&t, &s, p).await;
-    let gone = cancel(&t, &b, json!({ "waive": "Train was late" })).await;
+    let waived = json!({ "waive": "Train was late" });
+    t.refused(&format!("/v1/bookings/{}/cancel", id(&b)), waived.clone(), 403).await;
+    let desk = common::with_person(&t.app, &["bookings.write"]).await.with("idempotency-key", "the train");
+    let gone = desk.send("POST", &format!("/v1/bookings/{}/cancel", id(&b)), Some(waived)).await.body;
     assert_eq!((gone["penalty"].clone(), gone["reason"].clone(), used(&t).await), (Value::Null, json!("Train was late"), 1));
 
     // The club cancels: it always comes back.

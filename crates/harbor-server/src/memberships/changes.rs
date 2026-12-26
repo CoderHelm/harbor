@@ -21,7 +21,7 @@ use crate::auth::Caller;
 use crate::billing::ahead;
 use crate::billing::elsewhere::{self, Payer};
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 /// Selling at the price of the plan, and freezing as the terms allow.
@@ -195,8 +195,8 @@ pub(super) async fn account(db: &mut PgConnection, person: Uuid, club: Uuid, cur
 }
 
 /// Someone a form names has to be someone the caller may see.
-pub(super) async fn named(db: &mut PgConnection, caller: &Caller, right: &str, field: &str, id: Uuid) -> Result<()> {
-    people::seen(db, caller, right, id).await.map(|_| ()).map_err(people::no_such(field))
+pub(super) async fn named(db: &mut PgConnection, caller: &Caller, may: &str, field: &str, id: Uuid) -> Result<()> {
+    people::seen(db, caller, may, id).await.map(|_| ()).map_err(people::no_such(field))
 }
 
 pub(super) async fn person_name(db: &mut PgConnection, id: Uuid, field: &str) -> Result<String> {
@@ -594,18 +594,18 @@ pub(super) fn may_touch(r: &Record) -> Result<()> {
     Ok(())
 }
 
-/// Everything up to saving. The same steps make the preview and the change, so they cannot differ.
-pub(super) async fn prepare(db: &mut PgConnection, caller: &Caller, id: Uuid, ask: &NewChange) -> Result<Prepared> {
+/// Everything up to saving. The same steps make the preview and the change, so they cannot differ. `may` is the permission it takes.
+pub(super) async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, id: Uuid, ask: &NewChange) -> Result<Prepared> {
     let record = store::open(db, id).await?;
-    caller.need_of(ask.change.right(), record.row.club_id, "membership")?;
+    caller.need_of(may, record.row.club_id, "membership")?;
     match &ask.change {
-        Wanted::TransferClub { club_id, .. } => caller.need_at(WRITE, *club_id)?,
-        Wanted::AddPerson { person_id } => named(db, caller, WRITE, "person_id", *person_id).await?,
-        Wanted::ChangePayer { payer_id } => named(db, caller, WRITE, "payer_id", *payer_id).await?,
+        Wanted::TransferClub { club_id, .. } => caller.need_at(may, *club_id)?,
+        Wanted::AddPerson { person_id } => named(db, caller, may, "person_id", *person_id).await?,
+        Wanted::ChangePayer { payer_id } => named(db, caller, may, "payer_id", *payer_id).await?,
         Wanted::TransferPerson { person_id, payer_id } => {
-            named(db, caller, WRITE, "person_id", *person_id).await?;
+            named(db, caller, may, "person_id", *person_id).await?;
             if let Some(payer) = payer_id {
-                named(db, caller, WRITE, "payer_id", *payer).await?;
+                named(db, caller, may, "payer_id", *payer).await?;
             }
         }
         _ => {}
@@ -667,19 +667,23 @@ fn other_payer(r: &Record, life: &Life, on: NaiveDate, what: &What) -> bool {
 /// See exactly what a change would do. Nothing is saved.
 #[utoipa::path(post, path = "/v1/memberships/{id}/changes/preview", operation_id = "previewMembershipChange", tag = "Memberships", params(("id" = Uuid, Path)), request_body = NewChange,
     responses((status = 200, body = Effect), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<NewChange>) -> Result<Json<Effect>> {
-    caller.need_any(&[body.change.right()])?;
+pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<NewChange>) -> Result<Json<Effect>> {
+    caller.need_any(&["memberships.read"])?;
+    let Json(body) = body?;
     // Dropped at the end, with anything it had to make on the way.
     let mut tx = app.pool.begin().await?;
-    let p = prepare(&mut tx, &caller, id, &body).await?;
+    let p = prepare(&mut tx, &caller, "memberships.read", id, &body).await?;
     let ahead = (ahead::of(&mut tx, &p.record.known_as(&p.before.life)).await?, ahead::of(&mut tx, &p.record.known_as(&p.after.life)).await?);
     Ok(Json(effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says, ahead)))
 }
 
-/// Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`, which no key has. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
+/// Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`. Needs `If-Match` with the version its preview gave. Only a person can.
 #[utoipa::path(post, path = "/v1/memberships/{id}/changes", operation_id = "changeMembership", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewChange,
     responses((status = 201, body = Made), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewChange>) -> Result<Answer> {
+pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewChange>) -> Result<Answer> {
+    caller.person()?;
+    caller.need_any(&[SELL, WRITE])?;
+    let Json(mut body) = body?;
     caller.need_any(&[body.change.right()])?;
     let expected = change::expected_version(&headers)?;
     body.reason = reason(&body.reason)?;
@@ -688,7 +692,7 @@ pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let p = prepare(tx, &caller, id, &body).await?;
+    let p = prepare(tx, &caller, body.change.right(), id, &body).await?;
     if other_payer(&p.record, &p.before.life, p.worked.on, &p.worked.what) {
         caller.proved_person()?;
     }
@@ -810,7 +814,7 @@ struct Undo {
     after: Built,
 }
 
-/// A membership as it is without one of its changes. Nothing is written.
+/// A membership as it is without one of its changes. Nothing is written. Without a version somebody only looks.
 async fn without(db: &mut PgConnection, caller: &Caller, id: Uuid, expected: Option<i32>) -> Result<Undo> {
     let found: Option<(Uuid,)> =
         sqlx::query_as("SELECT membership_id FROM memberships.membership_change WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
@@ -818,7 +822,8 @@ async fn without(db: &mut PgConnection, caller: &Caller, id: Uuid, expected: Opt
     let mut r = store::open(db, membership).await?;
     let at = r.changes.iter().position(|c| c.id == id).ok_or_else(|| Error::not_found("change"))?;
     let undone = r.changes[at].clone();
-    caller.need_of(right_to_undo(&undone.details.0), r.row.club_id, "change")?;
+    let may = if expected.is_some() { right_to_undo(&undone.details.0) } else { "memberships.read" };
+    caller.need_of(may, r.row.club_id, "change")?;
     if expected.is_some_and(|v| v != r.row.version) {
         return Err(Error::stale());
     }
@@ -846,17 +851,18 @@ pub struct Undoing {
 #[utoipa::path(get, path = "/v1/membership-changes/{id}/undo", operation_id = "previewUndo", tag = "Memberships", params(("id" = Uuid, Path)),
     responses((status = 200, body = Undoing), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn undoing(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Undoing>> {
-    caller.need_any(&[SELL, WRITE])?;
+    caller.need_any(&["memberships.read"])?;
     let mut tx = app.pool.begin().await?;
     let Undo { record: r, after, .. } = without(&mut tx, &caller, id, None).await?;
     let next = ahead::of(&mut tx, &r.known_as(&after.life)).await?.next;
     Ok(Json(Undoing { currency: r.row.currency.clone(), outlook: effect::outlook(&r.current(after.life), r.today, next) }))
 }
 
-/// Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can change who pays.
+/// Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can.
 #[utoipa::path(post, path = "/v1/membership-changes/{id}/undo", operation_id = "undoMembershipChange", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = Made), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&[SELL, WRITE])?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &json!({}), &format!("POST /v1/membership-changes/{id}/undo {expected}")).await? {

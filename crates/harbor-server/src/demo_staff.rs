@@ -65,7 +65,7 @@ pub async fn load(pool: &PgPool) -> Result<()> {
         {
             let permissions: Vec<String> = permissions.into_iter().map(String::from).collect();
             // The key itself is thrown away, so nothing can use it.
-            let (id, _) = auth::make_key(&mut tx, name, &permissions, None, None, &by).await?;
+            let (id, _) = auth::make_key(&mut tx, name, &permissions, None, auth::a_year_if_needed(&permissions), &by).await?;
             sqlx::query("UPDATE platform.api_key SET last_used_at = now() - make_interval(hours => $2) WHERE id = $1")
                 .bind(id)
                 .bind(used)
