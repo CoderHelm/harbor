@@ -423,6 +423,7 @@ pub async fn identify(app: &App, method: &Method, headers: &HeaderMap) -> Result
         .fetch_optional(&mut *db)
         .await?;
         let KeyRow { id, name, permissions, clubs, made_by, note } = row.ok_or_else(Error::signed_out)?;
+        crate::privacy::kept_back::a_key_asks();
         if note {
             sqlx::query("UPDATE platform.api_key SET last_used_at = now() WHERE id = $1").bind(id).execute(&mut *db).await?;
         }

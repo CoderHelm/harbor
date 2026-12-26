@@ -65,10 +65,15 @@ Erasing is refused while Harbor bills a membership, money is owed, a payment or 
 
 Harbor deletes the stored card and asks the payment provider to remove it as well. While the provider has not answered, or when it refuses, this stands on the person's page as something to do.
 
+## A restricted person and API keys
+
+Harbor does not give a restricted person out in lists of people, and sends nothing about them. A key that reads bookings, memberships, bills, sales or visits still gets their rows, with the ids and the amounts, so that totals agree. Where the name, the email, the phone number or the address would be, it says **Restricted**. This is done for every answer to a key in one place, `crates/harbor-server/src/privacy/kept_back.rs`, so it holds for each new list too.
+
+A key does not get their photo, their papers or attached files. While someone is restricted, a full export takes a person who signed in. Staff see the person as before, and that the data is restricted.
+
 ## What this page does not cover
 
 - **A person who only signed up as staff.** Staff accounts are removed under Users. For a member who also works at the club, the preview says what stays because of that.
-- **A restricted person and API keys.** Harbor does not give a restricted person out in lists of people, and sends nothing about them. A key that reads bookings, memberships, bills, sales or visits still gets theirs, with the name where such a list shows one.
 - **Free text.** Harbor searches notes by whose record they are on. A name written in another person's note is not found.
 - **What was seen.** Harbor writes down changes, exports, signing in, and each time a paper or health answers are opened. It does not write down any other page that was only looked at.
 

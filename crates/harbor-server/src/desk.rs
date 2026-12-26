@@ -1190,7 +1190,10 @@ pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     responses((status = 200, content_type = "image/jpeg", body = Vec<u8>), (status = 404, body = Problem)))]
 pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Response> {
     caller.need_any(&["desk.use", "people.read"])?;
-    let id = at_desk(&mut *app.pool.acquire().await?, &caller, id).await?;
+    let mut db = app.pool.acquire().await?;
+    let id = at_desk(&mut db, &caller, id).await?;
+    people::used(&mut db, &caller, id).await?;
+    drop(db);
     let found: Option<(String, i32)> =
         sqlx::query_as("SELECT object_key, version FROM people.person_photo WHERE person_id = $1").bind(id).fetch_optional(&app.pool).await?;
     let (key, version) = found.ok_or_else(|| Error::not_found("photo"))?;

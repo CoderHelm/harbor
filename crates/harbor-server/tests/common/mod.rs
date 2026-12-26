@@ -2,6 +2,7 @@
 
 pub mod club;
 pub mod desk;
+pub mod filled;
 pub mod provider;
 pub mod shape;
 

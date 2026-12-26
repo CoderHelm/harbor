@@ -1021,6 +1021,8 @@ pub(crate) fn on(routes: Router<App>, app: App) -> Router {
     routes
         .route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key))
         .route_layer(axum::middleware::from_fn(change::once_more))
+        // Outside of the answers that are kept, so that one given again is looked through again.
+        .route_layer(axum::middleware::from_fn_with_state(app.clone(), privacy::kept_back::from_keys))
         .route_layer(axum::middleware::from_fn_with_state(app.clone(), asking::in_time))
         .with_state(app)
 }

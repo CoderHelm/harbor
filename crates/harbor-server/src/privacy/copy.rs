@@ -70,7 +70,7 @@ fn without(text: &str, word: &str) -> String {
 }
 
 /// How many bytes of the text the word takes at its start. The word is in small letters.
-fn starts(text: &str, word: &str) -> Option<usize> {
+pub(super) fn starts(text: &str, word: &str) -> Option<usize> {
     let mut letters = word.chars().peekable();
     for (at, c) in text.char_indices() {
         if letters.peek().is_none() {
@@ -86,7 +86,7 @@ fn starts(text: &str, word: &str) -> Option<usize> {
 }
 
 /// Every id in a value.
-fn ids_in(value: &Value, found: &mut BTreeSet<Uuid>) {
+pub(super) fn ids_in(value: &Value, found: &mut BTreeSet<Uuid>) {
     match value {
         Value::String(text) if text.len() == 36 => found.extend(Uuid::parse_str(text).ok()),
         Value::Array(list) => list.iter().for_each(|v| ids_in(v, found)),

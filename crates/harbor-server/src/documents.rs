@@ -833,7 +833,10 @@ pub(crate) fn download(name: &str, allowed: &[&str], bytes: Vec<u8>) -> Result<R
 async fn may_read(app: &App, caller: &Caller, permission: &str, refused: &str, id: Uuid) -> Result<Uuid> {
     let mut db = app.pool.acquire().await?;
     let may = match caller.need_any(&[permission]) {
-        Ok(()) => paper_of(&mut db, caller, permission, id).await,
+        Ok(()) => match paper_of(&mut db, caller, permission, id).await {
+            Ok(person) => people::used(&mut db, caller, person).await.map(|()| person),
+            Err(e) => Err(e),
+        },
         Err(e) => Err(e),
     };
     drop(db);
@@ -980,6 +983,7 @@ pub async fn attachment(State(app): State<App>, caller: Caller, Path(id): Path<U
     let may = async {
         caller.need_any(&["documents.read"])?;
         of_person(&mut db, &caller, "documents.read", person, "file").await?;
+        people::used(&mut db, &caller, person).await?;
         if private { of_person(&mut db, &caller, "health.read", person, "file").await } else { Ok(()) }
     }
     .await;

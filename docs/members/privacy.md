@@ -35,7 +35,7 @@ You get a zip with a page to read, files for other programs and their signed pap
 Under **Use of their data** you have two choices.
 
 - **Stop** ends news and offers at once.
-- **Restrict** keeps their data but stops using it. Tick only what they agreed can continue, such as billing. Harbor then sends them no messages, not even bills.
+- **Restrict** keeps their data but stops using it. Tick only what they agreed can continue, such as billing. Harbor then sends them no messages, not even bills. Connected programs see **Restricted** instead of their name and contact details.
 
 ## Erase them
 

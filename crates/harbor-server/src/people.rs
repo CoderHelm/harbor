@@ -416,7 +416,7 @@ pub async fn seen(db: &mut PgConnection, caller: &Caller, doing: &str, id: Uuid)
 }
 
 /// Programs do not get to know people whose data is kept and not used. Staff see them, and see why.
-async fn used(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<()> {
+pub(crate) async fn used(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<()> {
     if matches!(caller, Caller::Key { .. }) && sqlx::query_scalar::<_, bool>("SELECT privacy.limited($1, 'use')").bind(id).fetch_one(db).await? {
         return Err(Error::not_found("person"));
     }

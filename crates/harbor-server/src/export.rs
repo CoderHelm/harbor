@@ -214,6 +214,7 @@ pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         caller.need("health.read")?;
         caller.person()?;
     }
+    crate::privacy::kept_back::whole_file(&mut *app.pool.acquire().await?, &caller).await?;
     let name = format!("harbor-{}-{}.zip", app.team.as_ref().map_or("export", |t| &t.address), Utc::now().format("%Y-%m-%d"));
     if let Some(url) = app.files.link(&key, &name).await? {
         return Ok((StatusCode::SEE_OTHER, [(header::LOCATION, url)]).into_response());
