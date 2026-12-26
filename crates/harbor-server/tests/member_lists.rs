@@ -668,7 +668,6 @@ async fn prices_say_which_clubs_have_none(pool: PgPool) {
     assert_eq!(boss.get("/v1/prices/marks").await.status, 200);
 }
 
-/// The clubs, their invoices and the companies say the same as the tables, and only what somebody may see.
 /// Where Harbor bills nobody, it says who does in place of nothing, and such clubs come last whichever way the list goes. Money that
 /// is open in Harbor is always there: where it bills some members already, and at a club that went back.
 async fn who_bills(pool: &PgPool, boss: &Browser, clubs: &[Value]) {
@@ -750,6 +749,7 @@ async fn who_bills(pool: &PgPool, boss: &Browser, clubs: &[Value]) {
     .unwrap();
 }
 
+/// The clubs, their invoices and the companies say the same as the tables, and only what somebody may see.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
     let (app, boss) = filled(&pool).await;
@@ -769,16 +769,16 @@ async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
     assert!(usual.is_sorted_by(|a, b| a >= b) && usual[0] > 0, "{usual:?}");
     for c in &clubs {
         let at = c["id"].as_str().unwrap();
-        let late = format!(
-            "SELECT coalesce(sum(billing.late(s.id, platform.today(NULL))), 0)::bigint FROM billing.invoice_standing s JOIN billing.account a ON a.id = s.account_id
-             WHERE a.club_id = '{at}' AND s.open_minor > 0 AND EXISTS (SELECT 1 FROM billing.owing w WHERE w.account_id = a.id AND w.open_minor > 0)"
-        );
+        let late = format!("SELECT coalesce(sum(billing.overdue(a.id, platform.today(NULL))), 0)::bigint FROM billing.account a WHERE a.club_id = '{at}'");
         assert_eq!(of(c, "overdue_minor"), number(&pool, &late).await, "{c}");
         assert_eq!(of(c, "active"), number(&pool, &format!("SELECT count(*) FROM memberships.membership WHERE state = 'active' AND club_id = '{at}'")).await);
         let owing = format!("SELECT count(DISTINCT person_id) FROM billing.owing WHERE open_minor > 0 AND club_id = '{at}'");
         assert_eq!(of(c, "owing"), number(&pool, &owing).await, "{c}");
     }
 
+    // A balance that came along from the system before has no bill in Harbor, and is due all the same.
+    let along = "SELECT count(*) FROM billing.owing w WHERE w.open_minor > 0 AND NOT EXISTS (SELECT 1 FROM billing.invoice_standing s WHERE s.account_id = w.account_id AND s.open_minor > 0)";
+    assert!(number(&pool, along).await > 0);
     who_bills(&pool, &boss, &clubs).await;
 
     let states = [
