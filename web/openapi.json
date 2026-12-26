@@ -49663,12 +49663,12 @@
           "required": true
         },
         "responses": {
-          "200": {
+          "202": {
             "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ImportedConfirmed"
+                  "$ref": "#/components/schemas/RightsRun"
                 }
               }
             }
@@ -86017,7 +86017,8 @@
           "id",
           "name",
           "ready",
-          "left_out"
+          "left_out",
+          "running"
         ],
         "properties": {
           "id": {
@@ -86047,6 +86048,9 @@
           "left_out": {
             "type": "integer",
             "format": "int64"
+          },
+          "running": {
+            "type": "boolean"
           }
         }
       },
@@ -86088,6 +86092,16 @@
           "too_young": {
             "type": "integer",
             "format": "int64"
+          },
+          "run": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RightsRun"
+              }
+            ]
           }
         }
       },
@@ -86109,23 +86123,6 @@
           },
           "how": {
             "type": "string"
-          }
-        }
-      },
-      "ImportedConfirmed": {
-        "type": "object",
-        "required": [
-          "confirmed",
-          "left"
-        ],
-        "properties": {
-          "confirmed": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "left": {
-            "type": "integer",
-            "format": "int64"
           }
         }
       },
@@ -86203,6 +86200,51 @@
             }
           }
         ]
+      },
+      "RightsRun": {
+        "type": "object",
+        "description": "Confirming the rights of one import together.",
+        "required": [
+          "state",
+          "asked",
+          "confirmed",
+          "left",
+          "started_at"
+        ],
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "asked": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "confirmed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "left": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
       }
     },
     "securitySchemes": {

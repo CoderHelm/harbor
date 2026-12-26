@@ -19,6 +19,8 @@ Tables marked **built** exist. The others are the agreed shape for whoever build
 | Table | One row is | |
 | --- | --- | --- |
 | `person` | A human being, for life | built |
+| `open_right`, `open_email` | Rights and emails that nobody at the club has decided about, worked out from the other tables | built |
+| `right_run` | Confirming the rights of one import together, and how far it is | built |
 | `person_contact` | An email, a phone or an address | built |
 | `person_external_ref` | A person's key in another system | built |
 | `household`, `household_member` | People who share a home, and each person in it | built |

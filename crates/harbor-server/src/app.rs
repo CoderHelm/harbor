@@ -33,7 +33,7 @@ use crate::{
 };
 use crate::{
     adults, asks, billing, blocks, change, club_find, companies, company_find, content, events, export, family, imports, keys, mapping, memberships, merge,
-    moving_payments, overview, people, people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, updates, watch, web,
+    moving_payments, overview, people, people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, unconfirmed, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -85,6 +85,8 @@ pub enum Job {
     /// Changes to memberships whose day has come.
     Memberships,
     PriceIncrease(Uuid),
+    /// Confirms the rights of an import that somebody looked at.
+    ConfirmRights(Uuid),
     Tidy,
     Schedule,
     /// Looks at what happened, for messages, letters and webhooks.
@@ -254,6 +256,7 @@ impl App {
             Job::MemberRefused(id, what) => Box::pin(developer::oauth::note_refused(self, id, what)),
             Job::Memberships => Box::pin(async move { self.or_later(job, memberships::settle::run(self, Utc::now(), deadline).await?).await }),
             Job::PriceIncrease(id) => Box::pin(async move { self.or_later(job, memberships::increases::run(self, id, deadline).await?).await }),
+            Job::ConfirmRights(id) => Box::pin(async move { self.or_later(job, unconfirmed::run(self, id, deadline).await?).await }),
             Job::Tidy => Box::pin(self.daily(deadline)),
             Job::Route => Box::pin(routing::route(self)),
             Job::Send => Box::pin(routing::send(self)),
@@ -326,6 +329,9 @@ impl App {
         }
         if let Err(e) = Box::pin(billing::debts::refresh(self)).await {
             tracing::error!(error = %e, "could not look again at who needs somebody");
+        }
+        if let Err(e) = unconfirmed::carry_on(self).await {
+            tracing::error!(error = %e, "rights of an import could not be confirmed further");
         }
         if let Err(e) = people_find::later(self).await {
             tracing::error!(error = %e, "some members are not up to date in the list");

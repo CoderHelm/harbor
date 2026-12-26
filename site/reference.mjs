@@ -49,7 +49,7 @@ export const REFERENCE = [
       ["pageRightsToConfirm", "List rights to confirm by page", "Returns one page of the rights that nobody has confirmed, with the filters and the order you ask for."],
       ["markRightsToConfirm", "Get places in the list of rights to confirm", "Returns places spread over the list, for moving through it quickly."],
       ["readImportedRights", "Get the rights of an import", "Returns how many rights of one import can be confirmed together, how many are confirmed, and how many are left out and why."],
-      ["confirmImportedRights", "Confirm the rights of an import", "Confirms up to 1,000 rights of one import that you looked at. A signed in person only."],
+      ["confirmImportedRights", "Confirm the rights of an import", "Confirms the rights of one import that you looked at. Harbor goes on with it by itself. A signed in person only."],
     ] },
   ] },
   { name: "Plans and memberships", resources: [
@@ -960,8 +960,8 @@ export const SAMPLES = {
 
   // The emails and rights of members.
   "RightAtDesk.holder": "June Harrow", "RightAtDesk.person": "Emil Harrow", "RightAtDesk.rights": ["sign_for", "pay_for"], "RightAtDesk.can_confirm": true, "RightAtDesk.emails": ["june.harrow@example.com"], "RightAtDesk.who_can": [],
-  "ImportWithRights.name": "Members and families", "ImportWithRights.by": "Marta Quill", "ImportWithRights.ready": 212, "ImportWithRights.left_out": 9, "OpenRight.holder": "June Harrow", "OpenRight.person": "Emil Harrow", "OpenRight.rights": ["sign_for", "pay_for"], "OpenRight.club": "Tidewater North", "OpenRight.why": "ready", "RightToConfirm.why": null,
-  "ImportedRights.name": "Members and families", "ImportedRights.confirmed": 0, "ImportedRights.ready": 212, "ImportedRights.email_undecided": 9, "ImportedRights.other_clubs": 0, "ImportedRights.too_young": 0, "ConfirmImported.ready": 212, "ConfirmImported.how": "Compared with the signed forms.", "ImportedConfirmed.confirmed": 212, "ImportedConfirmed.left": 0,
+  "ImportWithRights.name": "Members and families", "ImportWithRights.by": "Marta Quill", "ImportWithRights.ready": 212, "ImportWithRights.left_out": 9, "ImportWithRights.running": false, "OpenRight.holder": "June Harrow", "OpenRight.person": "Emil Harrow", "OpenRight.rights": ["sign_for", "pay_for"], "OpenRight.club": "Tidewater North", "OpenRight.why": "ready", "RightToConfirm.why": null,
+  "ImportedRights.name": "Members and families", "ImportedRights.confirmed": 0, "ImportedRights.run": null, "RightsRun.state": "running", "RightsRun.asked": 212, "RightsRun.confirmed": 0, "RightsRun.left": 212, "RightsRun.by": "Marta Quill", "RightsRun.finished_at": null, "ImportedRights.ready": 212, "ImportedRights.email_undecided": 9, "ImportedRights.other_clubs": 0, "ImportedRights.too_young": 0, "ConfirmImported.ready": 212, "ConfirmImported.how": "Compared with the signed forms.", "ImportedConfirmed.confirmed": 212, "ImportedConfirmed.left": 0,
   "MemberSignIn.app": "Tidewater website", "MemberSignIn.device": "Safari on iPhone", "MemberSignIn.blocked": false,
   "EmailFields.how": "Showed their passport at the desk.", "AdultAsk.how": "Their parent says that they are 15.", "EmailSettled.how": "Called them on the number we have.", "EmailsConfirmed.how": "Asked each of them at the desk.",
   "EmailChange.name": "June Harrow", "EmailChange.email": "june.new@example.com", "EmailChange.before": ["june.harrow@example.com"], "EmailChange.changes": 1, "EmailChange.not_sent": false,

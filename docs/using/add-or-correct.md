@@ -63,7 +63,9 @@ When a family stands there, the desk names the right that nobody has confirmed. 
 
 **One by one** lists those that are left out, with the reason: an email that nobody has confirmed, a holder under 18, or another club that has a say. They also stay on the page **Emails and rights**.
 
-If anything changed since you opened the page, nothing more is confirmed and Harbor asks you to look again. If the work stops half way, the page says how many are confirmed and how many are left. Press **Confirm** to go on. **Activity** has the number that was confirmed, with your name.
+If anything changed since you opened the page, nothing is confirmed and Harbor asks you to look again.
+
+Harbor then goes on by itself, also when you close the page. The page of the import says how many are confirmed so far. A right that somebody changes in the meantime is left out and stays on the list. If you lose the right to confirm before it is done, Harbor stops. **Activity** has the number that was really confirmed, with your name.
 
 When something changes while the page is open, its tick goes and the row says so. Look at it again.
 

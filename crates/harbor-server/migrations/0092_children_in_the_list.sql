@@ -43,9 +43,151 @@ BEGIN
     ON CONFLICT (id) DO UPDATE SET (last_name, first_name, words, number, home_club_id, clubs, state, ends_on, plan_ids, leaves_one, company_ids, way_to_pay, lacks_way, pays_for_nobody, signed_until, joined_on, born_on, said_child)
       = (excluded.last_name, excluded.first_name, excluded.words, excluded.number, excluded.home_club_id, excluded.clubs, excluded.state, excluded.ends_on, excluded.plan_ids, excluded.leaves_one, excluded.company_ids, excluded.way_to_pay, excluded.lacks_way, excluded.pays_for_nobody, excluded.signed_until, excluded.joined_on, excluded.born_on, excluded.said_child)
     WHERE (l.*) IS DISTINCT FROM (excluded.*);
+  PERFORM people.open_again(who);
 END $$;
 
 CREATE TRIGGER touch AFTER INSERT OR UPDATE OR DELETE ON people.household_member FOR EACH ROW EXECUTE FUNCTION people.touch('person_id');
 
+
+-- Rights over somebody that nobody at the club has confirmed, and whoever acts or pays for others with an email nobody has
+-- decided about. A large import brings hundreds of thousands of them, so they are kept beside the list of members, worked out
+-- in the same way and at the same moment. What depends on the day is worked out when they are read.
+CREATE TABLE people.open_right (
+  id           uuid PRIMARY KEY,
+  holder_id    uuid NOT NULL,
+  person_id    uuid NOT NULL,
+  -- of the holder, in lower case
+  last_name    text NOT NULL,
+  first_name   text NOT NULL,
+  person_last  text NOT NULL,
+  person_first text NOT NULL,
+  words        text NOT NULL,
+  -- where the holder is at home
+  home_club_id uuid,
+  rights       text[] NOT NULL,
+  ends_on      date,
+  -- nobody has decided whose an email of the holder is
+  email_open   boolean NOT NULL,
+  -- the first day on which the holder is old enough for these rights
+  grown_on     date NOT NULL,
+  -- a key, a feed or a script brought something of the holder
+  from_program boolean NOT NULL,
+  -- of the holder and everybody they hold rights over, as in people.listed: all of these clubs have a say
+  clubs        uuid[] NOT NULL,
+  -- when it is the same single club for all of them
+  one_club     uuid,
+  -- each of them is at one of these clubs
+  all_placed   boolean NOT NULL,
+  plan_ids     uuid[] NOT NULL,
+  -- one of the memberships or rights behind that has a last day, so it depends on the day too
+  by_day       boolean NOT NULL,
+  -- the import that brought it, while it is as that brought it
+  import_id    uuid,
+  changed_at   timestamptz NOT NULL
+);
+CREATE INDEX open_right_name ON people.open_right (last_name, first_name, id);
+CREATE INDEX open_right_first ON people.open_right ((NOT from_program), last_name, first_name, holder_id);
+CREATE INDEX open_right_holder ON people.open_right (holder_id);
+CREATE INDEX open_right_person ON people.open_right (person_id);
+CREATE INDEX open_right_import ON people.open_right (import_id, id);
+
+CREATE TABLE people.open_email (
+  id           uuid PRIMARY KEY,
+  last_name    text NOT NULL,
+  first_name   text NOT NULL,
+  from_program boolean NOT NULL
+);
+CREATE INDEX open_email_first ON people.open_email ((NOT from_program), last_name, first_name, id);
+
+CREATE VIEW people.to_open_right AS
+  SELECT r.id, f.id AS holder_id, o.id AS person_id, lower(f.last_name) AS last_name, lower(f.first_name) AS first_name, lower(o.last_name) AS person_last, lower(o.first_name) AS person_first,
+    lower(concat_ws(' ', f.first_name, f.last_name, o.first_name, o.last_name)) AS words, f.home_club_id, r.rights, r.ends_on,
+    EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = f.id AND c.kind = 'email' AND c.ended_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM people.email_decision d WHERE d.person_id = f.id AND d.email = lower(c.value))) AS email_open,
+    CASE WHEN r.rights && ARRAY['sign_for', 'pay_for'] AND f.birth_date IS NOT NULL THEN people.adult_on(f.birth_date) ELSE '-infinity' END AS grown_on,
+    people.from_a_program(f.id) AS from_program, say.clubs,
+    CASE WHEN say.all_placed AND cardinality(say.clubs) = 1 THEN say.clubs[1] END AS one_club, say.all_placed, say.plan_ids, say.by_day,
+    (SELECT i.batch_id FROM platform.import_record i WHERE i.target_id = r.id AND i.file = 'relationships' AND i.gone_at IS NULL AND i.target_version = r.version ORDER BY i.batch_id DESC LIMIT 1) AS import_id,
+    r.updated_at AS changed_at
+  FROM people.relationship r JOIN people.person f ON f.id = r.from_person_id AND f.status = 'active' JOIN people.person o ON o.id = r.to_person_id AND o.status = 'active'
+    CROSS JOIN LATERAL (SELECT coalesce(array_agg(DISTINCT c ORDER BY c) FILTER (WHERE c IS NOT NULL), '{}') AS clubs, coalesce(array_agg(DISTINCT l ORDER BY l) FILTER (WHERE l IS NOT NULL), '{}') AS plan_ids, coalesce(bool_or(x.by_day), false) AS by_day,
+        coalesce(bool_and(cardinality(x.clubs) > 0), false) AS all_placed
+      FROM (SELECT f.id, false AS by_day UNION ALL SELECT t.to_person_id, t.ends_on IS NOT NULL FROM people.relationship t WHERE t.from_person_id = f.id AND t.rights <> '{}') w (id, ends)
+        CROSS JOIN LATERAL (SELECT clubs, plan_ids, leaves_one OR w.ends AS by_day FROM people.listed WHERE id = w.id) x
+        LEFT JOIN LATERAL unnest(x.clubs, x.plan_ids) u (c, l) ON true) say
+  WHERE NOT r.confirmed AND r.rights <> '{}';
+
+CREATE VIEW people.to_open_email AS
+  SELECT p.id, lower(p.last_name) AS last_name, lower(p.first_name) AS first_name, people.from_a_program(p.id) AS from_program
+  FROM people.person p
+  WHERE p.status = 'active' AND EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND c.ended_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM people.email_decision d WHERE d.person_id = p.id AND d.email = lower(c.value)))
+    AND (EXISTS (SELECT 1 FROM people.relationship t WHERE t.from_person_id = p.id AND t.rights <> '{}')
+      OR EXISTS (SELECT 1 FROM billing.account a JOIN memberships.membership m ON m.account_id = a.id AND m.state <> 'ended' JOIN memberships.membership_person mp ON mp.membership_id = m.id AND mp.person_id <> p.id WHERE a.person_id = p.id));
+
+-- Whoever holds a right over one of these people is worked out with them.
+CREATE FUNCTION people.open_again(who uuid[]) RETURNS void LANGUAGE plpgsql SET plan_cache_mode = force_generic_plan AS $$
+DECLARE
+  them uuid[] := ARRAY(SELECT unnest(who) UNION SELECT from_person_id FROM people.relationship WHERE to_person_id = ANY (who) AND rights <> '{}' ORDER BY 1);
+BEGIN
+  DELETE FROM people.open_right r WHERE r.id = ANY (ARRAY(SELECT id FROM people.open_right WHERE holder_id = ANY (them) UNION SELECT id FROM people.open_right WHERE person_id = ANY (who)))
+    AND NOT EXISTS (SELECT 1 FROM people.relationship t JOIN people.person f ON f.id = t.from_person_id AND f.status = 'active' JOIN people.person o ON o.id = t.to_person_id AND o.status = 'active'
+      WHERE t.id = r.id AND NOT t.confirmed AND t.rights <> '{}');
+  INSERT INTO people.open_right AS r SELECT * FROM people.to_open_right WHERE holder_id = ANY (them) ORDER BY id
+    ON CONFLICT (id) DO UPDATE SET (holder_id, person_id, last_name, first_name, person_last, person_first, words, home_club_id, rights, ends_on, email_open, grown_on, from_program, clubs, one_club, all_placed, plan_ids, by_day, import_id, changed_at)
+      = (excluded.holder_id, excluded.person_id, excluded.last_name, excluded.first_name, excluded.person_last, excluded.person_first, excluded.words, excluded.home_club_id, excluded.rights, excluded.ends_on,
+         excluded.email_open, excluded.grown_on, excluded.from_program, excluded.clubs, excluded.one_club, excluded.all_placed, excluded.plan_ids, excluded.by_day, excluded.import_id, excluded.changed_at)
+    WHERE (r.*) IS DISTINCT FROM (excluded.*);
+  DELETE FROM people.open_email e WHERE e.id = ANY (them) AND NOT EXISTS (SELECT 1 FROM people.to_open_email t WHERE t.id = e.id);
+  INSERT INTO people.open_email AS e SELECT * FROM people.to_open_email WHERE id = ANY (them) ORDER BY id
+    ON CONFLICT (id) DO UPDATE SET (last_name, first_name, from_program) = (excluded.last_name, excluded.first_name, excluded.from_program) WHERE (e.*) IS DISTINCT FROM (excluded.*);
+END $$;
+
+CREATE TRIGGER touch AFTER INSERT OR UPDATE OR DELETE ON people.email_decision FOR EACH ROW EXECUTE FUNCTION people.touch('person_id');
+-- Whoever holds no right any more. Of a right that is new, `open_again` finds the holder.
+CREATE TRIGGER touch_holder_gone AFTER DELETE ON people.relationship FOR EACH ROW EXECUTE FUNCTION people.touch('from_person_id');
+CREATE TRIGGER touch_holder AFTER UPDATE OF from_person_id, rights ON people.relationship FOR EACH ROW WHEN ((OLD.from_person_id, OLD.rights) IS DISTINCT FROM (NEW.from_person_id, NEW.rights))
+  EXECUTE FUNCTION people.touch('from_person_id');
+
+-- A later import can bring the same row again without changing it. That matters only to whoever still waits here.
+CREATE FUNCTION people.touch_brought() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  who uuid := CASE NEW.file WHEN 'contacts' THEN (SELECT person_id FROM people.person_contact WHERE id = NEW.target_id) ELSE (SELECT from_person_id FROM people.relationship WHERE id = NEW.target_id) END;
+BEGIN
+  IF EXISTS (SELECT 1 FROM people.open_right WHERE holder_id = who) OR EXISTS (SELECT 1 FROM people.open_email WHERE id = who) THEN
+    INSERT INTO people.touched (person_id, owes) VALUES (who, false) ON CONFLICT DO NOTHING;
+    IF FOUND THEN
+      INSERT INTO people.touching DEFAULT VALUES ON CONFLICT DO NOTHING;
+    END IF;
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER touch_brought AFTER INSERT OR UPDATE OF target_id, target_version, batch_id, gone_at ON platform.import_record FOR EACH ROW WHEN (NEW.file IN ('contacts', 'relationships'))
+  EXECUTE FUNCTION people.touch_brought();
+
+-- Confirming the rights of one import together. It goes on by itself, some hundreds at a time.
+CREATE TABLE people.right_run (
+  id          uuid PRIMARY KEY,
+  import_id   uuid NOT NULL REFERENCES platform.import_batch (id),
+  -- who asked for it, how they know, and the clubs they look after. Null is every club
+  asked_by    jsonb NOT NULL,
+  how         text NOT NULL,
+  clubs       uuid[],
+  -- what changed after this moment was not seen by them and is left out
+  as_of       timestamptz NOT NULL,
+  asked       bigint NOT NULL,
+  confirmed   bigint NOT NULL DEFAULT 0,
+  -- the last one that was looked at
+  after       uuid,
+  state       text NOT NULL DEFAULT 'running' CHECK (state IN ('running', 'done', 'stopped')),
+  started_at  timestamptz NOT NULL DEFAULT now(),
+  worked_at   timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz
+);
+CREATE UNIQUE INDEX right_run_one ON people.right_run (import_id) WHERE state = 'running';
+CREATE INDEX right_run_import ON people.right_run (import_id, started_at DESC);
+
+INSERT INTO people.open_right SELECT * FROM people.to_open_right;
+INSERT INTO people.open_email SELECT * FROM people.to_open_email;
 SELECT people.list_again(ARRAY(SELECT p.id FROM people.person p WHERE p.merged_into IS NULL AND (p.birth_date IS NULL
   OR EXISTS (SELECT 1 FROM people.relationship t WHERE t.to_person_id = p.id AND 'sign_for' = ANY (t.rights) AND NOT t.confirmed))));

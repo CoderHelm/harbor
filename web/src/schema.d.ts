@@ -21622,6 +21622,7 @@ export interface components {
             ready: number;
             /** Format: int64 */
             left_out: number;
+            running: boolean;
         };
         ImportedRights: {
             name: string;
@@ -21637,6 +21638,7 @@ export interface components {
             other_clubs: number;
             /** Format: int64 */
             too_young: number;
+            run?: null | components["schemas"]["RightsRun"];
         };
         ConfirmImported: {
             /** Format: int64 */
@@ -21644,12 +21646,6 @@ export interface components {
             /** Format: date-time */
             as_of: string;
             how: string;
-        };
-        ImportedConfirmed: {
-            /** Format: int64 */
-            confirmed: number;
-            /** Format: int64 */
-            left: number;
         };
         OpenRight: {
             /** Format: uuid */
@@ -21668,6 +21664,21 @@ export interface components {
         };
         OpenRights: components["schemas"]["ListPlace"] & {
             rows: components["schemas"]["OpenRight"][];
+        };
+        /** @description Confirming the rights of one import together. */
+        RightsRun: {
+            state: string;
+            /** Format: int64 */
+            asked: number;
+            /** Format: int64 */
+            confirmed: number;
+            /** Format: int64 */
+            left: number;
+            by?: string | null;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at?: string | null;
         };
     };
     responses: never;
@@ -54215,12 +54226,12 @@ export interface operations {
         };
         responses: {
             /** @description Done */
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ImportedConfirmed"];
+                    "application/json": components["schemas"]["RightsRun"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */

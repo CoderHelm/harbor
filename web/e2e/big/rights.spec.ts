@@ -65,16 +65,17 @@ test("somebody who cannot confirm it sees who can", async ({ page }) => {
 });
 
 /** An import with 1,240 rights to confirm and 11 to look at one by one. Those below it are the 11. */
-async function imported(page: Page, post: (sent: { ready: number }) => { status: number; body: unknown }) {
+async function imported(page: Page) {
   await world(page, { role: "administrator" });
-  const why = (n: number) => (n < 1_240 ? "ready" : n < 1_249 ? "email" : "club"), sent: { ready: number }[] = [], keys: string[] = [];
+  const why = (n: number) => (n < 1_240 ? "ready" : n < 1_249 ? "email" : "club"), sent: { ready: number; how: string }[] = [];
   const row = (n: number) => ({ id: `tie-${n}`, holder_id: person(2 * n).id, holder: person(2 * n).name, person_id: person(7 * n + 400_000).id, person: person(7 * n + 400_000).name, rights: ["sign_for", "pay_for"], ends_on: null, club: person(2 * n).club, why: why(n) });
-  const state = { confirmed: 0 };
+  // How it goes on with nobody there.
+  const state = { confirmed: 0, run: null as null | "running" | "done" };
   await says(page, /^\/v1\/emails-to-confirm$/, () => Array.from({ length: 11 }, (_, i) => row(1_240 + i)).map((r) => ({
     person_id: r.holder_id, name: r.holder, birth_date: "1985-04-02", emails: r.why === "email" ? [`${r.holder.split(" ")[0]!.toLowerCase()}@example.com`] : [], acts_for: [r.person], pays_for: [], from_a_program: false,
     rights: [{ id: r.id, version: 1, person_id: r.person_id, name: r.person, rights: r.rights, ends_on: null, why: r.why }],
   })));
-  await says(page, /^\/v1\/rights-to-confirm$/, () => [{ id: "import-1", name: "Members and families", by: "Grace Lin", finished_at: "2026-12-20T15:00:00Z", ready: 1_240 - state.confirmed, left_out: 11 }]);
+  await says(page, /^\/v1\/rights-to-confirm$/, () => [{ id: "import-1", name: "Members and families", by: "Grace Lin", finished_at: "2026-12-20T15:00:00Z", ready: 1_240 - state.confirmed, left_out: 11, running: state.run === "running" }]);
   await page.route((url) => url.pathname === "/v1/rights-to-confirm/page", (route) => {
     const q = new URL(route.request().url()).searchParams, where = q.getAll("where"), wanted = where.find((w) => w.startsWith("why:any:"))?.slice(8).split(",");
     expect(where).toContain("import_id:any:import-1");
@@ -83,18 +84,16 @@ async function imported(page: Page, post: (sent: { ready: number }) => { status:
     return route.fulfill({ json: { rows: fits.slice(at, end), next: end < fits.length ? String(end) : null, prev: null, total: { count: fits.length, exact: true }, sums: null } });
   });
   await says(page, /^\/v1\/rights-to-confirm\/marks$/, () => ({ exact: true, marks: [{ position: 0, value: "", after: null }] }));
+  const run = () => state.run && { state: state.run, asked: 1_240, confirmed: state.confirmed, left: 1_240 - state.confirmed, by: "Grace Lin", started_at: "2026-12-26T22:52:00Z", finished_at: null };
   await page.route((url) => url.pathname === "/v1/rights-to-confirm/import-1", (route) => {
     const r = route.request();
-    if (r.method() === "GET") return route.fulfill({ json: { name: "Members and families", ready: 1_240 - state.confirmed, as_of: "2026-12-26T22:52:00Z", confirmed: state.confirmed, email_undecided: 9, other_clubs: 2, too_young: 0 } });
-    const body = r.postDataJSON() as { ready: number };
-    sent.push(body); keys.push(r.headers()["idempotency-key"]!);
-    const said = post(body);
-    if (said.status === 200) state.confirmed += (said.body as { confirmed: number }).confirmed;
-    return route.fulfill({ status: said.status, json: said.body });
+    if (r.method() === "GET") return route.fulfill({ json: { name: "Members and families", ready: 1_240 - state.confirmed, as_of: "2026-12-26T22:52:00Z", confirmed: state.confirmed, email_undecided: 9, other_clubs: 2, too_young: 0, run: run() } });
+    sent.push(r.postDataJSON() as { ready: number; how: string });
+    state.run = "running";
+    return route.fulfill({ status: 202, json: run() });
   });
-  return { sent, keys };
+  return { sent, state };
 }
-const part = ({ ready }: { ready: number }) => ({ status: 200, body: { confirmed: Math.min(ready, 1000), left: Math.max(0, ready - 1000) } });
 const confirm = async (page: Page) => {
   await page.getByRole("button", { name: "Confirm 1,240" }).click();
   const dialog = page.getByRole("dialog");
@@ -103,7 +102,7 @@ const confirm = async (page: Page) => {
 };
 
 test("the rights of an import are looked through in a table and confirmed together", async ({ page }) => {
-  const { sent, keys } = await imported(page, part);
+  const { sent, state } = await imported(page);
   await page.goto("/emails-to-confirm");
   await expect(page.getByText("1,240 to confirm, 11 to look at one by one")).toBeVisible();
   await expect(page.getByText("Everything is confirmed")).toHaveCount(0);
@@ -126,29 +125,23 @@ test("the rights of an import are looked through in a table and confirmed togeth
   const dialog = await confirm(page);
   await look(page, "rights-confirm");
   await dialog.getByRole("button", { name: "Confirm 1,240" }).click();
-  await expect(page.getByText("1,240 rights confirmed.")).toBeVisible();
-  await expect(page).toHaveURL(/\/emails-to-confirm$/);
-  expect(sent.map((a) => a.ready)).toEqual([1240, 240]);
-  expect(new Set(keys).size).toBe(2);
-});
-
-test("an import that is confirmed half way says how far it came, and goes on from there", async ({ page }) => {
-  let broken = true;
-  const { sent, keys } = await imported(page, (body) => (body.ready === 240 && broken ? { status: 503, body: { type: "busy", detail: "Harbor is busy right now. Try again in a moment." } } : part(body)));
-  await page.goto("/emails-to-confirm/import-1");
-  const dialog = await confirm(page);
-  await dialog.getByRole("button", { name: "Confirm 1,240" }).click();
-  await expect(dialog.getByRole("status")).toHaveText("1,000 confirmed, 240 left. Press Confirm to go on.");
-  await look(page, "rights-half-way");
+  // It goes on by itself, and the page follows it.
+  await expect(page.getByText("0 of 1,240 confirmed so far. You can close this page.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm 1,240" })).toHaveCount(0);
+  state.confirmed = 1_000;
+  await expect(page.getByText("1,000 of 1,240 confirmed so far.")).toBeVisible();
+  await page.getByRole("link", { name: /^To confirm/ }).click();
+  await look(page, "rights-running");
   expect(await problems(page)).toEqual([]);
-  // The page says it too, for whoever comes later.
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(page.getByText("1,000 confirmed, 240 to confirm, 11 to look at one by one")).toBeVisible();
-  broken = false;
-  await page.getByRole("button", { name: "Confirm 240" }).click();
-  await page.getByRole("dialog").getByLabel("How do you know?").fill("Compared with the signed forms");
-  await page.getByRole("dialog").getByRole("button", { name: "Confirm 240" }).click();
-  await expect(page.getByText("240 rights confirmed.")).toBeVisible();
-  expect(sent.map((a) => a.ready)).toEqual([1240, 240, 240]);
-  expect(keys.length).toBe(3);
+  // Whoever closes the page and comes back later sees how far it is.
+  await page.goto("/emails-to-confirm");
+  await expect(page.getByText("Being confirmed, 240 left")).toBeVisible();
+  await page.getByRole("link", { name: "Members and families" }).click();
+  await expect(page.getByText("1,000 of 1,240 confirmed so far.")).toBeVisible();
+  Object.assign(state, { confirmed: 1_240, run: "done" });
+  await expect(page.getByText("1,240 confirmed, 11 to look at one by one")).toBeVisible();
+  await expect(page.locator(".how-many")).toContainText("11 rights");
+  await expect(page.getByText("Everything is confirmed")).toHaveCount(0);
+  await look(page, "rights-done");
+  expect(sent).toEqual([{ ready: 1_240, as_of: "2026-12-26T22:52:00Z", how: "Compared with the signed forms" }]);
 });

@@ -18,7 +18,7 @@ use crate::error::{Error, Problem, Result};
 use crate::family;
 use crate::people::{self, Profile};
 use crate::people_find::looked_after_by;
-use crate::unconfirmed::{self, as_it_came, why};
+use crate::unconfirmed::{self, open, others_say, why};
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct EmailFields {
@@ -248,30 +248,45 @@ const PAGE: usize = 100;
 #[utoipa::path(get, path = "/v1/emails-to-confirm", operation_id = "listEmailsToConfirm", tag = "People", params(EmailsFind), responses((status = 200, body = [EmailToConfirm])))]
 pub async fn to_confirm(State(app): State<App>, caller: Caller, Query(q): Query<EmailsFind>) -> Result<Json<Vec<EmailToConfirm>>> {
     let mine = in_both(caller.clubs("people.write")?, caller.clubs("people.read")?);
-    let open = "NOT r.confirmed AND r.rights <> '{}' AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL))";
     let mut db = app.pool.acquire().await?;
     let others = unconfirmed::others(&mut db, &mine).await?;
-    let (why, mine_too) = (why!("$3::uuid[]"), looked_after_by!("$1::uuid[]"));
-    let shown = format!("{open} AND NOT ($4 AND EXISTS (SELECT 1 FROM platform.import_record i WHERE {}) AND {why} = 'ready')", as_it_came!());
-    let sql = format!(
-        "WITH found AS (SELECT p.id, p.first_name, p.last_name, p.birth_date, people.undecided_emails(p.id) AS emails, people.from_a_program(p.id) AS from_a_program,
-             people.acts_for(p.id) AS acts, people.pays_for(p.id) AS pays
-           FROM people.person p WHERE ($1::uuid[] IS NULL OR EXISTS (SELECT 1 FROM people.listed r WHERE r.id = p.id AND {mine_too})) AND (p.id = $2 OR p.status = 'active' AND (
-             EXISTS (SELECT 1 FROM people.relationship r JOIN people.person f ON f.id = r.from_person_id WHERE r.from_person_id = p.id AND {shown})
-             OR EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND c.ended_at IS NULL
-                 AND NOT EXISTS (SELECT 1 FROM people.email_decision d WHERE d.person_id = p.id AND d.email = lower(c.value)))
-               AND (people.acts_for(p.id) <> '{{}}' OR people.pays_for(p.id) <> '{{}}'))))
-         SELECT f.id AS person_id, f.first_name || ' ' || f.last_name AS name, f.birth_date, f.emails, f.from_a_program,
-           (SELECT coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'version', r.version, 'person_id', o.id, 'name', o.first_name || ' ' || o.last_name, 'rights', r.rights, 'ends_on', r.ends_on, 'why', nullif({why}, 'ready'))
-               ORDER BY o.first_name, r.id), '[]') FROM people.relationship r JOIN people.person o ON o.id = r.to_person_id
-             WHERE r.from_person_id = f.id AND {shown} AND people.at_clubs(o.id, $1)) AS rights,
-           ARRAY(SELECT o.first_name || ' ' || o.last_name FROM people.person o WHERE o.id = ANY(f.acts) AND people.at_clubs(o.id, $1) ORDER BY 1) AS acts_for,
-           ARRAY(SELECT o.first_name || ' ' || o.last_name FROM people.person o WHERE o.id = ANY(f.pays) AND people.at_clubs(o.id, $1) ORDER BY 1) AS pays_for
-         FROM found f WHERE f.id IS DISTINCT FROM $2
-           AND ($2 IS NULL OR (NOT f.from_a_program, f.last_name, f.first_name, f.id) > (SELECT NOT l.from_a_program, l.last_name, l.first_name, l.id FROM found l WHERE l.id = $2))
-         ORDER BY NOT f.from_a_program, f.last_name, f.first_name, f.id LIMIT {PAGE}"
+    // Who they are comes from the two lists that are kept of them, and all about them from what those are made of.
+    let (known, held) = if mine.is_some() {
+        (
+            concat!("e.id IN (SELECT r.id FROM people.listed r WHERE ", looked_after_by!("$1::uuid[]"), ")"),
+            concat!("r.holder_id IN (SELECT r.id FROM people.listed r WHERE ", looked_after_by!("$1::uuid[]"), ")"),
+        )
+    } else {
+        ("$1::uuid[] IS NULL", "$1::uuid[] IS NULL")
+    };
+    let who = format!(
+        "WITH last AS (SELECT NOT people.from_a_program(id) AS later, lower(last_name) AS last_name, lower(first_name) AS first_name, id FROM people.person WHERE id = $2)
+         SELECT id FROM (
+           (SELECT NOT e.from_program AS later, e.last_name, e.first_name, e.id FROM people.open_email e WHERE {known} AND ($2 IS NULL OR (NOT e.from_program, e.last_name, e.first_name, e.id) > (SELECT * FROM last))
+              AND (people.acts_for(e.id) <> '{{}}' OR people.pays_for(e.id) <> '{{}}') ORDER BY 1, 2, 3, 4 LIMIT {PAGE})
+           UNION
+           (SELECT DISTINCT NOT r.from_program AS later, r.last_name, r.first_name, r.holder_id FROM {} WHERE {held} AND ($2 IS NULL OR (NOT r.from_program, r.last_name, r.first_name, r.holder_id) > (SELECT * FROM last))
+              AND (NOT $4 OR r.import_id IS NULL OR r.email_open OR r.grown_on > $5 OR {}) ORDER BY 1, 2, 3, 4 LIMIT {PAGE})) x
+         ORDER BY later, last_name, first_name, id LIMIT {PAGE}",
+        open!(""),
+        others_say!("$3::uuid[]"),
     );
-    Ok(Json(sqlx::query_as(crate::db::fixed(sql)).bind(mine).bind(q.after).bind(others).bind(q.apart.unwrap_or(false)).fetch_all(&mut *db).await?))
+    let (apart, today) = (q.apart.unwrap_or(false), crate::db::today(&mut db, None).await?);
+    let who: Vec<Uuid> = sqlx::query_scalar(crate::db::fixed(who)).bind(&mine).bind(q.after).bind(&others).bind(apart).bind(today).fetch_all(&mut *db).await?;
+    let sql = concat!(
+        "SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, p.birth_date, people.undecided_emails(p.id) AS emails, people.from_a_program(p.id) AS from_a_program,
+           (SELECT coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'version', t.version, 'person_id', o.id, 'name', o.first_name || ' ' || o.last_name, 'rights', t.rights, 'ends_on', t.ends_on, 'why', nullif(x.why, 'ready'))
+               ORDER BY o.first_name, x.id), '[]') FROM (SELECT r.id, r.import_id, ",
+        why!("$3::uuid[]"),
+        " AS why FROM ",
+        open!(""),
+        " WHERE r.holder_id = p.id) x JOIN people.relationship t ON t.id = x.id JOIN people.person o ON o.id = t.to_person_id
+             WHERE NOT ($4 AND x.import_id IS NOT NULL AND x.why = 'ready') AND people.at_clubs(o.id, $1)) AS rights,
+           ARRAY(SELECT o.first_name || ' ' || o.last_name FROM people.person o WHERE o.id = ANY(people.acts_for(p.id)) AND people.at_clubs(o.id, $1) ORDER BY 1) AS acts_for,
+           ARRAY(SELECT o.first_name || ' ' || o.last_name FROM people.person o WHERE o.id = ANY(people.pays_for(p.id)) AND people.at_clubs(o.id, $1) ORDER BY 1) AS pays_for
+         FROM people.person p WHERE p.id = ANY($2) ORDER BY array_position($2, p.id)"
+    );
+    Ok(Json(sqlx::query_as(sql).bind(mine).bind(who).bind(others).bind(apart).fetch_all(&mut *db).await?))
 }
 
 /// The clubs that are in both.

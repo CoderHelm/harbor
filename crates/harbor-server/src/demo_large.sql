@@ -249,6 +249,8 @@ ANALYZE;
 -- What is kept ready for the lists.
 SELECT catalog.note_plan_reach();
 INSERT INTO people.listed SELECT * FROM people.to_list;
+INSERT INTO people.open_right SELECT * FROM people.to_open_right;
+INSERT INTO people.open_email SELECT * FROM people.to_open_email;
 SELECT billing.keep_owing(array_agg(id)) FROM billing.account;
 ANALYZE billing.owing;
 INSERT INTO billing.unpaid SELECT * FROM billing.to_unpaid;

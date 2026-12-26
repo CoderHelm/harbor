@@ -95,6 +95,8 @@ async fn off(pool: &PgPool) -> i64 {
     number(
         pool,
         "SELECT (SELECT count(*) FROM (TABLE people.listed EXCEPT TABLE people.to_list) x) + (SELECT count(*) FROM (TABLE people.to_list EXCEPT TABLE people.listed) x)
+           + (SELECT count(*) FROM (TABLE people.open_right EXCEPT TABLE people.to_open_right) x) + (SELECT count(*) FROM (TABLE people.to_open_right EXCEPT TABLE people.open_right) x)
+           + (SELECT count(*) FROM (TABLE people.open_email EXCEPT TABLE people.to_open_email) x) + (SELECT count(*) FROM (TABLE people.to_open_email EXCEPT TABLE people.open_email) x)
            + (SELECT count(*) FROM (TABLE billing.unpaid EXCEPT TABLE billing.to_unpaid) x) + (SELECT count(*) FROM (TABLE billing.to_unpaid EXCEPT TABLE billing.unpaid) x)
            + (SELECT count(*) FROM people.touched) + (SELECT count(*) FROM people.list_later) + (SELECT count(*) FROM platform.club c, billing.owing_off(c.id))",
     )

@@ -1,20 +1,23 @@
 //! Rights over somebody that nobody at the club has confirmed: at the front desk, where one family stands, and those of a
 //! whole import at once.
 
+use std::time::Instant;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::access::{AtClub, at_desk};
-use crate::app::App;
+use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin};
+use crate::db::fixed;
 use crate::emails::{explained, in_both};
 use crate::error::{Error, Problem, Result};
 use crate::family;
@@ -111,76 +114,100 @@ pub async fn here(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
 
 // --------------------------------------------------------- those of a whole import
 
-/// What stands in the way of a right `r` that `f` holds: an `email` of theirs that nobody decided about, that they are a
-/// `child` who would sign or pay, or a `club` among these others that has a say. Otherwise it is `ready`.
-macro_rules! why {
+/// Whether one of these other clubs has a say about a right `r` of `people.open_right`, because it looks after the holder or
+/// somebody they act for. It is asked about a holder whom the caller looks after, so a single club is never one of the others.
+macro_rules! others_say {
     ($others:literal) => {
         concat!(
-            "CASE WHEN EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = f.id AND c.kind = 'email' AND c.ended_at IS NULL
-                AND NOT EXISTS (SELECT 1 FROM people.email_decision d WHERE d.person_id = f.id AND d.email = lower(c.value))) THEN 'email'
-               WHEN r.rights && ARRAY['sign_for', 'pay_for'] AND f.birth_date IS NOT NULL AND NOT people.of_age(f.birth_date) THEN 'child'
-               WHEN cardinality(",
+            "(cardinality(",
             $others,
-            ") > 0 AND (EXISTS (SELECT 1 FROM people.listed r WHERE r.id = f.id AND ",
-            looked_after_by!($others),
-            ") OR EXISTS (SELECT 1 FROM people.relationship t JOIN people.listed r ON r.id = t.to_person_id WHERE t.from_person_id = f.id AND cardinality(t.rights) > 0
-                 AND (t.ends_on IS NULL OR t.ends_on >= members.day(NULL)) AND ",
-            looked_after_by!($others),
-            ")) THEN 'club' ELSE 'ready' END"
+            ") > 0 AND (r.one_club IS NULL AND r.clubs && ",
+            $others,
+            " OR r.plan_ids && ARRAY(SELECT plan_id FROM catalog.plan_reach WHERE cardinality(clubs) = 0 OR clubs && ",
+            $others,
+            ")) AND (NOT r.by_day OR EXISTS (SELECT 1 FROM unnest(people.acts_for(r.holder_id) || r.holder_id) who WHERE people.at_clubs(who, ",
+            $others,
+            "))))"
         )
+    };
+}
+pub(crate) use others_say;
+
+/// What stands in the way of such a right: an `email` of the holder that nobody decided about, that they are a `child` who
+/// would sign or pay, or a `club` among these others that has a say. Otherwise it is `ready`. The day is `d.day`.
+macro_rules! why {
+    ($others:literal) => {
+        concat!("CASE WHEN r.email_open THEN 'email' WHEN r.grown_on > d.day THEN 'child' WHEN ", others_say!($others), " THEN 'club' ELSE 'ready' END")
     };
 }
 pub(crate) use why;
 
-/// Whether these clubs look after both.
-macro_rules! both {
-    ($clubs:literal) => {
+/// The same as a test, written so that the database can tell how many it finds.
+macro_rules! is_why {
+    ($day:literal, $others:literal) => {
         concat!(
-            "EXISTS (SELECT 1 FROM people.listed r WHERE r.id = f.id AND ",
-            looked_after_by!($clubs),
-            ") AND EXISTS (SELECT 1 FROM people.listed r WHERE r.id = o.id AND ",
-            looked_after_by!($clubs),
+            "('email' = ANY({}) AND r.email_open OR 'child' = ANY({}) AND NOT r.email_open AND r.grown_on > ",
+            $day,
+            " OR 'club' = ANY({}) AND NOT r.email_open AND r.grown_on <= ",
+            $day,
+            " AND ",
+            others_say!($others),
+            " OR 'ready' = ANY({}) AND NOT r.email_open AND r.grown_on <= ",
+            $day,
+            " AND NOT ",
+            others_say!($others),
             ")"
         )
     };
 }
 
-/// Every right that nobody has confirmed and that is not over.
+/// Every right that nobody has confirmed and that is not over, with the day.
 macro_rules! open {
-    () => {
-        "people.relationship r JOIN people.person f ON f.id = r.from_person_id AND f.status = 'active' AND NOT r.confirmed AND r.rights <> '{}'
-             AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL)) JOIN people.person o ON o.id = r.to_person_id AND o.status = 'active'"
+    ($sample:literal) => {
+        concat!("people.open_right r ", $sample, " JOIN (SELECT platform.today(NULL) AS day OFFSET 0) d ON r.ends_on IS NULL OR r.ends_on >= d.day")
     };
 }
+pub(crate) use open;
 
-/// A right that still stands as the file of the import `i` gave it.
-macro_rules! as_it_came {
-    () => {
-        "i.target_id = r.id AND i.file = 'relationships' AND i.gone_at IS NULL AND i.target_version = r.version"
+/// Whether these clubs look after both. Most families are at one club, and then that says it. The last part is the exact one,
+/// and only those are asked it who could be known here at all.
+macro_rules! both {
+    ($clubs:literal) => {
+        concat!(
+            "(r.one_club = ANY(",
+            $clubs,
+            ") OR r.one_club IS NULL AND r.all_placed AND r.clubs <@ ",
+            $clubs,
+            " OR (r.one_club IS NULL AND r.clubs && ",
+            $clubs,
+            " OR r.plan_ids && ARRAY(SELECT plan_id FROM catalog.plan_reach WHERE cardinality(clubs) = 0 OR clubs && ",
+            $clubs,
+            ")) AND (SELECT count(*) FROM (SELECT r.holder_id UNION ALL SELECT r.person_id) x (who) JOIN people.listed r ON r.id = x.who AND ",
+            looked_after_by!($clubs),
+            ") = 2)"
+        )
     };
 }
-pub(crate) use as_it_came;
 
 const RIGHTS: List = List {
     name: "rights-to-confirm",
-    from: open!(),
+    from: open!("{sample}"),
     mine: both!("{}"),
     at: both!("{}"),
-    search: "lower(f.first_name || ' ' || f.last_name || ' ' || o.first_name || ' ' || o.last_name) LIKE {}",
-    short: "",
+    search: "r.words LIKE {}",
+    short: "r.last_name LIKE {} OR r.first_name LIKE {} OR r.person_last LIKE {} OR r.person_first LIKE {}",
     fields: &[
-        Field::new("holder", Holds::Text).sort(&["lower(f.last_name)", "lower(f.first_name)"]),
-        Field::new("person", Holds::Text).sort(&["lower(o.last_name)", "lower(o.first_name)"]),
-        Field::new("club", Holds::Text).join("LEFT JOIN platform.club home ON home.id = f.home_club_id").sort(&[
+        Field::new("holder", Holds::Text).sort(&["r.last_name", "r.first_name"]),
+        Field::new("person", Holds::Text).sort(&["r.person_last", "r.person_first"]),
+        Field::new("club", Holds::Text).join("LEFT JOIN platform.club home ON home.id = r.home_club_id").sort(&[
             "coalesce(lower(home.name), '')",
-            "lower(f.last_name)",
-            "lower(f.first_name)",
+            "r.last_name",
+            "r.first_name",
         ]),
-        Field::new("club_id", Holds::Id).is("f.home_club_id = ANY({})"),
-        Field::new("import_id", Holds::Id).is(concat!("EXISTS (SELECT 1 FROM platform.import_record i WHERE ", as_it_came!(), " AND i.batch_id = ANY({}))")),
+        Field::new("club_id", Holds::Id).is("r.home_club_id = ANY({})"),
+        Field::new("import_id", Holds::Id).is("r.import_id = ANY({})"),
         Field::new("right", Holds::OneOf(&["view", "book_for", "pay_for", "sign_for", "pick_up"])).is("r.rights && {}"),
-        Field::new("why", Holds::OneOf(&["ready", "email", "child", "club"]))
-            .is(concat!(why!("ARRAY(SELECT jsonb_array_elements_text({found})::uuid)"), " = ANY({})")),
+        Field::new("why", Holds::OneOf(&["ready", "email", "child", "club"])).is(is_why!("{today}", "ARRAY(SELECT jsonb_array_elements_text({found})::uuid)")),
         Field::new("ends_on", Holds::Day).is("r.ends_on").empty("r.ends_on IS NULL"),
     ],
     usual: "holder",
@@ -225,10 +252,12 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
     let (asked, others) = question(&app, &caller, &ask).await?;
     let (ids, place) = asked.page(&app.pool).await?;
     let rows = sqlx::query_as(concat!(
-        "SELECT r.id, f.id AS holder_id, f.first_name || ' ' || f.last_name AS holder, o.id AS person_id, o.first_name || ' ' || o.last_name AS person, r.rights, r.ends_on, home.name AS club, ",
+        "SELECT r.id, r.holder_id, f.first_name || ' ' || f.last_name AS holder, r.person_id, o.first_name || ' ' || o.last_name AS person, r.rights, r.ends_on, home.name AS club, ",
         why!("$2::uuid[]"),
-        " AS why FROM unnest($1::uuid[]) WITH ORDINALITY x (id, n) JOIN people.relationship r ON r.id = x.id JOIN people.person f ON f.id = r.from_person_id JOIN people.person o ON o.id = r.to_person_id
-          LEFT JOIN platform.club home ON home.id = f.home_club_id ORDER BY x.n"
+        " AS why FROM ",
+        open!(""),
+        " JOIN people.person f ON f.id = r.holder_id JOIN people.person o ON o.id = r.person_id LEFT JOIN platform.club home ON home.id = r.home_club_id
+          WHERE r.id = ANY($1) ORDER BY array_position($1, r.id)"
     ))
     .bind(ids)
     .bind(others)
@@ -264,6 +293,8 @@ pub struct ImportWithRights {
     pub ready: i64,
     /// How many have to be looked at one by one.
     pub left_out: i64,
+    /// Whether they are being confirmed right now.
+    pub running: bool,
 }
 
 /// Imports that brought rights over somebody which nobody at the club has confirmed, newest first, up to 50. Harbor knows only the last import of each right.
@@ -272,20 +303,36 @@ pub async fn imports(State(app): State<App>, caller: Caller) -> Result<Json<Vec<
     let mine = in_both(caller.clubs("people.write")?, caller.clubs("people.read")?);
     let mut db = app.pool.acquire().await?;
     let others = others(&mut db, &mine).await?;
-    let sql = concat!(
-        "SELECT b.id, b.name, b.started_by ->> 'name' AS by, b.finished_at, x.ready, x.left_out FROM platform.import_batch b JOIN (
-           SELECT batch_id, count(*) FILTER (WHERE why = 'ready') AS ready, count(*) FILTER (WHERE why <> 'ready') AS left_out FROM (
-             SELECT DISTINCT i.batch_id, r.id, ",
+    // `OFFSET 0` has the reason worked out once for each, not once for each number. Two questions, because nothing is found by clubs for somebody who looks after all of them.
+    let start = concat!(
+        "SELECT b.id, b.name, b.started_by ->> 'name' AS by, b.finished_at, x.ready, x.left_out, EXISTS (SELECT 1 FROM people.right_run WHERE import_id = b.id AND state = 'running') AS running
+         FROM platform.import_batch b JOIN (
+           SELECT import_id, count(*) FILTER (WHERE why = 'ready') AS ready, count(*) FILTER (WHERE why <> 'ready') AS left_out FROM (SELECT r.import_id, ",
         why!("$2::uuid[]"),
         " AS why FROM ",
-        open!(),
-        " JOIN platform.import_record i ON ",
-        as_it_came!(),
-        " WHERE $1::uuid[] IS NULL OR ",
-        both!("$1::uuid[]"),
-        ") w GROUP BY batch_id) x ON x.batch_id = b.id ORDER BY b.created_at DESC, b.id LIMIT 50"
+        open!(""),
+        " WHERE r.import_id IS NOT NULL AND "
     );
-    Ok(Json(sqlx::query_as(sql).bind(mine).bind(others).fetch_all(&mut *db).await?))
+    let which = if mine.is_some() { both!("$1::uuid[]") } else { "$1::uuid[] IS NULL" };
+    let sql = format!("{start}{which} OFFSET 0) w GROUP BY import_id) x ON x.import_id = b.id ORDER BY b.created_at DESC, b.id LIMIT 50");
+    Ok(Json(sqlx::query_as(fixed(sql)).bind(mine).bind(others).fetch_all(&mut *db).await?))
+}
+
+/// Confirming the rights of one import together.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct RightsRun {
+    /// `running`, `done`, or `stopped` when whoever started it may not confirm rights any more.
+    pub state: String,
+    /// How many were to be confirmed.
+    pub asked: i64,
+    /// How many are confirmed so far.
+    pub confirmed: i64,
+    /// How many are left. After the end these are the ones that changed since they were counted.
+    pub left: i64,
+    #[schema(example = "Grace Lin")]
+    pub by: Option<String>,
+    pub started_at: DateTime<Utc>,
+    pub finished_at: Option<DateTime<Utc>>,
 }
 
 /// What confirming the rights of one import would do. The rights themselves are in `pageRightsToConfirm`.
@@ -297,7 +344,7 @@ pub struct ImportedRights {
     pub ready: i64,
     /// When they were counted. Send it along too.
     pub as_of: DateTime<Utc>,
-    /// How many of this import are confirmed already.
+    /// How many of this import were confirmed together already.
     pub confirmed: i64,
     /// Left out: nobody has decided whose an email of the holder is.
     pub email_undecided: i64,
@@ -305,9 +352,36 @@ pub struct ImportedRights {
     pub other_clubs: i64,
     /// Left out: the holder is under 18 and would sign or pay for somebody.
     pub too_young: i64,
+    /// The last time they were confirmed together, which may still go on.
+    #[schema(value_type = Option<RightsRun>)]
+    pub run: Option<RightsRun>,
 }
 
-/// How many rights over somebody one import brought that can be confirmed together, how many are confirmed, and how many are left out and why.
+struct Counted {
+    as_of: DateTime<Utc>,
+    ready: i64,
+    email: i64,
+    club: i64,
+    child: i64,
+}
+
+async fn count(db: &mut PgConnection, import: Uuid, mine: &Option<Vec<Uuid>>, others: &[Uuid]) -> Result<Counted> {
+    let start = concat!(
+        "SELECT now(), count(*) FILTER (WHERE why = 'ready'), count(*) FILTER (WHERE why = 'email'), count(*) FILTER (WHERE why = 'club'), count(*) FILTER (WHERE why = 'child') FROM (SELECT ",
+        why!("$3::uuid[]"),
+        " AS why FROM ",
+        open!(""),
+        " WHERE r.import_id = $1 AND "
+    );
+    let which = if mine.is_some() { both!("$2::uuid[]") } else { "$2::uuid[] IS NULL" };
+    let (as_of, ready, email, club, child) =
+        sqlx::query_as(fixed(format!("{start}{which} OFFSET 0) x"))).bind(import).bind(mine).bind(others).fetch_one(db).await?;
+    Ok(Counted { as_of, ready, email, club, child })
+}
+
+const RUN: &str = "SELECT state, asked, confirmed, asked - confirmed AS left, asked_by ->> 'name' AS by, started_at, finished_at FROM people.right_run";
+
+/// How many rights over somebody one import brought that can be confirmed together, how many are confirmed, how many are left out and why, and how far confirming them came.
 #[utoipa::path(get, path = "/v1/rights-to-confirm/{id}", operation_id = "readImportedRights", tag = "People", params(("id" = Uuid, Path)),
     responses((status = 200, body = ImportedRights), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<ImportedRights>> {
@@ -319,41 +393,25 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let name: String =
         sqlx::query_scalar("SELECT name FROM platform.import_batch WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?.ok_or_else(missing)?;
     let others = others(&mut tx, &mine).await?;
-    let (as_of, ready, email_undecided, other_clubs, too_young): (DateTime<Utc>, i64, i64, i64, i64) = sqlx::query_as(concat!(
-        "SELECT now(), count(*) FILTER (WHERE why = 'ready'), count(*) FILTER (WHERE why = 'email'), count(*) FILTER (WHERE why = 'club'), count(*) FILTER (WHERE why = 'child') FROM (SELECT ",
-        why!("$3::uuid[]"),
-        " AS why FROM ",
-        open!(),
-        " WHERE EXISTS (SELECT 1 FROM platform.import_record i WHERE ",
-        as_it_came!(),
-        " AND i.batch_id = $1) AND ($2::uuid[] IS NULL OR ",
-        both!("$2::uuid[]"),
-        ")) x"
-    ))
-    .bind(id)
-    .bind(&mine)
-    .bind(&others)
-    .fetch_one(&mut *tx)
-    .await?;
-    let confirmed: i64 = sqlx::query_scalar(concat!(
-        "SELECT count(*) FROM people.relationship r JOIN people.person f ON f.id = r.from_person_id JOIN people.person o ON o.id = r.to_person_id
-         WHERE r.confirmed AND r.rights <> '{}' AND EXISTS (SELECT 1 FROM platform.import_record i WHERE i.target_id = r.id AND i.file = 'relationships' AND i.batch_id = $1) AND ($2::uuid[] IS NULL OR ",
-        both!("$2::uuid[]"),
-        ")"
-    ))
-    .bind(id)
-    .bind(&mine)
-    .fetch_one(&mut *tx)
-    .await?;
-    if ready + email_undecided + other_clubs + too_young + confirmed == 0 {
+    let n = count(&mut tx, id, &mine, &others).await?;
+    // Somebody sees what was confirmed at the clubs they look after.
+    let ours = "import_id = $1 AND ($2::uuid[] IS NULL OR clubs <@ $2)";
+    let confirmed: i64 = sqlx::query_scalar(fixed(format!("SELECT coalesce(sum(confirmed), 0)::bigint FROM people.right_run WHERE {ours}")))
+        .bind(id)
+        .bind(&mine)
+        .fetch_one(&mut *tx)
+        .await?;
+    let run: Option<RightsRun> =
+        sqlx::query_as(fixed(format!("{RUN} WHERE {ours} ORDER BY started_at DESC, id DESC LIMIT 1"))).bind(id).bind(&mine).fetch_optional(&mut *tx).await?;
+    if n.ready + n.email + n.club + n.child == 0 && run.is_none() {
         return Err(missing());
     }
-    Ok(Json(ImportedRights { name, ready, as_of, confirmed, email_undecided, other_clubs, too_young }))
+    Ok(Json(ImportedRights { name, ready: n.ready, as_of: n.as_of, confirmed, email_undecided: n.email, other_clubs: n.club, too_young: n.child, run }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct ConfirmImported {
-    /// As `readImportedRights` gave it, or `left` of the call before.
+    /// As `readImportedRights` gave it.
     pub ready: i64,
     pub as_of: DateTime<Utc>,
     /// How you know. It stays in the history of each of them, with your name and the time.
@@ -361,45 +419,11 @@ pub struct ConfirmImported {
     pub how: String,
 }
 
-#[derive(Serialize, ToSchema)]
-pub struct ImportedConfirmed {
-    /// By this call.
-    pub confirmed: i64,
-    /// Still to do. Call again with this as `ready` until it is 0.
-    pub left: i64,
-}
-
-/// The rights of an import that can be confirmed and have not changed since, with who holds them.
-async fn ready(
-    db: &mut PgConnection,
-    import: Uuid,
-    mine: &Option<Vec<Uuid>>,
-    others: &[Uuid],
-    as_of: DateTime<Utc>,
-    only: Option<&[Uuid]>,
-) -> Result<Vec<(Uuid, Uuid)>> {
-    let sql = concat!(
-        "SELECT r.id, f.id FROM ",
-        open!(),
-        " WHERE EXISTS (SELECT 1 FROM platform.import_record i WHERE ",
-        as_it_came!(),
-        " AND i.batch_id = $1) AND ($2::uuid[] IS NULL OR ",
-        both!("$2::uuid[]"),
-        ") AND r.updated_at <= $4 AND ($5::uuid[] IS NULL OR r.id = ANY($5)) AND ",
-        why!("$3::uuid[]"),
-        " = 'ready' ORDER BY r.id"
-    );
-    Ok(sqlx::query_as(sql).bind(import).bind(mine).bind(others).bind(as_of).bind(only).fetch_all(db).await?)
-}
-
-/// How many are confirmed in one call.
-const AT_ONCE: usize = 1000;
-
-/// Confirm the rights of one import that you looked at, up to 1000 in one call. From then on their holders act for these
-/// people. A person who signed in within the last ten minutes does this. Nothing is confirmed when others would be than
-/// those you counted.
+/// Confirm the rights of one import that you looked at. Harbor goes on with it by itself, and `readImportedRights` says how far
+/// it is. As each one is confirmed, its holder acts for that person. Somebody who signed in within the last ten minutes does
+/// this. Nothing begins when others would be confirmed than those you counted, and one that changes on the way is left out.
 #[utoipa::path(post, path = "/v1/rights-to-confirm/{id}", operation_id = "confirmImportedRights", tag = "People", params(("id" = Uuid, Path)), request_body = ConfirmImported,
-    responses((status = 200, body = ImportedConfirmed), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 202, body = RightsRun), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn confirm(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ConfirmImported>) -> Result<Answer> {
     let mine = in_both(caller.clubs("people.write")?, caller.clubs("people.read")?);
     caller.proved_person()?;
@@ -409,34 +433,148 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    // Two who press at the same moment come one after the other.
+    sqlx::query("SELECT 1 FROM platform.import_batch WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
+    if sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people.right_run WHERE import_id = $1 AND state = 'running')").bind(id).fetch_one(&mut **tx).await? {
+        return Err(Error::conflict("Rights of this import are being confirmed right now. Wait until that is done."));
+    }
     let others = others(tx, &mine).await?;
-    let all = ready(tx, id, &mine, &others, body.as_of, None).await?;
-    if all.is_empty() || all.len() as i64 != body.ready {
+    let n = count(tx, id, &mine, &others).await?;
+    let changed = concat!(
+        "SELECT EXISTS (SELECT 1 FROM ",
+        open!(""),
+        " WHERE r.import_id = $1 AND r.changed_at > $2 AND ($3::uuid[] IS NULL OR ",
+        both!("$3::uuid[]"),
+        "))"
+    );
+    let changed: bool = sqlx::query_scalar(changed).bind(id).bind(body.as_of).bind(&mine).fetch_one(&mut **tx).await?;
+    if n.ready == 0 || n.ready != body.ready || changed {
         return Err(Error::conflict("Something changed since these were counted. Look at them again."));
     }
-    let some = &all[..all.len().min(AT_ONCE)];
+    let run = Uuid::now_v7();
+    sqlx::query("INSERT INTO people.right_run (id, import_id, asked_by, how, clubs, as_of, asked) VALUES ($1, $2, $3, $4, $5, $6, $7)")
+        .bind(run)
+        .bind(id)
+        .bind(caller.actor())
+        .bind(how)
+        .bind(&mine)
+        .bind(body.as_of)
+        .bind(n.ready)
+        .execute(&mut **tx)
+        .await?;
+    let shown: RightsRun = sqlx::query_as(fixed(format!("{RUN} WHERE id = $1"))).bind(run).fetch_one(&mut **tx).await?;
+    let answer = change.finish(&app, Answer::unversioned(StatusCode::ACCEPTED, &shown)?).await?;
+    app.start(Job::ConfirmRights(run)).await?;
+    Ok(answer)
+}
+
+/// How many are confirmed in one save.
+const AT_ONCE: i64 = 500;
+
+/// Goes on confirming. Returns whether nothing is left to do. Each part is a save of its own that remembers where it was, so
+/// this can stop anywhere, and two at once do nothing twice.
+pub async fn run(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool> {
+    loop {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return Ok(false);
+        }
+        let mut tx = app.pool.begin().await?;
+        let now: Option<Run> =
+            sqlx::query_as("SELECT import_id, asked_by, how, clubs, as_of, asked, confirmed, after FROM people.right_run WHERE id = $1 AND state = 'running' FOR UPDATE SKIP LOCKED")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        // It is done, or somebody else is at it.
+        let Some(now) = now else { return Ok(true) };
+        // Whoever asked for it still has to be somebody who may.
+        let may: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS (SELECT 1 FROM unnest(coalesce($2::uuid[], ARRAY[NULL]::uuid[])) c, unnest(ARRAY['people.write', 'people.read']) needed
+               WHERE $1 NOT IN (SELECT platform.staff_who_may(needed, c)))",
+        )
+        .bind(now.asked_by["id"].as_str().and_then(|i| i.parse::<Uuid>().ok()))
+        .bind(&now.clubs)
+        .fetch_one(&mut *tx)
+        .await?;
+        let next = if may { part(&mut tx, &now).await? } else { None };
+        match next {
+            Some((after, confirmed)) => {
+                sqlx::query("UPDATE people.right_run SET confirmed = confirmed + $2, after = $3, worked_at = now() WHERE id = $1")
+                    .bind(id)
+                    .bind(confirmed)
+                    .bind(after)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            None => {
+                sqlx::query(
+                    "UPDATE people.right_run SET state = CASE WHEN $2 THEN 'done' ELSE 'stopped' END, worked_at = now(), finished_at = now() WHERE id = $1",
+                )
+                .bind(id)
+                .bind(may)
+                .execute(&mut *tx)
+                .await?;
+                let told = json!({ "confirmed": now.confirmed, "left": now.asked - now.confirmed, "reason": now.how });
+                change::audit(&mut tx, &now.asked_by, "import.rights_confirmed", ("import", now.import_id), None, None, Some(told)).await?;
+            }
+        }
+        tx.commit().await?;
+        if next.is_none() {
+            return Ok(true);
+        }
+    }
+}
+
+#[derive(FromRow)]
+struct Run {
+    import_id: Uuid,
+    asked_by: Value,
+    how: String,
+    clubs: Option<Vec<Uuid>>,
+    as_of: DateTime<Utc>,
+    asked: i64,
+    confirmed: i64,
+    after: Option<Uuid>,
+}
+
+/// Confirms the next of them. Says which was the last it looked at, and how many are confirmed.
+async fn part(tx: &mut PgConnection, now: &Run) -> Result<Option<(Uuid, i64)>> {
+    let others = others(tx, &now.clubs).await?;
+    let some: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("SELECT id, holder_id FROM people.open_right WHERE import_id = $1 AND ($2::uuid IS NULL OR id > $2) ORDER BY id LIMIT $3")
+            .bind(now.import_id)
+            .bind(now.after)
+            .bind(AT_ONCE)
+            .fetch_all(&mut *tx)
+            .await?;
+    let Some(last) = some.last().map(|r| r.0) else { return Ok(None) };
     // Whoever changes one of them or brings an email meanwhile is waited for, and what they changed is left out.
     people::lock(tx, &some.iter().map(|r| r.1).collect::<Vec<_>>()).await?;
     let ids: Vec<Uuid> = some.iter().map(|r| r.0).collect();
-    sqlx::query("SELECT 1 FROM people.relationship WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&ids).execute(&mut **tx).await?;
-    let mut sure: Vec<Uuid> = ready(tx, id, &mine, &others, body.as_of, Some(&ids)).await?.into_iter().map(|r| r.0).collect();
-    if mine.is_some() {
-        // The list of members can be a moment behind, and this gives rights.
-        sure = sqlx::query_scalar(
-            "SELECT t.id FROM people.relationship t WHERE t.id = ANY($1) AND people.at_clubs(t.from_person_id, $2) AND people.at_clubs(t.to_person_id, $2)
-               AND (cardinality($3::uuid[]) = 0 OR NOT EXISTS (SELECT 1 FROM unnest(people.acts_for(t.from_person_id) || t.from_person_id) who WHERE people.at_clubs(who, $3))) ORDER BY t.id",
-        )
-        .bind(&sure)
-        .bind(&mine)
-        .bind(&others)
-        .fetch_all(&mut **tx)
-        .await?;
+    sqlx::query("SELECT 1 FROM people.relationship WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&ids).execute(&mut *tx).await?;
+    // The lists can be a moment behind, and this gives rights. So it goes by what they are made of.
+    let sure: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT r.id FROM people.to_open_right r WHERE r.id = ANY($1) AND r.import_id = $2 AND r.changed_at <= $3 AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL))
+           AND NOT r.email_open AND r.grown_on <= platform.today(NULL) AND NOT EXISTS (SELECT 1 FROM people.email_decision WHERE person_id = r.holder_id AND decided_at > $3)
+           AND people.at_clubs(r.holder_id, $4) AND people.at_clubs(r.person_id, $4)
+           AND (cardinality($5::uuid[]) = 0 OR NOT EXISTS (SELECT 1 FROM unnest(people.acts_for(r.holder_id) || r.holder_id) who WHERE people.at_clubs(who, $5))) ORDER BY r.id",
+    )
+    .bind(&ids)
+    .bind(now.import_id)
+    .bind(now.as_of)
+    .bind(&now.clubs)
+    .bind(&others)
+    .fetch_all(&mut *tx)
+    .await?;
+    let confirmed = family::confirm_ties(tx, &now.asked_by, &sure, &json!({ "reason": now.how, "with_id": now.import_id })).await?;
+    Ok(Some((last, confirmed as i64)))
+}
+
+/// Takes up again what nobody has worked on for a while, because a server went away in the middle.
+pub async fn carry_on(app: &App) -> Result<()> {
+    let left: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM people.right_run WHERE state = 'running' AND worked_at < now() - interval '5 minutes'").fetch_all(&app.pool).await?;
+    for id in left {
+        app.start(Job::ConfirmRights(id)).await?;
     }
-    let confirmed = family::confirm_ties(tx, &caller.actor(), &sure, &json!({ "reason": how, "with_id": id })).await? as i64;
-    let done = ImportedConfirmed { confirmed, left: (all.len() - some.len()) as i64 };
-    if confirmed > 0 {
-        let told = json!({ "confirmed": confirmed, "left": done.left, "reason": how });
-        change::audit(tx, &caller.actor(), "import.rights_confirmed", ("import", id), None, None, Some(told)).await?;
-    }
-    change.finish(&app, Answer::unversioned(StatusCode::OK, &done)?).await
+    Ok(())
 }

@@ -27,7 +27,7 @@ GRANT UPDATE (account_id) ON desk.sale_payment TO harbor_app;
 GRANT DELETE ON memberships.membership_price_line, memberships.membership_person, memberships.membership_freeze, memberships.membership_addon, memberships.membership_share, memberships.brought_price TO harbor_app;
 REVOKE UPDATE ON memberships.membership_start, people.person_merge FROM harbor_app;
 -- What lists are found by. All of it is worked out from other tables, and again when they change.
-GRANT DELETE ON people.listed, people.touched, people.touching, people.list_later, billing.unpaid, catalog.plan_count, catalog.plan_stale TO harbor_app;
+GRANT DELETE ON people.listed, people.open_right, people.open_email, people.touched, people.touching, people.list_later, billing.unpaid, catalog.plan_count, catalog.plan_stale TO harbor_app;
 -- Which failures have not been read yet.
 GRANT DELETE ON billing.unread TO harbor_app;
 -- What is not in the bank yet, worked out from payments and payouts.

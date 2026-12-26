@@ -336,6 +336,10 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id,) in increases {
                 app.start(Job::PriceIncrease(id)).await?;
             }
+            let rights: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM people.right_run WHERE state = 'running'").fetch_all(&app.pool).await?;
+            for id in rights {
+                app.start(Job::ConfirmRights(id)).await?;
+            }
             // Weekly patterns keep making their sessions for as long as Harbor runs.
             let keep = app.clone();
             tokio::spawn(async move {

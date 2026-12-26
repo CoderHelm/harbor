@@ -61,6 +61,22 @@ async fn person(w: &World, first: &str) -> Uuid {
     sqlx::query_scalar("SELECT id FROM people.person WHERE first_name = $1").bind(first).fetch_one(&w.app.pool).await.unwrap()
 }
 
+/// Works on what somebody began to confirm, as the program does by itself.
+async fn go_on(w: &World) -> harbor::error::Result<()> {
+    let program = crate::common::program(&w.app).await;
+    for id in sqlx::query_scalar("SELECT id FROM people.right_run WHERE state = 'running'").fetch_all(&w.app.pool).await.unwrap() {
+        harbor::unconfirmed::run(&program, id, None).await?;
+    }
+    Ok(())
+}
+
+/// What is kept of those who wait is what it is made of.
+async fn kept_right(w: &World) {
+    let off = "SELECT (SELECT count(*) FROM (TABLE people.open_right EXCEPT TABLE people.to_open_right) x) + (SELECT count(*) FROM (TABLE people.to_open_right EXCEPT TABLE people.open_right) x)
+      + (SELECT count(*) FROM (TABLE people.open_email EXCEPT TABLE people.to_open_email) x) + (SELECT count(*) FROM (TABLE people.to_open_email EXCEPT TABLE people.open_email) x) + (SELECT count(*) FROM people.list_later)";
+    assert_eq!(w.count(off).await, 0);
+}
+
 /// Who did it, what it says and whom it is about, of one kind of entry in the log.
 async fn log(w: &World, action: &str) -> Vec<(String, Value, Value)> {
     let sql = "SELECT p.first_name || ' ' || coalesce(l.actor ->> 'kind', ''), coalesce(l.before, 'null'), l.after FROM platform.audit_log l JOIN people.person p ON p.id = l.person_id WHERE l.action = $1 ORDER BY p.first_name, l.id";
@@ -1191,7 +1207,11 @@ async fn the_rights_of_one_import_are_confirmed_together(pool: PgPool) {
     assert_eq!(w.count("SELECT count(*) FROM people.relationship WHERE confirmed").await, 0);
 
     let r = staff.post(&path, body(&look().await)).await;
-    assert_eq!((r.status.as_u16(), &r.body["confirmed"], &r.body["left"]), (200, &json!(1), &json!(0)), "{}", r.body);
+    assert_eq!((r.status.as_u16(), &r.body["state"], &r.body["asked"], &r.body["left"]), (202, &json!("running"), &json!(1), &json!(1)), "{}", r.body);
+    // Not twice at the same time.
+    let again = staff.post(&path, body(&look().await)).await;
+    assert_eq!((again.status.as_u16(), &staff.get("/v1/rights-to-confirm").await.body[0]["running"]), (409, &json!(true)), "{}", again.body);
+    go_on(&w).await.unwrap();
     assert_eq!(sees(&w, "ada@example.com").await, vec!["Ben"]);
     let told = log(&w, "relationship.confirmed").await;
     assert_eq!(
@@ -1201,8 +1221,13 @@ async fn the_rights_of_one_import_are_confirmed_together(pool: PgPool) {
     // The one with an email nobody decided about waits.
     let left = look().await;
     assert_eq!((&left["ready"], &left["email_undecided"], &left["confirmed"]), (&json!(0), &json!(1), &json!(1)));
+    kept_right(&w).await;
     w.run("DELETE FROM people.relationship").await;
-    assert_eq!((staff.get(&path).await.status.as_u16(), staff.get("/v1/rights-to-confirm").await.body), (404, json!([])));
+    let after = look().await;
+    assert_eq!((&after["ready"], &after["email_undecided"], &after["run"]["state"]), (&json!(0), &json!(0), &json!("done")), "{after}");
+    assert_eq!(staff.get("/v1/rights-to-confirm").await.body, json!([]));
+    assert_eq!(staff.get(&format!("/v1/rights-to-confirm/{}", Uuid::now_v7())).await.status, 404);
+    kept_right(&w).await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1221,37 +1246,72 @@ async fn an_import_confirmed_half_way_says_what_is_done_and_what_is_left(pool: P
     let path = format!("/v1/rights-to-confirm/{id}");
     let look = async || {
         let n = staff.get(&path).await.body;
-        ((n["ready"].as_i64().unwrap(), n["confirmed"].as_i64().unwrap()), n)
+        ((n["ready"].as_i64().unwrap(), n["confirmed"].as_i64().unwrap(), n["run"]["state"].as_str().map(String::from)), n)
     };
-    let send = async |ready: i64, n: &Value| staff.post(&path, json!({ "ready": ready, "as_of": n["as_of"], "how": "Compared with the signed forms" })).await;
     let (counted, first) = look().await;
-    assert_eq!(counted, (1003, 0));
-    let r = send(1003, &first).await;
-    assert_eq!((&r.body["confirmed"], &r.body["left"]), (&json!(1000), &json!(3)), "{}", r.body);
+    assert_eq!(counted, (1003, 0, None));
+    let r = staff.post(&path, json!({ "ready": 1003, "as_of": first["as_of"], "how": "Compared with the signed forms" })).await;
+    assert_eq!(r.status, 202, "{}", r.body);
+    let running = || Some("running".to_string());
 
-    // It breaks off here. Whoever opens the page sees how far it came.
-    assert_eq!(look().await.0, (3, 1000));
+    // It breaks off at the very last one. Whoever opens the page sees how far it came, and that it is not done.
+    w.run("CREATE FUNCTION people.breaks() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'broken'; END $$").await;
+    let last = "(SELECT id FROM people.relationship ORDER BY id DESC LIMIT 1)";
+    let stop = format!(
+        "DO $$ BEGIN EXECUTE format('CREATE TRIGGER breaks BEFORE UPDATE OF confirmed ON people.relationship FOR EACH ROW WHEN (NEW.id = %L) EXECUTE FUNCTION people.breaks()', {last}); END $$"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(stop)).execute(&w.app.pool).await.unwrap();
+    assert!(go_on(&w).await.is_err());
+    let (now, n) = look().await;
+    assert_eq!((now, &n["run"]["confirmed"], &n["run"]["left"]), ((3, 1000, running()), &json!(1000), &json!(3)));
     let all = staff.get("/v1/rights-to-confirm").await.body;
-    assert_eq!(all[0]["ready"], 3, "{all}");
-    // One of the three is changed meanwhile. Then the rest waits for another look, and nothing is written about it.
+    assert_eq!((&all[0]["ready"], &all[0]["running"]), (&json!(3), &json!(true)), "{all}");
+    assert_eq!(w.count("SELECT count(*) FROM people.relationship WHERE confirmed").await, 1000);
+    assert_eq!(w.count("SELECT count(*) FROM platform.audit_log WHERE action = 'import.rights_confirmed'").await, 0, "it is not over");
+    kept_right(&w).await;
+
+    // One of the three is changed before it goes on. Nobody has looked at it like this, so it is left out.
+    w.run("DROP TRIGGER breaks ON people.relationship").await;
     w.run("UPDATE people.relationship SET rights = '{view,book_for}', version = version + 1, updated_at = now() WHERE id = (SELECT id FROM people.relationship WHERE NOT confirmed LIMIT 1)").await;
-    assert_eq!(send(3, &first).await.status, 409);
-    let (counted, again) = look().await;
-    assert_eq!(counted, (2, 1000));
-    let r = send(2, &again).await;
-    assert_eq!((&r.body["confirmed"], &r.body["left"]), (&json!(2), &json!(0)), "{}", r.body);
+    w.run("UPDATE people.right_run SET worked_at = now() - interval '6 minutes'").await;
+    harbor::unconfirmed::carry_on(&crate::common::program(&w.app).await).await.unwrap();
+    go_on(&w).await.unwrap();
+    let (now, n) = look().await;
+    assert_eq!((now, &n["run"]["left"]), ((0, 1002, Some("done".into())), &json!(1)), "{n}");
 
     // Activity has what was confirmed, not what was asked for.
-    let told: Vec<(i64, i64)> = sqlx::query_as(
-        "SELECT (after ->> 'confirmed')::bigint, (after ->> 'left')::bigint FROM platform.audit_log WHERE action = 'import.rights_confirmed' AND subject_id::text = $1 AND after ->> 'reason' = 'Compared with the signed forms' ORDER BY occurred_at",
+    let told: Vec<(i64, i64, String)> = sqlx::query_as(
+        "SELECT (after ->> 'confirmed')::bigint, (after ->> 'left')::bigint, after ->> 'reason' FROM platform.audit_log WHERE action = 'import.rights_confirmed' AND subject_id::text = $1",
     )
     .bind(&id)
     .fetch_all(&w.app.pool)
     .await
     .unwrap();
-    assert_eq!(told, [(1000, 3), (2, 0)]);
+    assert_eq!(told, [(1002, 1, "Compared with the signed forms".into())]);
     assert_eq!(w.count("SELECT count(*) FROM people.relationship WHERE confirmed").await, 1002);
     assert_eq!(w.count("SELECT count(DISTINCT subject_id) FROM platform.audit_log WHERE action = 'relationship.confirmed'").await, 1002);
+    kept_right(&w).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn confirming_an_import_ends_when_whoever_began_it_may_not_any_more(pool: PgPool) {
+    let w = World::new(pool).await;
+    let staff = w.staff().await;
+    let (id, _) = bring(&w, &browser(&w, &staff), &[("people", THREE), ("relationships", &format!("{TIE}R1,P1,P2,guardian,view,,\n"))]).await;
+    unconfirmed(&w).await;
+    let path = format!("/v1/rights-to-confirm/{id}");
+    let n = staff.get(&path).await.body;
+    assert_eq!(staff.post(&path, json!({ "ready": 1, "as_of": n["as_of"], "how": "Compared" })).await.status, 202);
+    let other = Browser::staff(&w.app, "ivy@example.com", &[("Front desk", None)]).await;
+    w.run("UPDATE platform.staff_user SET disabled_at = now() WHERE id = (SELECT (asked_by ->> 'id')::uuid FROM people.right_run)").await;
+    go_on(&w).await.unwrap();
+    let n = other.get(&path).await.body;
+    assert_eq!((&n["run"]["state"], &n["run"]["confirmed"], &n["ready"]), (&json!("stopped"), &json!(0), &json!(1)), "{n}");
+    assert_eq!(w.count("SELECT count(*) FROM people.relationship WHERE confirmed").await, 0);
+    // Somebody else may begin again.
+    assert_eq!(other.post(&path, json!({ "ready": 1, "as_of": n["as_of"], "how": "Compared" })).await.status, 202);
+    go_on(&w).await.unwrap();
+    assert_eq!(w.count("SELECT count(*) FROM people.relationship WHERE confirmed").await, 1);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
