@@ -676,6 +676,7 @@ async fn write_answer(app: &App, h: &Heard, wait: Duration) -> Result<Uuid> {
         Said::PageNow(PageNow::Paying) => "page_paying",
         Said::PageNow(PageNow::Done) => "page_done",
         Said::PageNow(PageNow::Closed) => "page_closed",
+        Said::PageNow(PageNow::Ended) => "page_ended",
         Said::Payouts(_) => "payouts",
         Said::Notices(_) => "notices",
         Said::Missed { .. } => "missed",
@@ -3472,6 +3473,8 @@ fn page_open(payer: &Payer, minor: i64, then: &str) -> Error {
 
 const JUST_PAID: &str = "They have just paid this on their page. Nothing was written down.";
 const PAGE_STILL_OPEN: &str = "A page to pay this is still open. Harbor is closing it. Nothing was written down.";
+const MAY_BE_CONFIRMING: &str =
+    "The page to pay this is closed. Whoever began to pay there may still confirm it with their bank for up to half an hour. Nothing was written down.";
 const TAKEN_BESIDE: &str =
     "Other money was taken for this while it could still be paid. If it is paid as well, they have paid twice, and one of the two has to be given back.";
 
@@ -3519,7 +3522,7 @@ pub(crate) async fn before_other_money(app: &App, caller: &Caller, account: Uuid
 pub(crate) struct Open {
     id: Uuid,
     amount: i64,
-    /// Its page is open for all Harbor knows.
+    /// It can still be paid on its page, or was begun there.
     page: bool,
 }
 
@@ -3529,13 +3532,13 @@ pub(crate) async fn none_open(tx: &mut PgConnection, payer: &Payer, beside: &Bes
     if beside.page_paid {
         return Err(Error::conflict(JUST_PAID));
     }
-    let page = pay_links::not_closed(tx, payer.id).await?;
-    if let Some((_, _, done)) = page {
-        if done {
+    let page = pay_links::not_over(tx, payer.id).await?;
+    if let Some(page) = &page {
+        if page.done {
             return Err(Error::conflict(JUST_PAID));
         }
         if beside.reason.is_none() {
-            return Err(Error::because(409, "page_open", PAGE_STILL_OPEN));
+            return Err(Error::because(409, "page_open", if page.closed { MAY_BE_CONFIRMING } else { PAGE_STILL_OPEN }));
         }
     }
     let open: Vec<(Uuid, i64, String)> = sqlx::query_as(
@@ -3544,7 +3547,7 @@ pub(crate) async fn none_open(tx: &mut PgConnection, payer: &Payer, beside: &Bes
     .bind(payer.id)
     .fetch_all(&mut *tx)
     .await?;
-    let mut later: Vec<Open> = page.into_iter().map(|(id, amount, _)| Open { id, amount, page: true }).collect();
+    let mut later: Vec<Open> = page.into_iter().map(|p| Open { id: p.id, amount: p.amount_minor, page: true }).collect();
     for (id, amount, state) in open {
         if state != "pending" {
             if !beside.meant && beside.reason.is_none() {

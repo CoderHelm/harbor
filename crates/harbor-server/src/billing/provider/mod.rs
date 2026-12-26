@@ -230,7 +230,10 @@ pub enum PageNow {
     /// Somebody is paying, and it may still go either way.
     Paying,
     Done,
+    /// Nobody can begin to pay any more. Whoever began before may still confirm it with their bank.
     Closed,
+    /// Closed, and the provider names no payment that could still arrive. It is waited for all the same.
+    Ended,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

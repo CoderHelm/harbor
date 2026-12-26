@@ -334,11 +334,20 @@ pub(super) async fn close_and_hear(app: &App, account: Uuid) -> Result<bool> {
     }
 }
 
-/// The page a payer can still pay on for all Harbor knows, what it asks for, and whether they have paid there.
-pub(super) async fn not_closed(db: &mut PgConnection, account: Uuid) -> Result<Option<(Uuid, i64, bool)>> {
+/// A page a payment can still come from.
+pub(super) struct NotOver {
+    pub id: Uuid,
+    pub amount_minor: i64,
+    /// Nobody begins there any more, and what was begun before may still arrive.
+    pub closed: bool,
+    /// They have paid there.
+    pub done: bool,
+}
+
+/// The page of a payer until it is certain how it ended.
+pub(super) async fn not_over(db: &mut PgConnection, account: Uuid) -> Result<Option<NotOver>> {
     let page = open(db, account).await?.filter(Open::is_page);
-    let page = page.map(|o| (o.gone_at.is_some(), o.page_state.as_deref() == Some("done"), o));
-    Ok(page.filter(|(gone, done, _)| *done || !*gone).map(|(_, done, o)| (o.id, o.amount_minor, done)))
+    Ok(page.map(|o| NotOver { id: o.id, amount_minor: o.amount_minor, closed: o.gone_at.is_some(), done: o.page_state.as_deref() == Some("done") }))
 }
 
 /// Closes every page the payers of a club have open, and opens none for two hours. For handing the
@@ -454,7 +463,7 @@ pub(super) async fn heard(tx: &mut PgConnection, payment: Uuid, said: &Said) -> 
                 .await?;
             Ok(())
         }
-        Said::PageNow(PageNow::Closed) => {
+        Said::PageNow(PageNow::Closed | PageNow::Ended) => {
             let gone_at: Option<DateTime<Utc>> = sqlx::query_scalar(
                 "UPDATE billing.method_link SET gone_at = coalesce(gone_at, now()), closing_at = coalesce(closing_at, now()) WHERE payment_id = $1 AND page_state IS DISTINCT FROM 'done' RETURNING gone_at",
             )
