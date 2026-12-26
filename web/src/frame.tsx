@@ -5,6 +5,7 @@ import api, { ask } from "./api";
 import { areasFor, parts, type Place, placeOf } from "./areas";
 import { useShown } from "./club";
 import { frontDoor, HOSTED } from "./hosting";
+import { going, useWork, wants } from "./jobs";
 import { among, type Found } from "./lists";
 import { Palette } from "./palette";
 import { signOut } from "./pages/sign-in";
@@ -64,6 +65,7 @@ export function Frame({ session, above, alone, children }: { session: Session; a
             {!session.emergency && <ScopeSwitch />}
             {!session.emergency && (members || areas.flatMap((a) => a.pages).length > 1) && <button type="button" className="find" onClick={() => setFinding(true)}><Icon name="search" size={16} /><span>{members ? "Search members and pages" : "Search pages"}</span><kbd aria-hidden="true">{command} K</kbd></button>}
             <div className="tools">
+              <RunningWork session={session} />
               <Approvals session={session} />
               <Account session={session} />
             </div>
@@ -166,6 +168,17 @@ function ScopeSwitch() {
       }}
     />
   );
+}
+
+/** Shown while something goes on, and until its file is taken. */
+function RunningWork({ session }: { session: Session }) {
+  return may(session, ["export.read"]) ? <WorkButton /> : null;
+}
+function WorkButton() {
+  const { work } = useWork(), on = work.filter(going).length, n = work.filter(wants).length;
+  if (!on && !n) return null;
+  const words = [on && `${on} going on`, n && `${n} to look at`].filter(Boolean).join(", ");
+  return <Link className="icon-button" to="/running" title={`Running work, ${words}`} aria-label={`Running work, ${words}`}><Icon name="jobs" />{n > 0 ? <span className="mark-count" aria-hidden="true">{n}</span> : <span className="mark-dot" aria-hidden="true" />}</Link>;
 }
 
 /** Everything that waits for a second person. */

@@ -82,6 +82,40 @@ impl Files {
         }
     }
 
+    /// The same for one that is on this machine already, however large it is.
+    pub async fn put_file(&self, key: &str, from: &Path) -> anyhow::Result<()> {
+        match self {
+            Files::Within { files, place, kinds } => Box::pin(files.put_file(&Self::within(place, kinds, key)?, from)).await,
+            Files::Folder(folder) => {
+                let path = Self::path(folder, key)?;
+                if let Some(parent) = path.parent() {
+                    tokio::fs::create_dir_all(parent).await?;
+                }
+                tokio::fs::copy(from, &path).await.map(drop).context("could not store a file")
+            }
+            #[cfg(feature = "aws")]
+            Files::Bucket { client, bucket, .. } => {
+                let body = aws_sdk_s3::primitives::ByteStream::from_path(from).await.context("could not read a file")?;
+                client.put_object().bucket(bucket).key(key).body(body).send().await.context("could not store a file")?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Opens a file on this machine, to be sent a piece at a time. Nothing for one that was never stored, or that lies in a bucket.
+    pub async fn open(&self, key: &str) -> anyhow::Result<Option<tokio::fs::File>> {
+        match self {
+            Files::Within { files, place, kinds } => Box::pin(files.open(&Self::within(place, kinds, key)?)).await,
+            Files::Folder(folder) => match tokio::fs::File::open(Self::path(folder, key)?).await {
+                Ok(file) => Ok(Some(file)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e).context("could not read a file"),
+            },
+            #[cfg(feature = "aws")]
+            Files::Bucket { .. } => Ok(None),
+        }
+    }
+
     /// Stores a file unless there is one already, and says whether it did. Of several at once, one does.
     pub async fn put_new(&self, key: &str, bytes: Vec<u8>) -> anyhow::Result<bool> {
         match self {

@@ -439,8 +439,17 @@ export function answer(method: string, address: string, body: string | null, rol
     });
   }
   if (path === "audit-log") return ok({ entries: [], next: null });
-  if (path === "views") return ok(method === "POST" ? { id: "v-new", mine: true, ...sent() } : []);
-  if (path === "jobs") return ok(desk ? [] : [{ id: "j1", name: "Reminder to 1,204 members", state: "running", done: 412, total: 1204, failed: 0 }, { id: "j2", name: "Members, Northeast", state: "done", done: 118_204, total: 118_204, failed: 0, file: "/v1/jobs/j2/file" }]);
+  if (path === "views") return ok(method === "POST" ? { id: "v-new", mine: true, left_out: [], version: 1, ...sent() } : []);
+  if (path.startsWith("views/")) return ok({});
+  if (path === "list-exports") {
+    const its = sent(), asks = new URLSearchParams([...["scope", "search", "sort"].flatMap((k) => (its[k] ? [[k, String(its[k])]] : [])), ...((its.where ?? []) as string[]).map((w) => ["where", w])]);
+    return ok({ job_id: its.dry_run ? null : "j3", rows: { count: fits(String(its.list), asks, may).length, exact: true }, clubs_left_out: 0 }, its.dry_run ? 200 : 202);
+  }
+  if (path === "jobs") return ok(desk ? [] : [
+    { id: "j1", kind: "export", name: "Members", state: "running", done: 412_000, total: 998_000, problem: null, clubs_left_out: 0, created_at: `${NOW}T22:50:00Z`, finished_at: null, file: null, fetched: false },
+    { id: "j2", kind: "export", name: "Unpaid", state: "done", done: 118_204, total: 118_204, problem: null, clubs_left_out: 3, created_at: `${NOW}T20:50:00Z`, finished_at: `${NOW}T20:52:00Z`, file: "/v1/jobs/j2/file", fetched: false },
+    { id: "j3", kind: "export", name: "Staff", state: "failed", done: 0, total: 6_000, problem: "Your role no longer lets you export this list.", clubs_left_out: 0, created_at: `${NOW}T19:50:00Z`, finished_at: `${NOW}T19:50:04Z`, file: null, fetched: false },
+  ]);
   if (path === "content/reviews") return ok(desk ? [] : Array.from({ length: 6 }, (_, n) => ({ id: `w${n}`, kind: "price", title: `Price ${n}`, draft: { changes: [] } })));
   if (path === "content/kinds") return ok(kinds);
   const sold = path.match(/^content\/([\w-]+)\/prices$/) && records.find((r) => r.id === path.split("/")[1]);

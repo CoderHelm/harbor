@@ -303,7 +303,7 @@ test("every entry of the menu opens a page, whoever looks", async () => {
     for (const to of all) {
       const refused: string[] = [];
       // A club without a last run of its old system is told so with a 404, and the page says what to bring.
-      const hear = (r: { status: () => number; url: () => string }) => { if ([403, 404, 500].includes(r.status()) && !/\/v1\/(regions|jobs|bulk|views)$|\/moving\/last-run$/.test(new URL(r.url()).pathname)) refused.push(`${r.status()} ${new URL(r.url()).pathname}`); };
+      const hear = (r: { status: () => number; url: () => string }) => { if ([403, 404, 500].includes(r.status()) && !/\/v1\/regions$|\/moving\/last-run$/.test(new URL(r.url()).pathname)) refused.push(`${r.status()} ${new URL(r.url()).pathname}`); };
       page.on("response", hear);
       await page.goto(to);
       await expect(page.getByRole("heading", { level: 1 }), `${job}: ${to}`).toBeVisible();

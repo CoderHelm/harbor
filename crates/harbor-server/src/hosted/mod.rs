@@ -91,6 +91,10 @@ impl Place {
         self.allow_another(tx, "SELECT count(*) FROM platform.export").await
     }
 
+    pub async fn allow_list_export(&self, tx: &mut PgConnection) -> Result<()> {
+        self.allow_another(tx, "SELECT count(*) FROM platform.long_job").await
+    }
+
     pub async fn allow_image(&self, tx: &mut PgConnection) -> Result<()> {
         // The invented ones are part of the program and take no room.
         self.allow_another(tx, "SELECT count(*) FROM catalog.image WHERE id::text NOT LIKE '71de0000-%'").await

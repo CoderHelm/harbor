@@ -27,8 +27,9 @@ use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps,
 use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{
-    billing, blocks, change, club_find, club_sets, companies, company_find, content, events, export, family, imports, keys, mapping, memberships, merge,
-    moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, staff, staff_find, updates, watch, web,
+    billing, blocks, bulk, change, club_find, club_sets, companies, company_find, content, events, export, family, imports, keys, list_export, long_jobs,
+    mapping, memberships, merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, staff,
+    staff_find, updates, views, watch, web,
 };
 
 #[derive(Clone)]
@@ -86,6 +87,8 @@ pub enum Job {
     Heard(Uuid),
     /// Look stored ways to pay up at their provider.
     Prove(Uuid),
+    /// Something somebody asked for on a page and waits for.
+    Long(Uuid),
 }
 
 impl App {
@@ -198,6 +201,7 @@ impl App {
                     self.queue(job).await?;
                 }
             }
+            Job::Long(id) => Box::pin(long_jobs::run(self, id, deadline)).await?,
         }
         self.publish().await;
         Ok(())
@@ -219,6 +223,9 @@ impl App {
         }
         if let Err(e) = plan_find::keep_counts(self).await {
             tracing::error!(error = %e, "could not count the members of each plan");
+        }
+        if let Err(e) = long_jobs::carry_on(self).await {
+            tracing::error!(error = %e, "work somebody waits for could not be carried on");
         }
         let fed = Box::pin(feeds::look(self)).await;
         if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
@@ -258,6 +265,7 @@ async fn tidy(app: &App) -> Result<()> {
         app.files.remove(&key).await?;
         sqlx::query("UPDATE platform.export SET file_removed_at = now() WHERE id = $1").bind(id).execute(&app.pool).await?;
     }
+    long_jobs::tidy(app).await?;
     for sql in [
         "DELETE FROM platform.request_key WHERE expires_at < now()",
         "DELETE FROM platform.sign_in_link WHERE expires_at < now() - interval '7 days'",
@@ -309,6 +317,14 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(plan_find::find_company))
         .routes(routes!(people_find::unpaid))
         .routes(routes!(people_find::unpaid_marks))
+        .routes(routes!(views::list, views::add))
+        .routes(routes!(views::change, views::remove))
+        .routes(routes!(bulk::list))
+        .routes(routes!(list_export::create))
+        .routes(routes!(long_jobs::list))
+        .routes(routes!(long_jobs::read, long_jobs::remove))
+        .routes(routes!(long_jobs::file))
+        .routes(routes!(long_jobs::link))
         .routes(routes!(staff::list, staff::invite))
         .routes(routes!(club_find::page))
         .routes(routes!(club_find::marks))
@@ -448,8 +464,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::create))
         .routes(routes!(export::read))
         .routes(routes!(export::download))
-        .routes(routes!(overview::audit_log))
         .routes(routes!(export::link))
+        .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
         .routes(routes!(content::list_kinds))
         .routes(routes!(content::list_items, content::add))

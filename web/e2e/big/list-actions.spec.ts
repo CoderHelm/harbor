@@ -1,0 +1,142 @@
+import { expect as soon, type Page, test } from "@playwright/test";
+import { problems } from "../readable";
+import { world } from "./open";
+
+// Views, files and the work that goes on by itself. The answers are invented, so only the pages are tried here.
+test.setTimeout(300_000);
+const expect = soon.configure({ timeout: 90_000 });
+const said = (body: unknown, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
+const more = async (page: Page, name: string) => { await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name }).click(); };
+const view = { id: "v1", list: "people", name: "Frozen in the north", shared: false, mine: true, query: "where=status%3Aany%3Afrozen&sort=name", left_out: [] as string[], version: 4 };
+
+test("an export says what the file will hold before it is written, and asks for what is seen", async ({ page }) => {
+  await world(page);
+  const sent: { body: Record<string, unknown>; key?: string }[] = [];
+  await page.route("**/v1/list-exports", async (r) => {
+    const body = r.request().postDataJSON() as Record<string, unknown>;
+    sent.push({ body, key: r.request().headers()["idempotency-key"] });
+    await r.fulfill(said({ job_id: body.dry_run ? null : "j9", rows: { count: 123_456, exact: false }, clubs_left_out: 2 }, body.dry_run ? 200 : 202));
+  });
+  await page.goto("/members?own=1&where=status:any:frozen&sort=-joined");
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await more(page, "Export these rows");
+  const box = page.getByRole("dialog", { name: "Export members" });
+  await expect(box).toContainText("About 123,000 people");
+  await expect(box).toContainText("2 clubs");
+  expect(sent.map((s) => [s.body.dry_run, s.key])).toEqual([[true, undefined]]);
+  await box.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(box).toHaveCount(0);
+  const { body, key } = sent.at(-1)!;
+  expect(key).toBeTruthy();
+  expect(body).toMatchObject({ list: "people", where: ["status:any:frozen"], sort: "-joined", format: "csv" });
+  // The column one sorts by is seen, so it is in the file too.
+  expect(body.columns).toEqual(["name", "status", "plan", "club", "phone", "email", "joined"]);
+  expect(body.dry_run).toBe(false);
+});
+
+test("an export of nothing cannot be started", async ({ page }) => {
+  await world(page);
+  await page.route("**/v1/list-exports", (r) => r.fulfill(said({ job_id: null, rows: { count: 0, exact: true }, clubs_left_out: 0 })));
+  await page.goto("/members");
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await more(page, "Export these rows");
+  await expect(page.getByRole("dialog")).toContainText("0 people");
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Export", exact: true })).toBeDisabled();
+});
+
+test("running work shows how far it is, the file and what went wrong", async ({ page }) => {
+  await world(page);
+  await page.goto("/members");
+  await page.getByRole("link", { name: "Running work, 1 going on, 2 to look at" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Running work" })).toBeVisible();
+  const row = (name: string) => page.getByRole("table", { name: "Running work" }).locator("tbody tr").filter({ has: page.getByRole("rowheader", { name }) });
+  await expect(row("Members")).toContainText("412,000 of about 998,000 rows");
+  await expect(row("Members").getByRole("button")).toHaveCount(0);
+  await expect(row("Unpaid")).toContainText("Without 3 clubs your role does not let you export");
+  await page.route("**/v1/jobs/j2/link", (r) => r.fulfill(said({ url: "/v1/jobs/j2/file" })));
+  await page.route("**/v1/jobs/j2/file", (r) => r.fulfill({ contentType: "text/csv", headers: { "content-disposition": 'attachment; filename="unpaid-2026-12-24.csv"' }, body: "Name\n" }));
+  const file = page.waitForEvent("download");
+  await row("Unpaid").getByRole("button", { name: "Get the file Unpaid" }).click();
+  expect((await file).suggestedFilename()).toBe("unpaid-2026-12-24.csv");
+  await expect(row("Staff")).toContainText("Your role no longer lets you export this list.");
+  expect(await problems(page)).toEqual([]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(row("Unpaid").getByRole("button", { name: "Get the file Unpaid" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test("a file about people waits for a fresh sign in, and then comes by itself", async ({ page }) => {
+  await world(page);
+  let proved = false;
+  const stop = said({ type: "prove_again", detail: "Sign in again to do this." }, 403);
+  await page.route("**/v1/jobs/j2/link", (r) => r.fulfill(proved ? said({ url: "/v1/jobs/j2/file" }) : stop));
+  await page.route("**/v1/jobs/j2/file", (r) => r.fulfill({ contentType: "text/csv", headers: { "content-disposition": 'attachment; filename="unpaid.csv"' }, body: "Name\n" }));
+  await page.goto("/running");
+  await page.getByRole("button", { name: "Get the file Unpaid" }).click();
+  const box = page.getByRole("dialog");
+  await expect(box).toBeVisible();
+  const file = page.waitForEvent("download");
+  proved = true;
+  await page.evaluate(() => { const c = new BroadcastChannel("harbor-sign-in"); c.postMessage("again"); c.close(); });
+  expect((await file).suggestedFilename()).toBe("unpaid.csv");
+  await expect(box).toHaveCount(0);
+});
+
+test("the button for running work goes when nothing goes on and every file was taken", async ({ page }) => {
+  await world(page);
+  let work: unknown[] = [{ id: "j1", kind: "export", name: "Members", state: "running", done: 0, total: 5, problem: null, clubs_left_out: 0, created_at: "2026-12-23T22:50:00Z", finished_at: null, file: null, fetched: false }];
+  await page.route("**/v1/jobs", (r) => r.fulfill(said(work)));
+  await page.goto("/members");
+  const button = page.getByRole("link", { name: /^Running work/ }), done = { ...(work[0] as object), state: "done", done: 5, finished_at: "2026-12-23T22:51:00Z", file: "/v1/jobs/j1/file" };
+  await expect(button).toHaveAccessibleName("Running work, 1 going on");
+  work = [done];
+  await page.clock.runFor(6000);
+  await expect(button).toHaveAccessibleName("Running work, 1 to look at");
+  work = [{ ...done, fetched: true }];
+  await page.reload();
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await expect(button).toHaveCount(0);
+});
+
+test("a view is shared only by somebody who looks after the settings of every club", async ({ page }) => {
+  for (const [role, may] of [["regional-manager", 0], ["administrator", 1]] as const) {
+    await page.unrouteAll();
+    await world(page, { role });
+    await page.goto("/members?own=1&where=status:any:frozen");
+    await page.getByRole("button", { name: "Save as a view" }).click();
+    await expect(page.getByRole("dialog").getByLabel("Name")).toBeVisible();
+    await expect(page.getByRole("dialog").getByRole("checkbox")).toHaveCount(may);
+  }
+});
+
+test("a view of one's own is renamed, brought up to date and removed", async ({ page }) => {
+  await world(page);
+  const sent: [string, unknown, string | undefined][] = [];
+  await page.route("**/v1/views?*", (r) => r.fulfill(said([view])));
+  await page.route("**/v1/views/v1", (r) => { const q = r.request(); sent.push([q.method(), q.postDataJSON(), q.headers()["if-match"]]); return r.fulfill(said(view)); });
+  await page.goto("/members?view=v1&own=1&where=status:any:frozen,leaving");
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await more(page, "Rename or change Frozen in the north");
+  const box = page.getByRole("dialog");
+  await box.getByLabel("Name").fill("Not here");
+  await box.getByLabel("Keep the search, filters and order the list has now").check();
+  await box.getByRole("button", { name: "Save" }).click();
+  await expect(box).toHaveCount(0);
+  await expect(page).toHaveURL(/\/members\?view=v1$/);
+  expect(sent).toEqual([["PATCH", { name: "Not here", shared: false, query: "where=status%3Aany%3Afrozen%2Cleaving&sort=name" }, '"4"']]);
+  await more(page, "Remove Frozen in the north");
+  await box.getByRole("button", { name: "Remove" }).click();
+  await expect(page).toHaveURL(/\/members$/);
+  expect(sent.at(-1)![0]).toBe("DELETE");
+});
+
+test("a view says what was left out of it, and one that others share cannot be changed", async ({ page }) => {
+  await world(page);
+  await page.route("**/v1/views?*", (r) => r.fulfill(said([{ ...view, shared: true, mine: false, left_out: ["club_id"] }])));
+  await page.goto("/members?view=v1");
+  await expect(page.locator(".view-note")).toContainText("This view also asks for Club.");
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Print these rows" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /Frozen in the north/ })).toHaveCount(0);
+  expect(await problems(page)).toEqual([]);
+});

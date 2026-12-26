@@ -1,12 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router";
-import { read } from "../api";
-import { count } from "../format";
+import api, { read, sure } from "../api";
+import { count, many } from "../format";
+import { lookAgain } from "../jobs";
 import { useKept } from "../kept";
 import { type List, type Question, useList } from "../lists";
 import { useScope } from "../scope";
-import { useSession } from "../session";
+import { everywhere, useSession } from "../session";
 import { Button } from "./button";
 import { Dialog } from "./dialog";
 import { Field, Tick } from "./field";
@@ -17,14 +18,15 @@ import { useKeys } from "./keys";
 import { Page, ViewLine } from "./page";
 import { Panel } from "./panel";
 import { type Action, Menu, Pop } from "./pop";
-import { Slow, State } from "./states";
+import { Bone, Slow, State } from "./states";
 import { type Col, ColumnsButton, howMany, nobody, type Selected, Table, useLayout } from "./table";
 import { toast } from "./toast";
 
+const ofKind = "kind:any:";
 /** What is only estimated is said in three digits. */
 const round = (n: number) => { const by = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 2); return Math.round(n / by) * by; };
-export type View = { id: string; name: string; where?: string[]; sort?: string; search?: string; /** How many wait, only where that is work. */ waits?: number; /** The columns in the order this view needs them, while nobody has put them in another. */ order?: string[]; /** Columns that say nothing here. */ without?: string[]; /** Found behind the button for more views. */ later?: boolean };
-type Saved = { id: string; name: string; shared: boolean; mine: boolean; query: string };
+export type View = { id: string; name: string; where?: string[]; sort?: string; search?: string; /** How many wait, only where that is work. */ waits?: number; /** The columns in the order this view needs them, while nobody has put them in another. */ order?: string[]; /** Columns that say nothing here. */ without?: string[]; /** Found behind the button for more views. */ later?: boolean; /** The kinds of records it is about, instead of those of the page. */ kinds?: string };
+type Saved = { id: string; name: string; shared: boolean; mine: boolean; query: string; /** Fields that were taken out of it for this person. */ left_out: string[]; version: number };
 /** What is to be done to the chosen rows. It opens a dialog with the count, the list and what will happen. */
 export type Bulk<T> = { name: string; /** What the server calls it. No button without it. */ action: string; /** Also done to one row, by this key and by a button under the mouse. */ key?: string; run: (what: Chosen<T>) => void };
 export type Chosen<T> = { selected: Selected; count: number; question: Question; rows: T[] };
@@ -40,6 +42,7 @@ type Its<T> = {
   /** What can be done to one row, behind a button at its end. The panel offers it as well, for whoever uses the keys or a phone. */ menu?: (row: T) => Action[];
   empty: { title: string; children?: ReactNode; action?: ReactNode };
   /** Conditions that always hold. */ always?: string[];
+  /** The kinds of records on this page, where several pages share a list. */ kinds?: string[];
   /** Pages of the same kind that are not this list. They stand among the views. */ besides?: { name: string; to: string; waits?: number; later?: boolean }[];
   /** The same, before the views. */ ahead?: { name: string; to: string }[];
   /** What stands before the sums below the table, after how many rows there are. */ adds?: (where: string[], n: number) => string;
@@ -50,15 +53,19 @@ type Its<T> = {
  * A page that is a list: views, one row of tools, the table and the panel beside it.
  * All of what is asked stands in the address, so back works and a link shows somebody else the same.
  */
-export function ListPage<T extends { id: string }>({ list: name, title, noun, first, columns, fields, views, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, menu, empty, always, besides, ahead, jump, adds }: Its<T>) {
+export function ListPage<T extends { id: string }>({ list: name, title, noun, first, columns, fields, views, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, menu, empty, always: held = [], kinds, besides, ahead, jump, adds }: Its<T>) {
   const [params, setParams] = useSearchParams(), { pathname } = useLocation();
   const scope = useScope(), layout = useLayout(name, columns);
   // Asked only of a server that says it has them.
-  const has = useSession().data?.has ?? [];
+  const session = useSession().data, has = session?.has ?? [];
   const can = useQuery({ enabled: has.includes("bulk"), queryKey: ["bulk", "actions"], queryFn: () => read<string[]>("/v1/bulk"), staleTime: Infinity, retry: false }).data;
   const able = wanted?.filter((b) => Array.isArray(can) && can.includes(b.action)), bulk = able?.length ? able : undefined;
   const saved = useQuery({ enabled: has.includes("views"), queryKey: ["views", name], queryFn: () => read<Saved[]>("/v1/views", { list: name }), staleTime: 60_000, retry: false });
-  const all: (View & { note?: string })[] = [...views, ...(Array.isArray(saved.data) ? saved.data : []).map((v) => { const q = new URLSearchParams(v.query); return { id: v.id, name: v.name, where: q.getAll("where"), sort: q.get("sort") ?? undefined, search: q.get("search") ?? undefined, later: true, note: v.shared && !v.mine ? "Shared" : "Saved" }; })];
+  const all: (View & { note?: string })[] = [...views, ...(Array.isArray(saved.data) ? saved.data : []).flatMap((v) => {
+    const q = new URLSearchParams(v.query), its = kinds && q.getAll("where").find((w) => w.startsWith(ofKind));
+    if (kinds && !its?.slice(ofKind.length).split(",").every((k) => kinds.includes(k))) return [];
+    return [{ id: v.id, name: v.name, kinds: its, where: q.getAll("where").filter((w) => w !== its), sort: q.get("sort") ?? undefined, search: q.get("search") ?? undefined, later: true, note: v.shared && !v.mine ? "Shared" : "Saved" }];
+  })];
   // Once something is changed the address says all of it, and the view is only where it began. A link that asks the same as a view is that view.
   const own = params.has("own"), linked = own && !params.has("view") ? params.getAll("where").join() : "";
   const view = all.find((v) => (linked ? v.where?.join() === linked : v.id === params.get("view"))) ?? views[0]!;
@@ -78,7 +85,9 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
 
   // Amounts are only compared in one currency, which the filter names.
   const inOne = fields.flatMap((f) => (f.kind === "money" && where.some((w) => w.startsWith(`${f.key}:`) && !w.startsWith(`${f.key}:empty:`)) ? [`currency:any:${f.currency}`] : [])).slice(0, 1);
-  const asks = JSON.stringify([scope.param, search, [...(always ?? []), ...where, ...inOne], sort]);
+  // A saved view is about the kinds it was saved for. And whoever filters by something is asked nothing else about it.
+  const always = held.map((h) => (view.kinds && h.startsWith(ofKind) ? view.kinds : h)).filter((h) => h.startsWith(ofKind) || !where.some((w) => w.split(":")[0] === h.split(":")[0]));
+  const asks = JSON.stringify([scope.param, search, [...always, ...where, ...inOne], sort]);
   const question = useMemo((): Question => { const [s, q, w, o] = JSON.parse(asks) as [string | null, string, string[], string]; return { scope: s ?? undefined, search: q, where: w, sort: o }; }, [asks]);
   const list = useList<T>(name, question);
   // What the list is filtered or sorted by is seen in it, also when its column is off.
@@ -99,15 +108,15 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   const field = useRef<HTMLInputElement>(null), box = useRef<HTMLDivElement>(null);
   useKeys([{ key: "/", says: "Search this list", run: () => field.current?.focus() }]);
   const [saving, setSaving] = useState(false);
-  const asked = where.length > 0 || search !== "";
-  const write = useKept(
-    (_: void, key) => read("/v1/list-exports", {}, { list: name, ...question, columns: ["name", ...shown.map((c) => c.key)], format: "csv" }, "POST", key),
-    () => toast("The file is being written. It comes under Running work at the top."),
-    (e) => toast(e.message),
-  );
+  const asked = where.length > 0 || search !== "", keeps = kinds ? [...always.filter((h) => h.startsWith(ofKind)), ...where] : where;
+  const [taking, setTaking] = useState(false), [changing, setChanging] = useState<"name" | "remove">();
+  const shares = everywhere(session, "settings.manage");
+  const its = Array.isArray(saved.data) ? saved.data.find((v) => v.id === view.id) : undefined, changes = its && (its.shared ? shares : its.mine);
+  const without = !own && its?.left_out?.length ? its.left_out.map((f) => fields.find((x) => x.key === f)?.name ?? f).join(", ") : "";
   const tools = [
-    ...(Array.isArray(can) && can.includes("export") ? [{ name: "Export these rows", do: () => { if (!write.isPending) write.mutate(); } }] : []), { name: "Print these rows", do: () => window.print() },
+    ...(Array.isArray(can) && can.includes("export") && Array.isArray(saved.data) ? [{ name: "Export these rows", do: () => setTaking(true) }] : []), { name: "Print these rows", do: () => window.print() },
     { name: "Copy a link to this list", do: () => void navigator.clipboard.writeText(window.location.href).then(() => toast("Copied.")) },
+    ...(changes ? [{ name: `Rename or change ${its.name}`, line: true, do: () => setChanging("name") }, { name: `Remove ${its.name}`, do: () => setChanging("remove") }] : []),
     ...more.map((m, i) => ({ ...m, line: i === 0 })),
   ];
   return (
@@ -138,13 +147,17 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
           </>
         )}
       </div>
+      {without && <p className="view-note" role="status">This view also asks for {without}. That part is left out, because your role or this list no longer has it.</p>}
       <div className="table-box" ref={box}>
         {list.error && !list.ready ? <State error={list.error} again={list.again} />
           : list.ready && !total ? (asked ? <State title={`No ${noun[0]} fits`} action={<Button onClick={() => { setTyped(""); set({ where: [], search: "" }); }}>Clear search and filters</Button>}>{scope.kind === "all" ? undefined : `Only ${scope.name} is searched.`}</State> : <State {...empty} />)
           : <Table label={title} list={list} first={first} columns={shown} layout={layout.layout} onLayout={layout.set} sort={sort === usual ? usual.split(",")[0] : sort} onSort={(s) => setParams((p) => { if (s === usual) p.delete("sort"); else p.set("sort", s); return p; }, { replace: true })} selected={bulk ? selected : undefined} onSelected={bulk ? setSelected : undefined} acts={bulk?.flatMap((a) => (a.key ? [{ name: a.name, key: a.key, run: (r: T) => a.run({ selected: { ids: new Set([r.id]) }, count: 1, question, rows: [r] }) }] : []))} menu={menu} current={beside?.id} foot={(n) => `${n} ${total === 1 ? noun[0] : noun[1]}${adds?.(where, total) ?? ""}`} onOpen={panel ? show : undefined} to={to} />}
       </div>
       {beside && panel && <Guard turn={beside.id} broken={(again) => <Panel title={PART_NOT_SHOWN} onClose={() => show()}><PartBroken again={again} /></Panel>}><Beside draw={() => panel(beside, () => show())} /></Guard>}
-      {saving && <SaveView list={name} query={query(search, where, sort)} onClose={() => setSaving(false)} onSaved={(id) => setParams(new URLSearchParams({ view: id }))} />}
+      {taking && <TakeOut title={title} noun={noun} asks={{ list: name, ...question, columns: ["name", ...shown.map((c) => c.key)], format: "csv" }} onClose={() => setTaking(false)} />}
+      {changing === "name" && its && <ChangeView list={name} view={its} shares={shares} query={own ? query(search, keeps, sort) : undefined} onClose={() => setChanging(undefined)} onSaved={() => setParams(new URLSearchParams({ view: its.id }))} />}
+      {changing === "remove" && its && <RemoveView list={name} view={its} onClose={() => setChanging(undefined)} onDone={() => setParams(new URLSearchParams())} />}
+      {saving && <SaveView list={name} shares={shares} query={query(search, keeps, sort)} onClose={() => setSaving(false)} onSaved={(id) => setParams(new URLSearchParams({ view: id }))} />}
     </Page>
   );
 }
@@ -177,7 +190,65 @@ function Jump<T extends { id: string }>({ list, sort, columns, first, box }: { l
   );
 }
 
-function SaveView({ list, query: asks, onClose, onSaved }: { list: string; query: string; onClose: () => void; onSaved: (id: string) => void }) {
+/** What the file will hold, before it is written. */
+function TakeOut({ title, noun, asks, onClose }: { title: string; noun: [string, string]; asks: Question & { list: string; columns: string[]; format: string }; onClose: () => void }) {
+  type Start = { rows: { count: number; exact: boolean }; clubs_left_out: number; columns_left_out?: string[] };
+  const client = useQueryClient();
+  const look = useQuery({ queryKey: ["list-exports", JSON.stringify(asks)], queryFn: () => read<Start>("/v1/list-exports", {}, { ...asks, dry_run: true }), staleTime: 0, retry: false }), its = look.data;
+  const start = useKept((_: void, key) => sure(() => api.POST("/v1/list-exports", { body: { ...asks, dry_run: false }, headers: key })), async () => { await lookAgain(client); toast("The file is being written. It comes under Running work at the top."); onClose(); });
+  return (
+    <Dialog title={`Export ${title.toLowerCase()}`} onClose={onClose}>
+      <form className="form" onSubmit={(e) => { e.preventDefault(); if (its?.rows.count && !start.isPending) start.mutate(); }}>
+        {look.error ? <State error={look.error} again={() => look.refetch()} /> : (
+          <dl className="effect-of" aria-busy={look.isFetching}>
+            <div><dt>In the file</dt><dd>{its ? `${its.rows.exact ? "" : "About "}${many(its.rows.exact ? its.rows.count : round(its.rows.count), noun[0], noun[1])}` : <Bone width="10ch" />}</dd></div>
+            {its && its.clubs_left_out > 0 && <div><dt>Left out, because your role does not let you export them</dt><dd>{many(its.clubs_left_out, "club")}</dd></div>}
+            {its?.columns_left_out?.length ? <div><dt>Left out, because your role does not cover it at all of these clubs</dt><dd>{its.columns_left_out.join(", ")}</dd></div> : null}
+            <div><dt>Columns</dt><dd>The ones you see, in this order</dd></div>
+            <div><dt>Who can open it</dt><dd>Only you, for a day</dd></div>
+          </dl>
+        )}
+        {start.error && <p className="problem" role="alert">{start.error.message}</p>}
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={start.isPending} disabled={!its?.rows.count}>Export</Button></footer>
+      </form>
+    </Dialog>
+  );
+}
+
+const SHARE = "Share it with everybody who may see this list";
+
+function ChangeView({ list, view, shares, query: asks, onClose, onSaved }: { list: string; view: Saved; shares: boolean; /** What the list is asked for now, when that is no longer the view. */ query?: string; onClose: () => void; onSaved: () => void }) {
+  const client = useQueryClient();
+  const [name, setName] = useState(view.name), [shared, setShared] = useState(view.shared), [filters, setFilters] = useState(false);
+  const save = useKept(
+    (_: void, key) => read<Saved>(`/v1/views/${view.id}`, {}, { name: name.trim(), shared, query: filters ? asks : undefined }, "PATCH", { ...key, "if-match": `"${view.version}"` }),
+    async () => { await client.invalidateQueries({ queryKey: ["views", list] }); if (filters) onSaved(); onClose(); },
+  );
+  return (
+    <Dialog title="Change this view" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (name.trim() && !save.isPending) save.mutate(); }}>
+        <Field label="Name" maxLength={60} value={name} error={save.error?.message} onChange={(e) => setName(e.target.value)} />
+        {asks !== undefined && <Tick label="Keep the search, filters and order the list has now" checked={filters} onChange={(e) => setFilters(e.target.checked)} />}
+        {shares && <Tick label={SHARE} checked={shared} onChange={(e) => setShared(e.target.checked)} />}
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!name.trim()}>Save</Button></footer>
+      </form>
+    </Dialog>
+  );
+}
+
+function RemoveView({ list, view, onClose, onDone }: { list: string; view: Saved; onClose: () => void; onDone: () => void }) {
+  const client = useQueryClient();
+  const remove = useKept((_: void, key) => read(`/v1/views/${view.id}`, {}, {}, "DELETE", key), async () => { onDone(); onClose(); await client.invalidateQueries({ queryKey: ["views", list] }); });
+  return (
+    <Dialog title={`Remove ${view.name}?`} onClose={onClose}>
+      <p>{view.shared ? "It goes away for everybody who may see this list." : "Only you see this view."} The rows of the list stay as they are.</p>
+      {remove.error && <p className="problem" role="alert">{remove.error.message}</p>}
+      <footer><Button onClick={onClose}>Cancel</Button><Button kind="main" busy={remove.isPending} onClick={() => remove.mutate()}>Remove</Button></footer>
+    </Dialog>
+  );
+}
+
+function SaveView({ list, shares, query: asks, onClose, onSaved }: { list: string; shares: boolean; query: string; onClose: () => void; onSaved: (id: string) => void }) {
   const client = useQueryClient();
   const [name, setName] = useState(""), [shared, setShared] = useState(false);
   const save = useKept(
@@ -188,7 +259,7 @@ function SaveView({ list, query: asks, onClose, onSaved }: { list: string; query
     <Dialog title="Save as a view" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (name.trim() && !save.isPending) save.mutate(); }}>
         <Field label="Name" maxLength={60} placeholder="Unpaid over 60 days" value={name} error={save.error?.message} onChange={(e) => setName(e.target.value)} />
-        <Tick label="Share it with everybody who may see this list" checked={shared} onChange={(e) => setShared(e.target.checked)} />
+        {shares && <Tick label={SHARE} checked={shared} onChange={(e) => setShared(e.target.checked)} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!name.trim()}>Save view</Button></footer>
       </form>
     </Dialog>

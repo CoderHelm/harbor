@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import api, { ask, type Schemas } from "./api";
 
-/** `has` names what only a newer server can do: `bulk` for things done to many rows, `views` for views that are kept. */
-export type Session = Schemas["Session"] & { has?: ("bulk" | "views")[] };
+/** `has` names what only a newer server can do: `bulk` for things done to many rows, `views` for views that are kept. An older one, or an answer that was kept, says nothing about it. */
+export type Session = Omit<Schemas["Session"], "has"> & { has?: string[] };
 
 const KEPT = "harbor-session";
 /** The last answer, so that the menu and the page are there before the server has said who this is. It is asked every time, and lets nobody in: without a sign-in every request is refused. */
