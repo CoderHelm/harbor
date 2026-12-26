@@ -92,7 +92,7 @@ async fn a_parent_signs_for_a_child_and_the_door_opens(pool: PgPool) {
     // Not the one the caller wrote in front.
     assert_eq!(p.one::<Value>("SELECT signed_from FROM documents.document").await["address"], "203.0.113.9");
     let r = p.staff.get(&format!("/v1/documents/{}/health-answers", id(doc))).await;
-    assert_eq!(r.status, 403, "a key for documents does not read health");
+    assert_eq!(r.status, 403, "the right to documents does not read health");
     // Who opened it is written down once an hour for each of them, and so is who was refused. No line holds an answer.
     p.staff.get(&format!("/v1/documents/{}/file", id(doc))).await;
     let lines: Vec<(String, String, Uuid)> =
@@ -103,7 +103,7 @@ async fn a_parent_signs_for_a_child_and_the_door_opens(pool: PgPool) {
     let line = |action: &str, kind: &str| (action.to_string(), kind.to_string(), p.leo);
     assert_eq!(
         lines,
-        [line("document.signed", "person"), line("document.opened", "key"), line("document.opened", "person"), line("health_answers.refused", "key")]
+        [line("document.signed", "person"), line("document.opened", "staff"), line("document.opened", "person"), line("health_answers.refused", "staff")]
     );
     assert!(!p.one::<String>("SELECT string_agg(a::text, ' ') FROM platform.audit_log a").await.contains("inhaler"));
 

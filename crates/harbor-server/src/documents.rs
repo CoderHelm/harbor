@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use axum::Json;
 use axum::body::Bytes;
+use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -928,11 +929,14 @@ pub struct FileName {
     pub private: bool,
 }
 
+type AskedName = std::result::Result<Query<FileName>, QueryRejection>;
+
 /// Keep a file on a person: a PDF, JPEG or PNG of up to 4 MB. The body is the file itself.
 #[utoipa::path(post, path = "/v1/people/{id}/attachments", operation_id = "addAttachment", tag = "Documents", params(("id" = Uuid, Path), FileName),
     request_body(content = Vec<u8>, content_type = "application/octet-stream"), responses((status = 201, body = Attachment), (status = 422, body = Problem)))]
-pub async fn attach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<FileName>, bytes: Bytes) -> Result<Answer> {
+pub async fn attach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, q: AskedName, bytes: Bytes) -> Result<Answer> {
     let clubs = caller.clubs("documents.write")?;
+    let Query(q) = q.map_err(|e| Error::invalid("name", e.body_text()))?;
     app.may_keep_files()?;
     let name = q.name.trim();
     if name.is_empty() || name.chars().count() > 200 {

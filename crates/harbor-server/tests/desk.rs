@@ -452,7 +452,7 @@ async fn letting_in_against_the_rules_needs_a_reason_and_can_be_taken_back(pool:
     let front = with_person(&p.app, &["people.read", "desk.use"]).await;
     assert_eq!(front.send("POST", "/v1/desk/entries", Some(body(true, json!("Trial day")))).await.status, 403);
     assert_eq!(front.send("POST", "/v1/desk/entries", Some(body(false, json!("Came to the wrong club")))).await.status, 201);
-    assert_eq!(p.post("/v1/desk/entries", body(true, json!("Trial day"))).await.status, 403);
+    assert_eq!(p.by_key().await.post("/v1/desk/entries", body(true, json!("Trial day"))).await.status, 403);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM access.entry WHERE let_in").await, 0);
     let manager = p.signed_in().await;
     let ask = |let_in: bool, note: Value| manager.post("/v1/desk/entries", body(let_in, note));
@@ -571,22 +571,22 @@ async fn on(p: &Place, code: &str) -> i64 {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_key_puts_nothing_on_an_account_and_gives_nothing_back(pool: PgPool) {
+async fn a_key_sells_nothing_and_gives_nothing_back(pool: PgPool) {
     let p = place(pool).await;
-    let person = p.signed_in().await;
+    let key = p.by_key().await;
     let balls = item(&p, "Balls", 500, 10).await;
     p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 10_000 })).await;
     let sale = |pay: Value| json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "lines": [{ "item_id": balls, "quantity": 1, "unit_minor": 500 }], "payments": pay });
     let owed = json!([{ "method": "on_account", "amount_minor": 540, "payer_id": p.ada }]);
-    assert_eq!(p.post("/v1/desk/sales", sale(owed.clone())).await.status, 403);
-    person.made("/v1/desk/sales", sale(owed)).await;
-    // What was paid in cash it can write down, and only a person takes it back.
+    assert_eq!(key.post("/v1/desk/sales", sale(owed.clone())).await.status, 403);
+    p.made("/v1/desk/sales", sale(owed)).await;
     let cash = json!([{ "method": "cash", "amount_minor": 540 }]);
+    assert_eq!(key.post("/v1/desk/sales", sale(cash.clone())).await.status, 403);
     let sold = p.made("/v1/desk/sales", sale(cash.clone())).await;
     let back = json!({ "point_id": p.desk, "reason": "Wrong size", "lines": [{ "line_id": sold["lines"][0]["id"], "quantity": 1, "to_shelf": true }], "payments": cash });
     let path = format!("/v1/desk/sales/{}/returns", id(&sold));
-    assert_eq!(p.post(&path, back.clone()).await.status, 403);
-    assert_eq!(person.post(&path, back).await.status, 201);
+    assert_eq!(key.post(&path, back.clone()).await.status, 403);
+    assert_eq!(p.post(&path, back).await.status, 201);
     balanced(&p).await;
 }
 

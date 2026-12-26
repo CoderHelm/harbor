@@ -867,7 +867,7 @@ async fn staff_say_who_is_an_adult_when_there_is_no_birth_date(pool: PgPool) {
             .fetch_all(&w.app.pool)
             .await
             .unwrap();
-    assert_eq!((log.len(), &log[0].0), (4, &json!("test")));
+    assert_eq!((log.len(), log[0].0.as_str().unwrap().starts_with("person-")), (4, true), "by the name of whoever said it");
     assert_eq!((&log[1].1, &log[1].2), (&json!({ "adult_said": true }), &json!({ "adult_said": false, "reason": "A parent called" })));
     let told = with_key(&w.app, &["people.read", "memberships.read"]).await.get(&format!("/v1/people/{gus}/timeline")).await.body;
     let told: Vec<_> = told["past"].as_array().unwrap().iter().filter(|e| e["kind"] == "person").map(|e| (e["title"].clone(), e["text"].clone())).collect();

@@ -433,7 +433,7 @@ async fn an_old_price_waits_for_a_person(pool: PgPool) {
     assert_eq!((&one["prices"][0]["goes_on"], &one["prices"][1]["goes_on"]), (&json!(day(0)), &json!(day(15))));
     let answer = |send: bool, one: &Value| json!({ "club_id": NORTH, "send": send, "seen_at": one["seen_at"], "version": one["version"] });
     // A key is nobody, and another club is not theirs.
-    assert_eq!(p.post(WAITING, answer(true, one)).await.status, 403);
+    assert_eq!(p.by_key().await.post(WAITING, answer(true, one)).await.status, 403);
     let south = Browser::staff(&p.app, "south@example.com", &[("Club manager", Some(vec![of(SOUTH)]))]).await;
     assert_eq!(south.get(WAITING).await.body, json!([]));
     assert_eq!(south.get(&format!("{WAITING}?club_id={NORTH}")).await.status, 403);
@@ -827,7 +827,7 @@ async fn a_test_goes_to_nobody_but_yourself(pool: PgPool) {
     let p = place(pool).await;
     p.sends().await;
     let ask = json!({ "club_id": p.club, "language": "en" });
-    assert_eq!(p.post("/v1/message-kinds/welcome/test", ask.clone()).await.status, 403, "a key has no mailbox");
+    assert_eq!(p.by_key().await.post("/v1/message-kinds/welcome/test", ask.clone()).await.status, 403, "a key has no mailbox");
     let (token, _) = harbor::auth::sign_in_link(&p.app.pool, "marta@example.com", "Marta Quill").await.unwrap();
     let r = Client::new(&p.app).with("x-harbor-request", "1").send("POST", "/v1/session", Some(json!({ "token": token }))).await;
     assert!(r.status.is_success(), "{}", r.body);
@@ -842,7 +842,7 @@ async fn a_test_goes_to_nobody_but_yourself(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_morning_message_to_staff_counts_and_names_nobody(pool: PgPool) {
     let p = place(pool).await;
-    Browser::staff(&p.app, "marta@example.com", &[]).await;
+    Browser::staff(&p.app, "marta@example.com", &[("Front desk", Some(vec![p.club]))]).await;
     // Whoever does not work at the desk of this club is not told.
     Browser::staff(&p.app, "kai@example.com", &[("Front desk", Some(vec![p.other_club]))]).await;
     sql(&p, "INSERT INTO messages.message (id, person_id, kind, channel, address, subject, body, state, due_at) SELECT gen_random_uuid(), id, 'welcome', 'email', 'ada@example.com', 'Hi', 'Hi', 'failed', now() FROM people.person WHERE first_name = 'Ada'").await;
@@ -859,10 +859,8 @@ async fn the_morning_message_to_staff_counts_and_names_nobody(pool: PgPool) {
         go(&p).await;
     }
     let all = log(&p).await;
-    assert_eq!(
-        all.iter().filter(|m| m.0 == "staff_day").collect::<Vec<_>>(),
-        [&("staff_day".to_string(), "sent".to_string(), Some("marta@example.com".to_string()))]
-    );
+    let to = |who: &str| all.iter().filter(|m| m.0 == "staff_day" && m.1 == "sent" && m.2.as_deref() == Some(who)).count();
+    assert_eq!((to("marta@example.com"), to("kai@example.com")), (1, 0), "{all:?}");
     let body: String = p.one("SELECT body FROM messages.message WHERE kind = 'staff_day'").await;
     assert!(body.contains("since yesterday: 1") && !body.contains("Ada"), "{body}");
 }

@@ -746,13 +746,13 @@ pub struct TestSent {
     responses((status = 201, body = TestSent), (status = 403, body = Problem), (status = 409, body = Problem)))]
 pub async fn test(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, body: Sent<PreviewAsk>) -> Result<Answer> {
     caller.need_any(&["messages.send"])?;
+    let Caller::Staff { email, .. } = &caller else {
+        return Err(Error::forbidden("Only someone who is signed in can do this. It is sent to their own address."));
+    };
     let Json(body) = body?;
     if let Some(club) = body.club_id {
         caller.need_at("messages.send", club)?;
     }
-    let Caller::Staff { email, .. } = &caller else {
-        return Err(Error::forbidden("Only someone who is signed in can do this. It is sent to their own address."));
-    };
     app.may_send()?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/message-kinds/{key}/test"));
     let tx = &mut change.tx;

@@ -700,6 +700,7 @@ pub struct NewDeskCharge {
 #[utoipa::path(post, path = "/v1/desk/charges", operation_id = "chargeAtDesk", tag = "Desk sales", request_body = NewDeskCharge,
     responses((status = 201, body = payments::Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn charge(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewDeskCharge>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
     caller.person()?;
     let Json(body) = body?;
     caller.need_at("desk.use", body.club_id)?;

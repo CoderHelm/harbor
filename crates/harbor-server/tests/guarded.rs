@@ -103,7 +103,6 @@ async fn a_program_outside_is_never_allowed_to_carry_links(pool: PgPool) {
 async fn owners_hear_when_messages_begin_to_leave_another_way(pool: PgPool) {
     let p = place(pool).await;
     let db = &p.app.pool;
-    Browser::staff(&p.app, "owner@example.com", &[]).await;
     Browser::staff(&p.app, "desk@example.com", &[("Front desk", None)]).await;
     only_the_program(&p).await;
     // Of the one added and the one switched off, by the way that was in use before, even when that is the one now off.
@@ -113,7 +112,9 @@ async fn owners_hear_when_messages_begin_to_leave_another_way(pool: PgPool) {
             .fetch_all(db)
             .await
             .unwrap();
-    assert_eq!(told, vec![("owner@example.com".into(), "sent".into(), "outbox".into()); 2]);
+    let owner: Vec<_> = told.iter().filter(|m| m.0 == "administrator@example.com").collect();
+    assert_eq!(owner, [&("administrator@example.com".to_string(), "sent".to_string(), "outbox".to_string()); 2]);
+    assert!(told.iter().all(|m| m.0 != "desk@example.com" && m.2 == "outbox"), "{told:?}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
