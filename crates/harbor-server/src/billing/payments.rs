@@ -165,12 +165,14 @@ async fn no_longer(db: &mut PgConnection, id: Uuid, first: bool) -> Result<Optio
 /// Whether a payment that was asked for is still owed.
 async fn still_owed(db: &mut PgConnection, id: Uuid, account: Uuid, amount: i64) -> Result<bool> {
     let held = ledger::held_back(db, account).await?;
-    // What staff asked for may be more than is owed, so there it counts whether something came in since.
+    // What staff asked for may be more than is owed, so there it counts whether something came in since, or credit paid an
+    // older bill. Credit that pays a new bill at once changes nothing.
     Ok(sqlx::query_scalar(
         "SELECT (p.invoice_id IS NULL OR (SELECT open_minor FROM billing.invoice_standing WHERE id = p.invoice_id) >= p.amount_minor)
            AND (coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = p.account_id AND ledger_code IN ('receivable', 'credit')), 0) + $2 >= $3
            OR (p.cause = 'staff' AND NOT EXISTS (SELECT 1 FROM billing.ledger_line l WHERE l.account_id = p.account_id AND l.ledger_code IN ('receivable', 'credit') AND l.amount_minor < 0
-             AND l.kind IN ('payment', 'gift_card', 'credit_note', 'write_off', 'there_after_all') AND l.created_at > p.created_at)))
+             AND l.created_at > p.created_at AND (l.kind IN ('payment', 'gift_card', 'credit_note', 'write_off', 'there_after_all')
+               OR l.kind = 'credit_used' AND (SELECT sum(e.amount_minor) FROM billing.ledger_entry e WHERE e.account_id = l.account_id AND e.ledger_code = 'receivable' AND e.created_at = l.created_at) < 0))))
          FROM billing.payment p WHERE p.id = $1",
     )
     .bind(id)
@@ -205,9 +207,11 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
         Moves::Nothing => None,
     };
     match stopped {
-        // What was asked for once may have been taken, whatever kind of question this is.
-        Some(why) if first && never_asked(app, &ask.what).await? => {
-            record(app.clone(), Heard { ask, said: Said::Refused { why } }).await?;
+        // Asked here for the first time, or after the provider said that it never had it. While somebody may still be asking
+        // for it, it stays open and the regular work looks for it.
+        Some(why) if first => {
+            let said = if nobody_asks(app, &ask.what).await? { Said::Refused { why } } else { Said::Unknown { why } };
+            record(app.clone(), Heard { ask, said }).await?;
             return Ok(());
         }
         // One that left before may have gone through, so it is looked for and stays open.
@@ -231,10 +235,13 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
     Ok(())
 }
 
-/// Whether no program ever put a question that could move this money.
-async fn never_asked(app: &App, what: &What) -> Result<bool> {
+/// Stops what may still wait somewhere to ask for this money, and says whether nobody is asking for it at this moment.
+async fn nobody_asks(app: &App, what: &What) -> Result<bool> {
     match what.of() {
-        Some(of) if leaves(app) => Ok(!marks(app, of).await?.ever),
+        Some(of) if leaves(app) => {
+            let asked = stop_and_read(app, of).await?;
+            Ok(!asked.now && asked.answers.is_empty())
+        }
         _ => Ok(true),
     }
 }

@@ -1281,7 +1281,7 @@ async fn cash_and_credit_wait_while_the_card_is_being_charged(pool: PgPool) {
     let (wait, asking) = b.while_it_asks(&key).await;
     let cash = json!({ "account_id": b.w.accounts[0], "amount_minor": OWED, "how": "cash", "invoice_id": bill, "even_if_open": true, "again": true });
     let credit = json!({ "amount_minor": OWED, "reason": "The locker was broken" });
-    let there = "SELECT (SELECT count(*) FROM billing.payment) + (SELECT count(*) FROM billing.ledger_entry) + (SELECT count(*) FROM billing.credit_note) + (SELECT count(*) FROM platform.outbox_event) + (SELECT count(*) FROM platform.request_key)";
+    let there = "SELECT (SELECT count(*) FROM billing.payment) + (SELECT count(*) FROM billing.ledger_entry) + (SELECT count(*) FROM billing.credit_about) + (SELECT count(*) FROM platform.outbox_event) + (SELECT count(*) FROM platform.request_key)";
     let count = async || sqlx::query_scalar::<_, i64>(there).fetch_one(&b.w.pool).await.unwrap();
     let before = count().await;
     for (path, body) in [("/v1/payments".to_string(), &cash), (format!("/v1/invoices/{bill}/credit"), &credit)] {
@@ -1375,6 +1375,24 @@ async fn credit_waits_while_the_card_is_being_charged(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn credit_that_pays_a_bill_stops_the_charge_that_waits(pool: PgPool) {
     credit_beside_a_charge(pool, false).await;
+}
+
+/// Staff charge a card ahead of time, and credit pays a bill that is made meanwhile.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn credit_that_pays_a_new_bill_stops_no_other_charge(pool: PgPool) {
+    let b = bucket(pool).await;
+    let pay = |how: &str, amount: i64| json!({ "account_id": b.w.accounts[0], "amount_minor": amount, "how": how, "again": true, "more_than_owed": true });
+    b.w.done("POST", "/v1/payments", pay("cash", OWED + 3_000)).await;
+    let made = b.w.done("POST", "/v1/payments", pay("stored", 4_000)).await;
+    let (ahead, key) = (made["id"].as_str().unwrap().parse::<Uuid>().unwrap(), b.waiting().await);
+    let towels = json!({ "account_id": b.w.accounts[0], "lines": [{ "description": "Towels", "amount_minor": 2_000 }] });
+    b.w.done("POST", "/v1/invoices", towels).await;
+    assert_eq!((b.w.owes(0).await, b.w.credit(0).await), (0, 1_000));
+    assert!(b.files().get(&format!("payments/stopped/{ahead}")).await.unwrap().is_none());
+    b.tell(&key).await;
+    b.record().await;
+    assert_eq!((b.state(ahead).await.as_str(), b.fake.taken().len(), b.w.credit(0).await), ("paid", 1, 5_000));
+    b.w.sound().await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1891,7 +1909,10 @@ async fn news_stops_what_waits(pool: PgPool, news: News) {
     assert!(c.is_heard().await);
     c.b.tell(&c.key).await;
     c.b.record().await;
-    assert_eq!((c.moved_now(), c.is_open().await), (c.moved, true), "{news:?}");
+    // Nobody ever asked for the charge, so it is over. A refund is still looked for.
+    let refund = matches!(news, News::TakenBack | News::Disputed);
+    assert_eq!((c.moved_now(), c.is_open().await), (c.moved, refund), "{news:?}");
+    assert!(refund || c.b.state(c.payment).await == "missed", "{news:?}");
     c.b.w.sound().await;
 }
 
@@ -2074,7 +2095,8 @@ async fn staff_could_not_know(pool: PgPool, way: Way, about: fn(String) -> About
     }
     for _ in 0..2 {
         b.regular_work(&HashMap::new()).await;
-        assert_eq!((taken(&b), b.state(payment).await.as_str()), (1, "unknown"), "{way:?}");
+        // One that never left the bucket is over at once.
+        assert_eq!((taken(&b), b.state(payment).await.as_str()), (1, if way.server { "unknown" } else { "missed" }), "{way:?}");
     }
 
     // A person ends it. After that they know, and the same news told once more is no other news.
@@ -2235,7 +2257,7 @@ async fn a_charge_that_waits_is_not_sent_once_a_move_begins(pool: PgPool) {
     assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
     b.tell(&key).await;
     b.record().await;
-    assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len()), ("unknown", 0));
+    assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len()), ("missed", 0), "nobody ever asked for it");
 }
 
 /// Every kind of question that can move money obeys the mark, at the first try and later.
@@ -2266,7 +2288,10 @@ async fn no_question_moves_money_that_was_stopped() {
             assert!(never_asked || matches!(said, Answer::Unknown { .. } | Answer::Charge(Outcome::NotKnown)), "{said:?}");
         }
     }
-    assert!(files.list("payments/asking").await.unwrap().is_empty(), "what is over leaves no mark");
+    for mark in files.list("payments/asking").await.unwrap() {
+        let names = String::from_utf8(files.get(&mark).await.unwrap().unwrap()).unwrap();
+        assert!(names.starts_with("payments/answers/"), "only an answer that is not recorded yet leaves a mark: {names}");
+    }
     let books = fake.books.lock().unwrap();
     assert_eq!((books.taken.len(), books.refunds.len(), books.terminal.len()), (0, 0, 0));
 }

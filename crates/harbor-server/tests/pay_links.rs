@@ -260,7 +260,7 @@ async fn cash_beside_a_page_that_stays_open_needs_a_person_and_a_reason(pool: Pg
     assert_eq!((no.status, no.body["type"].as_str()), (StatusCode::CONFLICT, Some("page_open")), "a yes alone is not enough");
     assert_eq!(no.body["detail"], "A page to pay this is still open. Harbor is closing it. Nothing was written down.");
     assert_eq!(w.ask("POST", "/v1/payments", cash(json!(" "))).await.body["field"], "open_reason");
-    let key = with_key(&w.app, EVERYTHING).await;
+    let key = with_key(&w.app, EVERYTHING).await.with("idempotency-key", common::A_NEW_KEY);
     assert_eq!(key.send("POST", "/v1/payments", Some(cash(json!("They paid here")))).await.status, StatusCode::FORBIDDEN);
     assert_eq!(w.owes(0).await, PRICE);
 
