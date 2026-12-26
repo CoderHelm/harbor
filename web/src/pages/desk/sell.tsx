@@ -6,6 +6,7 @@ import { useMay } from "../../session";
 import { Button, Dialog, Failed, IconButton, LinkButton, Loading, TextButton } from "../../ui";
 import { type Here, useChange } from "./common";
 import { useWay, WayFields } from "./pay";
+import { priceFor } from "./rates";
 
 type Item = Schemas["Shelf"];
 export type Line = { item: Item; quantity: number };
@@ -14,7 +15,7 @@ export type Line = { item: Item; quantity: number };
 const SHOWN = 8;
 
 /** Rounded half up for each line, the way the server does it. */
-const taxOf = (l: Line) => Math.floor((l.item.price_minor * l.quantity * l.item.tax_rate + 5_000) / 10_000);
+const taxOf = (l: Line, price: number) => Math.floor((price * l.quantity * l.item.tax_rate + 5_000) / 10_000);
 
 export const oneMore = (lines: Line[], item: Item) =>
   lines.some((l) => l.item.id === item.id) ? lines.map((l) => (l.item.id === item.id ? { ...l, quantity: l.quantity + 1 } : l)) : [...lines, { item, quantity: 1 }];
@@ -28,8 +29,10 @@ export function Sell({ club, atDesk, card, lines, onChange, onClose, onDrawer, o
   const [asking, setAsking] = useState(false);
   const [sold, setSold] = useState<{ sale: Schemas["Sale"]; change: number }>();
   const payers = card?.payers ?? [], its = useWay(club.id, payers, false), all = useWay(club.id, payers);
-  const net = lines.reduce((sum, l) => sum + l.item.price_minor * l.quantity, 0), tax = lines.reduce((sum, l) => sum + taxOf(l), 0), total = net + tax;
-  const sell = useChange(async (payments: Schemas["NewSale"]["payments"], key) => ask(api.POST("/v1/desk/sales", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: card?.person_id, lines: lines.map((l) => ({ item_id: l.item.id, quantity: l.quantity, unit_minor: l.item.price_minor, off_minor: 0 })), payments } })), {
+  // A basket that was begun before anybody stood there gets their prices as soon as they do.
+  const priceOf = (item: Item) => priceFor(item, card), taxed = (l: Line) => taxOf(l, priceOf(l.item));
+  const net = lines.reduce((sum, l) => sum + priceOf(l.item) * l.quantity, 0), tax = lines.reduce((sum, l) => sum + taxed(l), 0), total = net + tax;
+  const sell = useChange(async (payments: Schemas["NewSale"]["payments"], key) => ask(api.POST("/v1/desk/sales", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: card?.person_id, lines: lines.map((l) => ({ item_id: l.item.id, quantity: l.quantity, unit_minor: priceOf(l.item), off_minor: 0 })), payments } })), {
     fresh: ["stock", "sales", "list", "drawers", "person"],
     done: (sale) => {
       setSold({ sale, change: asking && its.method?.code === "cash" && its.way.given ? Math.max(0, its.way.given - sale.total_minor) : 0 });
@@ -52,7 +55,7 @@ export function Sell({ club, atDesk, card, lines, onChange, onClose, onDrawer, o
       {items.error && !items.data ? <Failed error={items.error} again={() => items.refetch()} /> : !items.data ? <Loading rows={4} /> : !every.length ? <p className="quiet">Nothing is for sale yet. {sets && <LinkButton small to="/stock">Add an item</LinkButton>}</p> : (
         <>
           {every.length > SHOWN && <input type="search" aria-label="Find an item" placeholder={`Find one of ${count(every.length)} items`} autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />}
-          <ul className="goods">{matches.slice(0, SHOWN).map((i) => <li key={i.id}><button type="button" onClick={() => { add(i); setText(""); }}><span>{i.name}</span><small>{money(i.price_minor, i.currency)}{i.counted && i.on_hand <= 0 && <span className="problem">, none left</span>}</small></button></li>)}</ul>
+          <ul className="goods">{matches.slice(0, SHOWN).map((i) => <li key={i.id}><button type="button" onClick={() => { add(i); setText(""); }}><span>{i.name}</span><small>{money(priceOf(i), i.currency)}{i.counted && i.on_hand <= 0 && <span className="problem">, none left</span>}</small></button></li>)}</ul>
           {!matches.length && <p className="quiet" role="status">Nothing by that name.</p>}
           {wanted && matches.length > SHOWN && <p className="quiet">{count(matches.length - SHOWN)} more. Type more letters.</p>}
         </>
@@ -62,9 +65,9 @@ export function Sell({ club, atDesk, card, lines, onChange, onClose, onDrawer, o
           <ul>
             {lines.map((l) => (
               <li key={l.item.id}>
-                <span>{l.item.name}</span>
+                <span>{l.item.name}{priceOf(l.item) < l.item.price_minor && <small>Member price, usually {money(l.item.price_minor, club.currency)}</small>}</span>
                 <span className="amount"><button type="button" aria-label={`One ${l.item.name} less`} onClick={() => set(l.item.id, l.quantity - 1)}>&minus;</button><b>{l.quantity}</b><button type="button" aria-label={`One more ${l.item.name}`} onClick={() => set(l.item.id, l.quantity + 1)}>+</button></span>
-                <span>{money(l.item.price_minor * l.quantity, club.currency)}</span>
+                <span>{money(priceOf(l.item) * l.quantity, club.currency)}</span>
                 <IconButton icon="close" size={14} label={`Remove ${l.item.name}`} onClick={() => set(l.item.id, 0)} />
               </li>
             ))}
@@ -72,7 +75,7 @@ export function Sell({ club, atDesk, card, lines, onChange, onClose, onDrawer, o
           <dl>{tax > 0 && (
             <div className="taxed" tabIndex={0} aria-describedby="taxed">
               <dt>Tax</dt><dd>{money(tax, club.currency)}</dd>
-              <dd id="taxed" role="tooltip">{lines.map((l) => <span key={l.item.id}><span>{l.item.name}, {l.item.tax_rate ? `${l.item.tax_rate / 100}%` : "no tax"}</span><span>{l.item.tax_rate > 0 && money(taxOf(l), club.currency)}</span></span>)}</dd>
+              <dd id="taxed" role="tooltip">{lines.map((l) => <span key={l.item.id}><span>{l.item.name}, {l.item.tax_rate ? `${l.item.tax_rate / 100}%` : "no tax"}</span><span>{l.item.tax_rate > 0 && money(taxed(l), club.currency)}</span></span>)}</dd>
             </div>
           )}<div className="total"><dt>Total</dt><dd>{money(total, club.currency)}</dd></div></dl>
           {total > 0 ? <Button kind="main" onClick={() => { sell.clear(); setAsking(true); }}>Take {money(total, club.currency)}</Button> : <Button kind="main" busy={sell.busy} onClick={() => sell.go([])}>Hand out</Button>}

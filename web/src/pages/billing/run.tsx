@@ -8,6 +8,7 @@ import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, 
 import { feeWords, SettleFee, settles } from "./account";
 import { Comparisons } from "./compare";
 import { runWord } from "./runs";
+import { WorksAgain } from "./works-again";
 import { how, NothingHere, signed, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Run = Schemas["BillingRun"];
@@ -59,7 +60,8 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
   const next = waits ? "approve it" : { ready: "start billing", running: "pause it", paused: "go on billing" }[r.state];
   return (
     <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${said(r)}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} />}>
-      {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}</p></Now>}
+      {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}</p>{r.refused && <p>Put the key right first. To go on is to say that the provider accepts it again.</p>}</Now>}
+      {r.state === "ready" && r.cannot_charge && <Now problem title="This run cannot start"><p>{r.cannot_charge} See the <Link to="/billing-setup/provider">payment provider</Link>.</p></Now>}
       {r.kind === "bill" && next && <WhoCan to={next} needs={waits ? ["billing.write", "billing.refund"] : ["billing.write"]} club={r.club_id} />}
       {["running", "paused"].includes(r.state) && <Progress run={r} />}
       {waits && <Now title="Somebody else has to approve this run"><p>Whoever worked it out cannot approve it.</p></Now>}
@@ -102,7 +104,7 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
 }
 
 function Actions({ run: r, named }: { run: Run; named: string }) {
-  const [asking, setAsking] = useState<"start" | "few" | "drop">();
+  const [asking, setAsking] = useState<"start" | "few" | "drop" | "again">();
   const act = useDo(
     (body: Partial<Schemas["RunAction"]> & { action: string }, key) => sure(() => api.POST("/v1/billing/runs/{id}", { params: { path: { id: r.id }, header: { "If-Match": `"${r.version}"` } }, headers: key, body: { first_accounts: [], ...body } })),
     (now) => { setAsking(undefined); toast({ running: "Billing has started.", paused: "Paused. Nobody new is billed.", dropped: "Dropped. Nobody was billed.", ready: "Approved." }[now.state] ?? "Done."); },
@@ -112,10 +114,11 @@ function Actions({ run: r, named }: { run: Run; named: string }) {
   return (
     <>
       {act.error && !asking && <Wrong error={act.error} />}
-      {r.state === "ready" && <Menu words="More" items={[...(waits ? [] : [{ name: "Bill a few first", do: () => setAsking("few" as const) }]), { name: "Drop this run", do: () => setAsking("drop" as const) }]} />}
-      {r.state === "ready" && (waits ? approves && <Button kind="main" busy={act.isPending} onClick={does("approve")}>Approve</Button> : <Button kind="blue" onClick={() => setAsking("start")}>Start billing</Button>)}
+      {r.state === "ready" && <Menu words="More" items={[...(waits || r.cannot_charge ? [] : [{ name: "Bill a few first", do: () => setAsking("few" as const) }]), { name: "Drop this run", do: () => setAsking("drop" as const) }]} />}
+      {r.state === "ready" && (waits ? approves && <Button kind="main" busy={act.isPending} onClick={does("approve")}>Approve</Button> : !r.cannot_charge && <Button kind="blue" onClick={() => setAsking("start")}>Start billing</Button>)}
       {r.state === "running" && <Button kind="main" busy={act.isPending} onClick={does("pause")}>Pause</Button>}
-      {r.state === "paused" && <Button kind="blue" busy={act.isPending} onClick={does("resume")}>Go on billing</Button>}
+      {r.state === "paused" && <Button kind="blue" busy={act.isPending} onClick={r.refused ? () => setAsking("again") : does("resume")}>Go on billing</Button>}
+      {asking === "again" && <WorksAgain club={r.club_id} onClose={() => setAsking(undefined)} />}
       {asking === "start" && (
         <Sure title={`Bill ${named}?`} button={`Bill ${money(r.total_minor, r.currency)}`} blue busy={act.isPending} error={act.error} onYes={() => act.mutate({ action: "start" })} onClose={() => setAsking(undefined)}>
           <p>{many(r.payers, "payer")} will be billed now.</p>
