@@ -2787,6 +2787,11 @@ fn needs_a_look() -> String {
     format!("WHERE p.id IN ({these} ORDER BY id DESC LIMIT CASE WHEN $3::uuid IS NULL AND $6::text IS NULL THEN $8 END)")
 }
 
+/// The newest of each club and then of all of them. Asked for several clubs in one go, the database walks past the payments of
+/// every other club until it has a page.
+const NEWEST_OF_CLUBS: &str = "WHERE p.id IN (SELECT n.id FROM unnest($1::uuid[]) c (id) CROSS JOIN LATERAL (SELECT i.id FROM billing.payment i
+    WHERE i.club_id = c.id AND ($4::text[] IS NULL OR i.state = ANY($4)) AND ($7::uuid IS NULL OR i.id < $7) ORDER BY i.id DESC LIMIT $8) n ORDER BY n.id DESC LIMIT $8)";
+
 #[derive(Serialize, ToSchema)]
 pub struct PaymentPage {
     pub payments: Vec<PaymentRow>,
@@ -2811,11 +2816,19 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Paymen
     };
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
     let look = q.state.as_deref() == Some("look");
+    let of_clubs = clubs.is_some() && q.club_id.is_none() && q.account_id.is_none() && search.is_none();
+    let these = if look {
+        needs_a_look()
+    } else if of_clubs {
+        NEWEST_OF_CLUBS.into()
+    } else {
+        String::new()
+    };
     let sql = format!(
         "SELECT * FROM ({} {}) x WHERE ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR club_id = $2) AND ($3::uuid IS NULL OR account_id = $3) AND ($4::text[] IS NULL OR state = ANY($4))
          AND (NOT $5 OR look IS NOT NULL OR late OR collects_until <= now()) AND ($6::text IS NULL OR lower(payer) LIKE $6 OR lower(reference) LIKE $6) AND ($7::uuid IS NULL OR id < $7) ORDER BY id DESC LIMIT $8",
         rows(),
-        if look { needs_a_look() } else { String::new() }
+        these
     );
     let mut payments: Vec<PaymentRow> = sqlx::query_as(fixed(sql))
         .bind(&clubs)

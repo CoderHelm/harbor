@@ -3,6 +3,7 @@
 //! No question is kept prepared. The database would soon plan it once for all values, and the right plan depends on them.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
@@ -27,6 +28,14 @@ pub(crate) const FEW: i64 = 150_000;
 /// about two for a row that lies by itself, and a twentieth for one among others of its club.
 const FEW_APART: i64 = 2_000;
 const LITTLE_WORK: f64 = 40_000.0;
+/// No index has the rows of several clubs in one order. Going through all clubs for them is slower than finding them first, up to here.
+const LITTLE_WORK_FOR_CLUBS: f64 = 200_000.0;
+/// In such a list the guess about a question can be far off. So the way that looks better gets this long, in milliseconds, then
+/// the other one longer, and only then the first one as long as it takes.
+const TRIES_FOR: i32 = 150;
+/// A search and the rows of a few clubs are found by an index. That is nearly always the quick way, so it is not given up so soon.
+const TRIES_WHAT_IT_FINDS_FOR: i32 = 500;
+const TRIES_THE_OTHER_FOR: i32 = 1_000;
 /// More work than this is never finished in the time there is for counting.
 const COUNTABLE_WORK: f64 = 100_000.0;
 /// Up to here a list is counted. Above it the number is the database's estimate.
@@ -230,6 +239,7 @@ pub struct List {
     pub sums: &'static [Adds],
 }
 
+#[derive(Clone)]
 enum Test {
     Ids(&'static str, Vec<Uuid>, bool),
     Words(&'static str, Vec<String>, bool),
@@ -243,6 +253,7 @@ enum Test {
     Some(&'static str),
 }
 
+#[derive(Clone)]
 struct By {
     sql: String,
     type_name: &'static str,
@@ -283,9 +294,10 @@ pub struct Adds {
 }
 
 /// What a row has to be for one word, written by the module itself where words are more than text.
-pub type Own = Box<dyn Fn(&mut QueryBuilder<Postgres>) + Send + Sync>;
+pub type Own = Arc<dyn Fn(&mut QueryBuilder<Postgres>) + Send + Sync>;
 
 /// A question that was understood.
+#[derive(Clone)]
 pub struct Asked {
     list: &'static List,
     own: Vec<Own>,
@@ -621,7 +633,8 @@ impl List {
             asked.rows(&mut q);
             let guess = guess(&mut *db, q).await?;
             asked.guess = Some(guess);
-            asked.few = guess.rows < FEW && (guess.rows < FEW_APART || !self.is_long() || guess.work < LITTLE_WORK);
+            let little = if asked.clubs().is_some_and(|clubs| clubs.len() > 1) { LITTLE_WORK_FOR_CLUBS } else { LITTLE_WORK };
+            asked.few = guess.rows < FEW && (guess.rows < FEW_APART || !self.is_long() || asked.searches() || guess.work < little);
         }
         Ok(asked)
     }
@@ -689,6 +702,13 @@ async fn guess(db: &mut PgConnection, mut q: QueryBuilder<Postgres>) -> Result<G
 
 pub(crate) async fn about(db: &mut PgConnection, q: QueryBuilder<Postgres>) -> Result<i64> {
     Ok(guess(db, q).await?.rows)
+}
+
+type Lines = (Option<Line>, Vec<Line>, Option<i64>);
+
+/// Whether the database stopped the question because its time was over.
+fn stopped(e: &Error) -> bool {
+    matches!(e, Error::Told(problem) if problem.kind == "too_long")
 }
 
 fn took_too_long(e: &sqlx::Error) -> bool {
@@ -950,51 +970,95 @@ impl Asked {
         Ok(self.take(db, q, true, 1).await?.pop())
     }
 
+    fn searches(&self) -> bool {
+        !self.own.is_empty() || !self.words.is_empty()
+    }
+
+    fn tries_for(&self) -> i32 {
+        let finds = self.few && (self.searches() || self.clubs().is_some_and(|clubs| clubs.len() > 1));
+        if finds { TRIES_WHAT_IT_FINDS_FOR } else { TRIES_FOR }
+    }
+
+    /// This question the other way round, where it is not sure which one is quick.
+    fn other_way(&self) -> Option<Self> {
+        let unsure = self.list.is_long() && self.guess.is_some_and(|g| g.rows <= TOO_MANY);
+        unsure.then(|| Self { few: !self.few, ..self.clone() })
+    }
+
+    /// The rows of a page and one more, the line above them, and how many there are in all when that was found on the way.
+    /// It stops after `within` milliseconds.
+    async fn lines(&self, pool: &PgPool, within: Option<i32>) -> Result<Lines> {
+        let mut db = pool.begin().await?;
+        if let Some(most) = within {
+            sqlx::query(crate::db::fixed(format!("SET LOCAL statement_timeout = {most}"))).execute(&mut *db).await?;
+        }
+        let db = &mut *db;
+        if let Some(line) = &self.before {
+            let mut q = self.keys();
+            self.past(&mut q, line, true);
+            return Ok((None, self.take(db, q, true, self.limit + 1).await?, None));
+        }
+        // Where all rows are found first, they are counted on the way.
+        if self.few && self.first.is_empty() && self.is_top() {
+            let found = self.take_keys(db, self.keys_and(", count(*) OVER () AS many"), false, self.limit + 1).await?;
+            let many = found.first().map_or(Some(0), |k| k.many);
+            return Ok((None, found.into_iter().map(Line::from).collect(), many));
+        }
+        let line = match &self.starts {
+            Some(value) => self.above(db, value).await?,
+            None => self.after.clone(),
+        };
+        let below = |first: bool| {
+            let mut q = self.keys();
+            if first {
+                q.push(" AND ").push(self.first);
+            }
+            if let Some(line) = &line {
+                self.past(&mut q, line, false);
+            }
+            q
+        };
+        let mut rows = if self.first.is_empty() { Vec::new() } else { self.take(db, below(true), false, self.limit + 1).await? };
+        if rows.len() as i64 <= self.limit {
+            rows = self.take(db, below(false), false, self.limit + 1).await?;
+        }
+        Ok((line, rows, None))
+    }
+
+    async fn lines_in_time(&self, pool: &PgPool) -> Result<Lines> {
+        if let Some(other) = self.other_way() {
+            for (way, most) in [(self, self.tries_for()), (&other, TRIES_THE_OTHER_FOR)] {
+                match way.lines(pool, Some(most)).await {
+                    Err(e) if stopped(&e) => {}
+                    done => return done,
+                }
+            }
+        }
+        self.lines(pool, None).await
+    }
+
+    fn is_top(&self) -> bool {
+        self.after.is_none() && self.before.is_none() && self.starts.is_none()
+    }
+
     /// The ids of one page in their order, and where it lies in the list.
     pub async fn page(&self, pool: &PgPool) -> Result<(Vec<Uuid>, ListPlace)> {
         let limit = self.limit as usize;
         if let Some(line) = &self.before {
-            let mut q = self.keys();
-            self.past(&mut q, line, true);
-            let mut rows = self.take(&mut *pool.acquire().await?, q, true, self.limit + 1).await?;
+            let (_, mut rows, _) = self.lines_in_time(pool).await?;
             let prev = rows.get(limit).map(|l| self.cursor(l)).transpose()?;
             rows.truncate(limit);
             return Ok((rows.iter().rev().map(|r| r.id).collect(), ListPlace { next: Some(self.cursor(line)?), prev, total: None, sums: None }));
         }
-        // Where all rows are found first, they are counted on the way.
-        let top = self.after.is_none() && self.starts.is_none();
+        let top = self.is_top();
         let counts = self.few && self.first.is_empty() && top;
-        let ((line, mut rows, counted), total, added) = tokio::try_join!(
-            async {
-                let mut db = pool.acquire().await?;
-                if counts {
-                    let found = self.take_keys(&mut db, self.keys_and(", count(*) OVER () AS many"), false, self.limit + 1).await?;
-                    let many = found.first().and_then(|k| k.many);
-                    return Ok::<_, Error>((None, found.into_iter().map(Line::from).collect(), many));
-                }
-                let line = match &self.starts {
-                    Some(value) => self.above(&mut db, value).await?,
-                    None => self.after.clone(),
-                };
-                let below = |first: bool| {
-                    let mut q = self.keys();
-                    if first {
-                        q.push(" AND ").push(self.first);
-                    }
-                    if let Some(line) = &line {
-                        self.past(&mut q, line, false);
-                    }
-                    q
-                };
-                let mut rows = if self.first.is_empty() { Vec::new() } else { self.take(&mut db, below(true), false, self.limit + 1).await? };
-                if rows.len() <= limit {
-                    rows = self.take(&mut db, below(false), false, self.limit + 1).await?;
-                }
-                Ok((line, rows, None))
-            },
-            async { if top && !counts { Ok(Some(self.total(pool).await?)) } else { Ok(None) } },
-            async { if top { self.sums(pool).await } else { Ok(None) } },
-        )?;
+        let ((line, mut rows, counted), mut total, added) =
+            tokio::try_join!(self.lines_in_time(pool), async { if top && !counts { Ok(Some(self.total(pool).await?)) } else { Ok(None) } }, async {
+                if top { self.sums(pool).await } else { Ok(None) }
+            },)?;
+        if top && counted.is_none() && total.is_none() {
+            total = Some(self.total(pool).await?);
+        }
         let more = rows.len() > limit;
         rows.truncate(limit);
         let next = rows.last().filter(|_| more).map(|l| self.cursor(l)).transpose()?;
@@ -1082,13 +1146,31 @@ impl Asked {
 
     /// About a hundred places, spread evenly over the list or over a part of it.
     pub async fn marks(&self, pool: &PgPool) -> Result<ListMarks> {
+        if let Some(other) = self.other_way() {
+            for (way, most) in [(self, self.tries_for()), (&other, TRIES_THE_OTHER_FOR)] {
+                match way.marks_within(pool, Some(most)).await {
+                    Err(e) if stopped(&e) => {}
+                    done => return done,
+                }
+            }
+        }
+        self.marks_within(pool, None).await
+    }
+
+    async fn marks_within(&self, pool: &PgPool, within: Option<i32>) -> Result<ListMarks> {
         // A long list is not walked for this. Some of its rows tell about where the others lie.
-        let about = if self.list.walks() && !self.few && self.after.is_none() && self.until.is_none() {
-            Some(self.total(pool).await?).filter(|t| !t.exact).map(|t| t.count.max(1))
+        // The rows of one club are read whole while they are fewer than a sample of all clubs would have to be.
+        let whole = if self.clubs().is_some() { FEW } else { 0 };
+        let known_few = self.guess.is_some_and(|g| g.rows < whole);
+        let about = if self.list.walks() && !self.few && !known_few && self.after.is_none() && self.until.is_none() {
+            Some(self.total(pool).await?).filter(|t| !t.exact && t.count >= whole).map(|t| t.count.max(1))
         } else {
             None
         };
-        let mut db = pool.acquire().await?;
+        let mut db = pool.begin().await?;
+        if let Some(most) = within {
+            sqlx::query(crate::db::fixed(format!("SET LOCAL statement_timeout = {most}"))).execute(&mut *db).await?;
+        }
         let part = |q: &mut QueryBuilder<Postgres>| {
             if let Some(line) = &self.after {
                 self.past(q, line, false);
@@ -1103,10 +1185,13 @@ impl Asked {
         if about.is_some() {
             first = self.take(&mut db, self.keys(), false, 1).await?.pop().and_then(|l| l.keys.into_iter().nth(value_at));
         }
-        let top = format!("({})::text", self.order[value_at].sql);
+        // Only the marks are written as text, not every row they are chosen from.
+        let columns: String = self.order.iter().enumerate().map(|(n, by)| format!(", {} AS k{n}", by.sql)).collect();
+        let keys: Vec<_> = (0..self.order.len()).map(|n| format!("k{n}::text")).collect();
         let mut q = QueryBuilder::new(format!(
-            "SELECT n, keys, id, below, many FROM (SELECT row_number() OVER w AS n, count(*) OVER () AS many, r.id, {} AS keys, lead({top}) OVER w AS below",
-            self.keys_sql()
+            "SELECT n, ARRAY[{}], id, below::text, many FROM (SELECT row_number() OVER w AS n, count(*) OVER () AS many, r.id{columns}, lead({}) OVER w AS below",
+            keys.join(", "),
+            self.order[value_at].sql
         ));
         // Where few of the rows fit, a part of the table is enough: a few thousand of them tell as much.
         let most = if self.narrows() { 3.0 } else { 100.0 };

@@ -1,7 +1,7 @@
 //! Every payment in one long list, found by whatever somebody has in hand: a sum, a day, the last four digits of a card, the
 //! number of an invoice, a number of the provider or of a payout, a name. Several words narrow it down.
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use axum::Json;
 use axum::extract::State;
@@ -153,7 +153,7 @@ impl Means {
 
 /// A payment fits a word when it fits one of the things the word can be.
 fn word(means: Vec<Means>, clubs: Option<Vec<Uuid>>) -> Own {
-    Box::new(move |sql| {
+    Arc::new(move |sql| {
         if means.is_empty() {
             sql.push("false");
         }
