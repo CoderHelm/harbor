@@ -9,7 +9,7 @@ also: revert take back mistake planned upcoming scheduled coming changes
 
 A planned change takes effect by itself on its day. Until then you can undo it, and only a line in the history remains.
 
-A new price can also be undone after its day, until it is on a bill. Open the person, then their history, and press **Undo** beside it.
+A new price or an extra can also be undone after its day, until it is on a bill. Open the person, then their history, and press **Undo** beside it.
 
 **For one member:** open the person. What is ahead stands with the membership. Press **Undo** beside it.
 

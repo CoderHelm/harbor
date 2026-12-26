@@ -118,21 +118,22 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
   );
 }
 
-/** The prices of plans in a run that are far above what they cost before. One answer holds for everybody who pays the price. */
-export const PriceQuestions = ({ run: r }: { run: Schemas["BillingRun"] }) => (r.kind === "bill" ? r.prices.map((p) => <PriceQuestion key={`${p.plan_id} ${p.price_minor}`} run={r} price={p} />) : null);
+/** The prices of plans and extras in a run that are far above what they cost before. One answer holds for everybody who pays the price. */
+export const PriceQuestions = ({ run: r }: { run: Schemas["BillingRun"] }) => (r.kind === "bill" ? r.prices.map((p) => <PriceQuestion key={`${p.about_id} ${p.price_minor}`} run={r} price={p} />) : null);
 
 function PriceQuestion({ run: r, price: p }: { run: Schemas["BillingRun"]; price: Schemas["PriceQuestion"] }) {
   const can = useCan(r.club_id), zone = useZone(r.club_id), price = money(p.price_minor, r.currency);
   const say = useDo(
-    (is_right: boolean, key) => ask(api.POST("/v1/billing/runs/{id}/prices", { params: { path: { id: r.id } }, headers: key, body: { plan_id: p.plan_id, price_minor: p.price_minor, is_right } })),
-    (now) => toast(now.prices.some((x) => x.plan_id === p.plan_id && x.price_minor === p.price_minor) ? "Nobody is billed at this price. Correct it, and Harbor bills them by itself." : "Confirmed. Harbor bills them by itself."),
+    (is_right: boolean, key) => ask(api.POST("/v1/billing/runs/{id}/prices", { params: { path: { id: r.id } }, headers: key, body: { about_id: p.about_id, price_minor: p.price_minor, is_right } })),
+    (now) => toast(now.prices.some((x) => x.about_id === p.about_id && x.price_minor === p.price_minor) ? "Nobody is billed at this price. Undo it on the page of each member." : "Confirmed. Harbor bills them by itself."),
   );
   const send = (is_right: boolean) => () => { if (!say.isPending) say.mutate(is_right); };
-  const title = `${p.plan} ${p.was_minor ? `went from ${money(p.was_minor, r.currency)} to ${price}` : `costs ${price}`} at ${many(p.members, "member")}. ${p.wrong_by ? "The price is wrong." : "Is that right?"}`;
+  const title = `${p.name} ${p.was_minor ? `went from ${money(p.was_minor, r.currency)} to ${price}` : `costs ${price}`} at ${many(p.members, "member")}. ${p.wrong_by ? "The price is wrong." : "Is that right?"}`;
   return (
     <Now problem title={title} action={can("billing.write") && <>{!p.wrong_by && <Button busy={say.isPending} onClick={send(false)}>No</Button>}<Button kind="main" busy={say.isPending} onClick={send(true)}>{p.wrong_by ? "It is right" : "Yes"}</Button></>}>
       <p>{p.first_day && `From ${date(p.first_day)}. `}{p.changed_by && `Changed by ${p.changed_by}${p.changed_at && zone ? ` on ${momentIn(p.changed_at, zone)}` : ""}.`}</p>
-      <p>{p.wrong_by ? `${p.wrong_by} said so. They are billed once the price is corrected.` : "They are not billed until somebody answers. Everybody else is."}</p>
+      <p>{p.wrong_by ? `${p.wrong_by} said so, and nobody is billed at this price. Undo it on the page of each member, one at a time. Harbor bills whoever is corrected the next day.` : "They are not billed until somebody answers. Everybody else is."}</p>
+      {p.wrong_by && <p><Link className="link" to={`/billing/${r.id}?about=${p.about_id}#payers`}>Show {p.members === 1 ? "the member" : `these ${count(p.members)} members`}</Link></p>}
       <Wrong error={say.error} />
       <WhoCan to="answer" needs={["billing.write"]} club={r.club_id} />
     </Now>

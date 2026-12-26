@@ -51,6 +51,8 @@ pub struct Owed {
     pub gap: bool,
     /// Another club has not billed its days before these yet.
     waits: bool,
+    /// How often the plan itself is paid.
+    pub(super) plan_cadence: Cadence,
     /// Each price it had by the last of these days, with the day it began.
     pub(super) prices: Vec<(NaiveDate, i64)>,
     /// The days of prices for a while, which are lower than the one under them.
@@ -267,6 +269,7 @@ fn blank(k: &Known, names: &HashMap<Uuid, String>, what: For, cadence: Cadence, 
         plans: life.terms.iter().map(|t| (t.plan_id, t.plan.clone())).collect(),
         gap: false,
         waits: false,
+        plan_cadence: term.cadence,
         prices: life.prices.iter().filter(|p| p.from <= to).map(|p| (p.from, p.amount_minor)).collect(),
         for_a_while: life.extras.iter().map(|p| (p.from, p.to)).collect(),
     }

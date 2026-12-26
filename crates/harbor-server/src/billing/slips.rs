@@ -7,16 +7,17 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
-use harbor_core::membership::Item;
+use harbor_core::membership::{Cadence, Item};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::by_itself;
 use super::owed::{For, Owed};
 use super::runs;
-use super::settings::Club;
+use super::settings::{self, Club};
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::catalog;
@@ -32,24 +33,30 @@ const ENOUGH: usize = 4;
 pub(super) const SLIPS: &str = "'{large,raised}'";
 pub(super) const NOTE: &str = "This is far more than usual, so nobody is charged until a person has confirmed the amount.";
 
-pub(super) const WRONG: &str = "A person said that this price is wrong. Harbor bills them by itself once it is corrected.";
+/// They were confirmed while another run was open.
+const AFTER: &str = "A person confirmed the amount. Harbor bills them by itself once the run that is open now is over.";
+const NEXT: &str = "A person confirmed the amount. The next billing run bills them.";
+pub(super) const WRONG: &str = "A person said that this price is wrong. Undo it on the page of the member, and Harbor bills them by itself.";
 
-/// A price far above what the plan cost before, or above what this person paid.
+/// The price of a plan or of an extra that is far above what it cost before, or above what this person paid.
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct RaisedPrice {
     pub membership_id: Uuid,
-    pub plan_id: Uuid,
-    pub plan: String,
+    /// The plan, or the extra by its name and how often it is paid.
+    pub about_id: Uuid,
+    /// The membership, or the extra of this one membership.
+    pub own_id: Uuid,
+    pub name: String,
     /// The price for a whole period.
     pub price_minor: i64,
     /// What they were last billed at.
     pub was_minor: Option<i64>,
-    /// What the plan cost others before.
-    pub plan_minor: Option<i64>,
+    /// What it cost others before.
+    pub usual_minor: Option<i64>,
     /// The first day of the price.
     pub from: Option<NaiveDate>,
-    /// It is the price of the plan, so one answer holds for everybody who pays it.
-    pub whole_plan: bool,
+    /// One answer holds for everybody who pays this price.
+    pub for_all: bool,
     /// Who changed it. None when it is from the day they joined.
     pub changed_by: Option<String>,
     pub changed_at: Option<DateTime<Utc>>,
@@ -58,9 +65,9 @@ pub struct RaisedPrice {
 /// The prices of a month that are far too high.
 #[derive(Default)]
 pub(super) struct Found {
-    /// The ones nobody has said yes to.
-    pub open: HashMap<Uuid, RaisedPrice>,
-    /// The prices of those a person said yes to.
+    /// The ones nobody has said yes to, by their membership.
+    pub open: HashMap<Uuid, Vec<RaisedPrice>>,
+    /// The sum of those a person said yes to.
     pub settled: HashMap<Uuid, i64>,
 }
 
@@ -112,8 +119,18 @@ fn middle(mut all: Vec<i64>) -> i64 {
     all[(all.len() - 1) / 2]
 }
 
-/// Finds the prices of a month that are far above what the plan cost before, or above what the member was last billed at.
+fn far(price: i64, from: Option<i64>) -> bool {
+    from.is_some_and(|f| f > 0 && price > f.saturating_mul(TIMES))
+}
+
+/// Finds the prices of a month that are far above what the plan or the extra cost before, or above what the member was last billed at.
 pub(super) async fn raised(db: &mut PgConnection, club: &Club, now: &[Owed], last: NaiveDate) -> Result<Found> {
+    let mut out = plans(db, club, now, last).await?;
+    extras(db, club, now, last, &mut out).await?;
+    Ok(out)
+}
+
+async fn plans(db: &mut PgConnection, club: &Club, now: &[Owed], last: NaiveDate) -> Result<Found> {
     let mut prices: HashMap<Uuid, (&Owed, i64)> = HashMap::new();
     for o in now.iter().filter(|o| o.what == For::Plan) {
         // The highest of the month, since a price that was corrected later still counts for the days before.
@@ -126,7 +143,8 @@ pub(super) async fn raised(db: &mut PgConnection, club: &Club, now: &[Owed], las
     for p in paid.values() {
         by_plan.entry(p.plan_id).or_default().push(p.minor);
     }
-    // What the one in the middle paid is what the plan cost before.
+    // What the one in the middle paid is what the plan cost before. A few of them count only when the list is not lower.
+    let few: HashMap<Uuid, i64> = by_plan.iter().map(|(plan, all)| (*plan, middle(all.clone()))).filter(|(_, m)| *m > 0).collect();
     let before: HashMap<Uuid, i64> =
         by_plan.into_iter().filter(|(_, all)| all.len() >= ENOUGH).map(|(plan, all)| (plan, middle(all))).filter(|(_, middle)| *middle > 0).collect();
     let mut today: HashMap<Uuid, Vec<i64>> = HashMap::new();
@@ -137,8 +155,8 @@ pub(super) async fn raised(db: &mut PgConnection, club: &Club, now: &[Owed], las
     let listed = |plan: Uuid| shelf.standing_price(plan).and_then(|v| v.money("amount")).filter(|(a, c)| *c == club.currency && *a > 0).map(|(a, _)| a);
     // A plan nobody was billed for yet is held against what the others in it pay, and one with few members against its list price.
     let others = |plan: Uuid| today.get(&plan).filter(|all| all.len() >= ENOUGH).map(|all| middle(all.clone())).filter(|m| *m > 0);
-    let cost_of = |plan: Uuid| before.get(&plan).copied().or_else(|| others(plan)).or_else(|| listed(plan));
-    let far = |price: i64, from: Option<i64>| from.is_some_and(|f| f > 0 && price > f.saturating_mul(TIMES));
+    let of_few = |plan: Uuid| few.get(&plan).map(|m| listed(plan).map_or(*m, |l| l.min(*m)));
+    let cost_of = |plan: Uuid| before.get(&plan).copied().or_else(|| of_few(plan)).or_else(|| others(plan)).or_else(|| listed(plan));
     let mut found: HashMap<Uuid, (&Owed, i64, Option<i64>, Option<i64>)> = HashMap::new();
     for (id, (o, price)) in &prices {
         let was = paid.get(id).filter(|p| p.plan_id == o.plan_id).map(|p| p.minor);
@@ -180,25 +198,184 @@ pub(super) async fn raised(db: &mut PgConnection, club: &Club, now: &[Owed], las
     let mut out = Found::default();
     for (id, (o, price, was, cost)) in found {
         if said.iter().any(|(about, amount)| *about == id && price <= *amount || *about == o.plan_id && price == *amount) {
-            out.settled.insert(id, price);
+            *out.settled.entry(id).or_default() += price;
             continue;
         }
         let (changed_by, changed_at, with_plan) = who.get(&id).map_or((None, None, false), |w| (w.1.clone(), w.2, w.3));
         let one = RaisedPrice {
             membership_id: id,
-            plan_id: o.plan_id,
-            plan: o.plan.clone(),
+            about_id: o.plan_id,
+            own_id: id,
+            name: o.plan.clone(),
             price_minor: price,
             was_minor: was,
-            plan_minor: cost,
+            usual_minor: cost,
             from: begins(o, price),
-            whole_plan: with_plan || listed(o.plan_id) == Some(price) || same[&(o.plan_id, price)] > 1,
+            for_all: with_plan || listed(o.plan_id) == Some(price) || same[&(o.plan_id, price)] > 1,
             changed_by,
             changed_at,
         };
-        out.open.insert(id, one);
+        out.open.entry(id).or_default().push(one);
     }
     Ok(out)
+}
+
+/// An extra has no price in a list, so its name and how often it is paid say what is the same one.
+type Named = (String, &'static str);
+
+fn named(name: &str, cadence: Cadence) -> Named {
+    let how = match cadence {
+        Cadence::Once => "once",
+        Cadence::Monthly => "monthly",
+        Cadence::Yearly => "yearly",
+    };
+    (name.trim().to_lowercase(), how)
+}
+
+fn id_of((name, cadence): &Named) -> Uuid {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(format!("extra {cadence} {name}").as_bytes());
+    let mut id = [0; 16];
+    id.copy_from_slice(&hash[..16]);
+    Uuid::new_v8(id)
+}
+
+struct Extra<'a> {
+    of: &'a Owed,
+    id: Uuid,
+    name: &'a str,
+    key: Named,
+    price: i64,
+}
+
+/// What each membership at the club was last billed for the extras with these names, and how often each is paid.
+async fn paid_for_extras(db: &mut PgConnection, club: Uuid, names: &[String], last: NaiveDate) -> Result<HashMap<(Uuid, Named), i64>> {
+    let rows: Vec<(Uuid, String, String, i64)> = sqlx::query_as(
+        "SELECT DISTINCT ON (membership_id, lower(name), cadence) membership_id, name, cadence, minor FROM (
+           SELECT d.membership_id, btrim(x ->> 'name') AS name, coalesce(a.cadence, c.details ->> 'cadence') AS cadence, (x ->> 'whole_minor')::bigint AS minor, (x ->> 'to')::date AS day
+           FROM memberships.membership m JOIN billing.billed_days d ON d.membership_id = m.id AND d.addon_id IS NOT NULL AND d.billed_by = 'harbor' AND d.last_day > $3::date - 800
+             CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(d.made_of) = 'array' THEN d.made_of ELSE '[]' END) x
+             LEFT JOIN memberships.membership_addon a ON a.id = d.addon_id
+             LEFT JOIN memberships.membership_change c ON c.membership_id = d.membership_id AND c.kind = 'add_addon' AND c.details ->> 'addon_id' = d.addon_id::text
+           WHERE m.club_id = $1 AND lower(btrim(x ->> 'name')) = ANY($2) AND x ->> 'what' = 'priced' AND coalesce(a.cadence, c.details ->> 'cadence') IS NOT NULL
+           UNION ALL
+           SELECT a.membership_id, btrim(a.name), a.cadence, a.amount_minor, billing.harbor_from(m.id) - 1
+           FROM memberships.membership_addon a JOIN memberships.membership m ON m.id = a.membership_id
+           WHERE m.club_id = $1 AND lower(btrim(a.name)) = ANY($2) AND a.starts_on < billing.harbor_from(m.id)) p
+         ORDER BY membership_id, lower(name), cadence, day DESC",
+    )
+    .bind(club)
+    .bind(names)
+    .bind(last)
+    .fetch_all(db)
+    .await?;
+    let cadence = |c: &str| match c {
+        "once" => Cadence::Once,
+        "yearly" => Cadence::Yearly,
+        _ => Cadence::Monthly,
+    };
+    Ok(rows.into_iter().map(|(id, name, how, minor)| ((id, named(&name, cadence(&how))), minor)).collect())
+}
+
+/// The first extra of its name, against what the plan of the member costs. Without a price of the plan nothing says whether it is right.
+fn too_much(o: &Owed, price: i64) -> bool {
+    let plan = o.prices.iter().max_by_key(|p| p.0).map_or(0, |p| p.1);
+    let year = match o.plan_cadence {
+        Cadence::Monthly => plan.saturating_mul(12),
+        Cadence::Yearly => plan,
+        Cadence::Once => 0,
+    };
+    match o.cadence {
+        _ if year <= 0 => price > 0,
+        Cadence::Yearly => price > year,
+        _ => price.saturating_mul(12) > year.saturating_mul(TIMES),
+    }
+}
+
+async fn extras(db: &mut PgConnection, club: &Club, now: &[Owed], last: NaiveDate, out: &mut Found) -> Result<()> {
+    let extra = |o: &'_ Owed| -> Option<(Uuid, i64)> {
+        let For::Extra(id) = o.what else { return None };
+        Some((id, o.lines.iter().map(|l| l.whole_minor).max()?))
+    };
+    let mut all: Vec<Extra> = Vec::new();
+    for o in now {
+        let Some((id, price)) = extra(o) else { continue };
+        let name = o.lines.iter().find_map(|l| if let Item::Addon { name, .. } = &l.item { Some(name.as_str()) } else { None });
+        if let Some(name) = name {
+            all.push(Extra { of: o, id, name, key: named(name, o.cadence), price });
+        }
+    }
+    if all.is_empty() {
+        return Ok(());
+    }
+    let mut names: Vec<String> = all.iter().map(|e| e.key.0.clone()).collect();
+    names.sort_unstable();
+    names.dedup();
+    let paid = paid_for_extras(db, club.id, &names, last).await?;
+    let mut before: HashMap<&Named, Vec<i64>> = HashMap::new();
+    for ((_, key), minor) in &paid {
+        before.entry(key).or_default().push(*minor);
+    }
+    let mut today: HashMap<&Named, Vec<i64>> = HashMap::new();
+    for e in &all {
+        today.entry(&e.key).or_default().push(e.price);
+    }
+    let mut found: Vec<(&Extra, Option<i64>, Option<i64>)> = Vec::new();
+    for e in &all {
+        let was = paid.get(&(e.of.membership_id, e.key.clone())).copied();
+        if was.is_some_and(|w| e.price <= w) {
+            continue;
+        }
+        let billed = before.get(&e.key);
+        // One nobody was billed for yet is held against what the others with it pay, and against the plan below.
+        let usual = billed.or_else(|| today.get(&e.key).filter(|all| all.len() > 1)).map(|all| middle(all.clone())).filter(|m| *m > 0);
+        let few = billed.is_none_or(|all| all.len() < ENOUGH);
+        let first = billed.is_none() || usual.is_none();
+        if far(e.price, usual) || first && too_much(e.of, e.price) || far(e.price, was) && (few || usual.is_none_or(|u| e.price > u)) {
+            found.push((e, was, usual));
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<Uuid> = found.iter().map(|f| f.0.id).collect();
+    let about: Vec<Uuid> = found.iter().flat_map(|f| [f.0.id, id_of(&f.0.key)]).collect();
+    let said: Vec<(Uuid, i64)> = sqlx::query_as("SELECT about, amount_minor FROM billing.confirmed WHERE club_id = $1 AND about = ANY($2) AND is_right")
+        .bind(club.id)
+        .bind(&about)
+        .fetch_all(&mut *db)
+        .await?;
+    type Who = (Uuid, Option<String>, DateTime<Utc>, NaiveDate);
+    let who: Vec<Who> = sqlx::query_as(
+        "SELECT (details ->> 'addon_id')::uuid, made_by ->> 'name', made_at, effective_on FROM memberships.membership_change
+         WHERE membership_id = ANY($1) AND kind = 'add_addon' AND (details ->> 'addon_id')::uuid = ANY($2)",
+    )
+    .bind(found.iter().map(|f| f.0.of.membership_id).collect::<Vec<_>>())
+    .bind(&ids)
+    .fetch_all(db)
+    .await?;
+    for (e, was, usual) in found {
+        let about_id = id_of(&e.key);
+        if said.iter().any(|(about, amount)| *about == e.id && e.price <= *amount || *about == about_id && e.price == *amount) {
+            *out.settled.entry(e.of.membership_id).or_default() += e.price;
+            continue;
+        }
+        let by = who.iter().find(|w| w.0 == e.id);
+        out.open.entry(e.of.membership_id).or_default().push(RaisedPrice {
+            membership_id: e.of.membership_id,
+            about_id,
+            own_id: e.id,
+            name: e.name.trim().to_owned(),
+            price_minor: e.price,
+            was_minor: was,
+            usual_minor: usual,
+            from: by.map(|w| w.3),
+            for_all: true,
+            changed_by: by.and_then(|w| w.1.clone()),
+            changed_at: by.map(|w| w.2),
+        });
+    }
+    Ok(())
 }
 
 /// The largest bill a person said is right, for each of these payers.
@@ -207,11 +384,12 @@ pub(super) async fn confirmed(db: &mut PgConnection, club: Uuid, accounts: &[Uui
     Ok(sqlx::query_as(sql).bind(club).bind(accounts).fetch_all(db).await?.into_iter().collect())
 }
 
-/// A price of a plan that is far above what it cost before. One answer holds for everybody who pays it.
+/// The price of a plan or of an extra that is far above what it cost before. One answer holds for everybody who pays it.
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct PriceQuestion {
-    pub plan_id: Uuid,
-    pub plan: String,
+    /// The plan, or the extra by its name and how often it is paid.
+    pub about_id: Uuid,
+    pub name: String,
     pub price_minor: i64,
     /// What it cost before.
     pub was_minor: Option<i64>,
@@ -225,12 +403,12 @@ pub struct PriceQuestion {
 }
 
 pub(super) async fn questions(db: &mut PgConnection, run: Uuid) -> Result<Vec<PriceQuestion>> {
-    let sql = "SELECT (x ->> 'plan_id')::uuid AS plan_id, min(x ->> 'plan') AS plan, (x ->> 'price_minor')::bigint AS price_minor,
-          coalesce(mode() WITHIN GROUP (ORDER BY (x ->> 'was_minor')::bigint), min((x ->> 'plan_minor')::bigint)) AS was_minor, min((x ->> 'from')::date) AS first_day,
+    let sql = "SELECT (x ->> 'about_id')::uuid AS about_id, min(x ->> 'name') AS name, (x ->> 'price_minor')::bigint AS price_minor,
+          coalesce(mode() WITHIN GROUP (ORDER BY (x ->> 'was_minor')::bigint), min((x ->> 'usual_minor')::bigint)) AS was_minor, min((x ->> 'from')::date) AS first_day,
           count(DISTINCT x ->> 'membership_id') AS members, min(x ->> 'changed_by') AS changed_by, min((x ->> 'changed_at')::timestamptz) AS changed_at, min(k.confirmed_by ->> 'name') AS wrong_by
         FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id CROSS JOIN LATERAL jsonb_array_elements(i.raised) x
-        LEFT JOIN billing.confirmed k ON k.club_id = r.club_id AND k.about = (x ->> 'plan_id')::uuid AND k.amount_minor = (x ->> 'price_minor')::bigint AND NOT k.is_right
-        WHERE i.run_id = $1 AND i.confirmed_at IS NULL AND i.state IN ('new', 'held') AND (x ->> 'whole_plan')::boolean
+        LEFT JOIN billing.confirmed k ON k.club_id = r.club_id AND k.about = (x ->> 'about_id')::uuid AND k.amount_minor = (x ->> 'price_minor')::bigint AND NOT k.is_right
+        WHERE i.run_id = $1 AND i.confirmed_at IS NULL AND i.state IN ('new', 'held') AND (x ->> 'for_all')::boolean
           -- Whoever a later run of the month billed is not asked about any more.
           AND NOT EXISTS (SELECT 1 FROM billing.run_item l JOIN billing.run lr ON lr.id = l.run_id WHERE l.account_id = i.account_id AND l.id > i.id AND lr.club_id = r.club_id AND lr.kind = 'bill'
             AND lr.period_start = r.period_start AND l.state NOT IN ('new', 'held', 'gone')) GROUP BY 1, 3 ORDER BY 6 DESC, 2, 3";
@@ -252,12 +430,22 @@ async fn said(tx: &mut PgConnection, club: Uuid, about: &[Uuid], amounts: &[i64]
     Ok(())
 }
 
+/// Holds a run for an answer, in the order a new run and the work on this one take their locks. None when there is no such run.
+async fn hold(tx: &mut PgConnection, run: Uuid) -> Result<Option<Uuid>> {
+    let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.run WHERE id = $1 AND kind = 'bill'").bind(run).fetch_optional(&mut *tx).await?;
+    if let Some(club) = club {
+        by_itself::hold(tx, club).await?;
+        sqlx::query("SELECT id FROM billing.run WHERE id = $1 FOR UPDATE").bind(run).execute(tx).await?;
+    }
+    Ok(club)
+}
+
 /// Lets those go on in a run whose amounts a person has all said yes to. True when the run has to go on for them.
 async fn go_on(tx: &mut PgConnection, club: Uuid, run: Uuid, actor: &Value) -> Result<bool> {
     sqlx::query(
-        "UPDATE billing.run_item i SET confirmed_by = $3, confirmed_at = now(), updated_at = now() WHERE i.run_id = $1 AND i.confirmed_at IS NULL AND i.odd && '{large,raised}'
+        "UPDATE billing.run_item i SET confirmed_by = $3, confirmed_at = now(), updated_at = now() WHERE i.run_id = $1 AND i.confirmed_at IS NULL AND i.state IN ('new', 'held') AND i.odd && '{large,raised}'
            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(i.raised) x WHERE NOT EXISTS (SELECT 1 FROM billing.confirmed k WHERE k.club_id = $2 AND k.is_right
-             AND (k.about = (x ->> 'plan_id')::uuid AND k.amount_minor = (x ->> 'price_minor')::bigint OR k.about = (x ->> 'membership_id')::uuid AND k.amount_minor >= (x ->> 'price_minor')::bigint)))
+             AND (k.about = (x ->> 'about_id')::uuid AND k.amount_minor = (x ->> 'price_minor')::bigint OR k.about = (x ->> 'own_id')::uuid AND k.amount_minor >= (x ->> 'price_minor')::bigint)))
            AND ('large' <> ALL(i.odd) OR EXISTS (SELECT 1 FROM billing.confirmed k WHERE k.club_id = $2 AND k.is_right AND k.about = i.account_id AND k.amount_minor >= i.net_minor))",
     )
     .bind(run)
@@ -266,27 +454,42 @@ async fn go_on(tx: &mut PgConnection, club: Uuid, run: Uuid, actor: &Value) -> R
     .execute(&mut *tx)
     .await?;
     let (state, busy): (String, bool) = sqlx::query_as(
-        "SELECT state, EXISTS (SELECT 1 FROM billing.run WHERE club_id = $2 AND id <> $1 AND kind = 'bill' AND state IN ('previewing', 'ready', 'running', 'paused')) FROM billing.run WHERE id = $1 FOR UPDATE",
+        "SELECT state, EXISTS (SELECT 1 FROM billing.run WHERE club_id = $2 AND id <> $1 AND kind = 'bill' AND state IN ('previewing', 'ready', 'running', 'paused')) FROM billing.run WHERE id = $1",
     )
     .bind(run)
     .bind(club)
     .fetch_one(&mut *tx)
     .await?;
-    if state == "done" && busy {
-        // Another run is open. The daily look bills them after it.
-        sqlx::query("UPDATE billing.by_itself SET looked_at = NULL WHERE club_id = $1").bind(club).execute(tx).await?;
-        return Ok(false);
+    let waits = state == "done" && busy;
+    let mut note = None;
+    if waits {
+        // Another run is open. The daily look bills them after it, at a club Harbor bills by itself.
+        let today = settings::club(tx, club).await?.today;
+        let looks: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM billing.by_itself b JOIN billing.run r ON r.club_id = b.club_id WHERE b.club_id = $1 AND b.bills AND r.id = $2 AND r.period_start = date_trunc('month', $3::date)::date)",
+        )
+        .bind(club)
+        .bind(run)
+        .bind(today)
+        .fetch_one(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE billing.by_itself SET looked_at = NULL WHERE club_id = $1").bind(club).execute(&mut *tx).await?;
+        note = Some(if looks { AFTER } else { NEXT });
     }
     // Payers who share a membership are billed together.
     let free = sqlx::query(
-        "UPDATE billing.run_item SET state = 'new', note = NULL, updated_at = now() WHERE run_id = $1 AND state = 'held' AND note = ANY($2)
+        "UPDATE billing.run_item SET state = CASE WHEN $3::text IS NULL THEN 'new' ELSE state END, note = $3, updated_at = now() WHERE run_id = $1 AND state = 'held' AND note = ANY($2)
            AND group_no NOT IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND odd && '{large,raised}' AND confirmed_at IS NULL)",
     )
     .bind(run)
-    .bind([NOTE, WRONG].as_slice())
+    .bind([NOTE, WRONG, AFTER, NEXT].as_slice())
+    .bind(note)
     .execute(&mut *tx)
     .await?
     .rows_affected();
+    if waits {
+        return Ok(false);
+    }
     if free > 0 && state == "done" {
         runs::goes_to(tx, run, "running", "billing_run.resumed", actor, None).await?;
     }
@@ -295,13 +498,14 @@ async fn go_on(tx: &mut PgConnection, club: Uuid, run: Uuid, actor: &Value) -> R
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct AnswerPrice {
-    pub plan_id: Uuid,
+    /// The `about_id` of the question.
+    pub about_id: Uuid,
     pub price_minor: i64,
     /// False when the price is wrong. Its members are then billed once it is corrected.
     pub is_right: bool,
 }
 
-/// Say whether a price of a plan that is far above what it cost before is right. One answer holds for everybody who pays exactly
+/// Say whether a price of a plan or of an extra that is far above what it cost before is right. One answer holds for everybody who pays exactly
 /// this price at the club. After a yes the run goes on and bills them. Only a person who signed in within the last ten minutes can do this.
 #[utoipa::path(post, path = "/v1/billing/runs/{id}/prices", operation_id = "answerBillingRunPrice", tag = "Billing", params(("id" = Uuid, Path)), request_body = AnswerPrice,
     responses((status = 200, body = runs::BillingRun), (status = 404, body = Problem), (status = 409, body = Problem)))]
@@ -313,16 +517,15 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/runs/{id}/prices"));
     let tx = &mut change.tx;
-    let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.run WHERE id = $1 AND kind = 'bill'").bind(id).fetch_optional(&mut **tx).await?;
-    let club = club.ok_or_else(|| Error::not_found("billing run"))?;
+    let club = hold(tx, id).await?.ok_or_else(|| Error::not_found("billing run"))?;
     for permission in caller.bills_a_club() {
         caller.need_of(permission, club, "billing run")?;
     }
-    let asked = questions(tx, id).await?.into_iter().find(|q| q.plan_id == body.plan_id && q.price_minor == body.price_minor);
+    let asked = questions(tx, id).await?.into_iter().find(|q| q.about_id == body.about_id && q.price_minor == body.price_minor);
     let asked = asked.ok_or_else(|| Error::conflict("Nobody asks about this price here any more."))?;
     let actor = caller.actor();
-    said(tx, club, &[body.plan_id], &[body.price_minor], body.is_right, &actor).await?;
-    let what = json!({ "plan": asked.plan, "price_minor": asked.price_minor, "was_minor": asked.was_minor, "members": asked.members });
+    said(tx, club, &[body.about_id], &[body.price_minor], body.is_right, &actor).await?;
+    let what = json!({ "name": asked.name, "price_minor": asked.price_minor, "was_minor": asked.was_minor, "members": asked.members });
     let done = if body.is_right { "billing_price.confirmed" } else { "billing_price.refused" };
     audit(tx, &actor, done, ("club", club), None, None, Some(what)).await?;
     let mut goes_on = false;
@@ -331,10 +534,10 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     } else {
         sqlx::query(
             "UPDATE billing.run_item SET note = $4, updated_at = now() WHERE run_id = $1 AND state = 'held' AND note = $5
-               AND EXISTS (SELECT 1 FROM jsonb_array_elements(raised) x WHERE (x ->> 'plan_id')::uuid = $2 AND (x ->> 'price_minor')::bigint = $3)",
+               AND EXISTS (SELECT 1 FROM jsonb_array_elements(raised) x WHERE (x ->> 'about_id')::uuid = $2 AND (x ->> 'price_minor')::bigint = $3)",
         )
         .bind(id)
-        .bind(body.plan_id)
+        .bind(body.about_id)
         .bind(body.price_minor)
         .bind(WRONG)
         .bind(NOTE)
@@ -381,19 +584,20 @@ pub async fn confirm(
     let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/runs/{id}/items/{item}/confirm"));
     let tx = &mut change.tx;
-    type Row = (Uuid, Uuid, String, i64, i64, bool, Value, bool);
+    let club = hold(tx, id).await?.ok_or_else(|| Error::not_found("payer"))?;
+    for permission in caller.bills_a_club() {
+        caller.need_of(permission, club, "payer")?;
+    }
+    type Row = (Uuid, String, i64, i64, bool, Value, bool);
     let row: Option<Row> = sqlx::query_as(
-        "SELECT r.club_id, i.account_id, i.state, i.net_minor, i.total_minor, 'large' = ANY(i.odd), i.raised, i.confirmed_at IS NOT NULL
-         FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE i.id = $1 AND r.id = $2 AND r.kind = 'bill' FOR UPDATE OF i",
+        "SELECT i.account_id, i.state, i.net_minor, i.total_minor, 'large' = ANY(i.odd), i.raised, i.confirmed_at IS NOT NULL
+         FROM billing.run_item i WHERE i.id = $1 AND i.run_id = $2 FOR UPDATE",
     )
     .bind(item)
     .bind(id)
     .fetch_optional(&mut **tx)
     .await?;
-    let (club, account, state, net, total, large, raised, already) = row.ok_or_else(|| Error::not_found("payer"))?;
-    for permission in caller.bills_a_club() {
-        caller.need_of(permission, club, "payer")?;
-    }
+    let (account, state, net, total, large, raised, already) = row.ok_or_else(|| Error::not_found("payer"))?;
     let raised: Vec<RaisedPrice> = serde_json::from_value(raised)?;
     if already || !["new", "held"].contains(&state.as_str()) || !(large || !raised.is_empty()) {
         return Err(Error::conflict("There is no amount to confirm here any more."));
@@ -402,7 +606,7 @@ pub async fn confirm(
         return Err(Error::stale());
     }
     let actor = caller.actor();
-    let all = raised.iter().map(|r| (r.membership_id, r.price_minor)).chain(large.then_some((account, net)));
+    let all = raised.iter().map(|r| (r.own_id, r.price_minor)).chain(large.then_some((account, net)));
     let (about, amounts): (Vec<Uuid>, Vec<i64>) = all.unzip();
     said(tx, club, &about, &amounts, true, &actor).await?;
     let goes_on = go_on(tx, club, id, &actor).await?;

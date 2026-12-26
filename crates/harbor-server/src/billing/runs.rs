@@ -609,7 +609,13 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
             continue;
         }
         let bills = priced.total() > 0;
-        let too_high: Vec<RaisedPrice> = d.memberships.iter().filter(|m| d.of(**m, Part::Plan) > 0).filter_map(|m| raised.open.get(m).cloned()).collect();
+        let too_high: Vec<RaisedPrice> = d
+            .memberships
+            .iter()
+            .flat_map(|m| raised.open.get(m).into_iter().flatten())
+            .filter(|r| d.of(r.membership_id, if r.own_id == r.membership_id { Part::Plan } else { Part::Extra }) > 0)
+            .cloned()
+            .collect();
         let odd = [
             ("no_method", bills && p.how == "none"),
             ("expired", bills && p.expired && p.how != "invoice"),
@@ -1515,7 +1521,7 @@ pub struct BillingRun {
     /// By the words on the lines, without tax. All corrections are together under `Corrections`.
     pub by_line: Vec<Tally>,
     pub corrections: RunCorrections,
-    /// Prices of a plan far above what it cost before. `answerBillingRunPrice` answers one for everybody who pays it.
+    /// Prices of a plan or an extra far above what it cost before. `answerBillingRunPrice` answers one for everybody who pays it.
     pub prices: Vec<slips::PriceQuestion>,
 }
 
@@ -1755,6 +1761,8 @@ pub struct ItemFind {
     pub change: Option<String>,
     /// Something odd, as in `odd`. `any` for all of them.
     pub odd: Option<String>,
+    /// Those with a price that is asked about, by the `about_id` of the question.
+    pub about: Option<Uuid>,
     /// Words on a line, as in `by_line`.
     pub line: Option<String>,
     pub search: Option<String>,
@@ -1837,13 +1845,14 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let filter = format!(
         "FROM billing.run_item i JOIN billing.account a ON a.id = i.account_id WHERE i.run_id = $1 AND ($2::text IS NULL OR i.state = $2) AND ($3::text IS NULL OR (i.how = $3 AND i.total_minor > 0))
          AND ($4::text IS NULL OR i.changes @> jsonb_build_array(jsonb_build_object('kind', $4)) OR ($4 = 'none' AND i.changes = '[]')) AND ($5::text IS NULL OR $5 = ANY(i.odd) OR ($5 = 'any' AND i.odd <> '{{}}'))
-         AND ($6::text IS NULL OR i.lines @> jsonb_build_array(jsonb_build_object('description', $6)) OR ($6 = 'Corrections' AND i.lines @> jsonb_build_array(jsonb_build_object('corrects', true)))) AND ($7::text IS NULL OR lower({PAYER}) LIKE $7)"
+         AND ($6::text IS NULL OR i.lines @> jsonb_build_array(jsonb_build_object('description', $6)) OR ($6 = 'Corrections' AND i.lines @> jsonb_build_array(jsonb_build_object('corrects', true)))) AND ($7::text IS NULL OR lower({PAYER}) LIKE $7)
+         AND ($8::uuid IS NULL OR i.raised @> jsonb_build_array(jsonb_build_object('about_id', $8)))"
     );
     let page = format!(
         "SELECT i.id, i.account_id, a.person_id, {PAYER} AS payer, i.state, i.net_minor, i.tax_minor, i.total_minor, i.credit_minor, i.previous_minor, i.currency::text AS currency, i.how,
            (SELECT label FROM billing.payment_method WHERE id = i.method_id) AS method, i.lines, i.changes, i.odd, i.raised, i.confirmed_by ->> 'name' AS confirmed_by, i.confirmed_at, i.invoice_id,
            (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = i.invoice_id) AS invoice, i.credit_note_id, (SELECT id FROM billing.payment WHERE run_item_id = i.id) AS payment_id, i.note
-         {filter} ORDER BY i.total_minor DESC, payer, i.id LIMIT $8 OFFSET $9"
+         {filter} ORDER BY i.total_minor DESC, payer, i.id LIMIT $9 OFFSET $10"
     );
     let items = sqlx::query_as(fixed(page))
         .bind(id)
@@ -1853,13 +1862,23 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .bind(&q.odd)
         .bind(&q.line)
         .bind(&search)
+        .bind(q.about)
         .bind(q.limit.unwrap_or(50).clamp(1, 200))
         .bind(q.offset.unwrap_or(0).max(0))
         .fetch_all(&app.pool)
         .await?;
     let sums = format!("SELECT count(*), coalesce(sum(i.total_minor), 0)::bigint {filter}");
-    let (count, total_minor) =
-        sqlx::query_as(fixed(sums)).bind(id).bind(&q.state).bind(&q.how).bind(&q.change).bind(&q.odd).bind(&q.line).bind(&search).fetch_one(&app.pool).await?;
+    let (count, total_minor) = sqlx::query_as(fixed(sums))
+        .bind(id)
+        .bind(&q.state)
+        .bind(&q.how)
+        .bind(&q.change)
+        .bind(&q.odd)
+        .bind(&q.line)
+        .bind(&search)
+        .bind(q.about)
+        .fetch_one(&app.pool)
+        .await?;
     Ok(Json(ItemPage { items, count, total_minor }))
 }
 

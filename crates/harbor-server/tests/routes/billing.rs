@@ -23,7 +23,7 @@ pub fn routes() -> Vec<Route> {
         ("readBillingRun", May("billing.read", Its), none()),
         ("changeBillingRun", person(Bills(Its)), json!({ "action": "start" })),
         ("confirmBillingRunItem", person(Bills(Its)), json!({ "total_minor": 1 })),
-        ("answerBillingRunPrice", person(Bills(Its)), json!({ "plan_id": NOBODY, "price_minor": 1, "is_right": true })),
+        ("answerBillingRunPrice", person(Bills(Its)), json!({ "about_id": NOBODY, "price_minor": 1, "is_right": true })),
         ("checkBillingRun", May("billing.read", Its), none()),
         ("listBillingRunItems", May("billing.read", Its), none()),
         ("compareBillingRun", Bills(Its), json!({ "file_name": "x", "csv": "x", "with_tax": true })),

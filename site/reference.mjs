@@ -58,7 +58,7 @@ export const REFERENCE = [
       ["previewMembershipChange", "Preview a change", "Returns exactly what a change would do. Nothing is saved."],
       ["changeMembership", "Change a membership", "Makes a change or schedules it. Send the version its preview gave. Only a person can change who pays."],
       ["previewUndo", "Preview an undo", "Returns how the membership goes on without a change, with its next payment. Nothing is saved."],
-      ["undoMembershipChange", "Undo a change", "Undoes a change that has not taken effect yet, one made today, or a price that is on no bill yet. Send the version of the membership. Only a person can change who pays."],
+      ["undoMembershipChange", "Undo a change", "Undoes a change that has not taken effect yet, one made today, or a price or extra that is on no bill yet. Send the version of the membership. Only a person can change who pays."],
     ] },
     { slug: "price-increases", name: "Price increases", object: "Increase", about: "A new price for everyone on a plan, drafted first and then scheduled.", routes: [
       ["listPriceIncreases", "List price increases", "Lists the price increases there are."],
@@ -239,7 +239,7 @@ export const REFERENCE = [
       ["previewBillingRun", "Preview a billing run", "Works out a month without billing anyone. A preview that was not started is replaced by the new one."],
       ["changeBillingRun", "Start or stop a billing run", "Approves, starts, pauses, resumes or drops a run. It needs the version you read, so that no run is started unseen."],
       ["confirmBillingRunItem", "Confirm a high amount", "Says that an amount far above the usual one is right, so that Harbor bills it. Only a person can say so."],
-      ["answerBillingRunPrice", "Answer for a new price", "Says whether a price of a plan that is far above what it cost before is right. One answer holds for everybody who pays it. Only a person can give it."],
+      ["answerBillingRunPrice", "Answer for a new price", "Says whether a price of a plan or an extra that is far above what it cost before is right. One answer holds for everybody who pays it. Only a person can give it."],
       ["listBillingRunItems", "List the payers in a run", "Lists the payers in a run."],
       ["checkBillingRun", "Check a billing run", "Checks a run against every membership of the month: each was billed, had a reason not to be, or is listed."],
       ["listComparisons", "List comparisons", "Lists the comparisons made with a run, newest first."],

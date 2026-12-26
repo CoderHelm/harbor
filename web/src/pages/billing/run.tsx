@@ -265,13 +265,13 @@ function Payers({ run: r }: { run: Run }) {
   const [open, setOpen] = useState<string>();
   const [search, setSearch] = useState("");
   const get = (name: string) => params.get(name) ?? undefined;
-  const query = { state: get("state"), how: get("how"), change: get("change"), odd: get("odd"), line: get("line"), search: search.trim() || undefined, limit: Math.min(shown, 200) };
+  const query = { state: get("state"), how: get("how"), change: get("change"), odd: get("odd"), line: get("line"), about: get("about"), search: search.trim() || undefined, limit: Math.min(shown, 200) };
   const q = useQuery({
     queryKey: ["billing", "items", r.id, r.state === "running" ? r.version : r.state, query], placeholderData: keepPreviousData, refetchInterval: r.state === "running" ? 3000 : false,
     queryFn: () => ask(api.GET("/v1/billing/runs/{id}/items", { params: { path: { id: r.id }, query } })),
   });
   const items = q.data?.items ?? [], one = items.find((i) => i.id === open);
-  const chosen = query.change ? (change[query.change]?.(q.data?.count ?? 0) ?? query.change) : query.odd ? odd[query.odd] : query.how ? how[query.how] : query.line ?? (query.state ? itemWord[query.state] : undefined);
+  const chosen = query.about ? `Asked about: ${r.prices.find((p) => p.about_id === query.about)?.name ?? "a high price"}` : query.change ? (change[query.change]?.(q.data?.count ?? 0) ?? query.change) : query.odd ? odd[query.odd] : query.how ? how[query.how] : query.line ?? (query.state ? itemWord[query.state] : undefined);
   const started = r.state !== "ready" && r.kind === "bill";
   return (
     <div id="payers">
@@ -302,14 +302,14 @@ function Payers({ run: r }: { run: Run }) {
 function Confirm({ item: i, run: r }: { item: Item; run: Run }) {
   const can = useCan(r.club_id), zone = useZone(r.club_id);
   const yes = useDo((_: void, key) => ask(api.POST("/v1/billing/runs/{id}/items/{item}/confirm", { params: { path: { id: r.id, item: i.id } }, headers: key, body: { total_minor: i.total_minor } })), () => toast("Confirmed. Harbor bills it by itself."));
-  const ofPlan = i.raised.find((p) => p.whole_plan);
-  if (!i.confirmed_at && ofPlan && !i.odd.includes("large") && i.raised.every((p) => p.whole_plan)) return <p className="quiet">The price of {ofPlan.plan} is asked about once for everybody who pays it, on top of this run.</p>;
+  const shared = i.raised.find((p) => p.for_all);
+  if (!i.confirmed_at && shared && !i.odd.includes("large") && i.raised.every((p) => p.for_all)) return <p className="quiet">The price of {shared.name} is asked about once for everybody who pays it, on top of this run.</p>;
   if (i.confirmed_at) return <p className="quiet">{i.confirmed_by ?? "Somebody"} confirmed this amount{zone && ` on ${momentIn(i.confirmed_at, zone)}`}.</p>;
   return (
     <div className="part">
       <h3>Is this amount right?</h3>
       <Facts rows={[["This month with tax", money(i.total_minor, i.currency)], ["Last month before tax", money(i.previous_minor, i.currency)]]} />
-      {i.raised.map((p) => <Facts key={p.membership_id} rows={[[p.plan, money(p.price_minor, i.currency)], ["Price before", p.was_minor !== null && p.was_minor !== undefined && money(p.was_minor, i.currency)], ["Usual price", p.plan_minor !== null && p.plan_minor !== undefined && money(p.plan_minor, i.currency)], ["Changed by", p.changed_by && `${p.changed_by}${p.changed_at && zone ? `, ${momentIn(p.changed_at, zone)}` : ""}`]]} />)}
+      {i.raised.map((p) => <Facts key={p.own_id} rows={[[p.name, money(p.price_minor, i.currency)], ["Price before", p.was_minor !== null && p.was_minor !== undefined && money(p.was_minor, i.currency)], ["Usual price", p.usual_minor !== null && p.usual_minor !== undefined && money(p.usual_minor, i.currency)], ["Changed by", p.changed_by && `${p.changed_by}${p.changed_at && zone ? `, ${momentIn(p.changed_at, zone)}` : ""}`]]} />)}
       {can("billing.write") && <p><Button kind="main" busy={yes.isPending} onClick={() => { if (!yes.isPending) yes.mutate(); }}>Confirm {money(i.total_minor, i.currency)}</Button></p>}
       <p className="quiet">If it is wrong, change the price on the membership.</p>
       <Wrong error={yes.error} />

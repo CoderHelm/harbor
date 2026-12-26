@@ -354,7 +354,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
 }
 
 /// Whoever decides, and the regular work, take turns at a club. The settings of the club are what a new run takes first as well.
-async fn hold(tx: &mut PgConnection, club: Uuid) -> Result<()> {
+pub(super) async fn hold(tx: &mut PgConnection, club: Uuid) -> Result<()> {
     settings::club(tx, club).await?;
     sqlx::query("SELECT club_id FROM billing.club_settings WHERE club_id = $1 FOR UPDATE").bind(club).execute(tx).await?;
     Ok(())

@@ -797,12 +797,12 @@ pub(super) async fn tell_state(tx: &mut PgConnection, actor: &Value, r: &Record,
     Ok(())
 }
 
-/// Whether a change can still be taken back: before its day, or on the day it was made. A new price can be until it is on a bill.
+/// Whether a change can still be taken back: before its day, or on the day it was made. A new price or extra can be until it is on a bill.
 pub(super) fn can_undo(r: &Record, c: &store::Stored) -> bool {
     (c.state == "scheduled" && c.effective_on > r.today)
         || (c.state == "done" && store::today_in(&r.row.time_zone, c.made_at) == r.today)
         || (["scheduled", "done"].contains(&c.state.as_str())
-            && matches!(c.details.0, What::Price { .. })
+            && matches!(c.details.0, What::Price { .. } | What::AddAddon { .. })
             && r.row.billed_through.is_none_or(|b| b < c.effective_on))
 }
 
@@ -857,7 +857,7 @@ pub async fn undoing(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     Ok(Json(Undoing { currency: r.row.currency.clone(), outlook: effect::outlook(&r.current(after.life), r.today, next) }))
 }
 
-/// Undo a change that has not taken effect yet, one made today, or a price that is on no bill yet. Needs `If-Match` with the membership's version. Only a person can change who pays.
+/// Undo a change that has not taken effect yet, one made today, or a price or extra that is on no bill yet. Needs `If-Match` with the membership's version. Only a person can change who pays.
 #[utoipa::path(post, path = "/v1/membership-changes/{id}/undo", operation_id = "undoMembershipChange", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = Made), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
