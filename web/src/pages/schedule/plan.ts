@@ -3,7 +3,8 @@ import { clock as shown } from "../../format";
 
 /** What the timetable works out on its own, without asking the server: clock times, what is in the way, where a block goes. */
 
-export type Session = Schemas["ClassSession"];
+/** `closed` is worked out here: the room is held for something else while the class is on. */
+export type Session = Schemas["ClassSession"] & { closed?: true };
 export type Timetable = Schemas["Timetable"];
 
 /** Club times travel as `2030-01-31T18:00` and are never moved into another zone. Minutes since 1970 on that wall clock. */

@@ -16,6 +16,23 @@ export function useKept<A = void, R = unknown>(send: (what: A, key: Key) => Prom
   });
 }
 
+/** The same for many changes that go one after another. Each has a key of its own under its id, and keeps it until Harbor has answered that one. */
+export function useKeptEach() {
+  const keys = useRef(new Map<string, Key>());
+  return useCallback(async <R,>(id: string, send: (key: Key) => Promise<R>): Promise<R> => {
+    const key = keys.current.get(id) ?? once();
+    keys.current.set(id, key);
+    try {
+      const made = await send(key);
+      keys.current.delete(id);
+      return made;
+    } catch (e) {
+      if (spent(e)) keys.current.delete(id);
+      throw e;
+    }
+  }, []);
+}
+
 /** Kept once the page goes away. Whatever waits for an answer before it sends stops waiting then, or it is never sent. */
 export function useGone() {
   const [gone] = useState(() => { let say = () => {}; const kept = new Promise<undefined>((is) => { say = () => is(undefined); }); return { kept, say }; });

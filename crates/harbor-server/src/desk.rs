@@ -14,7 +14,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::access::{AtClub, Club, Found, at_desk, facts, may_enter, read, rule, who};
+use crate::access::{AtClub, Club, Found, at_desk, facts, may_enter, member_of, read, rule, who};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::desk::{HOLD, why_not};
@@ -116,6 +116,8 @@ pub struct DeskCard {
     /// Changes when the photo does. Empty when there is none.
     pub photo: Option<i32>,
     pub decision: EntryDecision,
+    /// The plans by which they pay a member's price here today. Empty when they pay the usual one.
+    pub member_of: Vec<Uuid>,
     pub todos: Vec<Todo>,
     pub household: Vec<AtHome>,
     pub payers: Vec<Payer>,
@@ -303,6 +305,7 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         joined_on: who.joined_on,
         photo: who.photo,
         decision,
+        member_of: member_of(&mut *db, person, club).await?,
         todos,
         household,
         payers,
