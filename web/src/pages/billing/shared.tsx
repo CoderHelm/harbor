@@ -88,7 +88,7 @@ export function Sure({ title, children, button, busy, error, blue, onYes, onClos
 export type Besides = { even_if_open?: boolean; open_reason?: string };
 const beside: Record<string, { title: string; twice: string }> = {
   no_final_answer: { title: "An earlier payment has no answer yet", twice: "If it was paid after all, they have paid twice and it has to be given back." },
-  page_open: { title: "They can still pay on a page", twice: "If the member also pays on the page, they pay twice and it has to be given back." },
+  page_open: { title: "A payment on a page can still come", twice: "If it comes as well, they have paid twice and it has to be given back." },
   with_bank: { title: "The bank already has this", twice: "If the bank pays the debit as well, they pay twice and it has to be given back." },
 };
 /** Whether other money was refused because of a payment that can still come. */
