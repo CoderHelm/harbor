@@ -717,7 +717,7 @@ async fn an_old_payment_is_given_back_through_adyen_once(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_card_that_vanished_is_a_debt_and_not_a_second_try(pool: PgPool) {
+async fn a_card_that_vanished_waits_for_a_person_and_is_not_tried_twice(pool: PgPool) {
     let m = moved(app(pool), files(2), 2).await;
     m.proved().await;
     assert_eq!(m.take_over().await.status, StatusCode::OK);
@@ -730,7 +730,12 @@ async fn a_card_that_vanished_is_a_debt_and_not_a_second_try(pool: PgPool) {
     m.bill(run).await;
     assert_eq!(m.fake.taken().len(), 1);
     assert_eq!(m.texts("SELECT state FROM billing.payment ORDER BY 1").await, ["missed", "paid"]);
-    assert_eq!(m.number("SELECT count(*) FROM billing.debt_case WHERE state = 'open'").await, 1);
+    let debts = "SELECT count(*) FROM billing.debt_case WHERE state = 'open'";
+    assert_eq!(m.number(debts).await, 0, "no bank said no, so a person looks first");
+    let waits = m.texts("SELECT payment_id::text FROM billing.payment_failure WHERE kind = 'refused' AND next = 'person' AND lifted_at IS NULL").await;
+    assert_eq!(waits.len(), 1);
+    m.done("POST", &format!("/v1/billing/failures/{}", waits[0]), json!({ "action": "ask_for_card", "reason": "The card is gone at the provider" })).await;
+    assert_eq!((m.number(debts).await, m.fake.taken().len()), (1, 1));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
