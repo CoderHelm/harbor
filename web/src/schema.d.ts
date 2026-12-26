@@ -11403,7 +11403,8 @@ export interface components {
         Decide: {
             /**
              * @description `allow` to charge this way to pay again. For a payment the provider could not collect at first,
-             *     `collected` when it did after all, or `not_collected` when it will not try again.
+             *     `collected` when it did after all, or `not_collected` when it will not try again. For a dispute with `no_end`,
+             *     `won` or `lost`, as it stands at the provider.
              */
             action: string;
             /** @description For `not_collected` within ten days: the provider said that it will not try again. */
@@ -12166,6 +12167,16 @@ export interface components {
             missing_since?: string | null;
             /** @description `again`, `nobodys_fault`, `link`, `rest`, `person`, `another` or `stop`. */
             next: string;
+            /**
+             * @description Set when the provider should have said how a dispute ended and has not: `ended` when the time to answer is over,
+             *     `answered` when it was answered long ago, or `open` when neither is known.
+             */
+            no_end?: string | null;
+            /**
+             * Format: date-time
+             * @description The day the time to answer ended, the dispute was answered, or it was opened.
+             */
+            no_end_since?: string | null;
             payer?: string | null;
             /** Format: uuid */
             payment_id: string;

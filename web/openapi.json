@@ -55880,7 +55880,7 @@
         "properties": {
           "action": {
             "type": "string",
-            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again."
+            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again. For a dispute with `no_end`,\n`won` or `lost`, as it stands at the provider."
           },
           "provider_says_final": {
             "type": "boolean",
@@ -57933,6 +57933,21 @@
           "next": {
             "type": "string",
             "description": "`again`, `nobodys_fault`, `link`, `rest`, `person`, `another` or `stop`."
+          },
+          "no_end": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the provider should have said how a dispute ended and has not: `ended` when the time to answer is over,\n`answered` when it was answered long ago, or `open` when neither is known."
+          },
+          "no_end_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The day the time to answer ended, the dispute was answered, or it was opened."
           },
           "payer": {
             "type": [
