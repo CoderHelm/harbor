@@ -5,7 +5,7 @@ import api, { ask, Failure, type Schemas, sure } from "../api";
 import { useKept } from "../kept";
 import { ago, count, date, local, many, money, size } from "../format";
 import { DEMO, InventedFiles, NoRealPeople } from "./demo";
-import { may, useSession } from "../session";
+import { everywhere, takesAll, useSession } from "../session";
 import { Match } from "./match";
 import { Moves } from "./moving/list";
 import { useMoves } from "./moving/use";
@@ -21,7 +21,7 @@ const words: Record<string, string> = { receiving: "Not finished", checking: "Ch
 
 export function MoveData() {
   const session = useSession().data;
-  const [bring, take] = [may(session, ["imports.run"]), may(session, ["export.read"])];
+  const [bring, take] = [everywhere(session, "imports.run"), takesAll(session)];
   const imports = useQuery({ enabled: bring, queryKey: ["imports"], queryFn: () => ask(api.GET("/v1/imports")), refetchInterval: (q) => (q.state.data?.some((i) => ["checking", "loading"].includes(i.state)) ? 2000 : false) });
   return (
     <Page title="Move data" about="Bring your data in from another system, or take all of it out.">

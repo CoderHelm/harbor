@@ -44,6 +44,28 @@ test("an export of nothing cannot be started", async ({ page }) => {
   await expect(page.getByRole("dialog").getByRole("button", { name: "Export", exact: true })).toBeDisabled();
 });
 
+test("the copy of everything is offered only to whom it opens", async ({ page }) => {
+  await world(page);
+  let held: Record<string, string[] | null> = {};
+  await page.route("**/v1/session", (r) => r.fulfill(said({ id: "staff-1", kind: "staff", name: "Nora Whitfield", email: "nora@example.com", expires_at: null, idle_minutes: null, proved_until: null, team: null, way: null, permissions: { "people.read": null, ...held } })));
+  await page.route("**/v1/imports", (r) => r.fulfill(said([])));
+  await page.route("**/v1/moves", (r) => r.fulfill(said([])));
+  const everywhere = null, one = ["club-0-3"], copy = page.getByRole("button", { name: "Make a copy" });
+  const open = async (rights: typeof held) => { held = rights; await page.goto("/move"); await expect(page.getByRole("heading", { level: 1 })).toBeVisible(); };
+  await open({ "export.read": everywhere, "settings.manage": everywhere });
+  await expect(copy).toBeVisible();
+  // Whoever moves data in finds the page, and no copy on it.
+  await open({ "imports.run": everywhere, "export.read": everywhere });
+  await expect(page.getByRole("heading", { name: "Bring data in" })).toBeVisible();
+  await expect(copy).toHaveCount(0);
+  const tooLittle: (typeof held)[] = [{ "export.read": everywhere }, { "export.read": one, "settings.manage": everywhere }, { "export.read": everywhere, "settings.manage": one }];
+  for (const rights of tooLittle) {
+    await open(rights);
+    await expect(page.getByRole("heading", { level: 1, name: "Move data" })).toHaveCount(0);
+    await expect(copy).toHaveCount(0);
+  }
+});
+
 test("running work shows how far it is, the file and what went wrong", async ({ page }) => {
   await world(page);
   await page.goto("/members");

@@ -1109,6 +1109,7 @@ pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at))
 /// The changed rows in the import format, for a system that can load it.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/changes.zip", operation_id = "changesBackFile", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "application/zip", body = Vec<u8>)))]
 pub async fn changes_file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.may_take_all()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "export.read", id).await?;
     turn(&mut db, id, at).await?;

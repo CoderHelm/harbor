@@ -110,11 +110,12 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   const [saving, setSaving] = useState(false);
   const asked = where.length > 0 || search !== "", keeps = kinds ? [...always.filter((h) => h.startsWith(ofKind)), ...where] : where;
   const [taking, setTaking] = useState(false), [changing, setChanging] = useState<"name" | "remove">();
-  const shares = everywhere(session, "settings.manage");
+  const shares = everywhere(session, "settings.manage"), exportsAt = session?.permissions["export.read"];
+  const exports = Array.isArray(can) && can.includes("export") && (exportsAt === null || scope.clubs.some((c) => exportsAt?.includes(c.id)));
   const its = Array.isArray(saved.data) ? saved.data.find((v) => v.id === view.id) : undefined, changes = its && (its.shared ? shares : its.mine);
   const without = !own && its?.left_out?.length ? its.left_out.map((f) => fields.find((x) => x.key === f)?.name ?? f).join(", ") : "";
   const tools = [
-    ...(Array.isArray(can) && can.includes("export") && Array.isArray(saved.data) ? [{ name: "Export these rows", do: () => setTaking(true) }] : []), { name: "Print these rows", do: () => window.print() },
+    ...(exports && Array.isArray(saved.data) ? [{ name: "Export these rows", do: () => setTaking(true) }] : []), { name: "Print these rows", do: () => window.print() },
     { name: "Copy a link to this list", do: () => void navigator.clipboard.writeText(window.location.href).then(() => toast("Copied.")) },
     ...(changes ? [{ name: `Rename or change ${its.name}`, line: true, do: () => setChanging("name") }, { name: `Remove ${its.name}`, do: () => setChanging("remove") }] : []),
     ...more.map((m, i) => ({ ...m, line: i === 0 })),

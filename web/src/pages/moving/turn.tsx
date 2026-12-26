@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { useClub } from "../../club";
 import { ago, count, date, many, money } from "../../format";
+import { takesAll, useSession } from "../../session";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
 import { failure, match, type Move, other, type Turn, underWay, useDo, wait } from "./use";
@@ -234,6 +235,7 @@ const debts = "debts";
 const byHand = (c: Change) => c.file.startsWith("class_") || c.file === "membership_changes";
 
 function Changes({ move: m, turn: t }: { move: Move; turn: Turn }) {
+  const session = useSession().data;
   const q = useQuery({ queryKey: ["move", m.id, "changes", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/changes", { params: { path: { id: m.id, turn: t.id } } })) });
   const [numbering, setNumbering] = useState<Change>();
   const settle = useDo(({ c, state, source_key }: { c: Change; state: string; source_key?: string }, key) => ask(api.PUT("/v1/moves/{id}/changes/{change}", { params: { path: { id: m.id, change: c.id } }, headers: { ...key, ...match(c.version) }, body: { state, source_key } })), () => setNumbering(undefined));
@@ -244,7 +246,7 @@ function Changes({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const kinds: Record<string, string> = { added: "New", changed: "Changed", removed: "Taken out" };
   const open = all.filter((c) => c.state === "open").length;
   return (
-    <Section title="Changed in Harbor" aside={all.length > 0 && <><a href={`/v1/moves/${m.id}/turns/${t.id}/changes.csv`} download>Download the list</a><a href={`/v1/moves/${m.id}/turns/${t.id}/changes.zip`} download>As files</a></>}>
+    <Section title="Changed in Harbor" aside={all.length > 0 && <><a href={`/v1/moves/${m.id}/turns/${t.id}/changes.csv`} download>Download the list</a>{takesAll(session) && <a href={`/v1/moves/${m.id}/turns/${t.id}/changes.zip`} download>As files</a>}</>}>
       {!all.length ? <p className="quiet">Nothing was changed in Harbor while it ran this.</p> : (
         <>
           <p>{open ? `${many(open, "change is", "changes are")} not in your current system yet. Type each in there. Harbor ticks it when the next export has it, and no export writes over it before.` : "Every change is dealt with."}</p>

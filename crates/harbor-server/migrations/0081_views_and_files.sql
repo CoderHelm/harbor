@@ -50,3 +50,9 @@ CREATE INDEX long_job_mine ON platform.long_job (asked_by, created_at);
 CREATE INDEX long_job_open ON platform.long_job (beat_at) WHERE state IN ('waiting', 'running');
 -- When a copy of everything was last fetched, and with which key.
 CREATE INDEX audit_log_copies ON platform.audit_log ((actor ->> 'id'), occurred_at) WHERE action = 'export.fetched';
+
+-- Whoever runs a club needs its lists in a spreadsheet. Where nobody works yet the role begins with that. Everywhere else somebody is asked.
+UPDATE platform.role SET permissions = permissions || '{export.read}'
+WHERE name = 'Club manager' AND NOT everything AND NOT 'export.read' = ANY(permissions) AND NOT EXISTS (SELECT 1 FROM platform.staff_user);
+UPDATE platform.role SET offered = offered || '{export.read}', version = version + 1, updated_at = now()
+WHERE name = 'Club manager' AND NOT everything AND NOT 'export.read' = ANY(permissions);

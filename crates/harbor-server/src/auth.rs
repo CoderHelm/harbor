@@ -288,6 +288,13 @@ impl Caller {
         }
     }
 
+    /// For taking everything out. `export.read` alone is for the lists of the clubs somebody works at, so a person needs
+    /// `settings.manage` as well. A key has it only to take everything out.
+    pub fn may_take_all(&self) -> Result<()> {
+        self.need("export.read")?;
+        if matches!(self, Caller::Key { .. }) { Ok(()) } else { self.need("settings.manage") }
+    }
+
     /// Refuses whoever was let in to help. They look, and change nothing, whatever permission a change asks for.
     pub fn may_change(&self) -> Result<()> {
         if self.access().helps { Err(Error::forbidden("Whoever is let in to help can look and change nothing.")) } else { Ok(()) }

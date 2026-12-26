@@ -143,7 +143,7 @@ pub struct Export {
 /// Write everything out as a zip in the import format.
 #[utoipa::path(post, path = "/v1/exports", operation_id = "startExport", tag = "Moving data", responses((status = 202, body = Export)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) -> Result<Answer> {
-    caller.need("export.read")?;
+    caller.may_take_all()?;
     caller.just_proved()?;
     let mut change = match change::begin(&app, &caller, &headers, &json!({}), "POST /v1/exports").await? {
         Begin::New(change) => change,
@@ -169,7 +169,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) 
 
 #[utoipa::path(get, path = "/v1/exports/{id}", operation_id = "readExport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Export), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Export>> {
-    caller.need("export.read")?;
+    caller.may_take_all()?;
     let r = sqlx::query("SELECT * FROM platform.export WHERE id = $1").bind(id).fetch_optional(&app.pool).await?.ok_or_else(|| Error::not_found("export"))?;
     let ready = r.get::<String, _>("state") == "done" && r.get::<Option<DateTime<Utc>>, _>("file_removed_at").is_none();
     Ok(Json(Export {
@@ -184,7 +184,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 
 /// Where the zip lies, and what it is called, for a key or for somebody who proved who they are a moment ago.
 async fn zip(app: &App, caller: &Caller, id: Uuid) -> Result<(String, String)> {
-    caller.need("export.read")?;
+    caller.may_take_all()?;
     caller.just_proved()?;
     let key: Option<String> = sqlx::query_scalar("SELECT object_key FROM platform.export WHERE id = $1 AND state = 'done' AND file_removed_at IS NULL")
         .bind(id)

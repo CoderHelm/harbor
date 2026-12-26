@@ -173,7 +173,11 @@ async fn an_update_leaves_everybody_what_they_could_do(pool: PgPool) {
     }
     let offered: Vec<(String, Vec<String>)> =
         sqlx::query_as("SELECT name, offered FROM platform.role WHERE offered <> '{}' ORDER BY name").fetch_all(&pool).await.unwrap();
-    assert_eq!(offered, [("Front desk".to_string(), vec!["memberships.sell".to_string()]), ("Schedule manager".to_string(), vec!["reports.read".to_string()])]);
+    let offered: Vec<_> = offered.iter().map(|(name, more)| (name.as_str(), more.join(" "))).collect();
+    assert_eq!(
+        offered,
+        [("Club manager", "export.read".to_string()), ("Front desk", "memberships.sell".to_string()), ("Schedule manager", "reports.read".to_string())]
+    );
     let away: Vec<(String, String)> =
         sqlx::query_as("SELECT name, array_to_string(offered_away, ' ') FROM platform.role WHERE offered_away <> '{}' ORDER BY name")
             .fetch_all(&pool)
@@ -216,6 +220,8 @@ async fn a_new_organization_begins_with_a_desk_that_sells(pool: PgPool) {
     }
     let reports: BTreeSet<&str> = has.iter().filter(|(_, may)| may.contains("reports.read")).map(|(name, _)| name.as_str()).collect();
     assert_eq!(reports, BTreeSet::from(["role Club manager", "role Finance", "role Schedule manager"]));
+    let exports: Vec<&str> = has.iter().filter(|(_, may)| may.contains("export.read")).map(|(name, _)| name.as_str()).collect();
+    assert_eq!(exports, ["role Club manager"]);
     let offered: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.role WHERE offered <> '{}' OR offered_away <> '{}'").fetch_one(&pool).await.unwrap();
     assert_eq!(offered, 0);
 }
