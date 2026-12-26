@@ -52098,7 +52098,7 @@
           "unit_minor": {
             "type": "integer",
             "format": "int64",
-            "description": "The price the clerk saw. The sale is refused if it has changed since."
+            "description": "The price the clerk saw, which is the member's own for a member who has one. The sale is refused if it has changed since."
           }
         }
       },
@@ -56811,6 +56811,7 @@
           "first_name",
           "last_name",
           "decision",
+          "member_of",
           "todos",
           "household",
           "payers",
@@ -56886,6 +56887,14 @@
             "items": {
               "$ref": "#/components/schemas/Loan"
             }
+          },
+          "member_of": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The plans by which they pay a member's price here today. Empty when they pay the usual one."
           },
           "payers": {
             "type": "array",
@@ -61777,6 +61786,34 @@
           }
         }
       },
+      "ItemRate": {
+        "type": "object",
+        "description": "A price for members. It goes by the person the sale is for, not by who pays.",
+        "required": [
+          "price_minor"
+        ],
+        "properties": {
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "readOnly": true
+          },
+          "plan_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Empty for every member."
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ItemTerms": {
         "type": "object",
         "required": [
@@ -61828,6 +61865,16 @@
           "price_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "rates": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ItemRate"
+            },
+            "description": "What members pay here instead. Left out, it stays as it is, and an empty list ends it."
           },
           "tax_rate": {
             "type": "integer",
@@ -78322,6 +78369,14 @@
             "type": "string",
             "format": "uuid"
           },
+          "list_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The usual price, when a member paid less."
+          },
           "name": {
             "type": "string"
           },
@@ -80294,6 +80349,7 @@
           "counted",
           "on_hand",
           "version",
+          "rates",
           "sold_lately"
         ],
         "properties": {
@@ -80341,6 +80397,13 @@
           "price_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "rates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemRate"
+            },
+            "description": "What members pay for it here, when that is less than the price."
           },
           "sold_lately": {
             "type": "integer",

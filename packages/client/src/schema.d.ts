@@ -9996,7 +9996,7 @@ export interface components {
             quantity: number;
             /**
              * Format: int64
-             * @description The price the clerk saw. The sale is refused if it has changed since.
+             * @description The price the clerk saw, which is the member's own for a member who has one. The sale is refused if it has changed since.
              */
             unit_minor: number;
         };
@@ -11618,6 +11618,8 @@ export interface components {
             last_in?: string | null;
             last_name: string;
             loans: components["schemas"]["Loan"][];
+            /** @description The plans by which they pay a member's price here today. Empty when they pay the usual one. */
+            member_of: string[];
             payers: components["schemas"]["Payer"][];
             /** Format: uuid */
             person_id: string;
@@ -13305,6 +13307,17 @@ export interface components {
             /** Format: int64 */
             total_minor: number;
         };
+        /** @description A price for members. It goes by the person the sale is for, not by who pays. */
+        ItemRate: {
+            readonly plan?: string | null;
+            /**
+             * Format: uuid
+             * @description Empty for every member.
+             */
+            plan_id?: string | null;
+            /** Format: int64 */
+            price_minor: number;
+        };
         ItemTerms: {
             barcodes: string[];
             category?: string | null;
@@ -13321,6 +13334,8 @@ export interface components {
             on_hand?: number | null;
             /** Format: int64 */
             price_minor: number;
+            /** @description What members pay here instead. Left out, it stays as it is, and an empty list ends it. */
+            rates?: components["schemas"]["ItemRate"][] | null;
             /**
              * Format: int32
              * @description Hundredths of a percent, added to the price.
@@ -19070,6 +19085,11 @@ export interface components {
             id: string;
             /** Format: uuid */
             item_id: string;
+            /**
+             * Format: int64
+             * @description The usual price, when a member paid less.
+             */
+            list_minor?: number | null;
             name: string;
             /** Format: int64 */
             off_minor: number;
@@ -19697,6 +19717,8 @@ export interface components {
             on_hand: number;
             /** Format: int64 */
             price_minor: number;
+            /** @description What members pay for it here, when that is less than the price. */
+            rates: components["schemas"]["ItemRate"][];
             /**
              * Format: int64
              * @description How many were sold at this club in the last 30 days. Only in the list of what a club sells.
