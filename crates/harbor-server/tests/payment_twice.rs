@@ -500,9 +500,14 @@ async fn a_charge_that_leaves_late_is_not_sent_for_a_bill_paid_meanwhile(pool: P
     // The card would work now, and the charge was saved and never sent.
     sqlx::query("UPDATE billing.payment_method SET token_ref = 'tok_good'").execute(&w.pool).await.unwrap();
     sqlx::query("UPDATE billing.payment SET state = 'sent' WHERE id = $1").bind(card).execute(&w.pool).await.unwrap();
-    payments::loose_ends(&crate::common::program(&w.app).await, w.club, None).await.unwrap();
-    assert_eq!((w.provider_took().await, w.owes(0).await), (0, PRICE));
-    assert_eq!(w.get(&format!("/v1/payments/{card}")).await["state"], "missed");
+    for _ in 0..2 {
+        payments::loose_ends(&crate::common::program(&w.app).await, w.club, None).await.unwrap();
+        assert_eq!((w.provider_took().await, w.owes(0).await), (0, PRICE));
+        assert_eq!(w.get(&format!("/v1/payments/{card}")).await["state"], "missed");
+        // The charge, the look for it, and the charge that did not leave any more.
+        let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM billing.provider_ask WHERE subject_id = $1").bind(card).fetch_one(&w.pool).await.unwrap();
+        assert_eq!(asked, 3);
+    }
     w.sound().await;
 }
 

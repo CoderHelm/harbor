@@ -1401,9 +1401,40 @@ async fn a_charge_that_waits_is_not_sent_once_the_bill_was_taken_off(pool: PgPoo
     let (payment, key) = b.charge().await;
     let bill: Uuid = sqlx::query_scalar("SELECT id FROM billing.invoice").fetch_one(&b.w.pool).await.unwrap();
     b.w.done("POST", &format!("/v1/invoices/{bill}/credit"), json!({ "amount_minor": OWED, "reason": "The locker was broken" })).await;
+    let question = b.files().get(&key).await.unwrap().unwrap();
+    // The queue can bring a question more than once, also after the payment has ended.
+    for _ in 0..3 {
+        b.files().put(&key, question.clone()).await.unwrap();
+        b.tell(&key).await;
+        b.record().await;
+        assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len(), b.w.owes(0).await), ("missed", 0, 0));
+    }
+}
+
+/// A charge is on its way to Adyen when the card is removed, and another question was told that Adyen does not have it. The
+/// charge can still go through, so it stays open until it has ended.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_that_is_stopped_on_its_way_stays_open(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    let question_file = b.files().get(&key).await.unwrap().unwrap();
+    let (wait, asking) = b.while_it_asks(&key).await;
+    sqlx::query("UPDATE billing.payment_method SET ended_at = now()").execute(&b.w.pool).await.unwrap();
+    let asked = question(&b, "charge").await;
+    let never = Heard { ask: Ask { what: asked.what.once_more(), ..asked }, said: Answer::Charge(Outcome::Never) };
+    heard(&crate::common::program(&b.w.app).await, &never).await.unwrap();
+    assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len()), ("unknown", 0), "the first question can still arrive");
+    // The same question comes once more, and the regular work looks too.
+    b.files().put(&key, question_file).await.unwrap();
     b.tell(&key).await;
     b.record().await;
-    assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len(), b.w.owes(0).await), ("missed", 0, 0));
+    b.regular_work(&HashMap::new()).await;
+    assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len()), ("unknown", 0));
+    wait.1.notify_one();
+    asking.await.unwrap();
+    b.record().await;
+    assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len(), b.w.owes(0).await), ("paid", 1, 0));
+    b.w.sound().await;
 }
 
 /// Three questions had no answer, and cash was taken. The money that came twice is credit that pays nothing else until somebody has decided.
@@ -2095,8 +2126,11 @@ async fn staff_could_not_know(pool: PgPool, way: Way, about: fn(String) -> About
     }
     for _ in 0..2 {
         b.regular_work(&HashMap::new()).await;
-        // One that never left the bucket is over at once.
+        // The one that was taken is the month, before the news. The charge for the towels never was, and one that never left
+        // the bucket is over at once.
         assert_eq!((taken(&b), b.state(payment).await.as_str()), (1, if way.server { "unknown" } else { "missed" }), "{way:?}");
+        let theirs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM billing.payment WHERE provider_ref IS NOT NULL").fetch_all(&b.w.pool).await.unwrap();
+        assert_eq!(theirs, [month], "{way:?}");
     }
 
     // A person ends it. After that they know, and the same news told once more is no other news.

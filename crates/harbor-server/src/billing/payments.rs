@@ -207,10 +207,10 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
         Moves::Nothing => None,
     };
     match stopped {
-        // Asked here for the first time, or after the provider said that it never had it. While somebody may still be asking
-        // for it, it stays open and the regular work looks for it.
+        // Asked here for the first time, or after the provider said that it never had it. While an earlier question can
+        // still arrive there, it stays open and the regular work looks for it.
         Some(why) if first => {
-            let said = if nobody_asks(app, &ask.what).await? { Said::Refused { why } } else { Said::Unknown { why } };
+            let said = if none_arrives(app, &ask).await? { Said::Refused { why } } else { Said::Unknown { why } };
             record(app.clone(), Heard { ask, said }).await?;
             return Ok(());
         }
@@ -235,12 +235,13 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
     Ok(())
 }
 
-/// Stops what may still wait somewhere to ask for this money, and says whether nobody is asking for it at this moment.
-async fn nobody_asks(app: &App, what: &What) -> Result<bool> {
-    match what.of() {
+/// Stops every question for this money, and says whether none can reach the provider any more. One without a clear answer
+/// may still be on its way there, except to the pretend provider, which does at once what it is asked.
+async fn none_arrives(app: &App, ask: &Ask) -> Result<bool> {
+    match ask.what.of() {
         Some(of) if leaves(app) => {
             let asked = stop_and_read(app, of).await?;
-            Ok(!asked.now && asked.answers.is_empty())
+            Ok(!asked.ever || (ask.provider == provider::PRETEND && !asked.now && asked.answers.is_empty()))
         }
         _ => Ok(true),
     }
