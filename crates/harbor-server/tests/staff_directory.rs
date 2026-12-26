@@ -200,6 +200,7 @@ const EMERGENCY: [&str; 19] = [
     "lockSession",
     "endSession",
     "listClubs",
+    "listClubClocks",
     "listRoles",
     "changeRoleDirectory",
     "listStaff",
