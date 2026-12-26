@@ -239,16 +239,20 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         "people" => {
             people = coming(tx, club, &body.who).await?;
             let ids: Vec<Uuid> = people.iter().map(|p| p.person_id).collect();
-            let already: Option<String> = sqlx::query_scalar(
-                "SELECT p.first_name || ' ' || p.last_name FROM people.person p WHERE p.id = ANY($1) AND (EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = p.id AND h.club_id = $2 AND h.ended_at IS NULL)
+            let already: Option<(Uuid, String)> = sqlx::query_as(
+                "SELECT p.id, p.first_name || ' ' || p.last_name FROM people.person p WHERE p.id = ANY($1) AND (EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = p.id AND h.club_id = $2 AND h.ended_at IS NULL)
                    OR platform.runner($2, 'payments', p.id) IS DISTINCT FROM 'there') LIMIT 1",
             )
             .bind(&ids)
             .bind(club)
             .fetch_optional(&mut **tx)
             .await?;
-            if let Some(name) = already {
-                return Err(Error::conflict(format!("{name} is run by Harbor already.")));
+            if let Some((who, name)) = already {
+                let way_out = match people.iter().find(|p| p.person_id == who && p.must).and_then(|p| p.why.as_ref()) {
+                    Some(why) => format!(" {why}, so they move together. Move the whole club, or try again once that has ended."),
+                    None => String::new(),
+                };
+                return Err(Error::conflict(format!("{name} is run by Harbor already.{way_out}")));
             }
             if !body.rehearsal {
                 left_open(tx, &about, "people", &ids).await?;

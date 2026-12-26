@@ -6724,6 +6724,7 @@ export interface components {
             newer: components["schemas"]["NewerImport"][];
             /** @description Why this list is too old to start charging by. Only for one switch, once somebody has said that all are off there. */
             old?: string | null;
+            /** @description Counted over all clubs, so it is empty for whoever sees the billing of some only. */
             skipped: components["schemas"]["SkippedRows"][];
         };
         ApiKey: {
@@ -12490,6 +12491,11 @@ export interface components {
             membership_id?: string | null;
             /** @description The membership's number in the current system. */
             old_id: string;
+            /**
+             * @description The club its rows name, when that is another one. It stands here because its payer pays here too. A reason counts for
+             *     this club, and the other one is asked by itself.
+             */
+            other_club?: string | null;
             /** @description The membership's own payer in Harbor. Everybody the import names when it is not in Harbor. */
             payer: string;
             /**

@@ -27,6 +27,8 @@ This stands beside a membership that is not in Harbor, because its row was refus
 2. Correct it in your current system or in the files, and load them again.
 3. For one that should stay out, press **Mark as not billed** and write the reason.
 
+A row may name another club. It stands on your list because its payer pays at your club too. Your reason counts for your club only, and the other club is asked by itself.
+
 Harbor also counts what each word left out, such as 214 rows with the status "Former". If 80 of them have a price, look at that word again under [Match](02-match.md).
 
 ## Say who shares a bill

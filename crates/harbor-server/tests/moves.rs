@@ -2491,6 +2491,67 @@ async fn every_paid_membership_that_was_refused_holds_the_switch_until_each_is_d
     assert_eq!(turn(&app, &boss, &north, json!({ "what": "club" })).await["state"], "switched");
 }
 
+/// Somebody with this role at one club only.
+async fn finance_at(app: &App, name: &str, club: Uuid) -> Browser {
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Books', '{billing.read,billing.write}') ON CONFLICT DO NOTHING")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    Browser::staff(app, &format!("{name}@example.com"), &[("Books", Some(vec![club]))]).await
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refused_membership_of_another_club_is_settled_here_without_a_right_there(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let (north, south) = (start(&boss, "Tidewater North").await, start(&boss, "Tidewater South").await);
+    // Fay pays at North too.
+    load(&app, &with_rows(&[row_of("s1", "fay").replace(",N,", ",S,").replace(",solo,", ",gold,")])).await;
+    pass(&boss, &north).await;
+    let (n, s) = (id(&pool, "clubs", "N").await, id(&pool, "clubs", "S").await);
+    let (here, there) = (finance_at(&app, "nora", n).await, finance_at(&app, "sam", s).await);
+
+    let list = format!("/v1/moves/{north}/who-pays");
+    let seen = here.get(&list).await;
+    assert_eq!(seen.status, 200, "{}", seen.body);
+    let open = seen.body["memberships"].as_array().unwrap();
+    assert_eq!(open.len(), 1, "{open:?}");
+    let s1 = &open[0];
+    assert_eq!((&s1["old_id"], &s1["other_club"], &s1["payer"]), (&json!("s1"), &json!("Tidewater South"), &json!("Fay Lund")), "{s1}");
+    assert_eq!(s1["rows"], json!([{ "file": "memberships", "line": 6 }]));
+    let no = boss.send("POST", &format!("/v1/moves/{north}/turns"), Some(json!({ "what": "club" }))).await;
+    assert_eq!(no.status, 409, "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().contains("Fay Lund (s1) at Tidewater South, memberships line 6"), "{}", no.body);
+
+    // Whoever works at the other club only does not learn that there is this move, and may say nothing about it.
+    let say = json!({ "keys": [s1["key"]], "reason": "Paid at the desk there" });
+    assert_eq!((there.get(&list).await.status, there.post(&list, say.clone()).await.status), (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND));
+    let said = here.post(&list, say).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    assert_eq!((&said.body["memberships"][0]["reason_by"], &said.body["memberships"][0]["reason"]), (&json!("nora"), &json!("Paid at the desk there")));
+    assert_eq!(turn(&app, &boss, &north, json!({ "what": "club" })).await["state"], "switched");
+
+    // The other club is asked by itself.
+    let own = there.get(&format!("/v1/moves/{south}/who-pays")).await.body["memberships"].clone();
+    let own = own.as_array().unwrap().iter().find(|a| a["old_id"] == "s1").unwrap_or_else(|| panic!("{own}")).clone();
+    assert_eq!((&own["other_club"], &own["reason"]), (&json!(null), &json!(null)), "{own}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_pays_for_somebody_in_harbor_is_told_how_to_follow(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = only_fay_is_here(&app, &boss, &pool).await;
+    shared_anyway(&pool, None).await;
+    settle_who_pays(&boss, &north).await;
+    let (cy, ada, ben) = (id(&pool, "people", "cy").await, id(&pool, "people", "ada").await, id(&pool, "people", "ben").await);
+    let body = json!({ "what": "people", "who": { "people": [cy], "leave_out": [ada, ben] } });
+    let no = boss.send("POST", &format!("/v1/moves/{north}/turns"), Some(body)).await;
+    assert_eq!(no.status, 409, "{}", no.body);
+    let told = "Fay Lund is run by Harbor already. Paid for by Cy Moss, so they move together. Move the whole club, or try again once that has ended.";
+    assert_eq!(no.body["detail"], told);
+}
+
 /// What did not come in, as the page of an import has it.
 async fn out_of(boss: &Client, load: &Import) -> Value {
     boss.get(&format!("/v1/imports/{}", load.id)).await.body["reconcile"]["out"].clone()

@@ -1,10 +1,11 @@
 use serde_json::json;
 
 use super::Asks::{Any, Bills, May};
-use super::Where::Every;
+use super::Where::{Every, Its};
 use super::{Route, none, person};
 
-/// Moving a club reaches what every club shares, so all of it takes the permission at every club.
+/// Moving a club reaches what every club shares, so it takes the permission at every club. Who pays at one club is
+/// settled there.
 pub fn routes() -> Vec<Route> {
     vec![
         ("listFeeds", May("imports.run", Every), none()),
@@ -76,8 +77,8 @@ pub fn routes() -> Vec<Route> {
         ("sharedBillsFile", May("billing.read", Every), none()),
         ("goOnWithSwitch", person(May("imports.run", Every)), none()),
         ("stopSwitch", person(May("imports.run", Every)), none()),
-        ("listPayersApart", May("billing.read", Every), none()),
-        ("sayHarborIsRight", person(Bills(Every)), json!({"keys": [], "reason": "x"})),
+        ("listPayersApart", May("billing.read", Its), none()),
+        ("sayHarborIsRight", person(Bills(Its)), json!({"keys": [], "reason": "x"})),
         ("listUnbilled", May("billing.read", Every), none()),
         ("sayWhoBilled", person(Bills(Every)), json!({"memberships": [], "reason": "x"})),
         // Who runs a club is shown to whoever works there.

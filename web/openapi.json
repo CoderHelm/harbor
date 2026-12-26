@@ -23531,7 +23531,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SkippedRows"
-            }
+            },
+            "description": "Counted over all clubs, so it is empty for whoever sees the billing of some only."
           }
         }
       },
@@ -40381,6 +40382,13 @@
           "old_id": {
             "type": "string",
             "description": "The membership's number in the current system."
+          },
+          "other_club": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The club its rows name, when that is another one. It stands here because its payer pays here too. A reason counts for\nthis club, and the other one is asked by itself."
           },
           "payer": {
             "type": "string",

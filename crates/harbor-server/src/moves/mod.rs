@@ -70,7 +70,20 @@ pub(crate) async fn one(db: &mut PgConnection, caller: &Caller, permission: &str
     found.ok_or_else(|| Error::not_found("move"))
 }
 
-/// The same, held until the end of the change.
+/// A move whose own club is enough, for what concerns nobody else. Whoever has these permissions at other clubs only is told
+/// that there is no such move.
+pub(crate) async fn one_there(db: &mut PgConnection, caller: &Caller, permissions: &[&str], id: Uuid) -> Result<MoveRow> {
+    permissions.iter().try_for_each(|p| caller.need_any(&[p]))?;
+    let found: Option<MoveRow> = sqlx::query_as(fixed(format!("{MOVE} WHERE id = $1"))).bind(id).fetch_optional(db).await?;
+    let about = found.ok_or_else(|| Error::not_found("move"))?;
+    match about.club_id {
+        Some(club) => permissions.iter().try_for_each(|p| caller.need_of(p, club, "move"))?,
+        None => permissions.iter().try_for_each(|p| caller.need(p))?,
+    }
+    Ok(about)
+}
+
+/// The same as `one`, held until the end of the change.
 pub(crate) async fn hold(db: &mut PgConnection, caller: &Caller, permission: &str, id: Uuid) -> Result<MoveRow> {
     caller.need(permission)?;
     sqlx::query("SELECT 1 FROM platform.move WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *db).await?;
