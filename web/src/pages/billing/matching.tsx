@@ -12,6 +12,13 @@ type Deposit = Schemas["DepositRow"];
 const what: Record<string, string> = { payment: "Payment", refund: "Refund", dispute: "Dispute", fee: "Fee", other: "Other" };
 const problem: Record<string, string> = { unknown: "Harbor does not know this payment", amount: "Another amount than Harbor recorded", again: "Paid out before", not_paid_here: "Not paid in Harbor", sum: "The lines do not add up to the payout" };
 
+/** Something to bring to the bank: a payment, or money from the desk. */
+type Bring = { id: string; desk: boolean; name: string; how: string; reference?: string | null; amount_minor: number; currency: string; taken_on: string };
+const toBring = (m: Schemas["Matching"]): Bring[] => [
+  ...m.desk.map((d) => ({ ...d, desk: true, name: d.number ? `Sale ${d.number}` : `Drawer at ${d.desk ?? "the desk"}` })),
+  ...m.by_hand.map((p) => ({ ...p, id: p.payment_id, desk: false, name: p.payer ?? "Unknown" })),
+].sort((a, b) => a.taken_on.localeCompare(b.taken_on));
+
 /** With all clubs chosen: what is not matched yet at each. */
 const say = (c: ClubLine) => [c.unmatched > 0 && `${many(c.unmatched, "line")} that ${c.unmatched === 1 ? "does" : "do"} not match`, c.late > 0 && `${many(c.late, "payment")} in no payout yet`].filter(Boolean).join(", ");
 const unmatched = {
@@ -32,7 +39,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
   const q = useQuery({ queryKey: ["billing", "matching", club.id], queryFn: () => ask(api.GET("/v1/billing/matching", { params: { query: { club_id: club.id } } })) });
   if (q.error) return <Page title="Payouts"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Payouts"><Loading rows={8} /></Page>;
-  const m = q.data, waiting = m.deposits.filter((d) => d.state === "waiting"), open = m.problems.length + m.late.length + waiting.length;
+  const m = q.data, bring = toBring(m), waiting = m.deposits.filter((d) => d.state === "waiting"), open = m.problems.length + m.late.length + waiting.length;
   return (
     <Page title="Payouts" about={open ? `${many(open, "thing")} to look at.` : "Everything the bank got is accounted for."} actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Record a deposit</Button>}>
       <WhoCan to={open ? "settle these or record a deposit" : "record a deposit"} needs={["billing.write"]} club={club.id} />
@@ -45,7 +52,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
       )}
       {waiting.length > 0 && <Section title="Whose money is this?"><List label="Whose money is this?" rows={waiting} id={(d) => d.id} name={(d) => d.reference ?? how[d.kind]} sub={(d) => how[d.kind]} open={writes ? setWire : undefined} columns={[{ name: "Received", cell: (d) => date(d.received_on) }, { name: "Amount", right: true, phone: true, cell: (d) => money(d.amount_minor, d.currency) }]} /></Section>}
       <Section title="Paid, and in no payout yet">{!m.reports ? <p className="quiet">No payout reports have come from the payment provider, so nobody can say yet which payments are missing.</p> : !m.late.length ? <p className="quiet">None.</p> : <List label="Paid, and in no payout yet" rows={m.late} id={(p) => p.payment_id} name={(p) => p.payer ?? "Unknown"} sub={(p) => date(p.taken_on)} to={(p) => `/payments?open=${p.payment_id}`} columns={[{ name: "Waiting", cell: (p) => <>{many(p.days, "day")}{p.usual_days != null && <small>Usually {many(p.usual_days, "day")} here</small>}</> }, { name: "Amount", right: true, phone: true, cell: (p) => money(p.amount_minor, p.currency) }]} />}</Section>
-      <Section title="Cash and checks to deposit">{m.by_hand.length ? <List label="Cash and checks to deposit" rows={m.by_hand} id={(p) => p.payment_id} name={(p) => p.payer ?? "Unknown"} sub={(p) => [how[p.how], p.reference].filter(Boolean).join(", ")} to={(p) => `/payments?open=${p.payment_id}`} columns={[{ name: "Taken", cell: (p) => date(p.taken_on) }, { name: "Amount", right: true, phone: true, cell: (p) => money(p.amount_minor, p.currency) }]} /> : <p className="quiet">None.</p>}</Section>
+      <Section title="Cash and checks to deposit">{bring.length ? <List label="Cash and checks to deposit" rows={bring} id={(b) => b.id} name={(b) => b.name} sub={(b) => [how[b.how], b.reference].filter(Boolean).join(", ")} to={(b) => (b.desk ? "/sales" : `/payments?open=${b.id}`)} columns={[{ name: "Taken", cell: (p) => date(p.taken_on) }, { name: "Amount", right: true, phone: true, cell: (p) => money(p.amount_minor, p.currency) }]} /> : <p className="quiet">None.</p>}</Section>
       <Section title="Payouts">{m.payouts.length ? (
         <div className="listed"><List label="Payouts" first="Arrived" rows={m.payouts} id={(p) => p.id} name={(p) => date(p.arrived_on)} sub={(p) => p.provider_ref} to={(p) => `/matching/${p.id}`} columns={[
           { name: "Payments", right: true, cell: (p) => <>{p.payments}{p.problems > 0 && <small><Problem>{p.problems} to look at</Problem></small>}</> }, { name: "Taken", right: true, cell: (p) => money(p.gross_minor, p.currency) }, { name: "Fees", right: true, cell: (p) => money(-p.fee_minor, p.currency) }, { name: "In the bank", right: true, phone: true, cell: (p) => money(p.net_minor, p.currency) },
@@ -53,7 +60,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
       ) : <p className="quiet">None yet. Harbor asks the provider every night.</p>}</Section>
       {line && <Settle line={line} onClose={() => setLine(undefined)} />}
       {wire && <Whose deposit={wire} onClose={() => setWire(undefined)} />}
-      {adding && <Add club={club} waiting={m.by_hand} onClose={() => setAdding(false)} />}
+      {adding && <Add club={club} waiting={bring} onClose={() => setAdding(false)} />}
     </Page>
   );
 }
@@ -116,18 +123,18 @@ function Whose({ deposit: d, onClose }: { deposit: Deposit; onClose: () => void 
 }
 
 /** Cash or checks brought to the bank, or a wire that arrived. */
-function Add({ club, waiting, onClose }: { club: Schemas["Club"]; waiting: Schemas["Waiting"][]; onClose: () => void }) {
+function Add({ club, waiting, onClose }: { club: Schemas["Club"]; waiting: Bring[]; onClose: () => void }) {
   const today = useToday(club.id);
   const [kind, setKind] = useState("cash"), [picked, setPicked] = useState<string[]>(), [minor, setMinor] = useState<number | null>(null), [on, setOn] = useState<string | null>(today), [reference, setReference] = useState(""), [reason, setReason] = useState("");
-  const here = waiting.filter((w) => w.how === kind), chosen = here.filter((w) => (picked ? picked.includes(w.payment_id) : true)), sum = chosen.reduce((s, w) => s + w.amount_minor, 0);
-  const amount = minor ?? (sum || null), off = kind !== "wire" && amount !== null && chosen.length > 0 && amount !== sum;
-  const save = useDo((_: void, key) => ask(api.POST("/v1/billing/deposits", { headers: key, body: { club_id: club.id, kind, amount_minor: amount ?? 0, received_on: on ?? today, reference: reference.trim() || null, payment_ids: kind === "wire" ? [] : chosen.map((c) => c.payment_id), difference_reason: off ? reason : null } })), () => { toast("Deposit recorded."); onClose(); });
+  const here = waiting.filter((w) => w.how === kind), chosen = here.filter((w) => (picked ? picked.includes(w.id) : kind !== "wire")), sum = chosen.reduce((s, w) => s + w.amount_minor, 0);
+  const amount = minor ?? (sum || null), off = amount !== null && chosen.length > 0 && amount !== sum;
+  const save = useDo((_: void, key) => ask(api.POST("/v1/billing/deposits", { headers: key, body: { club_id: club.id, kind, amount_minor: amount ?? 0, received_on: on ?? today, reference: reference.trim() || null, payment_ids: chosen.filter((c) => !c.desk).map((c) => c.id), desk_ids: chosen.filter((c) => c.desk).map((c) => c.id), difference_reason: off ? reason : null } })), () => { toast("Deposit recorded."); onClose(); });
   const fields = ["amount_minor", "received_on", "reference", "difference_reason"];
   return (
     <Dialog title="Record a deposit" onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!save.isPending && amount) save.mutate(); }}>
         <Choose label="What reached the bank" value={kind} onChange={(e) => { setKind(e.target.value); setPicked(undefined); setMinor(null); }}><option value="cash">Cash</option><option value="check">Checks</option><option value="wire">A wire</option></Choose>
-        {kind !== "wire" && here.length > 0 && <fieldset><legend>Payments in it</legend>{here.map((w) => <Tick key={w.payment_id} label={`${w.payer ?? "Unknown"}, ${money(w.amount_minor, w.currency)}`} checked={chosen.includes(w)} onChange={(e) => setPicked(e.target.checked ? [...chosen.map((c) => c.payment_id), w.payment_id] : chosen.filter((c) => c !== w).map((c) => c.payment_id))} />)}</fieldset>}
+        {here.length > 0 && <fieldset><legend>What is in it</legend>{here.map((w) => <Tick key={w.id} label={`${w.name}, ${money(w.amount_minor, w.currency)}`} checked={chosen.includes(w)} onChange={(e) => setPicked(e.target.checked ? [...chosen.map((c) => c.id), w.id] : chosen.filter((c) => c !== w).map((c) => c.id))} />)}</fieldset>}
         <div className="two"><MoneyField label="Amount" currency={club.currency} value={amount} onChange={setMinor} error={wrong(save.error, "amount_minor")} /><DateField label="Reached the bank on" from={today} value={on} onChange={setOn} error={wrong(save.error, "received_on")} /></div>
         {off && <Field label={`Why it is ${money(Math.abs(amount - sum), club.currency)} ${amount < sum ? "less" : "more"}`} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(save.error, "difference_reason")} />}
         <Field label="Bank reference" optional value={reference} onChange={(e) => setReference(e.target.value)} error={wrong(save.error, "reference")} />

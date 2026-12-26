@@ -15,13 +15,14 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, header};
+use common::desk::{Place, agrees, id, place_in};
 use common::provider::{self, CLIENT, Provider};
 use common::{Client, Reply, actor, folder, shape};
 use futures_util::future::join_all;
+use harbor::address::Address;
 use harbor::app::{App, Job, Work};
 use harbor::directory::{self, Accounts, Answer, Directory, Keep, Question, Trouble, TroubleKind};
 use harbor::files::Files;
-use harbor::hosted::front::Address;
 use harbor::hosted::teams::address::Base;
 use harbor::hosted::teams::front::{self, Hostname};
 use harbor::hosted::teams::operator::{Ask, Told};
@@ -30,7 +31,7 @@ use harbor::imports::run_folder;
 use harbor::signin::PasswordPage;
 use harbor::{auth, db};
 use http_body_util::BodyExt;
-use routes::Asks::Nothing;
+use routes::Asks::{ItsOwnKey, Nothing};
 use routes::NOBODY;
 use serde_json::{Value, json};
 use sqlx::migrate::Migrator;
@@ -450,9 +451,16 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
         }
         let path = body.as_str().map_or(path.clone(), |q| format!("{path}?{q}"));
         let body = (method != "GET").then_some(body);
+        let closed = front::CLOSED.contains(&path.split('/').nth(2).unwrap());
         for v in [&mut session, &mut by_key] {
             let r = v.at("saltmarsh").send(method, &path, body.clone()).await;
-            assert_eq!((r.status.as_u16(), &r.body["type"]), (401, &json!("signed_out")), "{name}: {}", r.body);
+            if closed {
+                assert_eq!(r.status, 404, "{name}: {}", r.body);
+            } else if asks == ItsOwnKey {
+                assert_eq!(r.status, 401, "{name}: {}", r.body);
+            } else {
+                assert_eq!((r.status.as_u16(), &r.body["type"]), (401, &json!("signed_out")), "{name}: {}", r.body);
+            }
             // The front door and an address of nobody have none of these at all.
             for host in [BASE, "nobody", "tidewater.saltmarsh.app.example.com", "example.com", ""] {
                 v.host = if host == "nobody" { format!("nobody.{BASE}") } else { host.into() };
@@ -467,6 +475,13 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
     session.jars.insert(format!("tidewater.{BASE}"), a.cookies_of("tidewater"));
     assert_eq!(session.at("tidewater").get("/v1/people").await.status, 200);
     assert_eq!(by_key.at("tidewater").get("/v1/people").await.status, 200);
+    // Members and other websites have no address in it, whoever asks.
+    for (method, path) in common::closed(NOBODY.parse().unwrap()) {
+        for v in [&mut session, &mut by_key] {
+            let r = v.at("tidewater").send(&method, &path, (method != "GET").then(|| json!({ "email": "ada@example.com" }))).await;
+            assert_eq!(r.status, 404, "{method} {path}: {}", r.body);
+        }
+    }
     drop(b);
     s.end().await;
 }
@@ -474,7 +489,7 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
 /// How many rows each table has.
 async fn everything(pool: &PgPool) -> Vec<(String, i64)> {
     let tables: Vec<String> =
-        sqlx::query_scalar("SELECT format('%I.%I', schemaname, tablename) FROM pg_tables WHERE schemaname IN ('platform', 'people', 'catalog', 'memberships', 'billing', 'bookings') ORDER BY 1")
+        sqlx::query_scalar("SELECT format('%I.%I', schemaname, tablename) FROM pg_tables WHERE schemaname IN ('platform', 'people', 'catalog', 'memberships', 'billing', 'bookings', 'access', 'desk', 'documents', 'messages', 'members') ORDER BY 1")
             .fetch_all(pool)
             .await
             .unwrap();
@@ -630,6 +645,9 @@ async fn what_a_team_publishes_is_shown_only_at_its_own_address(pool: PgPool) {
 
     // The hourly work of each team says when its own day has come.
     let later = chrono::Utc::now().date_naive() + chrono::Days::new(20);
+    for app in [&of_a, &of_b] {
+        sqlx::query("UPDATE catalog.kind SET ended = false WHERE code = 'form'").execute(&app.pool).await.unwrap();
+    }
     for v in [&mut a, &mut b] {
         tell(v, "form", json!({ "name": "Summer", "questions": [{ "question": "Can you swim?", "answer": "yes_no" }] }), Some(later)).await;
     }
@@ -1885,6 +1903,9 @@ async fn a_team_closes_itself_and_is_gone_after_a_month(pool: PgPool) {
     bring(&s.app("tidewater").await, "Alderton").await;
     bring(&s.app("saltmarsh").await, "Birchwood").await;
     s.app("tidewater").await.files.put("photos/a.webp", b"a picture".to_vec()).await.unwrap();
+    // Its day has not come. It goes all the same, because whose it was is gone.
+    let years = chrono::Utc::now() + chrono::TimeDelta::days(2_000);
+    s.app("tidewater").await.files.keep("documents/signed/a.pdf", b"a paper".to_vec(), years).await.unwrap();
     send_image(a.at("tidewater")).await;
     s.teams.copy_all(None).await.unwrap();
     let copy = copies_of(&s, "tidewater").await.0[0].id.to_string();
@@ -2047,6 +2068,26 @@ async fn invented_people_come_and_go_and_leave_nothing(pool: PgPool) {
     assert_eq!(a.get(&photo).await.status, 200);
     assert_eq!((&b.get("/v1/content").await.body["items"], &b.get("/v1/content/images").await.body["images"]), (&json!([]), &json!([])));
     assert_eq!(b.get(&photo).await.status, 404);
+    // Nothing is sent to people who are not there, whatever happens to them.
+    let looks = s.app("tidewater").await;
+    let person: Uuid = sqlx::query_scalar("SELECT person_id FROM people.person_contact LIMIT 1").fetch_one(&looks.pool).await.unwrap();
+    let going = async || {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT count(*) FILTER (WHERE state IN ('waiting', 'sending')), count(*) FILTER (WHERE state = 'sent') FROM messages.message",
+        )
+        .fetch_one(&looks.pool)
+        .await
+        .unwrap()
+    };
+    // Their invented past has messages in it that say they were sent.
+    let (_, past) = going().await;
+    happens(&looks, person).await;
+    looks.run(Job::Tidy, None).await.unwrap();
+    looks.run(Job::Route, None).await.unwrap();
+    let Files::Folder(folder) = &s.main.files else { unreachable!() };
+    assert_eq!((going().await, folder.join("outbox").exists(), folder.join("outgoing").exists()), ((0, past), false, false));
+    let told: i64 = sqlx::query_scalar("SELECT count(*) FROM messages.message WHERE state = 'would_send'").fetch_one(&looks.pool).await.unwrap();
+    assert!(told > 0, "what would have been sent can be read");
     // Somebody invited while looking around stays.
     let app = s.app("tidewater").await;
     assert_eq!(words(&app.pool).await["platform.staff_user"].len(), 1, "no invented staff who could sign in");
@@ -2084,6 +2125,197 @@ async fn invented_people_come_and_go_and_leave_nothing(pool: PgPool) {
     let now = b.get("/v1/team").await.body;
     assert_eq!((&now["invented"], &now["failed"]), (&json!(false), &json!(true)), "{now}");
     assert_eq!(b.get("/v1/clubs").await.body.as_array().unwrap().len(), 1);
+    s.end().await;
+}
+
+async fn happens(app: &App, person: Uuid) {
+    let mut tx = app.pool.begin().await.unwrap();
+    harbor::change::event(&mut tx, &actor(), "person.created", ("person", person), 1, json!({})).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// A desk in a team, with a paper that Ada has to sign.
+async fn desk_in(s: &Server, address: &str) -> Place {
+    let p = place_in(s.app(address).await).await;
+    let waiver = p.template("waiver", "Waiver", "I, {{signer}}, agree for {{full_name}}.", json!([])).await;
+    p.made("/v1/document-requirements", json!({ "template_id": waiver, "stops_entry": true })).await;
+    p
+}
+
+/// The secret of a new link for Ada, and where it leads.
+async fn sign_link(p: &Place) -> (String, String) {
+    let body = json!({ "address": "https://elsewhere.example.com", "club_id": p.club });
+    let url = p.made(&format!("/v1/people/{}/sign-links", p.ada), body).await["url"].as_str().unwrap().to_string();
+    let (page, secret) = url.split_once('#').unwrap();
+    (page.into(), secret.into())
+}
+
+/// A machine that is paired: its id and its key.
+async fn machine(p: &Place, name: &str) -> (Uuid, String) {
+    let made = p.made("/v1/access/machines", json!({ "point_id": p.desk, "club_id": p.club, "name": name, "kind": "desk" })).await;
+    let paired = Client::new(&p.app).with("x-harbor-pair", made["code"].as_str().unwrap()).send("POST", "/v1/machine/pair", None).await;
+    assert_eq!(paired.status, 200, "{}", paired.body);
+    (paired.body["machine_id"].as_str().unwrap().parse().unwrap(), paired.body["key"].as_str().unwrap().into())
+}
+
+async fn opens(p: &Place, key: &str) -> u16 {
+    Client::new(&p.app).with("x-harbor-machine", key).get("/v1/machine/allow-list").await.status.as_u16()
+}
+
+/// Makes the list of who did what two hours older, so that its newest hour can be sealed.
+async fn age_the_log(s: &Server, address: &str) {
+    let owner = owner_of(s, address).await;
+    for sql in [
+        "ALTER TABLE platform.audit_log DISABLE TRIGGER USER",
+        "UPDATE platform.audit_log SET occurred_at = occurred_at - interval '2 hours'",
+        "ALTER TABLE platform.audit_log ENABLE TRIGGER USER",
+    ] {
+        sqlx::query(sql).execute(&owner).await.unwrap();
+    }
+    owner.close().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn papers_messages_doors_and_webhooks_stay_in_their_team(pool: PgPool) {
+    let s = Server::new(pool).await;
+    s.team("tidewater", "ada@example.com").await;
+    s.team("saltmarsh", "ben@example.com").await;
+    let (a, b) = (desk_in(&s, "tidewater").await, desk_in(&s, "saltmarsh").await);
+    let Files::Folder(folder) = &s.main.files else { unreachable!() };
+    let [of_a, of_b] = [&a, &b].map(|p| p.app.team.as_ref().unwrap().id);
+
+    // A link to sign leads to the address of its own team, whatever was asked for, and opens nothing at the other.
+    let (page, secret) = sign_link(&a).await;
+    assert!(page.starts_with(&format!("https://tidewater.{BASE}/")), "{page}");
+    let [own, other] = [&a, &b].map(|p| Client::new(&p.app).with("x-harbor-link", &secret));
+    assert_eq!(other.get("/v1/sign").await.status, 401);
+    agrees(&own).await;
+    let paper = own.get("/v1/sign").await.body["papers"][0].clone();
+    let body = json!({ "person_id": paper["person_id"], "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"],
+        "name": "Ada Moss", "agreed": true, "may_sign": true, "answers": {} });
+    assert_eq!(other.send("POST", "/v1/sign", Some(body.clone())).await.status, 401);
+    let signed = own.send("POST", "/v1/sign", Some(body)).await;
+    assert_eq!(signed.status, 200, "{}", signed.body);
+
+    // The signed paper lies locked under its own team.
+    let (paper, key): (Uuid, String) = sqlx::query_as("SELECT id, object_key FROM documents.document").fetch_one(&a.app.pool).await.unwrap();
+    assert!(folder.join(format!("kept/{of_a}/{key}")).is_file(), "{key}");
+    assert!(a.app.files.get(&key).await.unwrap().is_some() && b.app.files.get(&key).await.unwrap().is_none());
+    let file = format!("/v1/documents/{paper}/file");
+    assert_eq!((a.staff.get(&file).await.status.as_u16(), b.staff.get(&file).await.status.as_u16()), (200, 404));
+    assert_eq!(b.one::<i64>("SELECT count(*) FROM documents.document").await, 0);
+    for climb in [format!("kept/{of_a}/{key}"), format!("../{of_a}/{key}"), format!("documents/signed/../../../{of_a}/{key}")] {
+        assert!(!matches!(b.app.files.get(&climb).await, Ok(Some(_))), "{climb}");
+        assert!(b.app.files.keep(&climb, vec![], chrono::Utc::now()).await.is_err(), "{climb}");
+    }
+
+    // The code on a phone is signed with a key of its own team, and a machine knows only its own Harbor.
+    let code = a.staff.get(&format!("/v1/people/{}/entry-code", a.ada)).await.body["code"].as_str().unwrap().to_string();
+    assert_eq!((a.scan(&code).await["kind"].clone(), b.scan(&code).await["kind"].clone()), (json!("person"), json!("unknown")));
+    let (_, key) = machine(&a, "Left").await;
+    assert_eq!((opens(&a, &key).await, opens(&b, &key).await), (200, 401));
+
+    // Each writes to its own people, from its own way out, and says so in its own name.
+    for (p, team) in [(&a, of_a), (&b, of_b)] {
+        p.sends().await;
+        happens(&p.app, p.ada).await;
+        p.app.run(Job::Route, None).await.unwrap();
+        let sent: Uuid = p.one("SELECT id FROM messages.message WHERE kind = 'welcome' AND state = 'sent'").await;
+        assert!(folder.join(format!("outbox/{team}/{sent}.json")).is_file());
+    }
+    let adapter = json!({ "name": "Own sender", "kind": "webhook", "channel": "email", "url": "https://mail.invalid/out" });
+    let made = a.made("/v1/message-adapters", adapter).await;
+    let word = json!({ "type": "came_back", "address": "ada@example.com" });
+    let text = word.to_string();
+    let signed = harbor::outside::sign(&[made["secret"].as_str().unwrap()], chrono::Utc::now().timestamp(), &text);
+    let path = format!("/v1/message-adapters/{}/word", id(&made["adapter"]));
+    let tells = async |p: &Place| Client::new(&p.app).with("harbor-signature", &signed).send("POST", &path, Some(word.clone())).await.status.as_u16();
+    assert_eq!((tells(&b).await, tells(&a).await), (401, 200));
+    assert_eq!(b.staff.get("/v1/message-stops").await.body, json!([]), "the same address at the other is still written to");
+
+    // A webhook of one hears of nothing at the other.
+    let hook = a.made("/v1/webhooks", json!({ "name": "Books", "url": "https://books.invalid/hook", "events": ["person.created"] })).await;
+    let hook = id(&hook["endpoint"]);
+    happens(&b.app, b.ada).await;
+    for p in [&a, &b] {
+        p.app.run(Job::Route, None).await.unwrap();
+    }
+    assert_eq!(a.staff.get(&format!("/v1/webhooks/{hook}/deliveries")).await.body["deliveries"], json!([]));
+    assert_eq!(b.staff.get(&format!("/v1/webhooks/{hook}/deliveries")).await.status, 404);
+
+    // The seals of the two lists of who did what stand apart, and each is true.
+    for (p, address, team) in [(&a, "tidewater", of_a), (&b, "saltmarsh", of_b)] {
+        age_the_log(&s, address).await;
+        harbor::seal::run(&p.app).await.unwrap();
+        assert!(folder.join(format!("kept/{team}/seals")).is_dir());
+        assert!(harbor::seal::check_all(&p.app).await.unwrap().is_empty());
+    }
+    s.end().await;
+}
+
+/// Papers that cannot be looked after at one team hold up neither its own seals nor anything at another.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_goes_wrong_at_one_team_holds_up_nothing_else(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let teams = ["tidewater", "saltmarsh"];
+    for address in teams {
+        s.team(address, "ada@example.com").await;
+        age_the_log(&s, address).await;
+    }
+    let owner = owner_of(&s, "tidewater").await;
+    sqlx::query("ALTER TABLE documents.forget_request RENAME TO not_there").execute(&owner).await.unwrap();
+    assert!(s.app("tidewater").await.run(Job::Keep, None).await.is_err());
+    s.teams.tidy_all().await.unwrap();
+    for address in teams {
+        let seals: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.audit_seal").fetch_one(&s.app(address).await.pool).await.unwrap();
+        assert!(seals > 0, "{address}");
+    }
+    assert!(s.app("tidewater").await.run(Job::Tidy, None).await.is_err(), "and it is still told");
+    owner.close().await;
+    s.end().await;
+}
+
+/// A copy is from before: what waited then has gone out since, and a machine that was taken away stays away.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_team_that_is_put_back_sends_nothing_twice_and_opens_no_door_again(pool: PgPool) {
+    let s = Server::new(pool).await;
+    s.team("tidewater", "ada@example.com").await;
+    let p = place_in(s.app("tidewater").await).await;
+    p.sends().await;
+    p.made("/v1/webhooks", json!({ "name": "Books", "url": "https://books.invalid/hook", "events": ["person.created"] })).await;
+    let ((stays, before), (gone, old)) = (machine(&p, "Left").await, machine(&p, "Right").await);
+    happens(&p.app, p.ada).await;
+    p.app.run(Job::Route, None).await.unwrap();
+    assert_eq!(p.one::<String>("SELECT state FROM platform.webhook_delivery").await, "waiting", "nobody answers there");
+    sqlx::query("UPDATE messages.message SET state = 'waiting', sent_at = NULL, due_at = now() WHERE kind = 'welcome'").execute(&p.app.pool).await.unwrap();
+    s.teams.copy_all(None).await.unwrap();
+    let copy = copies_of(&s, "tidewater").await.0[0].id.to_string();
+
+    // Since then one machine was taken away, the other got a new key, and Ada asked to be left alone.
+    let r = p.post(&format!("/v1/access/machines/{gone}/switch-off"), json!({ "reason": "Stolen" })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let new = p.post(&format!("/v1/access/machines/{stays}/code"), json!({})).await;
+    let paired = Client::new(&p.app).with("x-harbor-pair", new.body["code"].as_str().unwrap()).send("POST", "/v1/machine/pair", None).await;
+    let now = paired.body["key"].as_str().unwrap().to_string();
+    sqlx::query("INSERT INTO messages.address_stop (id, channel, address, why) VALUES ($1, 'email', 'ada@example.com', 'complained')")
+        .bind(Uuid::now_v7())
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
+    let Files::Folder(folder) = &s.main.files else { unreachable!() };
+    let sent = || read_all(&folder.join("outbox")).len();
+    let so_far = sent();
+
+    let done = put_back(&s, "tidewater", &copy).await;
+    assert_eq!((done.state.as_str(), &done.problem), ("done", &None));
+    let p = Place { app: s.app("tidewater").await, ..p };
+    assert_eq!((opens(&p, &now).await, opens(&p, &before).await, opens(&p, &old).await), (200, 401, 401));
+    assert_eq!(p.one::<Option<String>>("SELECT switched_off_why FROM access.machine WHERE name = 'Right'").await.as_deref(), Some("Stolen"));
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM messages.address_stop WHERE lifted_at IS NULL").await, 1);
+    p.app.run(Job::Tidy, None).await.unwrap();
+    p.app.run(Job::Route, None).await.unwrap();
+    assert_eq!((p.one::<String>("SELECT state FROM platform.webhook_delivery").await, sent()), ("failed".into(), so_far));
+    assert_eq!(p.one::<String>("SELECT state FROM messages.message WHERE kind = 'welcome'").await, "not_sent");
     s.end().await;
 }
 

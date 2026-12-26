@@ -29,6 +29,12 @@ You are in, as the first administrator. The first page says what to do next:
 
 Only want to look? Press **Add invented people**. **Take them out**, at the top of every page, leaves it empty again. It also deletes what you added in between, except your staff.
 
+## Messages to your members
+
+Email comes from the address of the server, with the name of your club, and a reply goes to your club. Open **Members**, **Messages**, **Setup** and press **Add one**. Choose **Harbor, for email**, and write the name of the club and the address for replies. Then [begin](messages/begin.md).
+
+An organization can send 5,000 emails a day. What is over that goes out the next day.
+
 ## Find your organization again
 
 Open the address without your organization's name in front, and type your email. We send you a link to all your organizations. The page never says whether it knows an email, so look in your inbox.

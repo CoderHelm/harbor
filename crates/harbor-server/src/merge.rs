@@ -18,8 +18,8 @@ use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
-use crate::memberships;
 use crate::schedule::{By, joining};
+use crate::{keeping, memberships};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Side {
@@ -111,6 +111,9 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
         .collect();
     let twice = joining::look(db, keep.id, other.id).await?;
     stops.extend(twice.stops.into_iter().map(|(text, program)| MergeStop { text, person_id: None, program_id: Some(program) }));
+    let papers = keeping::twice(db, keep.id, other.id).await?;
+    stops.extend(papers.stop.map(|(text, person)| MergeStop { text, person_id: Some(person), program_id: None }));
+    let settles = [twice.settles, papers.settles].concat();
     let mut doubts = Vec::new();
     if let (Some(a), Some(b)) = (keep.birth_date, other.birth_date)
         && a != b
@@ -121,7 +124,7 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
         doubts.push(format!("Their last names differ: {} and {}.", keep.last_name, other.last_name));
     }
     doubts.extend(twice.doubts);
-    Ok(Pair { keep, other, stops, settles: twice.settles, doubts })
+    Ok(Pair { keep, other, stops, settles, doubts })
 }
 
 /// Two records side by side, before they are made one.
@@ -171,7 +174,7 @@ const BY_HAND: &[&str] = &[
 ];
 
 /// Every column anywhere that points at this table, so an area added later is never forgotten.
-async fn pointing_at(db: &mut PgConnection, table: &str) -> Result<Vec<(String, String)>> {
+pub(crate) async fn pointing_at(db: &mut PgConnection, table: &str) -> Result<Vec<(String, String)>> {
     Ok(sqlx::query_as(
         "SELECT n.nspname || '.' || t.relname, a.attname::text FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
          JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
@@ -240,6 +243,7 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     // Always locked in one order, so two merges of the same people wait and never lock up.
     let locked: Vec<(Uuid, i32)> =
         sqlx::query_as("SELECT id, version FROM people.person WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(vec![id, gone]).fetch_all(&mut **tx).await?;
+    keeping::wait_for_wishes(tx, id, gone).await?;
     let both = pair(tx, id, gone).await?;
     let version = |p: Uuid| locked.iter().find(|l| l.0 == p).map(|l| l.1);
     if version(id) != Some(expected) || version(gone) != Some(body.other_version) {
@@ -295,7 +299,7 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let (version,): (i32,) = sqlx::query_as(
         "UPDATE people.person k SET first_name = CASE WHEN $3 THEN g.first_name ELSE k.first_name END, last_name = CASE WHEN $4 THEN g.last_name ELSE k.last_name END,
            preferred_name = CASE WHEN $5 THEN g.preferred_name ELSE coalesce(k.preferred_name, g.preferred_name) END,
-           birth_date = CASE WHEN $6 THEN g.birth_date ELSE coalesce(k.birth_date, g.birth_date) END, category = CASE WHEN $7 THEN g.category ELSE coalesce(k.category, g.category) END,
+           birth_date = CASE WHEN $6 THEN g.birth_date ELSE coalesce(k.birth_date, g.birth_date) END, adult_said = coalesce(k.adult_said, g.adult_said), category = CASE WHEN $7 THEN g.category ELSE coalesce(k.category, g.category) END,
            home_club_id = CASE WHEN $8 THEN g.home_club_id ELSE coalesce(k.home_club_id, g.home_club_id) END,
            joined_on = least(k.joined_on, g.joined_on), version = greatest(k.version, g.version) + 1, updated_at = now()
          FROM people.person g WHERE k.id = $1 AND g.id = $2 RETURNING k.version",

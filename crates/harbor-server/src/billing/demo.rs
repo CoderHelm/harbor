@@ -75,10 +75,10 @@ pub async fn fill(app: &App) -> Result<()> {
                     .bind(json!({ "kind": "staff", "name": "Omar Haddad" }))
                     .execute(&app.pool)
                     .await?;
-                runs::bill(app, run, None).await?;
+                Box::pin(runs::bill(app, run, None)).await?;
             }
             app.publish().await;
-            after(app, &club).await?;
+            Box::pin(after(app, &club)).await?;
         } else {
             debts::daily(app, id).await?;
         }

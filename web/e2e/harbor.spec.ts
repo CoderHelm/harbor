@@ -94,7 +94,8 @@ test("a person is added, put right and written about, and it is all on record", 
   await dialog.getByLabel("Note", { exact: true }).fill("Prefers mornings.");
   await dialog.getByRole("button", { name: "Save note" }).click();
   await expect(page.locator(".notes").getByText("Prefers mornings.")).toBeVisible();
-  await page.getByRole("link", { name: "History" }).click();
+  await page.getByRole("navigation", { name: "Member", exact: true }).getByRole("button", { name: /^More/ }).click();
+  await page.getByRole("menuitemradio", { name: "History", exact: true }).click();
   await expect(page.getByText("preferred name:")).toContainText("Wrenny");
   await page.goto("/activity");
   await expect(page.getByRole("row").filter({ hasText: "Wrote a note about" }).first()).toContainText(`Wren ${last}`);

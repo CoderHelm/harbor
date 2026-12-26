@@ -42,7 +42,8 @@ export function calls({ name: n, account, host, zone, gateway, boundary }) {
     "AWS::Logs::LogGroup": { make: [["logs:CreateLogGroup", at("logs", `log-group:/aws/lambda/${n}-api`)], ["logs:CreateLogGroup", at("logs", `log-group:/aws/apigateway/${n}`)]], change: [["logs:PutRetentionPolicy", at("logs", `log-group:/aws/lambda/${n}-api:log-stream:`)]] },
     "AWS::RDS::DBCluster": { first: true, make: [["rds:CreateDBCluster", at("rds", `cluster:${n}`)], ["rds:CreateDBCluster", at("rds", "cluster-pg:default.aurora-postgresql16")], ["rds:CreateDBCluster", at("rds", `subgrp:${n}-databasesubnets-x`)], ["secretsmanager:CreateSecret", at("secretsmanager", "secret:rds!cluster-x")], ["kms:DescribeKey", at("kms", "key/x"), { "kms:ViaService": "rds.us-east-1.amazonaws.com" }]], change: [["rds:ModifyDBCluster", at("rds", `cluster:${n}`)]] },
     "AWS::RDS::DBInstance": { make: [["rds:CreateDBInstance", at("rds", `db:${n}-1`)]] }, "AWS::RDS::DBSubnetGroup": { make: [["rds:CreateDBSubnetGroup", at("rds", `subgrp:${n}-databasesubnets-x`)]] },
-    "AWS::Route53::RecordSet": { make: [record, ["route53:GetChange", "arn:aws:route53:::change/C1"]] }, "AWS::S3::Bucket": { make: [["s3:CreateBucket", bucket], ["s3:PutBucketNotification", bucket], ["s3:PutLifecycleConfiguration", bucket], ["s3:PutEncryptionConfiguration", bucket]] }, "AWS::S3::BucketPolicy": { make: [["s3:PutBucketPolicy", bucket]] },
+    "AWS::Route53::RecordSet": { make: [record, ["route53:GetChange", "arn:aws:route53:::change/C1"]] }, "AWS::S3::Bucket": { make: [["s3:CreateBucket", bucket], ["s3:PutBucketNotification", bucket], ["s3:PutLifecycleConfiguration", bucket], ["s3:PutEncryptionConfiguration", bucket], ...["CreateBucket", "PutBucketVersioning", "PutBucketObjectLockConfiguration"].map((a) => [`s3:${a}`, `arn:aws:s3:::${n}-kept-x`])] }, "AWS::S3::BucketPolicy": { make: [["s3:PutBucketPolicy", bucket]] },
+    "AWS::SES::ConfigurationSet": { make: [["ses:CreateConfigurationSet", at("ses", `configuration-set/${n}`)]] }, "AWS::SES::ConfigurationSetEventDestination": { make: [["ses:CreateConfigurationSetEventDestination", at("ses", `configuration-set/${n}`)]] },
     "AWS::SNS::TopicPolicy": { make: [["sns:SetTopicAttributes", at("sns", `${n}-alerts`)]] },
     "AWS::SNS::Topic": { make: [["sns:CreateTopic", at("sns", `${n}-alerts`)], ["sns:Subscribe", at("sns", `${n}-alerts`)]] }, "AWS::SQS::Queue": { make: [["sqs:CreateQueue", queue], ["sqs:TagQueue", queue]] }, "AWS::SQS::QueuePolicy": { make: [["sqs:SetQueueAttributes", queue]] },
     "AWS::WAFv2::WebACL": { make: [["wafv2:CreateWebACL", at("wafv2", `global/webacl/${n}/x`)], ["wafv2:CreateWebACL", at("wafv2", "global/managedruleset/AWS/x")]], change: [["wafv2:UpdateWebACL", at("wafv2", `global/webacl/${n}/x`)]] },
@@ -62,18 +63,19 @@ export function toDeploy(template, stack, { making, many, unknown }) {
   });
 }
 
-/** Each call the functions of this template make at run time. Every role in the stack carries a limit, and without a right in it the call fails. `secret` is the database's password. */
+/** Each call the functions of this template make at run time, but for the emails of the demo, which may send none. Every role in the stack carries a limit, and without a right in it the call fails. `secret` is the database's password. */
 export function toRun(template, { name, account, host, secret }, stage) {
   const at = (service, rest) => `arn:aws:${service}:us-east-1:${account}:${rest}`;
   const kind = stage === "demo" ? ["IsDemo", "HoldsOne", "MakesDatabases"] : ["HoldsMany", "MakesDatabases", "SendsFromItsName", "HasHostname", "HasZone"];
   const roles = Object.entries(template.Resources ?? {}).filter(([id, x]) => x.Type === "AWS::IAM::Role" && id !== "DeployRole" && (!x.Condition || kind.includes(x.Condition)));
-  return roles.flatMap(([id, role]) => where(role.Properties.Policies ?? [], ...kind).flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow").flatMap((s) => list(s.Action).flatMap((action) => list(s.Resource).map((resource) => {
+  return roles.flatMap(([id, role]) => where(role.Properties.Policies ?? [], ...kind).flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow").flatMap((s) => list(s.Action).filter((action) => stage !== "demo" || action !== "ses:SendEmail").flatMap((action) => list(s.Resource).map((resource) => {
     // Names as this stack fills them in. An id is replaced by one of the same kind.
     const text = JSON.stringify(resource), word = resource["Fn::Sub"] ? list(resource["Fn::Sub"])[0] : "";
     const on = text.includes("MasterUserSecret") ? secret : resource === "*" ? "*" : text.includes('"People"') ? at("cognito-idp", "userpool/x")
       : text.includes('"Bus"') ? at("events", `event-bus/${name}`) : resource["Fn::GetAtt"] ? at("sqs", `${name}-jobs`)
         : word.replace("${AWS::Partition}", "aws").replace("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", account).replaceAll("${Stage}", stage).replace(/\$\{(Hostname|Domain)\}/, host).replace(/\$\{\w+\}/, "x");
-    return { type: id, ask: [action, on, { ...tag(name), ...request(name), "kms:ViaService": "ssm.us-east-1.amazonaws.com" }] };
+    const as = role.Properties.RoleName?.["Fn::Sub"]?.replaceAll("${Stage}", stage);
+    return { type: id, ask: [action, on, { "aws:PrincipalArn": as && `arn:aws:iam::${account}:role/${as}`, ...tag(name), ...request(name), "kms:ViaService": "ssm.us-east-1.amazonaws.com" }] };
   }))));
 }
 

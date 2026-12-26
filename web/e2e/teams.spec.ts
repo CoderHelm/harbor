@@ -113,7 +113,7 @@ test("the page that waits says how far it is", async () => {
 
 test("invented people come and go", async () => {
   // Adding more than a thousand people takes a minute and a half where other tests run beside it.
-  test.setTimeout(300_000);
+  test.setTimeout(330_000);
   await page.goto(at("point"));
   await page.getByRole("button", { name: "Add invented people" }).click();
   await expect(page.getByText("The people here are invented.")).toBeVisible({ timeout: 180_000 });

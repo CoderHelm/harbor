@@ -102,8 +102,8 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
   ];
   const changes = draft?.changes.length ?? 0;
   const tabs = [
-    { to: base, name: "Edit", end: true },
-    ...(phone ? [{ to: `${base}/preview`, name: "Preview", end: true }] : []),
+    { to: base, name: kind.ended ? "Read" : "Edit", end: true },
+    ...(phone && !kind.ended ? [{ to: `${base}/preview`, name: "Preview", end: true }] : []),
     ...(draft && (item.live || item.later.length) ? [{ to: `${base}/changes`, name: "What changed", count: changes || undefined, end: true }] : []),
     { to: `${base}/history`, name: "History", end: true },
   ];
@@ -126,20 +126,20 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
       {draft?.retires && <Now label="Taken away" title="This draft takes it away" action={item.may.write && <Button onClick={() => void d.save({ retires: false })}>Keep offering it</Button>}><p>Once published, nobody can buy or see it. People who have it keep it.</p></Now>}
       <Views label={item.title} items={tabs} />
       {view === "history" ? <History item={item} kind={kind} onBack={(next) => { fresh(next); void go(base); }} onChange={fresh} />
-        : view === "changes" ? draft && <Changes changes={draft.changes} back={item.may.write ? (c) => { const old = (item.live ?? item.later[0])?.values as { [f: string]: unknown } | undefined; d.set(c.field, old?.[c.field]); toast(`${c.label} is as it was.`); } : undefined} />
+        : view === "changes" ? !draft ? <Empty title="Nothing waits to be published" action={<LinkButton to={base}>Open {item.title || "it"}</LinkButton>}>There is no draft, so everything is as members see it.</Empty> : <Changes changes={draft.changes} back={item.may.write ? (c) => { const old = (item.live ?? item.later[0])?.values as { [f: string]: unknown } | undefined; d.set(c.field, old?.[c.field]); toast(`${c.label} is as it was.`); } : undefined} />
         : view === "preview" ? preview
         : view ? <Empty title="There is nothing at this address" /> : (
-          <div className="editor">
+          <div className={kind.ended ? "editor alone" : "editor"}>
             <fieldset disabled={!item.may.write} className="bare">
               <legend className="hidden">{kind.name}</legend>
-              <p className="saving quiet">{item.may.write ? <><span role="status">{said}</span> Members see nothing until it is published.</> : "You can look at this and not change it."}{draft?.release && <> Goes out with <Link className="link" to={`/changes/releases/${draft.release.id}`}>{draft.release.name}</Link>.</>}</p>
+              <p className="saving quiet">{item.may.write ? <><span role="status">{said}</span> Members see nothing until it is published.</> : kind.ended ? "This is kept to read. It is written somewhere else now." : "You can look at this and not change it."}{draft?.release && <> Goes out with <Link className="link" to={`/changes/releases/${draft.release.id}`}>{draft.release.name}</Link>.</>}</p>
               <Form fields={kind.fields} values={d.values} currency={currency} epoch={d.epoch} wrong={wrong}
                 set={(f, v) => { setTouched((t) => (t.has(f) ? t : new Set(t).add(f))); d.set(f, v); }}
                 aside={(f) => d.clashes.filter((c) => c.field === f).map((c) => <Both key={c.field} clash={c} who={other} onChoose={(mine) => d.settle(c, mine)} />)}>
                 {kind.sold && <Around item={item} address={address} add={(add, at) => setOpen({ add, clubs: at })} />}
               </Form>
             </fieldset>
-            {!phone && <aside aria-label="Preview">{preview}</aside>}
+            {!phone && !kind.ended && <aside aria-label="Preview">{preview}</aside>}
           </div>
         )}
       {open === "send" && <Note title="Send for review" label="What should they know?" hint="Somebody who did not write any of it has to approve it." button="Send" onClose={close} run={async (note) => { fresh(await act.ask(item.id, draft!.version, note)); toast("Sent for review."); }} />}

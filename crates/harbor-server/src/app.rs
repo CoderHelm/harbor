@@ -4,10 +4,11 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use axum::routing::get;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use tower_http::compression::CompressionLayer;
@@ -18,8 +19,9 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::asking::{self, Asking};
+use crate::developer::{self, parts};
 use crate::directory::{self, Directory, Question};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::files::Files;
 use crate::hosted::Place;
 use crate::hosted::teams::{Team, help};
@@ -27,8 +29,11 @@ use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps,
 use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{
-    billing, blocks, change, club_find, companies, company_find, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments,
-    overview, people, people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, updates, watch, web,
+    access, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, seal, signing, stock, stock_find, texts, webhooks,
+};
+use crate::{
+    adults, billing, blocks, change, club_find, companies, company_find, content, events, export, family, imports, keys, mapping, memberships, merge,
+    moving_payments, overview, people, people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -69,6 +74,8 @@ pub enum Job {
     Check(Uuid),
     Load(Uuid),
     Export(Uuid),
+    /// Sends the code of a member's visit to the sign-in page.
+    MemberCode(Uuid),
     /// A switch, or the way back.
     Turn(Uuid),
     /// Billing runs nobody is at, new deliveries from the systems that are followed, and pages payers have open.
@@ -78,15 +85,29 @@ pub enum Job {
     PriceIncrease(Uuid),
     Tidy,
     Schedule,
+    /// Looks at what happened, for messages, letters and webhooks.
+    Route,
+    /// Sends what is due.
+    Send,
+    /// Reads what became of something sent.
+    Word(Uuid),
     /// Work out a billing run.
     Preview(Uuid),
     /// Bill and charge what is left of one.
     Bill(Uuid),
     /// An answer from a payment provider.
     Heard(Uuid),
+    /// Looks for what comes up, and reminds of it.
+    Remind,
+    /// Reads what the domain of a sender says about it.
+    Sender(Uuid),
+    /// Deletes papers whose time is up.
+    Keep,
     /// Look stored ways to pay up at their provider.
     Prove(Uuid),
 }
+
+type Step<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
 impl App {
     pub(crate) fn team_id(&self) -> Option<Uuid> {
@@ -95,15 +116,31 @@ impl App {
 
     /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
     pub async fn publish(&self) {
-        if let Err(e) = content::arrive(self).await {
+        if let Err(e) = Box::pin(content::arrive(self)).await {
             tracing::error!(error = %e, "versions whose day has come were not noted yet");
         }
         if self.place.is_some() {
+            if let Err(e) = Box::pin(routing::stay(self)).await {
+                tracing::error!(error = %e, "a copy of the demo does not show its messages yet");
+            }
             return;
         }
-        if let Err(e) = events::publish(&self.pool, &self.files, self.team_id()).await {
-            tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet");
+        match events::publish(&self.pool, &self.files, self.team_id()).await {
+            Ok(0) => {}
+            Ok(_) => {
+                if let Err(e) = self.pass_on().await {
+                    tracing::error!(error = %e, "events have not set anything off yet");
+                }
+            }
+            Err(e) => tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet"),
         }
+    }
+
+    async fn pass_on(&self) -> Result<()> {
+        if self.work != Work::Caller && routing::anything_wanted(self).await? {
+            self.start(Job::Route).await?;
+        }
+        Ok(())
     }
 
     /// Asks the directory something. The answer is found under this id.
@@ -122,8 +159,52 @@ impl App {
         Ok(())
     }
 
-    /// The type is written out because a job may start another one, and the compiler cannot work it out in a circle.
-    pub fn start(&self, job: Job) -> Pin<Box<dyn Future<Output = Result<()>> + Send + '_>> {
+    /// Whether this program may call other addresses itself.
+    pub fn calls_out(&self) -> bool {
+        self.work != Work::Queue && self.place.is_none()
+    }
+
+    /// Refuses to send something from a copy of the demo.
+    pub fn may_send(&self) -> Result<()> {
+        if self.place.is_some() {
+            return Err(Error::conflict("Nothing is sent from the demo. Your own Harbor sends it."));
+        }
+        Ok(())
+    }
+
+    /// Refuses somebody's photo or paper in a copy of the demo.
+    pub fn may_keep_files(&self) -> Result<()> {
+        if self.place.is_some() {
+            return Err(Error::conflict("The demo takes no photos or papers. Your own Harbor does."));
+        }
+        Ok(())
+    }
+
+    /// Asks to be woken when the next thing is due, so that the database can sleep until then.
+    pub async fn wake(&self, at: DateTime<Utc>) -> Result<()> {
+        if self.work == Work::Queue {
+            let key = format!("outgoing/wake-{}.json", at.format("%Y%m%d%H%M"));
+            if self.files.get(&key).await?.is_none() {
+                self.files.put(&key, serde_json::to_vec(&at)?).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Keeps a program that runs by itself at it: what is due is sent within seconds.
+    pub async fn keep_sending(self) {
+        let mut every = tokio::time::interval(Duration::from_secs(10));
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            every.tick().await;
+            if let Err(e) = routing::route(&self).await {
+                tracing::error!(error = %e, "something could not be sent");
+            }
+        }
+    }
+
+    /// Boxed, because a job can start another.
+    pub fn start(&self, job: Job) -> Step<'_> {
         Box::pin(async move {
             match self.work {
                 Work::Caller => {}
@@ -148,59 +229,85 @@ impl App {
     }
 
     /// Does a job. When time runs short, what is left is queued as a new one.
-    /// Each kind is boxed, so that a small one does not take the room of the largest.
     pub async fn run(&self, job: Job, time: Option<Duration>) -> Result<()> {
-        let deadline = time.map(|t| Instant::now() + t);
-        match job {
-            Job::Check(id) => Box::pin(imports::check(self, id)).await?,
-            Job::Load(id) => {
-                if !Box::pin(imports::load(self, id, deadline)).await? {
-                    self.queue(job).await?;
-                }
-            }
-            Job::Export(id) => Box::pin(export::run(self, id)).await?,
-            Job::Turn(id) => Box::pin(turn::run(self, id)).await?,
-            Job::Follow => self.follow().await?,
-            Job::Memberships => {
-                if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
-                    self.queue(job).await?;
-                }
-            }
-            Job::PriceIncrease(id) => {
-                if !Box::pin(memberships::increases::run(self, id, deadline)).await? {
-                    self.queue(job).await?;
-                }
-            }
-            Job::Tidy => {
-                Box::pin(tidy(self)).await?;
-                if self.team.is_some() {
-                    // A server with many teams has no shorter clock for this.
-                    self.follow().await?;
-                }
-                if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
-                    self.queue(Job::Memberships).await?;
-                }
-                Box::pin(billing::daily(self)).await;
-                Box::pin(moving_payments::proving::carry_on(self)).await?;
-                Box::pin(self.keep_schedule(deadline)).await?;
-                Box::pin(watch::look(self)).await;
-            }
-            Job::Schedule => Box::pin(self.keep_schedule(deadline)).await?,
-            Job::Preview(id) => Box::pin(billing::runs::preview(self, id)).await?,
-            Job::Bill(id) => {
-                if !Box::pin(billing::runs::bill(self, id, deadline)).await? {
-                    self.queue(job).await?;
-                }
-            }
-            Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)).await?,
-            Job::Prove(id) => {
-                if !moving_payments::proving::go_on(self, id, deadline).await? {
-                    self.queue(job).await?;
-                }
-            }
-        }
+        self.work_on(job, time.map(|t| Instant::now() + t)).await?;
         self.publish().await;
         Ok(())
+    }
+
+    /// The work of one job. It is on the heap, so whoever waits for a job does not carry the largest of all on the stack.
+    fn work_on(&self, job: Job, deadline: Option<Instant>) -> Step<'_> {
+        match job {
+            // In a copy of the demo nothing is sent, nobody is reminded and nothing outside is asked.
+            Job::Route | Job::Send | Job::Word(_) | Job::Remind | Job::Sender(_) if self.place.is_some() => Box::pin(async { Ok(()) }),
+            Job::Check(id) => Box::pin(imports::check(self, id)),
+            Job::Load(id) => Box::pin(async move { self.or_later(job, imports::load(self, id, deadline).await?).await }),
+            Job::Export(id) => Box::pin(export::run(self, id)),
+            Job::Turn(id) => Box::pin(turn::run(self, id)),
+            Job::Follow => Box::pin(self.follow()),
+            Job::MemberCode(id) => Box::pin(developer::oauth::send_code(self, id)),
+            Job::Memberships => Box::pin(async move { self.or_later(job, memberships::settle::run(self, Utc::now(), deadline).await?).await }),
+            Job::PriceIncrease(id) => Box::pin(async move { self.or_later(job, memberships::increases::run(self, id, deadline).await?).await }),
+            Job::Tidy => Box::pin(self.daily(deadline)),
+            Job::Route => Box::pin(routing::route(self)),
+            Job::Send => Box::pin(routing::send(self)),
+            Job::Word(id) => Box::pin(routing::take_word(self, id)),
+            Job::Remind => Box::pin(messages::remind::run(self)),
+            Job::Sender(id) => Box::pin(routing::check_sender(self, id)),
+            Job::Preview(id) => Box::pin(billing::runs::preview(self, id)),
+            Job::Bill(id) => Box::pin(async move { self.or_later(job, billing::runs::bill(self, id, deadline).await?).await }),
+            Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)),
+            Job::Prove(id) => Box::pin(async move { self.or_later(job, moving_payments::proving::go_on(self, id, deadline).await?).await }),
+            Job::Schedule => Box::pin(self.keep_schedule(deadline)),
+            Job::Keep => Box::pin(keeping::sweep(self)),
+        }
+    }
+
+    /// Queues the job again when it ran out of time.
+    async fn or_later(&self, job: Job, done: bool) -> Result<()> {
+        if !done {
+            self.queue(job).await?;
+        }
+        Ok(())
+    }
+
+    /// Everything that is looked after once a day, one after the other. What goes wrong with one is no
+    /// reason to leave the rest out: a paper that cannot be deleted holds up no bill.
+    async fn daily(&self, deadline: Option<Instant>) -> Result<()> {
+        let billing = async {
+            billing::daily(self).await;
+            Ok::<_, Error>(())
+        };
+        // A server with many teams has no shorter clock for what others are waited for.
+        let follow = async { if self.team.is_some() { self.follow().await } else { Ok(()) } };
+        let steps: [Step<'_>; 12] = [
+            Box::pin(tidy(self)),
+            Box::pin(messages::setup::note_address(self)),
+            Box::pin(follow),
+            self.work_on(Job::Memberships, deadline),
+            Box::pin(billing),
+            Box::pin(moving_payments::proving::carry_on(self)),
+            self.work_on(Job::Schedule, deadline),
+            self.work_on(Job::Keep, deadline),
+            Box::pin(seal::run(self)),
+            Box::pin(async {
+                self.work_on(Job::Remind, deadline).await?;
+                self.work_on(Job::Route, deadline).await
+            }),
+            Box::pin(developer::tidy(&self.pool)),
+            Box::pin(async {
+                watch::look(self).await;
+                Ok(())
+            }),
+        ];
+        let mut done = Ok(());
+        for step in steps {
+            if let Err(e) = step.await {
+                tracing::error!(error = %e, "a part of the regular work did not end");
+                done = done.and(Err(e));
+            }
+        }
+        done
     }
 
     /// Billing runs nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, and card readers.
@@ -280,8 +387,34 @@ async fn tidy(app: &App) -> Result<()> {
 ))]
 struct Api;
 
+/// Put together from small parts: one long chain of routes would take more stack than a thread has.
 fn api() -> OpenApiRouter<App> {
-    OpenApiRouter::with_openapi(Api::openapi())
+    let parts = [
+        staff_routes,
+        people_routes,
+        membership_routes,
+        import_routes,
+        moving_routes,
+        turn_routes,
+        export_routes,
+        content_routes,
+        desk_routes,
+        access_routes,
+        sale_routes,
+        document_routes,
+        signing_routes,
+        message_routes,
+        webhook_routes,
+        billing_routes,
+        account_routes,
+        ledger_routes,
+        schedule::routes,
+    ];
+    developer::routes(parts.into_iter().fold(OpenApiRouter::with_openapi(Api::openapi()), |api, part| api.merge(part())))
+}
+
+fn staff_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(health))
         .routes(routes!(ready::read))
         .routes(routes!(signin::options))
@@ -338,12 +471,17 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(reports::report_staying))
         .routes(routes!(reports::report_coaches))
         .routes(routes!(reports::report_rows))
-        .routes(routes!(plans::clubs, plans::add_club))
         .routes(routes!(help::read, help::let_in, help::end))
+}
+
+fn people_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .routes(routes!(plans::clubs, plans::add_club))
         .routes(routes!(plans::plans))
         .routes(routes!(people::find, people::create))
         .routes(routes!(people::read, people::update))
         .routes(routes!(people::add_note))
+        .routes(routes!(adults::say))
         .routes(routes!(family::read))
         .routes(routes!(family::start))
         .routes(routes!(family::rename))
@@ -357,6 +495,10 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(blocks::lift))
         .routes(routes!(merge::compare))
         .routes(routes!(merge::merge))
+}
+
+fn membership_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(companies::list, companies::create))
         .routes(routes!(companies::read, companies::update))
         .routes(routes!(companies::offered))
@@ -380,6 +522,10 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(memberships::increases::items, memberships::increases::leave_out))
         .routes(routes!(memberships::increases::commit))
         .routes(routes!(memberships::increases::drop_draft))
+}
+
+fn import_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(imports::list, imports::create))
         .routes(routes!(imports::template))
         .routes(routes!(imports::read))
@@ -391,6 +537,10 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(mapping::file))
         .routes(routes!(imports::problems))
         .routes(routes!(imports::problems_file))
+}
+
+fn moving_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(owner::list))
         .routes(routes!(feeds::list))
         .routes(routes!(feeds::save))
@@ -413,6 +563,10 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(sheet::read, sheet::add))
         .routes(routes!(sheet::file))
         .routes(routes!(sheet::update))
+}
+
+fn turn_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(turn::freeze))
         .routes(routes!(turn::who))
         .routes(routes!(turn::start))
@@ -439,11 +593,19 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(after::days))
         .routes(routes!(after::look))
         .routes(routes!(after::close))
+}
+
+fn export_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(export::create))
         .routes(routes!(export::read))
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+}
+
+fn content_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(content::list_kinds))
         .routes(routes!(content::list_items, content::add))
         .routes(routes!(content::page_records))
@@ -475,7 +637,10 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(content::list_published))
         .routes(routes!(content::read_published))
         .routes(routes!(content::published_image))
-        .merge(schedule::routes())
+}
+
+fn billing_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(billing::overview::read))
         .routes(routes!(billing::overview::clubs))
         .routes(routes!(billing::overview::page))
@@ -507,6 +672,10 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::payments::ask_again))
         .routes(routes!(billing::payments::looked))
         .routes(routes!(billing::payments::refund))
+}
+
+fn account_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(billing::accounts::find, billing::accounts::create))
         .routes(routes!(billing::accounts::read, billing::accounts::update))
         .routes(routes!(billing::accounts::store))
@@ -530,6 +699,10 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::shares::end))
         .routes(routes!(billing::fees::waive))
         .routes(routes!(billing::fees::bill))
+}
+
+fn ledger_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(billing::matching::read))
         .routes(routes!(billing::matching::payout))
         .routes(routes!(billing::matching::settle_line))
@@ -570,6 +743,154 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(moving_payments::stored_file::read).layer(DefaultBodyLimit::max(moving_payments::stored_file::MAX_BYTES)))
 }
 
+fn desk_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .routes(routes!(desk::scan))
+        .routes(routes!(desk::find))
+        .routes(routes!(desk::read_card))
+        .routes(routes!(desk::entries, desk::record_entry))
+        .routes(routes!(entry_find::page))
+        .routes(routes!(entry_find::marks))
+        .routes(routes!(desk::readings))
+        .routes(routes!(desk::undo_entry))
+        .routes(routes!(desk::guests, desk::add_guest))
+        .routes(routes!(desk::cancel_guest))
+        .routes(routes!(desk::note_done))
+        .routes(routes!(floor::floor))
+        .routes(routes!(memberships::on_offer::list))
+        .routes(routes!(floor::take))
+        .routes(routes!(floor::leave))
+        .routes(routes!(floor::lend))
+        .routes(routes!(floor::take_loan_back))
+        .routes(routes!(sales::charge))
+        .routes(routes!(desk::photo, desk::set_photo))
+}
+
+fn access_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .routes(routes!(access::entry_code))
+        .routes(routes!(access::cards, access::add_card))
+        .routes(routes!(access::end_card))
+        .routes(routes!(access::read_rule, access::save_rule))
+        .routes(routes!(access::plan_access))
+        .routes(routes!(access::save_plan_access))
+        .routes(routes!(access::points, access::add_point))
+        .routes(routes!(access::close_point))
+        .routes(routes!(machines::list, machines::add))
+        .routes(routes!(machines::code))
+        .routes(routes!(machines::switch_off))
+        .routes(routes!(machines::pair))
+        .routes(routes!(machines::check))
+        .routes(routes!(machines::entries))
+        .routes(routes!(machines::allow_list))
+        .routes(routes!(machines::report))
+}
+
+fn sale_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .routes(routes!(stock::list, stock::add))
+        .routes(routes!(stock_find::page))
+        .routes(routes!(stock_find::marks))
+        .routes(routes!(stock::update))
+        .routes(routes!(stock::retire))
+        .routes(routes!(stock::movements, stock::add_movement))
+        .routes(routes!(sales::methods, sales::choose_methods))
+        .routes(routes!(sales::sell, sales::list))
+        .routes(routes!(sale_find::page))
+        .routes(routes!(sale_find::marks))
+        .routes(routes!(sales::take_back))
+        .routes(routes!(sales::take_payment))
+        .routes(routes!(sales::read))
+        .routes(routes!(sales::drawers, sales::open_one))
+        .routes(routes!(sales::count))
+}
+
+fn document_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .routes(routes!(documents::templates, documents::add_template))
+        .routes(routes!(documents::template))
+        .routes(routes!(documents::save_draft))
+        .routes(routes!(documents::publish_effect, texts::publish))
+        .routes(routes!(texts::call_off))
+        .routes(routes!(texts::ask))
+        .routes(routes!(texts::answer))
+        .routes(routes!(texts::approval, texts::save_approval))
+        .routes(routes!(documents::retire_template))
+        .routes(routes!(documents::requirements, documents::add_requirement))
+        .routes(routes!(documents::end_requirement))
+        .routes(routes!(documents::unsigned))
+        .routes(routes!(documents::papers))
+        .routes(routes!(documents::file))
+        .routes(routes!(documents::health_answers))
+        .routes(routes!(documents::attach))
+        .routes(routes!(documents::attachment))
+        .routes(routes!(documents::detach))
+        .routes(routes!(documents::letter_rules, documents::add_letter_rule))
+        .routes(routes!(documents::end_letter_rule))
+        .routes(routes!(documents::event_types))
+}
+
+fn signing_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .routes(routes!(signing::make_link))
+        .routes(routes!(signing::read_rule, signing::save_rule))
+        .routes(routes!(signing::open, signing::sign))
+        .routes(routes!(signing::copy))
+        .routes(routes!(signing::send_code))
+        .routes(routes!(signing::check_code))
+        .routes(routes!(signing::agree))
+        .routes(routes!(keeping::prove))
+        .routes(routes!(keeping::take_back))
+        .routes(routes!(keeping::before))
+        .routes(routes!(keeping::rules, keeping::save_rule))
+        .routes(routes!(keeping::place_hold))
+        .routes(routes!(keeping::end_hold))
+        .routes(routes!(keeping::forget))
+        .routes(routes!(keeping::agree))
+        .routes(routes!(keeping::stop))
+        .routes(routes!(keeping::export))
+        .routes(routes!(seal::read))
+}
+
+fn message_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .routes(routes!(messages::adapters, messages::add_adapter))
+        .routes(routes!(messages::change_adapter))
+        .routes(routes!(messages::approve_links))
+        .routes(routes!(messages::setup::word).layer(DefaultBodyLimit::max(messages::setup::MAX_WORD)))
+        .routes(routes!(messages::setup::read_check, messages::setup::check))
+        .routes(routes!(messages::setup::read, messages::setup::save))
+        .routes(routes!(messages::setup::read_rule, messages::setup::save_rule))
+        .routes(routes!(messages::prices::waiting, messages::prices::answer))
+        .routes(routes!(messages::setup::person_language, messages::setup::save_person_language))
+        .routes(routes!(messages::setup::stops))
+        .routes(routes!(messages::setup::lift))
+        .routes(routes!(messages::setup::read_stop, messages::setup::stop_news))
+        .routes(routes!(messages::editor::list, messages::editor::add))
+        .routes(routes!(messages::editor::save))
+        .routes(routes!(messages::editor::end))
+        .routes(routes!(messages::editor::read))
+        .routes(routes!(messages::editor::save_draft))
+        .routes(routes!(messages::editor::publish))
+        .routes(routes!(messages::editor::back))
+        .routes(routes!(messages::editor::call_off))
+        .routes(routes!(messages::editor::preview))
+        .routes(routes!(messages::editor::test))
+        .routes(routes!(messages::consents, messages::add_consent))
+        .routes(routes!(messages::list))
+}
+
+fn webhook_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .routes(routes!(webhooks::list, webhooks::add))
+        .routes(routes!(webhooks::read, webhooks::change))
+        .routes(routes!(webhooks::new_secret))
+        .routes(routes!(webhooks::test))
+        .routes(routes!(webhooks::deliveries))
+        .routes(routes!(webhooks::delivery))
+        .routes(routes!(webhooks::resend))
+}
+
 pub fn openapi() -> utoipa::openapi::OpenApi {
     described().1
 }
@@ -588,11 +909,11 @@ fn described() -> (Router<App>, utoipa::openapi::OpenApi) {
             of.description = Some("Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.".into());
         }
     }
-    (routes, spec)
+    (routes, developer::describe::finish(spec))
 }
 
 /// Whether Harbor and its database answer.
-#[utoipa::path(get, path = "/v1/health", tag = "Health", responses((status = 200, body = Health)))]
+#[utoipa::path(get, path = "/v1/health", tag = "Health", security(()), responses((status = 200, body = Health)))]
 async fn health(State(app): State<App>) -> Result<axum::Json<Health>> {
     sqlx::query("SELECT 1").execute(&app.pool).await?;
     Ok(axum::Json(Health { version: crate::version() }))
@@ -604,8 +925,29 @@ struct Health {
 }
 
 pub fn router(app: App) -> Router {
+    router_with(app, Arc::new(parts::NotYet))
+}
+
+/// The same, with what answers for classes, prices and bills on a club's own site.
+pub fn router_with(app: App, parts: parts::Shared) -> Router {
     let calls = app.may_call.clone();
-    dress(on(routes(), app).layer(axum::Extension(ready::Last::default())), &calls)
+    dress(all(app, parts), &calls)
+}
+
+/// The routes without what stands before them on every server. For tests of what is closed there.
+pub fn behind(app: App, parts: parts::Shared) -> Router {
+    all(app, parts).layer(kept_nowhere())
+}
+
+fn kept_nowhere() -> SetResponseHeaderLayer<HeaderValue> {
+    SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
+}
+
+fn all(app: App, parts: parts::Shared) -> Router {
+    on(routes(), app.clone())
+        .layer(axum::middleware::from_fn_with_state(app, developer::door::stand))
+        .layer(axum::Extension(parts))
+        .layer(axum::Extension(ready::Last::default()))
 }
 
 /// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
@@ -615,16 +957,20 @@ pub(crate) fn routes() -> Router<App> {
     ONCE.clone()
 }
 
+/// Every address below `/v1` that no route has.
+pub(crate) const NOBODYS: &str = "/v1/{*rest}";
+
 fn all_routes() -> Router<App> {
     let (routes, spec) = described();
-    routes
+    let spec = developer::open::shown(spec);
+    developer::pages(routes)
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
         .route("/v1/content/images/{id}/file", axum::routing::put(content::receive_image).layer(DefaultBodyLimit::max(content::MAX_IMAGE)))
         // Called by payment providers, who sign what they send.
         .route("/v1/payments/notices/{id}", axum::routing::post(billing::payments::notice).layer(DefaultBodyLimit::max(256 * 1024)))
-        .route("/v1/openapi.json", get(move || async move { axum::Json(spec) }))
-        .route("/v1/{*rest}", axum::routing::any(|| async { crate::error::Error::not_found("page") }))
+        .route("/v1/openapi.json", get(move || async move { ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], axum::Json(spec)) }))
+        .route(NOBODYS, axum::routing::any(|| async { crate::error::Error::not_found("page") }))
         .fallback(web::page)
 }
 
@@ -637,8 +983,8 @@ pub(crate) fn on(routes: Router<App>, app: App) -> Router {
         .with_state(app)
 }
 
-/// What every answer carries, whoever gives it.
-pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_call: &[String]) -> Router<S> {
+/// What stands before every server, and what every answer carries, whoever gives it.
+pub(crate) fn dress(routes: Router, may_call: &[String]) -> Router {
     let calls = may_call.iter().map(|a| format!(" {a}")).collect::<String>();
     let policy = format!(
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'{calls}; \
@@ -647,9 +993,13 @@ pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_cal
     let policy = HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static("default-src 'self'"));
     let version = HeaderValue::from_str(&crate::version()).ok();
     let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
-    routes
-        .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
-        .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, policy))
+    // Around the whole router: a route adds the methods it has to an answer after everything that is laid on it.
+    Router::new()
+        .fallback_service(routes)
+        .layer(axum::middleware::from_fn(developer::open::stand))
+        .layer(kept_nowhere())
+        // The sign-in pages of members set their own, stricter one.
+        .layer(SetResponseHeaderLayer::if_not_present(header::CONTENT_SECURITY_POLICY, policy))
         .layer(fixed(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(fixed(header::REFERRER_POLICY, "same-origin"))
         .layer(fixed(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"))
@@ -658,12 +1008,13 @@ pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_cal
         .layer(CompressionLayer::new())
 }
 
-/// Says to the app which release answers. Not where other websites and their caches read.
+/// Says to the app which release answers. Not where other websites and their caches read, and not where nothing is
+/// found: a route that is switched off must not differ from an address Harbor does not have.
 async fn says_version(version: Option<HeaderValue>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
     let ours = path.starts_with("/v1/") && !["public", "published", "me", "oauth"].contains(&path[4..].split('/').next().unwrap_or_default());
     let mut answer = next.run(request).await;
-    if let Some(version) = version.filter(|_| ours) {
+    if let Some(version) = version.filter(|_| ours && answer.status() != StatusCode::NOT_FOUND) {
         answer.headers_mut().insert("x-harbor-version", version);
     }
     answer

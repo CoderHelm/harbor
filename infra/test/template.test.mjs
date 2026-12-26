@@ -61,7 +61,7 @@ test("an install for one organization holds nothing made for many teams", () => 
   assert.ok(many.includes("TeamFilesRole") && many.includes("Operator") && many.includes("Sender"));
   assert.deepEqual(named(["HoldsOne", "IsForAClub"], many), []);
   // The limit on its roles is the same as before, since an update may not change it.
-  assert.ok(!JSON.stringify(where(t.Resources.Boundary, "HoldsOne")).match(/harbor_team|sts:|ses:|CreateUserPool/));
+  assert.ok(!JSON.stringify(where(t.Resources.Boundary, "HoldsOne")).match(/harbor_team|sts:|Bypass|CreateUserPool/));
 });
 
 test("a server with many teams has no accounts of its own, never sleeps and is not lost by mistake", () => {
@@ -83,7 +83,7 @@ test("sign up is off, and needs the terms people agree to", () => {
 });
 
 test("on a server with many teams a function reaches a team's files only by becoming that team", () => {
-  const kinds = /\/(imports|exports|incoming|moves|photos|images|events|directory\/[a-z]+)\//;
+  const kinds = /\/(imports|exports|incoming|moves|photos|images|documents|events|outgoing|sent|directory\/[a-z]+)\//;
   for (const id of ["Api", "Worker", "Keeper", "Migrate", "Operator"]) {
     const own = where(t.Resources[`${id}Role`].Properties.Policies, "HoldsMany").flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow");
     assert.ok(!own.some((s) => [s.Resource].flat().some((r) => kinds.test(text(r)))), id);
@@ -348,6 +348,64 @@ test("only the payments function reads the payment keys, and it cannot reach the
   assert.ok(!text(statements(t.Resources.TellerRole)).includes("rds-db"));
   assert.ok(!text(statements(t.Resources.DeployRole)).includes("secretsmanager:GetSecretValue"));
   assert.equal(t.Resources.PaymentKeys.Properties.SecretString, "{}");
+});
+
+test("the bucket of signed papers refuses to set a day aside, but for the program that deletes a team", () => {
+  const ARN = "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-${Stage}-keeper", action = "s3:BypassGovernanceRetention";
+  const locks = (kind) => where(t.Resources.KeptPolicy, kind).Properties.PolicyDocument.Statement.filter((s) => s.Effect === "Deny" && s.Action === action);
+  for (const kind of ["HoldsOne", "HoldsMany"]) {
+    assert.equal(locks(kind).length, 1, kind);
+    assert.equal(locks(kind)[0].Principal, "*");
+    assert.match(text(locks(kind)[0].Resource), /-kept-[^/]*\/\*"/, "every paper and every seal");
+  }
+  assert.equal(locks("HoldsOne")[0].Condition, undefined, "nobody at all where one organization is");
+  assert.deepEqual(locks("HoldsMany")[0].Condition, { ArnNotEquals: { "aws:PrincipalArn": { "Fn::Sub": ARN } } });
+  assert.deepEqual(t.Resources.KeeperRole.Properties.RoleName, { "Fn::Sub": "harbor-${Stage}-keeper" });
+  // The limit of all roles, and the network's way to the storage, name the same one program.
+  const allows = [t.Resources.Boundary, t.Resources.BucketDoor].flatMap((r) => where(r, "HoldsMany").Properties.PolicyDocument.Statement).filter((s) => s.Action === action);
+  assert.equal(allows.length, 2);
+  for (const s of allows) assert.deepEqual(s.Condition, { ArnEquals: { "aws:PrincipalArn": { "Fn::Sub": ARN } } });
+  // What refuses it could be taken away by whoever writes the policy of the bucket, so nothing that runs may.
+  const all = of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole").flatMap(([, r]) => statements(r)).concat(["HoldsOne", "HoldsMany"].flatMap((k) => where(t.Resources.Boundary, k).Properties.PolicyDocument.Statement));
+  for (const a of all.filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat())) assert.ok(!/^(\*|s3:(\*|Put\*|Delete\*|PutBucket.*|DeleteBucketPolicy|PutObject\*|Bypass\*))$/.test(a), a);
+});
+
+test("only the courier sends messages, and a signed copy cannot be deleted before its day", () => {
+  const actions = (id) => statements(t.Resources[`${id}Role`]).filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat().map((a) => [a, text(s.Resource)]));
+  // The mailer is only for the codes that somebody asks for at the front door of many teams.
+  for (const [id] of of("AWS::Lambda::Function")) assert.equal(actions(id).some(([a]) => a.startsWith("ses:")), ["Courier", "Mailer"].includes(id), id);
+  // The bucket of signed copies holds each until the day it was stored with, and no role may set that aside.
+  const { Kept } = t.Resources;
+  assert.equal(Kept.Properties.ObjectLockEnabled, true);
+  assert.equal(Kept.Properties.VersioningConfiguration.Status, "Enabled");
+  assert.deepEqual([Kept.DeletionPolicy, Kept.UpdateReplacePolicy], ["RetainExceptOnCreate", "Retain"]);
+  // Only what throws a whole team away may set a day aside, and only where teams are.
+  const inOne = where(t.Resources, "HoldsOne");
+  assert.deepEqual(Object.keys(inOne).filter((id) => JSON.stringify(inOne[id]).includes("BypassGovernanceRetention")), ["KeptPolicy"]);
+  const may = Object.entries(t.Resources).filter(([, r]) => r.Type === "AWS::IAM::Role" && JSON.stringify(r).includes("BypassGovernanceRetention")).map(([id]) => id);
+  assert.deepEqual(may, ["KeeperRole"]);
+  assert.match(text(statements(t.Resources.KeeperRole).find((s) => [s.Action].flat().includes("s3:BypassGovernanceRetention")).Resource), /-kept-[^"]*\/kept\/\*/);
+  for (const [id] of of("AWS::Lambda::Function")) {
+    for (const [a, where] of actions(id)) {
+      if (a.startsWith("s3:DeleteObject") && /-kept-|documents\/(\*|signed)/.test(where)) {
+        const own = id === "Worker" && /-kept-.*documents\/signed/.test(where);
+        assert.ok((own || (id === "Keeper" && /-kept-.*\/kept\/\*/.test(where))) && !where.includes("-files-"), id);
+      }
+    }
+  }
+  // Whatever a role is given, the boundary allows too, or it would fail only once it is used.
+  const most = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [s.Action].flat());
+  for (const a of ["ses:SendEmail", "sqs:ChangeMessageVisibility", "s3:PutObjectRetention", "s3:DeleteObjectVersion", "s3:ListBucketVersions"]) assert.ok(most.includes(a), a);
+});
+
+test("only this install's own bounces reach its courier", () => {
+  const rule = t.Resources.MailRule.Properties;
+  assert.deepEqual(rule.EventPattern.source, ["aws.ses"]);
+  assert.match(text(rule.EventPattern.detail.mail.tags["ses:configuration-set"]), /harbor-\$\{Stage\}/);
+  const says = t.Resources.OutgoingPolicy.Properties.PolicyDocument.Statement;
+  assert.deepEqual(says.map((s) => s.Principal.Service), ["s3.amazonaws.com", "events.amazonaws.com"]);
+  assert.match(text(says[1].Condition), /rule\/harbor-\$\{Stage\}-mail/);
+  for (const id of ["Jobs", "Events", "UpdateRequests"]) assert.equal(t.Resources[`${id}Policy`].Properties.PolicyDocument.Statement.length, 1);
 });
 
 test("a question for a payment provider is not picked up again while it is still being asked", () => {

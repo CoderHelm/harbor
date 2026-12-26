@@ -41,12 +41,13 @@ const lanes = [
   ["jobs/", { icon: "clock", name: "Worker", says: "Does longer work" }, { icon: "data", name: "Database", says: "What the club has" }],
   ["directory/requests/", { icon: "key", name: "Directory", says: "Looks people up" }, { icon: "people", name: "Your directory", says: "Or Cognito" }],
   ["events/", { icon: "send", name: "Relay", says: "Passes events on" }, { icon: "gateway", name: "EventBridge", says: "For your programs" }],
+  ["outgoing/", { icon: "send", name: "Courier", says: "Sends messages" }, { icon: "people", name: "Email", says: "And webhooks" }],
   ["payments/asks/", { icon: "card", name: "Payments", says: "Passes charges on" }, { icon: "bank", name: "Provider", says: "Charges members" }],
 ];
 const bucket = { icon: "files", name: "File bucket", says: "The API and the worker", main: true };
 
 function filesWide() {
-  const w = 176, [b, c] = [264, 480], from = 72, step = HIGH + 16, high = from + 3 * step + HIGH, queue = 220;
+  const w = 176, [b, c] = [264, 480], from = 72, step = HIGH + 16, high = from + (lanes.length - 1) * step + HIGH, queue = 220;
   return { size: [656, high + 34], parts: [
     box("d-main", 0, 0, w, high), icon("files", 14, 15, 18, true), text("d-name", 40, 29, "File bucket"), text("d-sub", 14, 51, "Small files wait here"),
     text("d-head", queue, 51, "Queue", "middle"), text("d-head", b, 51, "Function"), text("d-head", c, 51, "What it reaches"),
@@ -58,7 +59,7 @@ function filesWide() {
   ] };
 }
 function filesPhone() {
-  const x = 36, w = 147, from = HIGH + 54, step = HIGH + 58, trunk = 18, high = from + 3 * step + HIGH;
+  const x = 36, w = 147, from = HIGH + 54, step = HIGH + 58, trunk = 18, high = from + (lanes.length - 1) * step + HIGH;
   const bare = ({ name, says }) => ({ name, says });
   return { size: [350, high + 52], parts: [
     card(0, 0, 350, { ...bucket, says: "The API and the worker leave small files here" }),

@@ -3,7 +3,8 @@
 //! place of the one the team has. That one is kept for a month, so a restore can be taken back.
 //!
 //! Who may come in is not put back. It stays as it is now, or somebody who was sent away since
-//! would be back in. So do the list of who did what, and the events, which were sent and are not sent again.
+//! would be back in. So do the list of who did what, and the events, which were sent and are not sent again. No
+//! message that waited then goes out now, and nobody who asked to be left alone since is written to.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -22,12 +23,15 @@ use super::{Team, Teams, newest};
 use crate::app::{App, Work};
 use crate::change::audit;
 use crate::files::Files;
-use crate::{copy, db, demo};
+use crate::{copy, db, demo, routing};
 
 /// Taken from the team as it is now.
 const NOW: &[&str] = &[
+    "messages.address_stop",
+    "messages.reminded",
     "platform.api_key",
     "platform.audit_log",
+    "platform.audit_seal",
     "platform.emergency_use",
     "platform.group_rule",
     "platform.help_grant",
@@ -39,6 +43,20 @@ const NOW: &[&str] = &[
     "platform.staff_identity",
     "platform.staff_user",
 ];
+/// A machine at a door keeps the key it has now, and one that was switched off since stays off. The rest of
+/// its row is put back, because it stands beside a door that may not have been there yet.
+const MACHINES: &str = "SELECT id, pair_hash, pair_expires_at, paired_at, key_hash, switched_off_at, switched_off_why, last_sequence FROM access.machine";
+#[derive(FromRow)]
+struct Machine {
+    id: Uuid,
+    pair_hash: Option<String>,
+    pair_expires_at: Option<DateTime<Utc>>,
+    paired_at: Option<DateTime<Utc>>,
+    key_hash: Option<String>,
+    switched_off_at: Option<DateTime<Utc>>,
+    switched_off_why: Option<String>,
+    last_sequence: i64,
+}
 /// Taken as well when the invented people come or go, so nobody has to sign in again.
 const SESSIONS: &[&str] = &["platform.sign_in_link", "platform.staff_session"];
 /// About how many people are invented for a team that looks around.
@@ -378,7 +396,9 @@ impl Teams {
         self.may_enter(&team.database, false).await?;
         let from_us = matches!(source(&asked.source), Source::Invented | Source::Empty);
         let invented = is_invented(into).await?;
-        let tables: Vec<&str> = NOW.iter().chain(if from_us { SESSIONS } else { &[] }).copied().collect();
+        // Whom invented people were reminded of goes with them.
+        let now = NOW.iter().filter(|t| !from_us || **t != "messages.reminded");
+        let tables: Vec<&str> = now.chain(if from_us { SESSIONS } else { &[] }).copied().collect();
         let old = db::connect(self.owner(&team.database), 2).await?;
         let mut tx = into.begin().await?;
         let kept = async {
@@ -388,6 +408,7 @@ impl Teams {
             copy::across(&old, &mut tx, Some(&tables)).await
         }
         .await;
+        let machines: Result<Vec<Machine>, _> = sqlx::query_as(MACHINES).fetch_all(&old).await;
         old.close().await;
         kept.context("who may come in could not be taken over")?;
         let over: &[&'static str] = &[
@@ -400,10 +421,27 @@ impl Teams {
             for sql in over {
                 sqlx::query(*sql).execute(&mut *tx).await?;
             }
+            routing::let_go(&mut tx).await?;
             let actor = json!({ "kind": "harbor", "name": "Harbor" });
             let what = json!({ "as_of": from, "from": asked.source, "by": asked.by });
             audit(&mut tx, &actor, "team.restored", ("team", team.id), None, None, Some(what)).await?;
         }
+        for m in machines? {
+            sqlx::query(
+                "UPDATE access.machine SET pair_hash = $2, pair_expires_at = $3, paired_at = $4, key_hash = $5, switched_off_at = $6, switched_off_why = $7, last_sequence = greatest(last_sequence, $8) WHERE id = $1",
+            )
+            .bind(m.id)
+            .bind(m.pair_hash)
+            .bind(m.pair_expires_at)
+            .bind(m.paired_at)
+            .bind(m.key_hash)
+            .bind(m.switched_off_at)
+            .bind(m.switched_off_why)
+            .bind(m.last_sequence)
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query("UPDATE messages.setup SET address = $1").bind(&team.origin).execute(&mut *tx).await?;
         tx.commit().await?;
 
         let mut main = self.main().begin().await?;
@@ -440,10 +478,10 @@ impl Teams {
     /// The keys of a team's pictures, as the team knows them.
     async fn pictures(&self, team: Uuid) -> anyhow::Result<Vec<String>> {
         let mut out = Vec::new();
-        for kind in ["photos", "images"] {
-            let place = format!("{kind}/{team}/");
+        for (kind, part) in [("photos", ""), ("images", ""), ("documents", "photos/")] {
+            let place = format!("{kind}/{team}/{part}");
             let found = self.parts.main.files.list(place.trim_end_matches('/')).await?;
-            out.extend(found.iter().filter_map(|key| key.strip_prefix(&place)).map(|rest| format!("{kind}/{rest}")));
+            out.extend(found.iter().filter_map(|key| key.strip_prefix(&place)).map(|rest| format!("{kind}/{part}{rest}")));
         }
         Ok(out)
     }

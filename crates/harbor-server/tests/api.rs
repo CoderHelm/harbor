@@ -11,6 +11,13 @@ use sqlx::PgPool;
 
 const ALL: &[&str] = auth::PERMISSIONS;
 
+/// A thread has 2 MB. Whoever asks for the routes needs some of it too.
+#[test]
+fn the_routes_leave_most_of_the_stack_alone() {
+    let small = std::thread::Builder::new().stack_size(1 << 20);
+    assert!(small.spawn(|| harbor::app::openapi().paths.paths.len()).unwrap().join().unwrap() > 200);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_is_open_without_signing_in(pool: PgPool) {
     let app = app(pool);
@@ -34,8 +41,10 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
                             | "/v1/method-links/back"
                     )
                     | ("delete", "/v1/session")
+                    | ("get" | "post", "/v1/unsubscribe/{code}")
             ) || path.starts_with("/v1/published/images/");
-            if open {
+            // Members sign in there, with tests of their own in developers.rs.
+            if open || path.starts_with("/v1/oauth/") {
                 continue;
             }
             let reply = Client::new(&app).send(&method.to_uppercase(), &path, Some(json!({}))).await;
@@ -51,12 +60,19 @@ async fn every_answer_to_the_app_says_its_version(pool: PgPool) {
     let app = app(pool);
     let guest = Client::new(&app);
     let version = harbor::version();
-    for (method, path, status) in [("GET", "/v1/health", 200), ("GET", "/v1/people", 401), ("GET", "/v1/nothing-here", 404), ("POST", "/v1/session", 403)] {
+    for (method, path, status) in [("GET", "/v1/health", 200), ("GET", "/v1/people", 401), ("POST", "/v1/session", 403)] {
         let reply = guest.send(method, path, Some(json!({ "token": "none" }))).await;
         assert_eq!((reply.status.as_u16(), reply.headers["x-harbor-version"].to_str().unwrap()), (status, version.as_str()), "{method} {path}");
     }
-    // Read by other websites, and kept by caches between them and Harbor.
-    for path in ["/v1/published", "/v1/published/images/0190a000-0000-7000-8000-000000000000/320", "/v1/public/schedule", "/v1/me", "/v1/oauth/token"] {
+    // Read by other websites, and kept by caches between them and Harbor. Where nothing is found, nothing is told.
+    for path in [
+        "/v1/nothing-here",
+        "/v1/published",
+        "/v1/published/images/0190a000-0000-7000-8000-000000000000/320",
+        "/v1/public/schedule",
+        "/v1/me",
+        "/v1/oauth/token",
+    ] {
         assert!(!guest.send("GET", path, None).await.headers.contains_key("x-harbor-version"), "{path}");
     }
 }

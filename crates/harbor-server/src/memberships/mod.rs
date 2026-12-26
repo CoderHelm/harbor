@@ -1,7 +1,7 @@
 //! Memberships over time. Every change is a dated record with a reason and who made it, and
 //! what holds on any day is worked out from those. See `harbor_core::membership`.
 
-use chrono::{NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::membership::{Charge, Life, Owed, owed};
 use serde::Serialize;
 use sqlx::PgConnection;
@@ -14,6 +14,7 @@ pub mod effect;
 pub mod find;
 pub mod increases;
 pub mod join;
+pub mod on_offer;
 pub mod reading;
 pub mod settle;
 mod store;
@@ -47,6 +48,42 @@ pub struct Known {
 pub async fn known(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Known>> {
     let records = store::load(db, ids, Utc::now()).await?;
     records.iter().map(|r| Ok(r.known_as(&r.built()?.life))).collect()
+}
+
+/// A price of one period, and the day it begins.
+#[derive(Clone, Debug)]
+pub struct Priced {
+    pub on: NaiveDate,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub plan_id: Uuid,
+    /// When the last thing that led to it was written down. Empty for a price that came with the membership from
+    /// another system.
+    pub known_at: Option<DateTime<Utc>>,
+}
+
+/// What each of these costs now, first, and then every other price it will have. This is what billing
+/// works from: a change that is still ahead stands in no price line, so the lines alone would keep it back.
+pub async fn prices(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<(Uuid, Result<Vec<Priced>>)>> {
+    let priced = |r: &store::Record| -> Result<Vec<Priced>> {
+        let life = r.built()?.life;
+        let told = |on: NaiveDate| {
+            let changes = r.changes.iter().filter(|c| c.state != "undone" && c.effective_on <= on).map(|c| c.made_at);
+            // One that was brought in began for Harbor with its first change, which says nothing about its prices.
+            changes.chain(r.row.began_at.filter(|_| r.row.how.as_deref() != Some("brought_in"))).max()
+        };
+        let steps = life.prices_from(r.today).into_iter().map(|(on, amount_minor)| {
+            let term = life.term_on(on);
+            Priced { on, amount_minor, currency: term.currency.clone(), plan_id: term.plan_id, known_at: told(on) }
+        });
+        Ok(steps.collect())
+    };
+    Ok(store::load(db, ids, Utc::now()).await?.iter().map(|r| (r.row.id, priced(r))).collect())
+}
+
+/// The same for one.
+pub async fn prices_of(db: &mut PgConnection, id: Uuid) -> Result<Vec<Priced>> {
+    prices(db, &[id]).await?.pop().map_or(Ok(vec![]), |p| p.1)
 }
 
 /// Exactly what each live membership owes for periods that begin from `from` to `to`, whatever was

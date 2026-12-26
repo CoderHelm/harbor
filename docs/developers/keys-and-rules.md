@@ -42,6 +42,12 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `schedule.read` | See the schedule |
 | `schedule.write` | Change the schedule |
 | `bookings.write` | Book, cancel and check in |
+| `desk.use` | Work at the front desk: entries, guests, sales and drawers |
+| `access.manage` | Change who may come in, doors and machines, and what a desk sells |
+| `documents.read` | See signed papers |
+| `documents.write` | Ask for signatures, and add or take off files |
+| `messages.send` | Write and send messages |
+| `webhooks.manage` | Choose the addresses that hear events |
 | `imports.run` | Move data in |
 | `export.read` | Take a copy of everything |
 | `audit.read` | See activity |
@@ -50,7 +56,7 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `settings.manage` | See keys and sign-in |
 | `health.read` | See answers about health. Only an administrator can give it to a key |
 
-**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in, start an update, approve or start a billing run, approve a write off, change the payment provider, change who pays for a membership, or go against the terms of one. The reference says so at each of these routes.
+**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in, start an update, approve or start a billing run, approve a write off, change the payment provider, take back sold items, put a sale on an account, change who pays for a membership, or go against the terms of one. The reference says so at each of these routes.
 
 ## Repeat a request safely
 

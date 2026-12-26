@@ -29,6 +29,14 @@ BEGIN
   -- Signing in writes down when somebody was last here.
   CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR DELETE OR UPDATE OF name, email, disabled_at, invited_to ON platform.staff_user
     FOR EACH ROW EXECUTE FUNCTION platform.closed_in_the_demo();
+  -- Nor may messages get another way out.
+  FOREACH t IN ARRAY ARRAY['adapter', 'setup'] LOOP
+    EXECUTE format('CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR UPDATE OR DELETE ON messages.%I FOR EACH ROW EXECUTE FUNCTION platform.closed_in_the_demo()', t);
+  END LOOP;
+  -- Nor may another website, or a member, come in.
+  FOREACH t IN ARRAY ARRAY['app', 'attempt', 'session', 'token'] LOOP
+    EXECUTE format('CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR UPDATE OR DELETE ON members.%I FOR EACH ROW EXECUTE FUNCTION platform.closed_in_the_demo()', t);
+  END LOOP;
   -- Only the provider that takes no real money.
   CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR UPDATE ON billing.provider_account
     FOR EACH ROW WHEN (NEW.provider <> 'demo') EXECUTE FUNCTION platform.closed_in_the_demo();

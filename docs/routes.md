@@ -67,6 +67,8 @@ Each area has a file in `crates/harbor-server/tests/routes`. A new area adds its
 
 A route that changes something also goes in one of two lists. `NEEDS_KEY` in `change.rs` is for what moves money or changes what somebody owes, so it is refused without an `Idempotency-Key`. `FREE` in `tests/keys.rs` is for the rest. A field that is a secret is a `change::Secret`, which is shown once and not kept. `cargo test --test keys` fails for a route in neither list.
 
+A route for members or for a club's website is `ItsOwnKey`. The test asks for it without a key and as staff who may do everything, and both have to get `401`. What a member may see there is tried in `tests/developers.rs`.
+
 Then place the operation in `tests/routes/who.rs`, beside the others that the same roles need for their work. The test asks for every route as every role Harbor begins with, and fails for a route that is missing there or that a role may use and should not. A route about one member's money asks for `accounts.read`, and a list, a total or anything else about a club for `billing.read`.
 
 ## 4. Test the club of a record

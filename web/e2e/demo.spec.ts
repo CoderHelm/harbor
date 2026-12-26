@@ -234,7 +234,7 @@ test("the invented export is moved in, from its own headings to its members", as
   await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 30_000 });
 });
 
-const roles = [["Regional manager", "Nora Whitfield", "/"], ["Club manager", "Maya Lund", "/"], ["Front desk", "Jo Ek", "/members"], ["Billing", "Ines Duarte", "/owed"], ["Coach", "Priya Santoro", "/my-day"], ["Administrator", "Grace Lin", "/"]] as const;
+const roles = [["Regional manager", "Nora Whitfield", "/"], ["Club manager", "Maya Lund", "/"], ["Front desk", "Jo Ek", "/desk"], ["Billing", "Ines Duarte", "/owed"], ["Coach", "Priya Santoro", "/my-day"], ["Administrator", "Grace Lin", "/"]] as const;
 const become = async (from: string, to: string) => {
   await page.getByRole("button", { name: `Viewing as ${from}. Change` }).click();
   await page.getByRole("menuitemradio", { name: to }).click();
@@ -256,7 +256,9 @@ test("a visitor can take every role, and each opens on its own first page", asyn
     }
     if (job === "Front desk") {
       const menu = page.getByRole("navigation", { name: "Menu" });
-      await expect(menu.getByRole("link")).toHaveText(["Calendar", "Members"]);
+      // Checking in fills the screen, so the menu is looked at from the page next to it.
+      await page.goto("/entries");
+      await expect(menu.getByRole("link")).toHaveText(["Front desk", "Check-ins", "Sales", "Stock", "Calendar", "Members", "Signatures"]);
       await expect(page.getByRole("link", { name: /^Approvals/ })).toHaveCount(0);
       for (const to of ["/billing", "/owed", "/invoices", "/payments", "/matching", "/companies", "/coming", "/plans", "/changes", "/images", "/settings/tax-codes", "/billing-setup", "/moving-payments", "/activity"]) {
         await page.goto(to);
@@ -277,6 +279,37 @@ test("a visitor can take every role, and each opens on its own first page", asyn
   await page.keyboard.press("Escape");
 });
 
+test("the front desk opens with people in line, and a sample card is scanned like any other", async () => {
+  await page.goto("/?as=front-desk");
+  await expect(page).toHaveURL("/desk");
+  await expect(page.getByRole("heading", { level: 1, name: "Front desk" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "People" }).getByRole("listitem").first()).toBeVisible();
+  // Two who may come in, one who may not, and something from the shelf.
+  for (const what of ["active", "frozen", "active", "shelf"]) {
+    const heard = page.waitForResponse((r) => r.url().endsWith("/v1/desk/scan"));
+    await page.getByRole("button", { name: "Scan a sample card" }).click();
+    const answer = (await (await heard).json()) as { kind: string; card?: { first_name: string; last_name: string; decision: { allowed: boolean } }; item?: { name: string } };
+    if (what === "shelf") {
+      expect(answer.kind).toBe("item");
+      await expect(page.getByRole("complementary", { name: "Sell" })).toContainText(answer.item!.name);
+      break;
+    }
+    expect(answer.kind).toBe("person");
+    if (what === "frozen") expect(answer.card!.decision.allowed).toBe(false);
+    await expect(page.getByRole("heading", { level: 2, name: `${answer.card!.first_name} ${answer.card!.last_name}` })).toBeVisible();
+    if (what === "frozen") await works("desk-refused");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("heading", { name: "Ready to scan" })).toBeVisible();
+  }
+  // What was tried is ticked off in the list of things to try.
+  await page.getByRole("button", { name: "Try this, 4 left" }).click();
+  await expect(page.getByRole("menuitem", { name: /Scan a member/ })).toContainText("Done");
+  await works("desk-try-this");
+  await page.keyboard.press("Escape");
+  await page.goto("/members?as=administrator");
+  await expect(page.getByRole("button", { name: "Viewing as Administrator. Change" })).toBeVisible();
+});
+
 test("every entry of the menu opens a page, whoever looks", async () => {
   test.setTimeout(400_000);
   await page.goto("/");
@@ -292,7 +325,8 @@ test("every entry of the menu opens a page, whoever looks", async () => {
   for (const [job, , first] of roles) {
     await become(was, job);
     was = job;
-    await page.goto(first);
+    // The desk fills the screen, so its menu is looked at from the page next to it.
+    await page.goto(first === "/desk" ? "/entries" : first);
     await expect(menu.getByRole("link").first()).toBeVisible();
     const all = new Set(await entries()), settings = new Set<string>();
     if (all.has("/settings")) {

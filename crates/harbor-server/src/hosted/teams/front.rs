@@ -21,10 +21,11 @@ use uuid::Uuid;
 use super::address::Host;
 use super::making::New;
 use super::{Found, Teams, own, person};
+use crate::address::Address;
 use crate::app::{App, dress, on, routes};
 use crate::auth::{self, SAME_SITE_HEADER, hash, secret};
 use crate::error::{Error, Result};
-use crate::hosted::front::{Address, cookie_named, from};
+use crate::hosted::front::{cookie_named, from};
 use crate::mail::{self, Mail};
 use crate::web;
 
@@ -35,9 +36,12 @@ pub struct Hostname(pub String);
 /// The areas of the API a team has here. One that is not in either list is closed, and a test
 /// asks for a decision about it.
 pub const OPEN: &[&str] = &[
+    "access",
     "activities",
     "activity-groups",
     "appointments",
+    "attachments",
+    "audit",
     "audit-log",
     "billing",
     "blocks",
@@ -50,8 +54,16 @@ pub const OPEN: &[&str] = &[
     "company-people",
     "content",
     "cover",
+    "desk",
+    "document-approval",
+    "document-keeping",
+    "document-requirements",
+    "document-rules",
+    "document-templates",
+    "documents",
     "endless-freezes",
     "enrolments",
+    "event-types",
     "exports",
     "feeds",
     "find",
@@ -66,10 +78,18 @@ pub const OPEN: &[&str] = &[
     "instructors",
     "invoices",
     "keys",
+    "letter-rules",
     "levels",
+    "machine",
     "membership-changes",
     "membership-choices",
     "memberships",
+    "message-adapters",
+    "message-kinds",
+    "message-rules",
+    "message-setup",
+    "message-stops",
+    "messages",
     "method-links",
     "moves",
     "my-day",
@@ -95,17 +115,23 @@ pub const OPEN: &[&str] = &[
     "schedule",
     "seasons",
     "session",
+    "sign",
     "sign-in",
     "spaces",
     "staff",
+    "stock",
     "switch-exceptions",
     "team-members",
     "teams",
     "terminals",
     "unpaid",
+    "unsubscribe",
+    "webhook-deliveries",
+    "webhooks",
 ];
-/// Whoever runs the server updates it, for all teams at once.
-pub const CLOSED: &[&str] = &["updates"];
+/// Whoever runs the server updates it, for all teams at once. What members and websites use without staff is
+/// closed until somebody from outside has looked at it.
+pub const CLOSED: &[&str] = &["apps", "me", "oauth", "public", "updates"];
 
 const LINK_LASTS: Duration = Duration::minutes(20);
 const STAYS: Duration = Duration::hours(12);
@@ -194,10 +220,9 @@ async fn pass_on(front: &Front, host: &str, mut request: Request) -> Result<Resp
         return own::answer(teams, team, request).instrument(span).await;
     }
     if !OPEN.contains(&area) {
-        return Err(if CLOSED.contains(&area) {
-            Error::forbidden("Harbor is kept up to date for you here, for everybody at once.")
-        } else {
-            Error::not_found("page")
+        return Err(match area {
+            "updates" => Error::forbidden("Harbor is kept up to date for you here, for everybody at once."),
+            _ => Error::not_found("page"),
         });
     }
     let people_may_change = !request.method().is_safe() && (area == "staff" || path == "/v1/session/return");

@@ -259,7 +259,8 @@ impl World {
         assert_eq!(
             self.number(
                 "SELECT count(*) FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id WHERE m.club_id = $1 AND d.billed_by = 'harbor'
-                   AND d.amount_minor <> (SELECT coalesce(sum(l.net_minor), 0) FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.billed_days_id = d.id AND i.kind = 'invoice')"
+                   AND d.amount_minor <> (SELECT coalesce(sum(l.net_minor + CASE WHEN d.prices_include_tax THEN l.tax_minor ELSE 0 END), 0) FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
+                     WHERE l.billed_days_id = d.id AND i.kind = 'invoice')"
             )
             .await,
             0,

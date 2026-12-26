@@ -10,7 +10,7 @@ import { followed, useAccounts, useCan, useDo, WhoCan, wrong, Wrong } from "./sh
 
 type Account = Schemas["BillingAccount"];
 type Debt = Schemas["Debt"];
-const next: Record<string, string> = { retry: "Try again", message: "Send a message", block: "Block at the door", person: "Call" };
+const next: Record<string, string> = { retry: "Try again", message: "Send a message", block: "Check first at the door", person: "Call" };
 
 /** What somebody at the club has to do next, when it is not Harbor. */
 const asksFor = (d: Debt) => (d.ask_for_card ? "Ask for a card" : d.needs_person ? "Call" : undefined);

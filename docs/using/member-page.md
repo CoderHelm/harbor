@@ -30,6 +30,9 @@ Look there first. **If something is wrong, it is there in red**, above the membe
 - **Overview** is what you see above.
 - **Bookings** has what is coming and what was, and whether the person came.
 - **Payments** has the bills, the payments and how the person pays. You see it if your role includes billing.
+- **Documents** has what was signed, what is still to sign, and files staff added.
+- **Visits** has when the person came in, their cards and their photo.
+- **Messages** has what they agreed to get and what was sent.
 - **History** has every change to the membership, when it was made and by whom, and what is planned.
 
 ![The payments of a member who owes: why the payment did not work, when the next try is, what to tell them, and how they pay](../images/payments-wide-light.webp)

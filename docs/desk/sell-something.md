@@ -1,0 +1,56 @@
+---
+menu: Sell something
+description: Sell from the shelf at the desk, take money that is owed, and give money back.
+order: 30
+who: Any role that can check members in, such as Front desk or Club manager
+also: shop till point of sale pos receipt refund return cash change drinks towel barcode stock balance
+---
+
+# Sell something at the desk
+
+The sale is paid, the item is off the count, and there is a receipt with a number.
+
+1. On the **Front desk**, open the member first if the sale is theirs.
+2. Scan the barcode, or choose at the right. What this club sells most stands there, and the search finds everything else. On a small screen press **Sell** to see it.
+3. Press **Take** with the sum.
+4. Choose how it is paid. For cash, write what you were given, and Harbor works out the change.
+5. Press **Take** with the sum again.
+
+Harbor adds the tax and takes the item from the stock. Point at **Tax** to see the rate of each item. For a member you can also press **On account**, if this club allows it. The sum stays on the balance until it is paid. When somebody else pays for the member, the button names them.
+
+The basket belongs to the person who stands there. Before you go on to somebody else, Harbor asks whether to leave the sale. When somebody else scans meanwhile, their visit counts, and the sale stays open.
+
+## Take money that is owed
+
+Open the person on the **Front desk** and press the button with the sum. It names the card on file, such as **Charge Visa 4417**. To be paid another way, or only a part, change it before you press **Charge** or **Take**.
+
+The desk can never charge more than is owed. If the card was declined, Harbor says so and offers another way first.
+
+Sometimes the payment provider sends news about an earlier payment that somebody has to look at, for example that a declined payment was paid after all. Until then the desk takes nothing for what this person owes, and says so in place of the button. Whether they may come in does not change, and they can still buy something. Once somebody in billing has looked at it, the button is back.
+
+## Give money back
+
+1. Open **Sales** and find the sale by its receipt number, the member or the item. Press it.
+2. Press **Return items** and choose what is returned.
+3. Write the reason. If it is damaged, say so, and it does not go back in stock.
+
+The money goes back the way it was paid, unless you choose **Refund another way**.
+
+## Say what is sold
+
+Whoever may manage doors, entry and what is sold presses **Add an item** under **Stock** and writes its name, price and barcode. Everybody at the desk can change the count, enter a delivery and move items to another club.
+
+With several clubs in sight, **Stock** opens on what runs low, and what is missing most stands first. With one club it lists everything by name.
+
+## Say how this club can be paid
+
+Whoever may manage doors, entry and what is sold opens **Sales**, **Ways to pay** and presses **Switch on** beside each way this club takes.
+
+## What can go wrong
+
+| What it says | What to do |
+| --- | --- |
+| No way to pay is switched on for this desk. | A manager switches one on under **Sales**, **Ways to pay**. |
+| Payment already taken | The same sum was taken from them a few minutes ago. Look at their bills before you take it again. |
+| Nothing is for sale yet. | Add an item under **Front desk**, **Stock**. |
+| None left | The count says there are none. If there are, open the item under **Stock** and press **Change the count**. |

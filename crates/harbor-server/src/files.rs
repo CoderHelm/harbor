@@ -14,6 +14,8 @@ pub enum Files {
     Bucket {
         client: aws_sdk_s3::Client,
         bucket: String,
+        /// Where signed papers and seals are: a bucket that lets nobody change or delete before the day it was told.
+        kept: String,
         /// Whether its credentials may list. Without that, AWS says of a missing file only that it
         /// may not be read.
         lists: bool,
@@ -28,14 +30,33 @@ pub enum Files {
 }
 
 /// What a place may keep. Everything that leaves Harbor leaves as a file of another kind,
-/// such as `events/` or `payments/asks/`, so nothing can leave a place. The last is where the
+/// such as `events/`, `outgoing/` or `payments/asks/`, so nothing can leave a place. The last is where the
 /// pretend payment provider keeps its books.
-pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves", "photos", "images", "payments/demo"];
+pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves", "photos", "images", "documents", "payments/demo"];
 
-/// What a team may keep. The last ones are read by functions that know the team from the
-/// place in the store, so what a team writes there can only ever be its own.
-pub(crate) const TEAM_KINDS: &[&str] =
-    &["imports", "exports", "jobs", "moves", "photos", "images", "events", "directory/requests", "directory/answers", "directory/public"];
+/// What a team may keep. The ones from `events` on are read by functions that know the team from the
+/// place in the store, so what a team writes there can only ever be its own. The last is where its signed
+/// papers and its seals are, and nothing else can be put there.
+pub(crate) const TEAM_KINDS: &[&str] = &[
+    "imports",
+    "exports",
+    "jobs",
+    "moves",
+    "photos",
+    "images",
+    "documents",
+    OUTBOX,
+    "events",
+    "outgoing",
+    "sent",
+    "directory/requests",
+    "directory/answers",
+    "directory/public",
+    KEPT,
+];
+pub(crate) const KEPT: &str = "kept";
+/// Email that a server without a way to send it keeps as files. On AWS nothing writes there.
+pub(crate) const OUTBOX: &str = "outbox";
 
 /// Where a browser sends a file.
 pub enum Upload {
@@ -45,7 +66,122 @@ pub enum Upload {
     Here,
 }
 
+/// What is kept where the storage itself refuses a change.
+fn is_kept(key: &str) -> bool {
+    ["documents/signed/", "seals/", "kept/"].iter().any(|place| key.starts_with(place))
+}
+
 impl Files {
+    /// The bucket a file is in.
+    #[cfg(feature = "aws")]
+    fn home<'a>(bucket: &'a str, kept: &'a str, key: &str) -> &'a str {
+        if is_kept(key) { kept } else { bucket }
+    }
+
+    /// Stores a file that nobody can change, and that nobody can delete before that day.
+    pub async fn keep(&self, key: &str, bytes: Vec<u8>, until: chrono::DateTime<chrono::Utc>) -> anyhow::Result<()> {
+        if !is_kept(key) {
+            bail!("this place does not keep files from change");
+        }
+        match self {
+            Files::Within { files, place, kinds } => {
+                let whole = Self::within(place, kinds, key)?;
+                // A copy of the demo is thrown away with all that is in it, so nothing there is locked.
+                if is_kept(&whole) { Box::pin(files.keep(&whole, bytes, until)).await } else { Box::pin(files.put(&whole, bytes)).await }
+            }
+            Files::Folder(folder) => {
+                let _ = until;
+                let path = Self::path(folder, key)?;
+                tokio::task::spawn_blocking(move || {
+                    use std::io::Write;
+                    if let Some(parent) = path.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).context("could not store a file")?;
+                    file.write_all(&bytes)?;
+                    file.sync_all()?;
+                    let mut may = file.metadata()?.permissions();
+                    may.set_readonly(true);
+                    std::fs::set_permissions(&path, may).context("could not lock a file")
+                })
+                .await?
+            }
+            #[cfg(feature = "aws")]
+            Files::Bucket { client, kept, .. } => {
+                client
+                    .put_object()
+                    .bucket(kept)
+                    .key(key)
+                    .if_none_match("*")
+                    .checksum_algorithm(aws_sdk_s3::types::ChecksumAlgorithm::Sha256)
+                    .object_lock_mode(aws_sdk_s3::types::ObjectLockMode::Governance)
+                    .object_lock_retain_until_date(aws_sdk_s3::primitives::DateTime::from_secs(until.timestamp()))
+                    .body(bytes.into())
+                    .send()
+                    .await
+                    .context("could not store a file")?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Deletes a kept file for good. The storage refuses before its day.
+    pub async fn let_go(&self, key: &str) -> anyhow::Result<()> {
+        match self {
+            Files::Within { files, place, kinds } => Box::pin(files.let_go(&Self::within(place, kinds, key)?)).await,
+            Files::Folder(_) => self.remove(key).await,
+            #[cfg(feature = "aws")]
+            Files::Bucket { client, bucket, kept, lists } => {
+                let home = Self::home(bucket, kept, key);
+                loop {
+                    let version = match client.head_object().bucket(home).key(key).send().await {
+                        Ok(file) => file.version_id,
+                        Err(e) if e.as_service_error().is_some_and(|s| s.is_not_found()) => return Ok(()),
+                        Err(e) if !lists && e.raw_response().is_some_and(|r| r.status().as_u16() == 403) => return Ok(()),
+                        Err(e) => return Err(e).context("could not look up a file"),
+                    };
+                    let last = version.is_none();
+                    client.delete_object().bucket(home).key(key).set_version_id(version).send().await.context("could not remove a file")?;
+                    if last {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Deletes what a team kept, also before its day. Only for a team that is thrown away, and
+    /// only the program that does that may.
+    pub(crate) async fn let_all_go(&self, team: uuid::Uuid) -> anyhow::Result<()> {
+        let place = format!("{KEPT}/{team}/");
+        match self {
+            Files::Within { .. } => bail!("only the whole store is cleared"),
+            Files::Folder(_) => self.remove_under(&place).await,
+            #[cfg(feature = "aws")]
+            Files::Bucket { client, kept, .. } => loop {
+                // What was listed is gone before the next look, so the first page is always enough.
+                let found = client.list_object_versions().bucket(kept).prefix(&place).send().await.context("could not list files")?;
+                let versions = found.versions().iter().map(|v| (v.key(), v.version_id()));
+                let marks = found.delete_markers().iter().map(|v| (v.key(), v.version_id()));
+                let all: Vec<_> = versions.chain(marks).collect();
+                if all.is_empty() {
+                    return Ok(());
+                }
+                for (key, version) in all {
+                    client
+                        .delete_object()
+                        .bucket(kept)
+                        .set_key(key.map(Into::into))
+                        .set_version_id(version.map(Into::into))
+                        .bypass_governance_retention(true)
+                        .send()
+                        .await
+                        .context("could not remove a file")?;
+                }
+            },
+        }
+    }
+
     fn path(folder: &Path, key: &str) -> anyhow::Result<PathBuf> {
         let key = Path::new(key);
         if !key.components().all(|c| matches!(c, Component::Normal(_))) {
@@ -59,6 +195,13 @@ impl Files {
     fn within(place: &str, kinds: &[&str], key: &str) -> anyhow::Result<String> {
         if key.split('/').any(|part| matches!(part, "" | "." | "..")) {
             bail!("not a file key");
+        }
+        if is_kept(key) && kinds.contains(&KEPT) {
+            return if key.starts_with("kept/") {
+                Err(anyhow::anyhow!("this place is written to under another name"))
+            } else {
+                Ok(format!("{KEPT}/{place}/{key}"))
+            };
         }
         let rest = |kind: &&str| key.strip_prefix(*kind).filter(|r| r.starts_with(['/', '.'])).map(|r| format!("{kind}/{place}{r}"));
         kinds.iter().find_map(rest).context("no files of this kind are kept here")
@@ -119,7 +262,7 @@ impl Files {
                 Err(e) => Err(e).context("could not read a file"),
             },
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket, lists } => match client.get_object().bucket(bucket).key(key).send().await {
+            Files::Bucket { client, bucket, kept, lists } => match client.get_object().bucket(Self::home(bucket, kept, key)).key(key).send().await {
                 Ok(object) => Ok(Some(object.body.collect().await?.to_vec())),
                 Err(e) if e.as_service_error().is_some_and(|s| s.is_no_such_key()) => Ok(None),
                 Err(e) if !lists && e.code() == Some("AccessDenied") => Ok(None),
@@ -293,6 +436,15 @@ mod tests {
         for key in ["payments/asks/1.json", "payments/answers/1.json", "payments/demo", "events/1", "updates/status.json", "hosted/1", "imports", ""] {
             assert!(a.put(key, vec![]).await.is_err() && a.get(key).await.is_err(), "{key}");
         }
+        // A signed paper is one of its own too. It is not locked, so it can go when the place does.
+        a.keep("documents/signed/1.pdf", b"paper".to_vec(), chrono::Utc::now() + chrono::Duration::days(9)).await.unwrap();
+        assert_eq!(whole.get("documents/a/signed/1.pdf").await.unwrap().unwrap(), b"paper");
+        assert_eq!(b.get("documents/signed/1.pdf").await.unwrap(), None);
+        whole.remove_under("documents/a/").await.unwrap();
+        assert_eq!(a.get("documents/signed/1.pdf").await.unwrap(), None);
+        for key in ["outgoing/1", "outbox/1", "sent/1", "seals/1"] {
+            assert!(a.put(key, vec![]).await.is_err(), "{key}");
+        }
         // Not even with a key made to climb out.
         assert!(b.get("imports/../a/1/0").await.is_err());
         assert!(b.get("exports./../a/1").await.is_err());
@@ -306,6 +458,17 @@ mod tests {
         for key in ["directory/other", "directory/publicity/1", "mail/requests/1.json", "hosted/1.json", "updates/requests/1.json"] {
             assert!(team.put(key, vec![]).await.is_err(), "{key}");
         }
+        // What a team signs is locked, in a place of its own that is written to in no other way.
+        team.keep("documents/signed/1.pdf", b"paper".to_vec(), chrono::Utc::now() + chrono::Duration::days(9)).await.unwrap();
+        team.keep("seals/1.json", b"seal".to_vec(), chrono::Utc::now() + chrono::Duration::days(9)).await.unwrap();
+        assert_eq!(whole.get("kept/t/documents/signed/1.pdf").await.unwrap().unwrap(), b"paper");
+        assert!(team.keep("documents/signed/1.pdf", b"other".to_vec(), chrono::Utc::now()).await.is_err());
+        assert_eq!(team.get("documents/signed/1.pdf").await.unwrap().unwrap(), b"paper");
+        assert!(team.get("kept/t/documents/signed/1.pdf").await.is_err() && team.put("kept/1", vec![]).await.is_err());
+        team.put("documents/letters/1.pdf", b"letter".to_vec()).await.unwrap();
+        assert_eq!(whole.get("documents/t/letters/1.pdf").await.unwrap().unwrap(), b"letter");
+        team.let_go("documents/signed/1.pdf").await.unwrap();
+        assert_eq!(team.get("documents/signed/1.pdf").await.unwrap(), None);
         whole.remove_under("imports/a/").await.unwrap();
         assert_eq!(a.get("imports/1/0").await.unwrap(), None);
     }

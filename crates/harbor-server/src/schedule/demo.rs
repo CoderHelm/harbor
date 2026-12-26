@@ -1014,9 +1014,11 @@ async fn around(tx: &mut PgConnection, town: &Town) -> Result<()> {
             .await?;
     }
     if let Some((person,)) = some.last() {
-        sqlx::query("INSERT INTO bookings.booking_block (id, person_id, reason, ends_on) VALUES ($1, $2, 'Three classes missed this month. The desk can lift this.', current_date + 7)")
+        sqlx::query("INSERT INTO people.block (id, person_id, club_id, scope, reason, starts_on, ends_on, made_by) VALUES ($1, $2, $3, '{book}', 'Three classes missed this month. The desk can lift this.', current_date, current_date + 7, $4)")
             .bind(Uuid::now_v7())
             .bind(person)
+            .bind(town.sites["Harbour"].id)
+            .bind(json!({ "kind": "staff", "name": "Maya Lund" }))
             .execute(tx)
             .await?;
     }

@@ -119,18 +119,6 @@ pub async fn is_member(db: &mut PgConnection, person: Uuid, date: NaiveDate) -> 
     Ok(is)
 }
 
-/// Why this person may not book at all on this date.
-pub async fn blocks(db: &mut PgConnection, person: Uuid, date: NaiveDate) -> Result<Vec<String>> {
-    let rows: Vec<(String,)> = sqlx::query_as(
-        "SELECT reason FROM bookings.booking_block WHERE person_id = $1 AND starts_on <= $2 AND (ends_on IS NULL OR ends_on >= $2) ORDER BY starts_on, id",
-    )
-    .bind(person)
-    .bind(date)
-    .fetch_all(db)
-    .await?;
-    Ok(rows.into_iter().map(|r| r.0).collect())
-}
-
 pub async fn has_document(db: &mut PgConnection, person: Uuid, name: &str, date: NaiveDate) -> Result<bool> {
     let (has,): (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM bookings.document_on_file WHERE person_id = $1 AND lower(name) = lower($2) AND (expires_on IS NULL OR expires_on >= $3))",

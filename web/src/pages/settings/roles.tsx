@@ -232,7 +232,7 @@ export function Check() {
           <PickerField label="Club" empty="Any club" find={anyClub} value={club ? [club] : []} onChange={([id = ""]) => set("club", id)} />
         </div>
         {person && !who ? <Loading /> : who?.state === "off" ? <p>{who.name} is turned off and can do nothing.</p> : who && (
-          <Matrix plain label={`What ${who.name} can do`} every={roles.data.permissions} head={<><th scope="col">{who.name}</th><th scope="col">Because of</th></>}
+          <Matrix plain label={`What ${who.name} can do`} every={roles.data.permissions} head={<><th scope="col">Allowed</th><th scope="col">Because of</th></>}
             cells={(p) => {
               const reasons = why(who, roles.data.roles, p, club || undefined);
               return [reasons.length > 0, <>{reasons.map((r) => <span key={`${r.role}-${r.group}`} className="own-line">{r.role}, {r.at ? clubNames(r.at, all) : "all clubs"}{r.group && ", from a directory group"}</span>)}</>];

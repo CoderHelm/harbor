@@ -55,9 +55,9 @@ test("whoever may not take payments is not offered it", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Change plan" })).toHaveCount(0);
 });
 
-test("the front desk has the calendar and the members, and what the one in front of them owes", async ({ page }) => {
+test("the front desk has the pages of its work, and what the one in front of them owes", async ({ page }) => {
   await open(page, who((p) => p.owes_minor > 0 && p.status === "active" && p.club_id === "club-0-3"), "front-desk");
-  await expect(page.getByRole("navigation", { name: "Menu" }).getByRole("link")).toHaveText(["Calendar", "Members"]);
+  await expect(page.getByRole("navigation", { name: "Menu" }).getByRole("link")).toHaveText(["Front desk", "Check-ins", "Sales", "Stock", "Calendar", "Members", "Signatures"]);
   await expect(page.getByRole("region", { name: "Needs attention" })).toContainText("Owes ");
   await expect(page.getByRole("link", { name: "Payments", exact: true })).toBeVisible();
   // Who owes in the whole club is not theirs to look through.

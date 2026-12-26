@@ -1,0 +1,62 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useNavigate } from "react-router";
+import api, { ask, type Schemas } from "../../api";
+import { count } from "../../format";
+import { Button, Choose, Dialog, Empty, Failed, Field, List, Loading, Problem, Search, Section, Tick } from "../../ui";
+import { Before } from "./before";
+import { eventWords, useChange, useEvents } from "./common";
+
+export type Kind = Schemas["MessageKind"];
+export const useKinds = () => useQuery({ queryKey: ["message-kinds"], queryFn: () => ask(api.GET("/v1/message-kinds")) });
+
+/** How it goes, in a few words. */
+export const howOf = (k: Kind) => (!k.switched_on ? "Off" : [k.email && "Email", k.sms && "text"].filter(Boolean).join(" and ").replace(/^t/, "T"));
+
+/** Every message that can go, on or off, in the order of a membership's life. One that nothing sets off yet is left out. */
+export function Kinds() {
+  const all = useKinds();
+  const [text, setText] = useState("");
+  const [show, setShow] = useState("");
+  if (all.error) return <Failed error={all.error} again={() => all.refetch()} />;
+  if (!all.data) return <Loading />;
+  const asked = text.trim().toLowerCase();
+  const rows = all.data.filter((k) => `${k.name} ${k.when} ${k.group}`.toLowerCase().includes(asked) && (!show || (show === "on" ? k.switched_on : !k.switched_on)));
+  const groups = [...new Set(rows.map((k) => k.group))];
+  return (
+    <>
+      <Search label="Find a message" hint="Search by name" value={text} onChange={setText}>
+        <select aria-label="Which" value={show} onChange={(e) => setShow(e.target.value)}><option value="">All</option><option value="on">On</option><option value="off">Off</option></select>
+      </Search>
+      {!rows.length && <Empty title="No messages match" action={<Button onClick={() => { setText(""); setShow(""); }}>Show all</Button>} />}
+      <div className="even">{groups.map((g) => (
+        <Section key={g} title={g}>
+          <List label={g} first="Message" rows={rows.filter((k) => k.group === g)} id={(k) => k.kind} name={(k) => k.name} to={(k) => `/messages/texts/${k.kind}`}
+            sub={(k) => (k.own && k.event ? eventWords(k.event) : k.when)}
+            columns={[
+              { name: "Sent by", phone: true, cell: howOf },
+              { name: "Text", cell: (k) => (k.draft ? "Changes not published" : k.changed ? "Edited" : "Standard") },
+              { name: "Last 30 days", right: true, cell: (k) => <>{k.sent_30_days > 0 && count(k.sent_30_days)}{k.failed_30_days > 0 && <small><Problem>{count(k.failed_30_days)} not delivered</Problem></small>}</> },
+            ]} />
+        </Section>
+      ))}</div>
+      <Before kinds={["message"]}>Older messages from Website</Before>
+    </>
+  );
+}
+
+export function NewKind({ onClose }: { onClose: () => void }) {
+  const go = useNavigate(), events = useEvents().data ?? [];
+  const add = useChange((form: FormData, key) => ask(api.POST("/v1/message-kinds", { headers: key, body: { name: String(form.get("name") ?? ""), event_type: String(form.get("event_type") ?? ""), news: form.has("news") } })), { fresh: ["message-kinds"], done: (k) => { onClose(); go(`/messages/texts/${k.kind}`); } });
+  return (
+    <Dialog title="Add a message" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); add.go(new FormData(e.currentTarget)); }} noValidate>
+        <Field label="Name" name="name" hint="Only staff see this name" error={add.wrong("name")} autoComplete="off" />
+        <Choose key={events.length} label="When" name="event_type" defaultValue="person.updated" error={add.wrong("event_type")}>{events.map((e) => <option key={e} value={e}>{eventWords(e)}</option>)}</Choose>
+        <Tick label="This is news, so send it only to people who agreed to get news" name="news" />
+        {add.error && !add.wrong("name") && !add.wrong("event_type") && <Failed error={add.error} />}
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={add.busy}>Write the text</Button></footer>
+      </form>
+    </Dialog>
+  );
+}
