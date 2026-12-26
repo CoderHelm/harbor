@@ -646,7 +646,7 @@ impl FileCheck<'_> {
             "companies" => {
                 let earlier = first(get("name").to_lowercase());
                 if earlier != line {
-                    wrong.push(("name", format!("is the same as in line {earlier}. If it is one company, use one id for it everywhere")));
+                    wrong.push(("name", format!("is the same as in line {earlier}. If it is one company, use one id for it everywhere").into()));
                 }
                 if row.values["terms_days"].as_i64().is_some_and(|d| d > 365) {
                     wrong.push(("terms_days", "is more than 365".into()));
@@ -658,9 +658,9 @@ impl FileCheck<'_> {
                 for (column, goes_with) in [("amount", "amount"), ("currency", "amount"), ("percent", "percent")] {
                     let filled = !row.values[column].is_null();
                     if pays == goes_with && !filled {
-                        wrong.push((column, format!("is needed when pays is {goes_with}")));
+                        wrong.push((column, format!("is needed when pays is {goes_with}").into()));
                     } else if pays != goes_with && filled {
-                        wrong.push((column, format!("should be empty when pays is {pays}")));
+                        wrong.push((column, format!("should be empty when pays is {pays}").into()));
                     }
                 }
                 if row.values["amount"].as_i64().is_some_and(|a| a <= 0) {
