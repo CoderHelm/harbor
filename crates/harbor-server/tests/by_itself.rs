@@ -1251,6 +1251,36 @@ async fn high_fees_for_a_freeze_or_for_leaving_from_before_are_one_question_each
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn members_are_told_the_billing_day_and_not_charged_before_it(pool: PgPool) {
+    let w = world(app(pool), &["good"; 3]).await;
+    on(&w).await;
+    new_price_of(&w, 2, PRICE * 10).await;
+    due(&w, Duration::days(-2)).await;
+    work(&w).await;
+    sqlx::query("INSERT INTO messages.club_rule (club_id, sends_from) VALUES ($1, '2020-01-01')").bind(w.club).execute(&w.pool).await.unwrap();
+    let told = async || {
+        w.app.run(Job::Remind, None).await.unwrap();
+        w.number("SELECT count(*) FROM messages.reminded r JOIN billing.run_item i ON i.id = r.subject_id JOIN billing.by_itself b ON b.club_id = $1 WHERE r.due = (b.once_at AT TIME ZONE 'America/New_York')::date::text").await
+    };
+    sql(&w, "UPDATE billing.by_itself SET paused_at = now(), paused_by = '{}'").await;
+    assert_eq!(told().await, 0, "nobody is told a day on which nothing happens");
+    sql(&w, "UPDATE billing.by_itself SET paused_at = NULL, paused_by = NULL").await;
+    assert_eq!(told().await, 2, "whoever waits for an answer is not told an amount");
+    assert_eq!(told().await, 2, "once");
+
+    // The billing day is moved forward after that.
+    due(&w, Duration::minutes(1)).await;
+    work(&w).await;
+    let run = all(&w).await.pop().unwrap();
+    assert_eq!((run["state"].as_str(), w.provider_took().await), (Some("ready"), 0), "{run}");
+    assert!(run["stopped"].as_str().unwrap().starts_with("Members were told their money is taken on "), "{run}");
+    sql(&w, "UPDATE messages.reminded SET due = (current_date - 1)::text").await;
+    work(&w).await;
+    let run = all(&w).await.pop().unwrap();
+    assert_eq!((run["state"].as_str(), &run["stopped"], w.provider_took().await), (Some("done"), &Value::Null, PRICE * 2), "{run}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_tax_rate_with_a_digit_too_many_stops_the_run(pool: PgPool) {
     let w = world(app(pool), &["good"; 3]).await;
     w.set(json!({ "tax_category": { "code": "sales", "name": "Sales tax" } })).await;

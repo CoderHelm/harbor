@@ -761,6 +761,13 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
         nothing_more(tx, club.id, mark).await?;
         return Ok(Does { job: None, say: Some(Say::new("billing_stopped", &club.name, plan.month, None, PUT_BACK)) });
     }
+    // The billing day was moved forward after they were told.
+    if let Some(day) = crate::messages::remind::told(tx, run.id, club.today).await? {
+        let words = format!("Members were told their money is taken on {}. Harbor starts the run on that day.", crate::documents::long(day));
+        let sql = "UPDATE billing.run SET stopped = $2, version = version + 1 WHERE id = $1 AND stopped IS DISTINCT FROM $2";
+        sqlx::query(sql).bind(run.id).bind(words).execute(&mut *tx).await?;
+        return Ok(Does::default());
+    }
     // Nobody has looked at what is far above the usual, so those payers wait, and the others are billed.
     if !run.approved {
         let sql = format!("UPDATE billing.run_item SET state = 'held', note = $2, updated_at = now() WHERE run_id = $1 AND {ASIDE}");

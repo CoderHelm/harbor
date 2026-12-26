@@ -230,6 +230,21 @@ impl Life {
         self.base_on(day).map_or(0, |p| p.amount_minor) + self.extra_on(day).map_or(0, |p| p.amount_minor)
     }
 
+    /// The price on this day and each one after it, with the day it begins, for as long as the membership
+    /// lasts. One still to begin is read from its first day, and one that has ended on its last. Empty
+    /// when it has no price at all.
+    pub fn prices_from(&self, day: Day) -> Vec<(Day, i64)> {
+        let day = day.min(self.ends_on.unwrap_or(day)).max(self.starts_on);
+        let mut days = vec![day];
+        days.extend(self.turns().into_iter().filter(|d| *d > day && self.state_on(*d) != State::Ended));
+        if !days.iter().any(|d| self.base_on(*d).or(self.extra_on(*d)).is_some()) {
+            return vec![];
+        }
+        let mut out: Vec<(Day, i64)> = days.into_iter().map(|d| (d, self.price_on(d))).collect();
+        out.dedup_by_key(|p| p.1);
+        out
+    }
+
     pub fn people_on(&self, day: Day) -> impl Iterator<Item = &Cover> {
         self.people.iter().filter(move |p| within(p.from, p.to, day))
     }

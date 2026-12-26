@@ -19,12 +19,15 @@ pub struct Club {
     pub time_zone: String,
     pub currency: String,
     pub state: String,
+    /// The region it is in.
+    pub region_id: Option<Uuid>,
 }
 
 #[utoipa::path(get, path = "/v1/clubs", operation_id = "listClubs", tag = "Clubs", responses((status = 200, body = [Club])))]
 pub async fn clubs(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Club>>> {
     // Names of clubs, for whoever has anything to do there.
-    let sql = "SELECT id, name, time_zone, currency::text AS currency, state FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1) ORDER BY name, id";
+    let sql = "SELECT c.id, c.name, c.time_zone, c.currency::text AS currency, c.state, x.region_id FROM platform.club c
+      LEFT JOIN platform.club_region x ON x.club_id = c.id WHERE $1::uuid[] IS NULL OR c.id = ANY($1) ORDER BY c.name, c.id";
     Ok(Json(sqlx::query_as(sql).bind(caller.any_clubs()).fetch_all(&app.pool).await?))
 }
 
@@ -69,7 +72,7 @@ pub async fn add_club(State(app): State<App>, caller: Caller, headers: HeaderMap
         return Err(Error::conflict("There is already a club with that name."));
     }
     let club: Club = sqlx::query_as(
-        "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, $2, $3, $4, $5) RETURNING id, name, time_zone, currency::text AS currency, state",
+        "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, $2, $3, $4, $5) RETURNING id, name, time_zone, currency::text AS currency, state, NULL::uuid AS region_id",
     )
     .bind(Uuid::now_v7())
     .bind(name)
