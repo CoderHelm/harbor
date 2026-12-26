@@ -116,6 +116,11 @@ async fn a_month_that_later_bills_passed_over_is_still_named(pool: PgPool) {
     assert_eq!(listed(&w).await, [(then, w.accounts[0], PRICE)]);
     assert_eq!(waits(&w).await, (1, vec![(then, 1)]));
     assert_eq!((listed(&other).await, waits(&other).await), (vec![], (0, vec![])));
+    for (asked, club) in [("empty:no", w.club), ("over:0", w.club), ("empty:yes", other.club)] {
+        let found = w.get(&format!("/v1/billing/clubs/page?where=not_billed:{asked}&sort=-not_billed,name")).await;
+        let ids: Vec<&str> = found["rows"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, [club.to_string()], "{asked}");
+    }
     // Another run changes nothing about it, and bills nobody twice.
     assert_eq!(another_run(&w).await, 0);
     assert_eq!(listed(&w).await, [(then, w.accounts[0], PRICE)]);
@@ -311,6 +316,8 @@ async fn only_a_person_decides_and_only_where_harbor_charges(pool: PgPool) {
     for act in ["bill", "let-go"] {
         let r = key.send("POST", &address(&w, 0, then, act).await, Some(body.clone())).await;
         assert_eq!(r.status, StatusCode::FORBIDDEN, "a key, {act}: {}", r.body);
+        let r = key.send("POST", &address(&w, 0, then, act).await, Some(json!({}))).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "a key with nothing in its request, {act}: {}", r.body);
     }
     // A club begins with a limit below this amount.
     let r = small.send("POST", &address(&w, 0, then, "let-go").await, Some(body.clone())).await;

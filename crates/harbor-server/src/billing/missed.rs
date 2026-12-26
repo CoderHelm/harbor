@@ -26,7 +26,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::{fixed, one_moment};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// So many are shown. How many there are is told as well.
 const SHOWN: usize = 500;
@@ -309,12 +309,13 @@ pub async fn bill(
     caller: Caller,
     Path((id, month)): Path<(Uuid, NaiveDate)>,
     headers: HeaderMap,
-    Json(body): Json<BillMonth>,
+    body: Sent<BillMonth>,
 ) -> Result<Answer> {
     // Whoever decides has seen the list.
     caller.need_any(&["billing.read"])?;
     caller.need_any(&["billing.write"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/unbilled/{id}/{month}/bill"));
     let tx = &mut change.tx;
     let (club, m, held) = Box::pin(self::held(tx, &caller, id, month)).await?;
@@ -389,12 +390,13 @@ pub async fn let_go(
     caller: Caller,
     Path((id, month)): Path<(Uuid, NaiveDate)>,
     headers: HeaderMap,
-    Json(body): Json<LetMonthGo>,
+    body: Sent<LetMonthGo>,
 ) -> Result<Answer> {
     // Whoever decides has seen the list.
     caller.need_any(&["billing.read"])?;
     caller.need_any(&["billing.write"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/unbilled/{id}/{month}/let-go"));
     let tx = &mut change.tx;
