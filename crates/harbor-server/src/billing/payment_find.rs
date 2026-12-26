@@ -70,6 +70,7 @@ static PAYMENTS: LazyLock<List> = LazyLock::new(|| {
         from: "billing.payment r {sample}",
         mine: "r.club_id = ANY({})",
         at: "r.club_id = ANY({})",
+        many: None,
         // The words are read below.
         search: "false",
         short: "",

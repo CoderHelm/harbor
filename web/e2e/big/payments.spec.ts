@@ -120,3 +120,22 @@ test("payments fit a phone", async ({ page }) => {
     expect(await problems(page)).toEqual([]);
   }
 });
+
+test("the rows do not wait for the marks", async ({ page }) => {
+  await world(page);
+  let asked = 0, held = true, answered: () => void = () => undefined;
+  const released = new Promise<void>((go) => { answered = () => { held = false; go(); }; });
+  await page.route("**/v1/payments/marks?**", async (r) => { asked++; if (held) await released; await r.fallback(); });
+  await page.goto("/payments?view=paid");
+  await shown(page);
+  // Far down only the marks say where a row lies. Until they come, the rows that are there stay.
+  await page.getByRole("grid").focus();
+  await page.keyboard.press("End");
+  await expect.poll(() => asked).toBeGreaterThan(0);
+  await page.keyboard.press("Home");
+  await shown(page);
+  await row(page, 1).locator(".lead a").click();
+  await expect(panel(page)).toBeVisible();
+  expect(held).toBe(true);
+  answered();
+});
