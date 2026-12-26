@@ -716,8 +716,6 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
     }
     if let Some(no) = refusals::no_way(app, tx, run.id).await? {
         why.push(no);
-    } else if sums.no_provider > 0 {
-        why.push(format!("{} pay by card or bank account, and no payment provider is switched on.", many(sums.no_provider, "payer")));
     }
     let far = if run.rest_of.is_none() { sums.far(plan.limit_percent) } else { 0 };
     // Whoever approved it has seen how much it is.
@@ -861,7 +859,6 @@ struct Sums {
     payers: i64,
     /// Payers whose bill is not last month's and all its reasons.
     unexplained: i64,
-    no_provider: i64,
     last: i64,
     /// Payers with a bill last month.
     last_payers: i64,
@@ -887,14 +884,12 @@ async fn sums(db: &mut PgConnection, club: &Club, run: Uuid, approved: bool) -> 
     let mine = if approved { "true".to_owned() } else { format!("NOT ({ASIDE})") };
     let sql = format!(
         "SELECT count(*) FILTER (WHERE i.total_minor > 0 AND i.mine), count(*) FILTER (WHERE i.previous_minor + r.why <> n.lines),
-           count(*) FILTER (WHERE i.mine AND i.total_minor > 0 AND i.how IN ('card', 'bank') AND NOT EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = $2 AND state = 'on')),
            coalesce(sum(i.previous_minor) FILTER (WHERE i.mine), 0)::bigint, count(*) FILTER (WHERE i.previous_minor > 0 AND i.mine)
          FROM (SELECT *, {mine} AS mine FROM billing.run_item WHERE run_id = $1) i
          CROSS JOIN LATERAL (SELECT coalesce(sum((x ->> 'amount_minor')::bigint), 0) AS why FROM jsonb_array_elements(i.changes) x) r
          CROSS JOIN LATERAL (SELECT coalesce(sum((l ->> 'amount_minor')::bigint) FILTER (WHERE NOT coalesce((l ->> 'to_credit')::boolean, false)), 0) AS lines FROM jsonb_array_elements(i.lines) l) n"
     );
-    let (payers, unexplained, no_provider, last, last_payers): (i64, i64, i64, i64, i64) =
-        sqlx::query_as(crate::db::fixed(sql)).bind(run).bind(club.id).fetch_one(&mut *db).await?;
+    let (payers, unexplained, last, last_payers): (i64, i64, i64, i64) = sqlx::query_as(crate::db::fixed(sql)).bind(run).fetch_one(&mut *db).await?;
     let sql = format!(
         "SELECT x ->> 'kind', sum((x ->> 'amount_minor')::bigint)::bigint FROM billing.run_item, jsonb_array_elements(changes) x WHERE run_id = $1 AND {mine} GROUP BY 1 ORDER BY 2, 1"
     );
@@ -924,7 +919,6 @@ async fn sums(db: &mut PgConnection, club: &Club, run: Uuid, approved: bool) -> 
         currency: club.currency.clone(),
         payers,
         unexplained,
-        no_provider,
         last,
         last_payers,
         counted,

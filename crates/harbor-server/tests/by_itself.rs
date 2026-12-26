@@ -691,7 +691,7 @@ async fn without_a_working_account_nobody_is_billed_until_there_is_one(pool: PgP
     on_and_due(&w).await;
     sqlx::query("UPDATE billing.provider_account SET state = 'off' WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
     work(&w).await;
-    assert!(all(&w).await[0]["stopped"].as_str().unwrap().starts_with("1 payer pay"), "{:?}", all(&w).await);
+    assert!(all(&w).await[0]["stopped"].as_str().unwrap().starts_with("This club has no payment provider that is switched on."), "{:?}", all(&w).await);
     nobody_billed(&w).await;
     sqlx::query("UPDATE billing.provider_account SET state = 'on' WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
     work(&w).await;
@@ -1302,19 +1302,19 @@ async fn a_refusal_by_the_provider_and_a_restore_on_top_are_answered_each_on_its
     sql(&w, "UPDATE billing.run SET state = 'paused', refused = true, failure = 'Refused'").await;
     sql(&w, "INSERT INTO billing.provider_refusal (id, provider_account_id, said) SELECT gen_random_uuid(), id, 'Invalid API Key' FROM billing.provider_account WHERE state = 'on'").await;
     let (one, two) = (backup(&mut w).await, backup(&mut w).await);
-    let works_again = async |w: &World| {
-        let r = send(&w.desk, "POST", &format!("/v1/clubs/{}/billing/works-again", w.club), json!({ "runs": [run] }), None).await;
+    let works_again = async |w: &World, runs: &[Uuid]| {
+        let r = send(&w.desk, "POST", &format!("/v1/clubs/{}/billing/works-again", w.club), json!({ "runs": runs }), None).await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.body);
         work(w).await;
     };
     let failure = async |w: &World| w.get(&format!("/v1/billing/runs/{run}")).await["failure"].as_str().unwrap_or_default().to_owned();
-    works_again(&w).await;
+    works_again(&w, &[run]).await;
     assert_eq!(taken(&w).await, PRICE * 3);
 
     // First that the provider works again, then that the club goes on after the restore.
     work(&one).await;
     assert_eq!((taken(&one).await, failure(&one).await.as_str()), (PRICE * 3, "Refused"));
-    works_again(&one).await;
+    works_again(&one, &[run]).await;
     assert_eq!(taken(&one).await, PRICE * 3, "one answer is not enough");
     assert!(failure(&one).await.starts_with("The database was put back"), "{}", failure(&one).await);
     let let_go = "SELECT count(*) FROM billing.on_record WHERE club_id = $1 AND let_go IS NOT NULL";
@@ -1327,7 +1327,7 @@ async fn a_refusal_by_the_provider_and_a_restore_on_top_are_answered_each_on_its
     send(&two.desk, "POST", &format!("/v1/billing/runs/{run}"), json!({ "action": "resume" }), version).await;
     work(&two).await;
     assert_eq!((taken(&two).await, two.number(let_go).await), (PRICE * 3, 0), "{}", failure(&two).await);
-    works_again(&two).await;
+    works_again(&two, &[]).await;
     assert_eq!((taken(&two).await, two.number(let_go).await), (PRICE * 3, 0), "{}", failure(&two).await);
     gone(one).await;
     gone(two).await;
