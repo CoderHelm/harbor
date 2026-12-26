@@ -172,14 +172,17 @@ pub struct AuditFind {
     pub person_id: Option<Uuid>,
     /// The id of the last entry you have.
     pub after: Option<Uuid>,
+    /// `false` leaves out who signed in and out.
+    pub sign_ins: Option<bool>,
     pub limit: Option<i64>,
 }
 
 /// Who did what, newest first.
 #[utoipa::path(get, path = "/v1/audit-log", operation_id = "readAuditLog", tag = "Audit", params(AuditFind), responses((status = 200, body = AuditPage)))]
 pub async fn audit_log(State(app): State<App>, caller: Caller, Query(q): Query<AuditFind>) -> Result<Json<AuditPage>> {
-    // Someone at some clubs sees what was done to people there. The rest reaches every club.
+    // Someone at some clubs sees what was done to people there, and the cash drawers there if the billing is theirs to see. The rest reaches every club.
     let mine = caller.clubs("audit.read")?;
+    let bills = overlap(mine.clone(), caller.clubs_or_none("billing.read"));
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     // The emergency administrator sees no members and no money, so nothing that was done to them either.
     let only = caller.in_an_emergency().then_some(crate::sign_in_rule::EMERGENCY_SUBJECTS);
@@ -196,15 +199,19 @@ pub async fn audit_log(State(app): State<App>, caller: Caller, Query(q): Query<A
              WHEN 'api_key' THEN (SELECT name FROM platform.api_key WHERE id = a.subject_id) END, a.after->>'name', a.before->>'name') AS subject_name, a.person_id,
            (SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id) AS person_name, a.before, a.after
          FROM platform.audit_log a
-         WHERE ($1::uuid IS NULL OR a.person_id = $1) AND ($4::uuid[] IS NULL OR people.at_clubs(a.person_id, $4))
-           AND ($5::text[] IS NULL OR (a.subject_type = ANY($5) AND a.person_id IS NULL))
+         WHERE ($1::uuid IS NULL OR a.person_id = $1) AND ($4::uuid[] IS NULL OR people.at_clubs(a.person_id, $4)
+             OR (a.subject_type = 'drawer' AND EXISTS (SELECT 1 FROM desk.drawer d WHERE d.id = a.subject_id AND ($6::uuid[] IS NULL OR d.club_id = ANY($6)))))
+           AND ($7::text[] IS NULL OR (a.subject_type = ANY($7) AND a.person_id IS NULL))
            AND ($2::uuid IS NULL OR (a.occurred_at, a.id) < (SELECT occurred_at, id FROM platform.audit_log WHERE id = $2))
+           AND ($5 OR a.action <> ALL(ARRAY['session.started', 'session.ended', 'session.proved_again', 'member.signed_in', 'member.signed_out']))
          ORDER BY a.occurred_at DESC, a.id DESC LIMIT $3",
     )
     .bind(q.person_id)
     .bind(q.after)
     .bind(limit + 1)
     .bind(mine)
+    .bind(q.sign_ins.unwrap_or(true))
+    .bind(bills)
     .bind(only)
     .fetch_all(&app.pool)
     .await?;

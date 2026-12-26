@@ -35,7 +35,7 @@ Open **Settings**, then **Move data**, and drop the files. They are read, and no
 
 Harbor guesses what each file holds and what each column is, from its heading. Beside every column are the first values found in it, so a wrong guess is easy to see.
 
-![Matching a file: each column of the export with its first values, and what Harbor thinks it is](images/match-light.webp)
+![Matching a file: each column of the export with its first values, and what Harbor thinks it is](images/match-wide-light.webp)
 
 - Put right what is wrong. Choose **Not brought over** for a column you do not need.
 - A file you do not want at all is set to **Do not bring over**.
@@ -57,11 +57,11 @@ A bad row never holds up a good one. Fix refused rows in your current system and
 
 Press **Load**. You can close the page while it works. If the load is cut off, it carries on from where it was.
 
-Some rows decide who can sign in and act for whom:
+Some rows decide who may act for whom:
 
 - rights over another person
 - an email for somebody who holds such rights
-- another birth date, and whatever makes an adult of a child, or a child of somebody who can sign in or whom somebody holds rights over
+- another birth date, and whatever makes an adult of a child, or a child of somebody whom others hold rights over
 
 **Whoever sent the files decides about these.** If that is you, and you may edit members at every club, Harbor asks you to sign in again and then loads them. The history of everybody concerned says that you allowed it.
 
@@ -77,7 +77,7 @@ A file that is not the one that was checked is refused. Send it again.
 
 When it is done, Harbor compares what it holds with your files, row by row, and adds up the money by club and currency on both sides.
 
-![An import after loading: every row accounted for, and the money of each club in the files and in Harbor](images/proof-light.webp)
+![An import after loading: every row accounted for, and the money of each club in the files and in Harbor](images/proof-wide-light.webp)
 
 If anything is missing, this page says exactly what.
 
@@ -98,6 +98,6 @@ curl -H "X-Api-Key: $HARBOR_KEY" \
 harbor import run exports
 ```
 
-The rows that decide who can sign in and act for whom [wait for a person](#4-load), whether a script uses the API or `harbor import run`. The command says how many. If you looked at the files yourself, `harbor import run exports --allow-rights` loads them too. Leave that out of anything that runs by itself.
+The rows that decide who may act for whom [wait for a person](#4-load), whether a script uses the API or `harbor import run`. The command says how many. If you looked at the files yourself, `harbor import run exports --allow-rights` loads them too. Leave that out of anything that runs by itself.
 
 If you would rather write Harbor's own files, `harbor import template <folder>` makes blank ones, and the [import format](import-format-v1.md) describes every column. See [commands](commands.md) for the rest.

@@ -678,7 +678,7 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
             .fetch_optional(&mut *tx)
             .await?;
     let Some((club, month, kind)) = row else { return Ok(()) };
-    let club = settings::club(&mut tx, club).await?;
+    let club = settings::to_bill(&mut tx, club).await?;
     let items = match Box::pin(work_out(&mut tx, &club, month, kind == "compare", NewPayers::Made)).await {
         Ok(items) => items,
         Err(e) => {
@@ -755,15 +755,15 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
         .fetch_optional(&app.pool)
         .await?;
     let Some((club, month, actor)) = row else { return Ok(Pass::Through) };
-    let club = {
-        let mut db = app.pool.acquire().await?;
-        settings::club(&mut db, club).await?
-    };
     let mut missed: Option<tries::Missed> = None;
     // Any charge that was saved before a stop, and never asked for or never heard back.
-    if let Err(e) = Box::pin(payments::loose_ends(app, club.id, Some(id))).await {
+    if let Err(e) = Box::pin(payments::loose_ends(app, club, Some(id))).await {
         missed = Some(tries::Missed { why: tries::words(&e), often: false });
     }
+    let club = {
+        let mut db = app.pool.acquire().await?;
+        settings::to_bill(&mut db, club).await?
+    };
     let run = Run { app, id, club: &club, month, actor: &actor, deadline };
     // Whoever something went wrong with waits for the next try, so nobody else waits for them.
     let (mut groups, mut bills): (Vec<i32>, Vec<Uuid>) = Default::default();
@@ -1412,6 +1412,9 @@ pub struct RunRow {
     /// Somebody else has to approve it before it can start.
     pub needs_approval: bool,
     pub approved_by: Option<String>,
+    /// Whoever worked it out, or made the key that did. They cannot approve it.
+    pub worked_out_by: Option<String>,
+    pub worked_out_by_id: Option<Uuid>,
     pub started_by: Option<String>,
     /// It is billing the first group, and pauses after them.
     pub first_only: bool,
@@ -1425,9 +1428,10 @@ pub struct RunRow {
 }
 
 const ROWS: &str = "SELECT r.id, r.club_id, c.name AS club, r.kind, r.period_start, r.period_end, r.state, r.failure, c.currency::text AS currency,
-    coalesce(t.total, 0)::bigint AS total_minor, coalesce(t.payers, 0) AS payers, r.needs_approval, r.approved_by ->> 'name' AS approved_by, r.started_by ->> 'name' AS started_by, r.first_only, r.left_over, r.previewed_at, r.started_at, r.finished_at, r.created_at, r.version
+    coalesce(t.total, 0)::bigint AS total_minor, coalesce(t.payers, 0) AS payers, r.needs_approval, r.approved_by ->> 'name' AS approved_by, w.who ->> 'name' AS worked_out_by, (w.who ->> 'id')::uuid AS worked_out_by_id, r.started_by ->> 'name' AS started_by, r.first_only, r.left_over, r.previewed_at, r.started_at, r.finished_at, r.created_at, r.version
   FROM billing.run r JOIN platform.club c ON c.id = r.club_id
-  LEFT JOIN LATERAL (SELECT sum(total_minor) AS total, count(*) FILTER (WHERE total_minor > 0) AS payers FROM billing.run_item WHERE run_id = r.id) t ON true";
+  LEFT JOIN LATERAL (SELECT sum(total_minor) AS total, count(*) FILTER (WHERE total_minor > 0) AS payers FROM billing.run_item WHERE run_id = r.id) t ON true
+  CROSS JOIN LATERAL (SELECT CASE WHEN r.created_by ->> 'kind' = 'key' THEN r.created_by -> 'made_by' ELSE r.created_by END AS who) w";
 
 /// How many payers there are of a kind, and what they come to.
 #[derive(Serialize, FromRow, ToSchema)]
@@ -1553,7 +1557,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/runs");
     let tx = &mut change.tx;
-    let club = settings::club(tx, body.club_id).await?;
+    let club = settings::to_bill(tx, body.club_id).await?;
     let (first, last) = month_of(body.month);
     let this = month_of(club.today).0;
     let older = first < this - Months::new(if body.compare { 12 } else { 1 });
@@ -1783,6 +1787,13 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         ("approve" | "start" | "pause" | "resume" | "drop", _) => return Err(Error::conflict(format!("This cannot be done with a run that is {state}."))),
         _ => return Err(Error::invalid("action", "Choose approve, start, pause, resume or drop.")),
     };
+    if done == "billing_run.started" {
+        let today = settings::club(tx, club).await?.today;
+        if let Some(day) = crate::messages::remind::told(tx, id, today).await? {
+            let day = crate::documents::long(day);
+            return Err(Error::conflict(format!("Members were told their money is taken on {day}. Start the run then.")));
+        }
+    }
     let actor = caller.actor();
     let few = done == "billing_run.started" && (body.first.is_some() || !body.first_accounts.is_empty());
     if done == "billing_run.started" {

@@ -20,9 +20,6 @@ WITH usual AS MATERIALIZED (
                 THEN EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open' AND d.provider_ref NOT LIKE 'capture:%') ELSE f.kind IN ('inquiry', 'incoming') END) AS answer_soon,
            (SELECT count(*) FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id
               WHERE v.club_id = c.id AND l.problem IS NOT NULL AND l.settled_by IS NULL) + (SELECT count(*) FROM billing.deposit WHERE club_id = c.id AND state = 'waiting') AS unmatched,
-           (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line
-              WHERE club_id = c.id AND entry_date >= date_trunc('month', t.today)::date AND kind IN ('payment', 'refund') AND ledger_code IN ('clearing', 'undeposited', 'bank', 'unmatched')) AS collected_minor,
-           (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = c.id AND ledger_code IN ('clearing', 'undeposited')) AS on_the_way_minor,
            m.late, m.to_deposit, m.to_deposit_minor,
            (SELECT max(o.arrived_on) FROM billing.payout o JOIN billing.provider_account v ON v.id = o.provider_account_id WHERE v.club_id = c.id) AS last_payout_on,
            array_remove(ARRAY[

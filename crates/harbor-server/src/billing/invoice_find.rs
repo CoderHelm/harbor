@@ -59,8 +59,8 @@ const INVOICES: List = List {
         ),
         Field::new("club_id", Holds::Id).is("r.club_id = ANY({})"),
         Field::new("run_id", Holds::Id).is("r.run_id = ANY({})").empty("r.run_id IS NULL"),
-        Field::new("open", Holds::Money).join(OPEN).is("coalesce(o.open_minor, 0)").some("o.open_minor > 0").empty("o.open_minor IS NULL").of("CASE WHEN o.open_minor > 0 THEN r.currency END").sort(&["coalesce(o.open_minor, 0)"]),
-        Field::new("total", Holds::Money).is("r.total_minor"),
+        Field::new("open", Holds::Money).join(OPEN).is("coalesce(o.open_minor, 0)").some("o.open_minor > 0").empty("o.open_minor IS NULL").of("CASE WHEN o.open_minor > 0 THEN r.currency END").within("r.currency = {currency}").sort(&["coalesce(o.open_minor, 0)"]),
+        Field::new("total", Holds::Money).is("r.total_minor").within("r.currency = {currency}"),
     ],
     usual: "-issued_on",
     sums: &[

@@ -13,7 +13,8 @@ use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use common::{Browser, actor, app, folder, with_key, with_person};
 use harbor::address::{Address, COUNTED_AS};
-use harbor::app::{App, Job, router_with};
+use harbor::app::{App, Job, behind, router, router_with};
+use harbor::developer::open;
 use harbor::developer::parts::{NotYet, Shared};
 use harbor::developer::sample::Sample;
 use harbor::{auth, imports};
@@ -115,7 +116,7 @@ impl World {
             Some((kind, text)) => r.header("content-type", kind).body(Body::from(text)),
             None => r.body(Body::empty()),
         };
-        let reply = router_with(crate::common::program(&self.app).await, self.parts.clone()).oneshot(r.unwrap()).await.unwrap();
+        let reply = behind(crate::common::program(&self.app).await, self.parts.clone()).oneshot(r.unwrap()).await.unwrap();
         let (parts, body) = reply.into_parts();
         let text = String::from_utf8_lossy(&body.collect().await.unwrap().to_bytes()).into_owned();
         Reply { status: parts.status.as_u16(), headers: parts.headers, body: serde_json::from_str(&text).unwrap_or(Value::Null), text }
@@ -237,30 +238,71 @@ fn filled(path: &str) -> String {
     whole
 }
 
-/// Every route of the API, with ids filled in.
-fn routes() -> Vec<(String, String)> {
+/// Every route that is not open to anyone, with ids filled in. tests/api.rs says which may be open.
+fn closed_routes() -> Vec<(String, String)> {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut all = Vec::new();
     for (path, item) in spec["paths"].as_object().unwrap() {
         let whole = filled(path);
-        for method in item.as_object().unwrap().keys().filter(|k| ["get", "post", "put", "patch", "delete"].contains(&k.as_str())) {
-            all.push((method.to_uppercase(), whole.clone()));
+        for (method, route) in item.as_object().unwrap() {
+            if route["security"] != json!([]) {
+                all.push((method.to_uppercase(), whole.clone()));
+            }
         }
     }
     all
 }
 
-/// What needs nobody signed in. The table in tests/routes says which those are, and tests/roles.rs holds them to it.
-fn open_to_all() -> Vec<(String, String)> {
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut open = Vec::new();
-    for (path, item) in spec["paths"].as_object().unwrap() {
-        open.extend(item.as_object().unwrap().iter().filter(|o| o.1["security"] == json!([])).map(|o| (o.0.to_uppercase(), filled(path))));
-    }
-    open
+/// All that a key can be allowed.
+fn for_a_key() -> Vec<String> {
+    auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect()
 }
 
 // ------------------------------------------------------------- who reaches what
+
+/// The whole program as a club runs it, with things there to find: a member who is signed in, a website and staff.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn members_and_websites_have_no_address_in_an_install(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ada = w.sign_in("ada@example.com", &[]).await;
+    let bearer = format!("Bearer {}", ada["access_token"].as_str().unwrap());
+    let key = auth::create_key(&w.app.pool, "all", &for_a_key()).await.unwrap();
+    let staff = format!("harbor={}", w.admin().await.token());
+    let rows = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT (SELECT count(*) FROM members.attempt) + (SELECT count(*) FROM members.session) + (SELECT count(*) FROM members.app)",
+        )
+        .fetch_one(&w.app.pool)
+        .await
+        .unwrap()
+    };
+    let before = rows().await;
+    for (method, path) in common::closed(w.club) {
+        for (name, value) in [("authorization", bearer.as_str()), ("x-harbor-key", &w.key), ("x-api-key", &key), ("cookie", &staff), ("accept", "*/*")] {
+            for server in [router(w.app.clone()), router_with(w.app.clone(), w.parts.clone())] {
+                let ask = async |path: &str| {
+                    let r = Request::builder().method(method.as_str()).uri(path).header("origin", SITE).header("x-harbor-request", "1");
+                    let r = r.header(name, value).header("content-type", "application/json").body(Body::from(r#"{"email":"ada@example.com"}"#)).unwrap();
+                    let (head, body) = server.clone().oneshot(r).await.unwrap().into_parts();
+                    (head.status, head.headers, axum::body::to_bytes(body, 100_000).await.unwrap())
+                };
+                let reply = ask(&path).await;
+                assert_eq!(reply.0, 404, "{method} {path} with {name}");
+                // Not a header more or less than an address that nobody ever thought of.
+                assert_eq!(reply, ask("/v1/nothing-here").await, "{method} {path} with {name}");
+            }
+        }
+    }
+    assert_eq!(rows().await, before);
+    // What it says about itself names none of them either.
+    let said = w.call("GET", "/v1/openapi.json", &[], None).await;
+    let paths = said.body["paths"].as_object().unwrap();
+    assert!(paths.contains_key("/v1/people") && !paths.keys().any(|p| open::is_closed(p)));
+    // The way past the door is for these tests. No program that is started takes it.
+    for program in [include_str!("../src/main.rs"), include_str!("../src/aws.rs")] {
+        assert!(!program.replace("behind_the_edge", "").contains("behind"));
+    }
+}
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
@@ -269,10 +311,8 @@ async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
     let token = ada["access_token"].as_str().unwrap();
     let (bearer, mut tried, mut moving) = (format!("Bearer {token}"), 0, 0);
     let session = format!("harbor={token}; __Host-harbor={token}");
-    let open = open_to_all();
-    for (method, path) in routes() {
-        let theirs = path.starts_with("/v1/oauth/") || path == "/v1/me" || path.starts_with("/v1/me/");
-        if theirs || open.contains(&(method.clone(), path.clone())) {
+    for (method, path) in closed_routes() {
+        if path == "/v1/me" || path.starts_with("/v1/me/") {
             continue;
         }
         for headers in [&[("authorization", bearer.as_str())][..], &[("x-api-key", token)], &[("cookie", &session), ("x-harbor-request", "1")]] {
@@ -289,18 +329,12 @@ async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_but_a_members_own_token_opens_their_things(pool: PgPool) {
     let w = World::new(pool).await;
-    let staff = auth::create_key(
-        &w.app.pool,
-        "all",
-        &auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect::<Vec<_>>(),
-    )
-    .await
-    .unwrap();
+    let staff = auth::create_key(&w.app.pool, "all", &for_a_key()).await.unwrap();
     let ada = w.sign_in("ada@example.com", &[]).await;
     let (key, refresh) = (format!("Bearer {}", w.key), format!("Bearer {}", ada["refresh_token"].as_str().unwrap()));
     let staff_bearer = format!("Bearer {staff}");
     let mut tried = 0;
-    for (method, path) in routes().into_iter().filter(|r| r.1 == "/v1/me" || r.1.starts_with("/v1/me/")) {
+    for (method, path) in closed_routes().into_iter().filter(|r| r.1 == "/v1/me" || r.1.starts_with("/v1/me/")) {
         for headers in [
             &[][..],
             &[("x-api-key", staff.as_str())],
@@ -321,9 +355,8 @@ async fn nothing_but_a_members_own_token_opens_their_things(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_publishable_key_opens_only_what_is_public(pool: PgPool) {
     let w = World::new(pool).await;
-    let open = open_to_all();
-    for (method, path) in routes() {
-        if path.starts_with("/v1/public/") || open.contains(&(method.clone(), path.clone())) {
+    for (method, path) in closed_routes() {
+        if path.starts_with("/v1/public/") {
             continue;
         }
         for headers in [&[("x-harbor-key", w.key.as_str())][..], &[("x-api-key", w.key.as_str())]] {
@@ -582,7 +615,7 @@ async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
         let edge = forwarded.last().and_then(|l| l.rsplit(", ").next());
         let from = Address::behind_the_edge(r.headers(), edge);
         r.extensions_mut().insert(from);
-        router_with(crate::common::program(&w.app).await, w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
+        behind(crate::common::program(&w.app).await, w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
     };
     assert_eq!(ask(&["203.0.113.9, 198.51.100.7"]).await, 200);
     sqlx::query("UPDATE members.rate SET n = 120, starts_at = to_timestamp(floor(extract(epoch FROM now()) / 60) * 60) WHERE bucket LIKE 'site:%'")
@@ -1567,7 +1600,7 @@ async fn a_member_changes_only_their_contact_details(pool: PgPool) {
 async fn booking_twice_is_done_once_and_lists_come_in_pages(pool: PgPool) {
     let w = World::new(pool).await;
     let (ada, eve) = (w.sign_in("ada@example.com", &[]).await, w.sign_in("eve@example.com", &[]).await);
-    // Looked for before anything is booked, since two bookings can fill a class.
+    // Chosen before anything is booked, since two bookings can fill the first.
     let (class, full) = (w.class("open").await, w.class("waitlist").await);
     let body = json!({ "class_id": class }).to_string();
     let book = async |who: &Value| {
@@ -1768,7 +1801,7 @@ async fn the_description_is_complete_and_the_reference_has_every_route(pool: PgP
             }
         }
     }
-    for file in ["page.css", "figtree.woff2"] {
+    for file in ["page.css", "inter-latin.woff2", "inter-latin-ext.woff2"] {
         assert_eq!(w.call("GET", &format!("/v1/pages/{file}"), &[], None).await.status, 200, "{file}");
     }
 }

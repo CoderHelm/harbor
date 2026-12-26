@@ -24,7 +24,7 @@ use std::time::Instant;
 
 use axum::http::StatusCode;
 use chrono::NaiveDate;
-use chrono_tz::Tz;
+use harbor_core::zone::Zone;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -48,6 +48,10 @@ macro_rules! begin {
 pub(crate) use begin;
 
 pub fn routes() -> OpenApiRouter<App> {
+    setup_routes().merge(class_routes()).merge(instructor_routes()).merge(booking_routes()).merge(program_routes())
+}
+
+fn setup_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(setup::read))
         .routes(routes!(setup::add_group))
@@ -61,6 +65,10 @@ pub fn routes() -> OpenApiRouter<App> {
         .routes(routes!(setup::change_rule))
         .routes(routes!(setup::add_qualification))
         .routes(routes!(setup::add_level))
+}
+
+fn class_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(sessions::timetable))
         .routes(routes!(sessions::create))
         .routes(routes!(sessions::read, sessions::update))
@@ -73,6 +81,10 @@ pub fn routes() -> OpenApiRouter<App> {
         .routes(routes!(holds::remove))
         .routes(routes!(holds::rentals, holds::ask_rental))
         .routes(routes!(holds::answer_rental))
+}
+
+fn instructor_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(instructors::list, instructors::create))
         .routes(routes!(instructor_find::page))
         .routes(routes!(instructor_find::marks))
@@ -93,6 +105,10 @@ pub fn routes() -> OpenApiRouter<App> {
         .routes(routes!(cover::ask))
         .routes(routes!(cover::take))
         .routes(routes!(cover::withdraw))
+}
+
+fn booking_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(bookings::check))
         .routes(routes!(bookings::create))
         .routes(routes!(bookings::cancel))
@@ -102,6 +118,10 @@ pub fn routes() -> OpenApiRouter<App> {
         .routes(routes!(bookings::of_person))
         .routes(routes!(bookings::openings))
         .routes(routes!(bookings::book_appointment))
+}
+
+fn program_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(programs::seasons, programs::add_season))
         .routes(routes!(programs::change_season))
         .routes(routes!(programs::roll))
@@ -151,7 +171,7 @@ pub async fn event(tx: &mut PgConnection, by: &By, kind: &str, subject: (&str, U
 pub struct Site {
     pub id: Uuid,
     pub name: String,
-    pub zone: Tz,
+    pub zone: Zone,
     pub currency: String,
 }
 

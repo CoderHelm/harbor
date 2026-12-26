@@ -24,26 +24,26 @@ This makes a record and sells nothing. To sell, see [Sell a membership](../membe
 2. Change the name, the name they go by, the birth date or the home club.
 3. Press **Save changes**. If you change a birth date that was there already, Harbor may ask you to sign in again first.
 
-![The box for editing details, with name, birth date and home club](../images/edit-light.webp)
+![The box for editing details, with name, birth date and home club](../images/edit-wide-light.webp)
 
 ## Correct an email
 
-An email is also how a member signs in, so a wrong one lets somebody else in. Check who is asking before you change it.
+Bills, papers to sign and links to pay go to the email, so a wrong one lets somebody else read them. Check who is asking before you change it.
 
 1. Open the person. Beside the email under **Contact**, press **Change**, or **Add an email** if there is none.
 2. Write the right one. Empty takes it away.
 3. Write how you know that it is theirs, such as: came to the desk with a passport.
 4. Press **Save**. Harbor may ask you to sign in again first.
 
-Harbor writes to the old email, and whoever reads it can say that it was not them. Then nobody can sign in as this person until it is settled under **Members**, **Changed emails**. The member cannot pay online until they have signed in with the new one.
+The old email stays in the person's **History**, with who changed it and why.
 
-When the person is known at a club you do not work at, that club has to agree, because the email signs them in there too. Harbor names the clubs you may see. Ask somebody who can edit members at all of them.
+When the person is known at a club you do not work at, that club has to agree, because the email is used there too. Harbor names the clubs you may see. Ask somebody who can edit members at all of them.
 
 A phone number is given when somebody is added.
 
 ## Confirm emails and rights
 
-Whoever reads the email of a parent can act for the child. So with an email that a key, a feed or a script brought, or that nobody can tell about, a member sees only what is their own until somebody here confirms it. The same goes for one you typed when your last sign-in was more than ten minutes ago, and for rights that nobody at the club is known to have given.
+Whoever reads the email of a parent can act for the child. So with an email that a key, a feed or a script brought, or that nobody can tell about, a member does nothing for others until somebody here confirms it. The same goes for one you typed when your last sign-in was more than ten minutes ago, and for rights that nobody at the club is known to have given.
 
 1. Open **Members**, **Emails and rights**. Each row says whom the member acts or pays for, and which rights nobody has confirmed.
 2. Tick what you know is right. Press **Change** beside a wrong email, and **End it** beside a right that should not be there.

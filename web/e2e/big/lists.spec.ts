@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect as soon, type Page, test } from "@playwright/test";
 import { problems } from "../readable";
 import { world } from "./open";
+import { answer } from "./world";
 
 // The app with an organization of 250 clubs and a million members. The answers are invented, so only the pages are tried here.
 test.setTimeout(150_000);
@@ -88,7 +89,10 @@ test("a million rows scroll to the last, and a letter is found", async ({ page }
 
 test("a server that cannot do things to many shows no button for it", async ({ page }) => {
   await world(page);
-  for (const missing of ["**/v1/bulk", "**/v1/views?*"]) await page.route(missing, (r) => r.fulfill({ status: 404, contentType: "application/json", body: "{}" }));
+  // One that says nothing of them is not asked for them either.
+  const asked: string[] = [];
+  page.on("request", (r) => { if (/\/v1\/(bulk|views)/.test(r.url())) asked.push(r.url()); });
+  await page.route("**/v1/session", (r) => { const { has: _, ...body } = answer("GET", r.request().url(), null).body as { has: unknown }; return r.fulfill({ json: body }); });
   await page.goto("/owed?own=1&search=mateo");
   await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
   await expect(page.locator(".pick")).toHaveCount(0);
@@ -96,6 +100,7 @@ test("a server that cannot do things to many shows no button for it", async ({ p
   await page.getByRole("button", { name: "More", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Print these rows" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(0);
+  expect(asked).toEqual([]);
 });
 
 test("one of 6,000 staff is found by name, and who waits for a role is one view", async ({ page }) => {
@@ -164,7 +169,8 @@ test("a page that was seen comes back at once", async ({ page }) => {
     history.back();
     look();
   }));
-  expect(took).toBeLessThan(100);
+  // Every answer is held for 1500 ms here, so what comes sooner was kept.
+  expect(took).toBeLessThan(500);
 });
 
 test("the search of the top bar has a name on a phone too", async ({ page }) => {
@@ -351,7 +357,7 @@ test("prices are one row a product, and the clubs without one are named", async 
 
 test("what is for every club stands above what is for some of them", async ({ page }) => {
   await world(page);
-  for (const path of ["/rules", "/paperwork"]) {
+  for (const path of ["/rules", "/kept"]) {
     await page.goto(path);
     await expect(page.locator(".row:not(.wait)").first()).toContainText("Every club");
   }
@@ -387,6 +393,24 @@ test("every line of the overview leads to the list with its filter on, and to as
       await expect(page.locator(".how-many"), to).toHaveText(new RegExp(`^${n} (person|people)$`));
     }
   }
+});
+
+test("every table of the overview has rows of one height", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.route("**/v1/audit-log*", (route) => route.fulfill({ json: { next: null, entries: ["Ada Voss", "Linus Marsh", "Ola Fenn"].map((name, n) => ({ id: `e${n}`, action: "person.created", actor: { name: "Grace Lin" }, person_id: `p${n}`, person_name: name, subject_id: `p${n}`, subject_type: "person", occurred_at: `2026-12-2${n}T10:00:00Z` })) } }));
+  for (const width of [1440, 1728, 2560]) {
+    await page.setViewportSize({ width, height: 1100 });
+    await page.goto("/");
+    await expect(page.locator(".log tbody tr")).toHaveCount(3);
+    const high = await page.locator(".with-clubs :is(.row, tbody tr)").evaluateAll((all) => [...new Set(all.map((r) => Math.round(r.getBoundingClientRect().height)))]);
+    expect(high, `at ${width}`).toEqual([36]);
+  }
+  // The view of one club has the changes alone.
+  await page.evaluate(() => localStorage.setItem("harbor-club", "club-0-3"));
+  await page.reload();
+  await expect(page.locator(".log tbody tr")).toHaveCount(3);
+  await expect(page.getByRole("grid", { name: "Clubs" })).toHaveCount(0);
+  expect(await page.locator(".log tbody tr").evaluateAll((all) => [...new Set(all.map((r) => Math.round(r.getBoundingClientRect().height)))])).toEqual([36]);
 });
 
 test("the overview says what is overdue at each club, and each row opens that club", async ({ page }) => {
@@ -610,4 +634,72 @@ test("whatever a club waits for has its words, also where only that waits", asyn
   const says = await page.locator('.row:not(.wait) [data-col="first"]').allTextContents();
   expect(kinds.filter((_, n) => !says[n]!.startsWith("2 "))).toEqual([]);
   expect(new Set(says).size).toBe(kinds.length);
+});
+
+test("the filters keep to one line, and fold into a button where the line is too short", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  const lists = [
+    ["/members", ["status:none:ended", "joined:from:2001-01-01", "age:over:3", "age:under:98", "club_id:any:club-0-3,club-0-4"]],
+    ["/owed", ["late_days:over:1", "owes:over:100", "told_on:from:2020-01-01", "club_id:any:club-0-3,club-0-4"]],
+    ["/invoices", ["issued_on:from:2020-01-01", "due_on:from:2020-01-01", "total:over:100", "club_id:any:club-0-3,club-0-4"]],
+  ] as const;
+  const filters = page.getByRole("group", { name: "Filters", exact: true }), folded = filters.getByRole("button", { name: "Filter 4" });
+  const looks = async (what: string) => {
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    await expect.poll(() => page.locator(".tool-row").first().evaluate((bar) => {
+      const box = bar.getBoundingClientRect(), beside = document.querySelector("#beside > .panel")?.getBoundingClientRect(), end = beside ? Math.min(box.right, beside.left) : box.right, all = [...bar.querySelectorAll(".conditions > :not(.pop), .right-tools button, .search-in")].filter((e) => e.getClientRects().length).map((e) => e.getBoundingClientRect());
+      const line = [...bar.querySelectorAll(".conditions > :not(.pop)")].map((e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2));
+      return { cut: all.filter((r) => r.left < box.left || r.right > end + 0.5).length, lines: Math.max(...line) - Math.min(...line) < 4 ? 1 : 2 };
+    }), what).toEqual({ cut: 0, lines: 1 });
+  };
+  for (const [path, where] of lists) {
+    const query = `${path}?own=1${where.map((w) => `&where=${encodeURIComponent(w)}`).join("")}`;
+    for (const width of [1440, 1024, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(query);
+      await looks(`${path} at ${width}`);
+      if (width === 390) await expect(folded).toBeVisible();
+      // An invoice opens as a page of its own, and on a phone a panel takes the whole screen.
+      if (width === 390 || path === "/invoices") continue;
+      await page.locator(".row:not(.wait)").first().click();
+      await expect(panel(page)).toBeVisible();
+      await looks(`${path} at ${width} with the panel`);
+      await page.screenshot({ path: `shots/big-filters${path.replace("/", "-")}-${width}.png` });
+    }
+  }
+  // Each is changed and taken away in the list behind the button, and the focus comes back to it.
+  await folded.click();
+  const all = page.getByRole("dialog", { name: "Filters of this list" });
+  await expect(all.getByRole("button", { name: /^Remove / })).toHaveCount(4);
+  expect(await problems(page)).toEqual([]);
+  await all.getByRole("button", { name: /^Date/ }).click();
+  await page.keyboard.press("Escape");
+  await expect(all).toBeVisible();
+  await all.getByRole("button", { name: "Remove Date" }).click();
+  const three = filters.getByRole("button", { name: "Filter 3" });
+  await expect(three).toBeFocused();
+  await three.click();
+  await all.getByRole("button", { name: "Add a filter" }).click();
+  await expect(page.getByRole("dialog", { name: "Add a filter" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(three).toBeFocused();
+  // On a wide screen they stand open again.
+  await page.setViewportSize({ width: 1728, height: 900 });
+  await expect(filters.getByRole("button", { name: "Remove Due" })).toBeVisible();
+  await filters.getByRole("button", { name: "Save as a view" }).click();
+  await expect(page.getByRole("dialog", { name: "Save as a view" })).toBeVisible();
+});
+
+test("an amount is asked for in the currency its filter names", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  const asked: string[][] = [];
+  page.on("request", (r) => { const u = new URL(r.url()); if (/\/(people|invoices)\/page$/.test(u.pathname)) asked.push(u.searchParams.getAll("where")); });
+  for (const [at, where] of [["/members?own=1&where=owes:over:5000", "owes:over:5000"], ["/invoices?own=1&where=total:under:9000", "total:under:9000"]] as const) {
+    await page.goto(at);
+    await expect(page.locator(".row .lead a").first()).toBeVisible();
+    expect(asked.at(-1)).toEqual([where, "currency:any:USD"]);
+  }
+  await page.goto("/invoices?view=overdue");
+  await expect(page.locator(".row .lead a").first()).toBeVisible();
+  expect(asked.at(-1)!.join()).not.toContain("currency");
 });

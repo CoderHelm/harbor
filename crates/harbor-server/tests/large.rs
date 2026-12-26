@@ -6,7 +6,7 @@
 
 mod common;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use common::{Browser, app};
 use serde_json::Value;
@@ -232,4 +232,24 @@ async fn the_page_over_all_clubs_says_what_every_line_of_the_books_says() {
             assert_eq!(&line[name], value, "{name} of {}", line["club"]);
         }
     }
+}
+
+#[tokio::test]
+#[ignore = "needs a large organization"]
+async fn the_books_are_read_only_for_whoever_asks() {
+    let pool = large().await;
+    let app = app(pool.clone());
+    let everywhere = Browser::staff(&app, "large.everywhere@example.com", &[("Administrator", None)]).await;
+    let club: Uuid = sqlx::query_scalar("SELECT club_id FROM billing.payment GROUP BY 1 ORDER BY count(*) DESC LIMIT 1").fetch_one(&pool).await.unwrap();
+    // Whoever reads a line of the books waits as long as this holds them.
+    let mut held = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE billing.ledger_entry IN ACCESS EXCLUSIVE MODE").execute(&mut *held).await.unwrap();
+    for ask in ["/v1/billing/clubs".into(), format!("/v1/billing?club_id={club}")] {
+        let r = tokio::time::timeout(Duration::from_secs(10), everywhere.get(&ask)).await.unwrap_or_else(|_| panic!("{ask} reads the books"));
+        assert_eq!(r.status, 200, "{ask}: {}", r.body);
+    }
+    let sums = format!("/v1/billing?club_id={club}&sums=true");
+    assert!(tokio::time::timeout(Duration::from_secs(2), everywhere.get(&sums)).await.is_err(), "the sums come from the books");
+    held.rollback().await.unwrap();
+    assert!(everywhere.get(&sums).await.body["sums"]["on_the_way_minor"].is_i64());
 }

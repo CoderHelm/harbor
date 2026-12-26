@@ -34,6 +34,8 @@ The steps are the same for each one:
 4. Press **Try it**. You sign in for real, and Harbor shows what came back.
 5. Switch it on. Until then nobody else sees it.
 
+![The settings for signing in: what is on, the providers to connect, and who can sign in](images/sign-in-wide-light.webp)
+
 The client secret goes to an encrypted place that only one function can read. It is never in the database, in a log or on a screen again.
 
 ### Microsoft Entra
@@ -97,7 +99,7 @@ You can ask it of everyone, or only of the roles that can do the most.
 ### For everyone
 
 1. Sign in with the directory yourself. Harbor asks for a sign in from the last ten minutes.
-2. Open **Settings, Sign-in** and find **Who can sign in**.
+2. Open **Settings, Sign in** and find **Who can sign in**.
 3. Choose **With the company directory only**.
 4. Choose the **emergency administrator**: an administrator who has signed in with a password before. It can be you.
 5. If the page says that people have only a password, press **See who**. Search for somebody and invite them to the directory, or invite all of them at once. They keep their account and their roles. Harbor sends them no email, so tell them to sign in with the directory.

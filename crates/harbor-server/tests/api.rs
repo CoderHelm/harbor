@@ -11,6 +11,13 @@ use sqlx::PgPool;
 
 const ALL: &[&str] = auth::PERMISSIONS;
 
+/// A thread has 2 MB. Whoever asks for the routes needs some of it too.
+#[test]
+fn the_routes_leave_most_of_the_stack_alone() {
+    let small = std::thread::Builder::new().stack_size(1 << 20);
+    assert!(small.spawn(|| harbor::app::openapi().paths.paths.len()).unwrap().join().unwrap() > 200);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_is_open_without_signing_in(pool: PgPool) {
     let app = app(pool);
@@ -36,9 +43,10 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
                             | "/v1/method-links/back"
                     )
                     | ("delete", "/v1/session")
+                    | ("get" | "post", "/v1/unsubscribe/{code}")
             ) || path.starts_with("/v1/published/images/");
             // Members sign in there, with tests of their own in developers.rs.
-            if open || path.starts_with("/v1/oauth/") || path == "/.well-known/oauth-authorization-server" {
+            if open || path.starts_with("/v1/oauth/") {
                 continue;
             }
             let reply = Client::new(&app).send(&method.to_uppercase(), &path, Some(json!({}))).await;

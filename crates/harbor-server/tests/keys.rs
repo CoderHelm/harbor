@@ -29,6 +29,14 @@ const FREE: &[&str] = &[
     "POST /v1/payments/{id}/let-go",
     "POST /v1/payments/{id}/looked",
     "POST /v1/price-increases",
+    // A desk has one open drawer.
+    "POST /v1/desk/drawers",
+    // A machine names each entry itself, and each code works once.
+    "POST /v1/machine/entries",
+    "POST /v1/machine/pair",
+    "POST /v1/sign",
+    "POST /v1/sign/code",
+    "POST /v1/sign/code/check",
     // A person can be booked or enrolled once, and a booking cancelled once.
     "POST /v1/appointments",
     "POST /v1/bookings",
@@ -82,6 +90,9 @@ const FREE: &[&str] = &[
     "DELETE /v1/switch-exceptions/{id}",
     "DELETE /v1/terminals/{id}",
     // Nothing is written.
+    "POST /v1/machine/check",
+    "POST /v1/machine/report",
+    "POST /v1/message-kinds/{kind}/preview",
     "POST /v1/me/memberships/quote",
     "POST /v1/me/memberships/{id}/changes/preview",
     "POST /v1/billing/splits/preview",
@@ -110,6 +121,7 @@ const FREE: &[&str] = &[
     "POST /v1/apps",
     "PUT /v1/apps/{id}",
     "DELETE /v1/apps/{id}",
+    "DELETE /v1/help",
     "PUT /v1/apps/{id}/proof",
     "POST /v1/apps/{id}/secret",
     "PUT /v1/apps/{id}/own-sign-in",
@@ -129,7 +141,6 @@ const FREE: &[&str] = &[
     "DELETE /v1/people/{id}/sign-ins",
     "POST /v1/clubs",
     "POST /v1/help",
-    "DELETE /v1/help",
     "POST /v1/activities",
     "PUT /v1/activities/{id}",
     "PUT /v1/activities/{id}/club",
@@ -228,10 +239,96 @@ const FREE: &[&str] = &[
     "POST /v1/team-members/{id}/answer",
     "POST /v1/teams/{id}/invites",
     "POST /v1/updates",
+    "POST /v1/access/machines",
+    "POST /v1/access/machines/{id}/code",
+    "POST /v1/access/machines/{id}/switch-off",
+    "PUT /v1/access/plans/{id}",
+    "POST /v1/access/points",
+    "POST /v1/access/points/{id}/close",
+    "PUT /v1/access/rules",
+    "POST /v1/attachments/{id}/remove",
+    "POST /v1/desk/entries",
+    "POST /v1/desk/entries/{id}/undo",
+    "POST /v1/desk/guests",
+    "POST /v1/desk/guests/{id}/cancel",
+    "POST /v1/desk/loans",
+    "POST /v1/desk/loans/{id}/return",
+    "POST /v1/desk/notes/{id}/done",
+    "PUT /v1/desk/pay-methods",
+    "POST /v1/desk/scan",
+    "POST /v1/desk/waiting/leave",
+    "POST /v1/desk/waiting/take",
+    "PUT /v1/document-keeping",
+    "POST /v1/document-requirements",
+    "POST /v1/document-requirements/{id}/end",
+    "PUT /v1/document-rules",
+    "POST /v1/document-templates",
+    "PUT /v1/document-templates/{id}/draft",
+    "POST /v1/document-templates/{id}/publish",
+    "POST /v1/document-templates/{id}/retire",
+    "PUT /v1/document-approval",
+    "POST /v1/document-templates/{id}/answer",
+    "POST /v1/document-templates/{id}/ask",
+    "POST /v1/document-templates/{id}/call-off",
+    "POST /v1/documents/signed-before",
+    "POST /v1/documents/{id}/take-back",
+    "POST /v1/letter-rules",
+    "POST /v1/letter-rules/{id}/end",
+    "POST /v1/message-adapters",
+    "PUT /v1/message-adapters/{id}",
+    "POST /v1/message-adapters/{id}/check",
+    "PUT /v1/message-adapters/{id}/links",
+    "POST /v1/message-adapters/{id}/word",
+    "POST /v1/message-kinds",
+    "PUT /v1/message-kinds/{kind}",
+    "POST /v1/message-kinds/{kind}/back",
+    "POST /v1/message-kinds/{kind}/call-off",
+    "PUT /v1/message-kinds/{kind}/draft",
+    "POST /v1/message-kinds/{kind}/end",
+    "POST /v1/message-kinds/{kind}/publish",
+    "POST /v1/message-kinds/{kind}/test",
+    "PUT /v1/message-rules",
+    "POST /v1/message-rules/waiting-prices",
+    "PUT /v1/message-setup",
+    "POST /v1/message-stops/{id}/lift",
+    "POST /v1/people/{id}/attachments",
+    "POST /v1/people/{id}/cards",
+    "POST /v1/people/{id}/cards/end",
+    "POST /v1/people/{id}/consents",
+    "POST /v1/people/{id}/export",
+    "POST /v1/people/{id}/hold",
+    "POST /v1/people/{id}/hold/end",
+    "PUT /v1/people/{id}/language",
+    "POST /v1/people/{id}/papers/forget",
+    "POST /v1/people/{id}/papers/forget/agree",
+    "POST /v1/people/{id}/papers/forget/stop",
+    "PUT /v1/people/{id}/photo",
+    "POST /v1/people/{id}/sign-links",
+    "PUT /v1/relationships/{id}/proof",
+    "POST /v1/sign/electronic",
+    "POST /v1/stock",
+    "PUT /v1/stock/{id}",
+    "POST /v1/stock/{id}/movements",
+    "POST /v1/stock/{id}/retire",
+    "POST /v1/unsubscribe/{code}",
+    "POST /v1/webhook-deliveries/{id}/resend",
+    "POST /v1/webhooks",
+    "PUT /v1/webhooks/{id}",
+    "POST /v1/webhooks/{id}/secret",
+    "POST /v1/webhooks/{id}/test",
 ];
 
 /// Names that sound like a secret and are none: codes a club gives its own accounts and taxes, the reason something cannot be published, and addresses that need signing in.
 const NO_SECRET: &[(&str, &str)] = &[
+    // Where a club sends things, which staff who may change it can read again, and where a button leads.
+    ("Adapter", "url"),
+    ("Endpoint", "url"),
+    ("MessageBlock", "link"),
+    ("PayMethod", "code"),
+    // Whether a code has to be typed in, and what there is to do for somebody.
+    ("SignPage", "asks_code"),
+    ("SigningRule", "asks_code"),
+    ("Todo", "code"),
     ("ContentFound", "code"),
     ("Export", "url"),
     // Where a member pays. A repeat gets the same page again, so nobody pays on two.
@@ -370,19 +467,34 @@ fn a_secret_in_an_answer_is_marked() {
         types(&spec, &what["responses"], &mut found);
     }
     let mut open = Vec::new();
-    let mut marked = 0;
+    let mut marked = Vec::new();
     for name in found {
         let mut all = Vec::new();
         fields(&spec["components"]["schemas"][name], &mut all);
         for (field, what) in all {
             let sounds = ["code", "secret", "token", "link", "url", "password"].iter().any(|s| field == *s || field.ends_with(&format!("_{s}")));
             if what.to_string().contains("\"#/components/schemas/Secret\"") {
-                marked += 1;
+                marked.push(format!("{name}.{field}"));
             } else if sounds && !NO_SECRET.contains(&(name, field)) {
                 open.push(format!("{name}.{field}"));
             }
         }
     }
     assert_eq!(open, Vec::<String>::new(), "make it a change::Secret, so it is not kept with the answer");
-    assert_eq!(marked, 9);
+    let shown_once = [
+        "AppSecret.secret",
+        "ContentSending.url",
+        "GiftCard.code",
+        "LinkPage.url",
+        "MadeAdapter.secret",
+        "MadeKey.key",
+        "MethodLinkMade.url",
+        "PairCode.code",
+        "PayLinkMade.url",
+        "SendTo.url",
+        "SigningLink.url",
+        "StoreSetup.url",
+        "WithSecret.secret",
+    ];
+    assert_eq!(marked, shown_once);
 }

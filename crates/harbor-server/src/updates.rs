@@ -40,6 +40,17 @@ pub struct Updates {
     pub target: Option<String>,
     #[serde(default)]
     pub checked_at: Option<String>,
+    /// The rules of the time zones Harbor goes by.
+    #[serde(default)]
+    pub time_zones: TimeZones,
+}
+
+#[derive(Default, Serialize, Deserialize, ToSchema)]
+pub struct TimeZones {
+    /// The release of IANA they are from, such as `2026f`.
+    pub release: String,
+    /// Clubs whose clock is not certain. Nothing is billed there until it is.
+    pub unsure: Vec<String>,
 }
 
 fn staff_only(caller: &Caller) -> Result<()> {
@@ -50,8 +61,10 @@ fn staff_only(caller: &Caller) -> Result<()> {
 }
 
 async fn status(app: &App) -> Result<Updates> {
+    let unsure = crate::zones::unsure(&mut *app.pool.acquire().await?).await?;
+    let time_zones = TimeZones { release: harbor_core::zone::rules().release().into(), unsure };
     if app.place.is_some() {
-        return Ok(Updates { running: crate::version(), ..Updates::default() });
+        return Ok(Updates { running: crate::version(), time_zones, ..Updates::default() });
     }
     let mut status: Updates = match app.files.get("updates/status.json").await? {
         Some(bytes) => serde_json::from_slice(&bytes)?,
@@ -59,6 +72,7 @@ async fn status(app: &App) -> Result<Updates> {
     };
     status.running = crate::version();
     status.can_update = app.work == Work::Queue;
+    status.time_zones = time_zones;
     Ok(status)
 }
 

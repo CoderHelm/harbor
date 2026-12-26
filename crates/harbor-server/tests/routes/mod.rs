@@ -3,6 +3,7 @@
 mod back_office;
 mod billing;
 mod content;
+mod desk;
 mod developer;
 mod memberships;
 mod moves;
@@ -65,6 +66,7 @@ pub fn all() -> Vec<Route> {
         back_office::routes(),
         billing::routes(),
         content::routes(),
+        desk::routes(),
         developer::routes(),
         memberships::routes(),
         moves::routes(),

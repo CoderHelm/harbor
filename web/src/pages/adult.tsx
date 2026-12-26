@@ -21,7 +21,8 @@ export function AdultOrNot({ person: p }: { person: Who }) {
   );
 }
 
-function Say({ person: p, onClose }: { person: Who; onClose: () => void }) {
+/** Asks it, also from another screen that cannot go on without the answer. */
+export function Say({ person: p, onClose }: { person: Who; onClose: () => void }) {
   const client = useQueryClient();
   const say = useKept(
     (form: FormData, key) => {

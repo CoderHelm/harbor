@@ -20,7 +20,7 @@ The two records become one, with everything both of them hold: memberships, bala
 
 Links and numbers of either record keep working.
 
-The person is signed out of every website and app, and sets up passkeys and passwords again. If the emails differ, Harbor writes to both, and whoever reads one can say that it was not them. Harbor may ask you to sign in again before it joins the two.
+Harbor may ask you to sign in again before it joins the two.
 
 ## Troubleshooting
 

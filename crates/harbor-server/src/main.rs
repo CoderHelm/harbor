@@ -17,7 +17,7 @@ use harbor::hosted::teams::{self, Login, Parts, Teams};
 use harbor::hosted::{Limits, keeper};
 use harbor::imports::{self, Counts};
 use harbor::signin::Install;
-use harbor::{auth, db, demo, export};
+use harbor::{auth, db, demo, export, seal};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
 use harbor_core::format;
 use serde_json::json;
@@ -47,6 +47,9 @@ enum Command {
         store: Store,
         #[arg(long, env = "HARBOR_LISTEN", default_value = "127.0.0.1:4600")]
         listen: String,
+        /// Let webhooks reach private addresses, such as a program you are building on this machine.
+        #[arg(long)]
+        allow_private_webhooks: bool,
         /// Answer a club's website with invented classes, prices and bills. For building a website, never for a club.
         #[arg(long, conflicts_with_all = ["demo", "teams"])]
         sample_parts: bool,
@@ -128,6 +131,11 @@ enum Command {
     },
     /// Print the API description.
     Openapi,
+    /// Look at the whole audit log for a row that was changed, added late or taken away.
+    CheckAudit {
+        #[command(flatten)]
+        store: Store,
+    },
     /// Remove old uploads, answers and sessions.
     Tidy {
         #[command(flatten)]
@@ -264,10 +272,12 @@ fn start() -> anyhow::Result<()> {
 
 async fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve { store, listen, url, sample_parts, demo, teams, sign_up } => {
+        Command::Serve { store, listen, allow_private_webhooks, sample_parts, url, demo, teams, sign_up } => {
+            harbor::outside::ALLOW_PRIVATE.store(allow_private_webhooks, std::sync::atomic::Ordering::Relaxed);
             let mut app = open(&store, Work::Here).await?;
             app.address = url.map(|u| Arc::from(u.trim_end_matches('/'))).filter(|u: &Arc<str>| !u.is_empty());
             db::migrate(&app.pool).await?;
+            harbor::messages::setup::note_address(&app).await?;
             if demo {
                 return serve_demo(app, &listen).await;
             }
@@ -284,6 +294,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id, state) in left {
                 app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
             }
+            tokio::spawn(app.clone().keep_sending());
             let turns: Vec<uuid::Uuid> =
                 sqlx::query_scalar("SELECT id FROM platform.move_turn WHERE state IN ('switching', 'returning')").fetch_all(&app.pool).await?;
             for id in turns {
@@ -297,16 +308,6 @@ async fn run(command: Command) -> anyhow::Result<()> {
                     if let Err(e) = follow.run(Job::Follow, None).await {
                         tracing::error!(error = %e, "looking for deliveries failed");
                     }
-                }
-            });
-            // Weekly patterns keep making their sessions for as long as Harbor runs.
-            let keep = app.clone();
-            tokio::spawn(async move {
-                loop {
-                    if let Err(e) = keep.start(Job::Schedule).await {
-                        tracing::error!(error = %e, "the schedule could not be carried on");
-                    }
-                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
                 }
             });
             harbor::moving_payments::proving::carry_on(&app).await?;
@@ -335,6 +336,19 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id,) in increases {
                 app.start(Job::PriceIncrease(id)).await?;
             }
+            // Weekly patterns keep making their sessions for as long as Harbor runs.
+            let keep = app.clone();
+            tokio::spawn(async move {
+                loop {
+                    if let Err(e) = keep.start(Job::Schedule).await {
+                        tracing::error!(error = %e, "the schedule could not be carried on");
+                    }
+                    if let Err(e) = keep.start(Job::Remind).await {
+                        tracing::error!(error = %e, "nobody was reminded");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+                }
+            });
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
             let asking = app.asking.clone();
@@ -403,6 +417,14 @@ async fn run(command: Command) -> anyhow::Result<()> {
             println!("Wrote {rows} rows to {}.", folder.display());
         }
         Command::Openapi => println!("{}", serde_json::to_string_pretty(&openapi())?),
+        Command::CheckAudit { store } => {
+            let broken = seal::check_all(&open(&store, Work::Caller).await?).await?;
+            for s in &broken {
+                println!("Something between {} and {} is not as it was written.", s.since, s.until);
+            }
+            anyhow::ensure!(broken.is_empty(), "the audit log does not fit {} of its seals", broken.len());
+            println!("The audit log fits all its seals.");
+        }
         Command::Tidy { store } => open(&store, Work::Caller).await?.run(Job::Tidy, None).await?,
     }
     Ok(())

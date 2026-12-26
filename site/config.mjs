@@ -20,10 +20,13 @@ export const AREAS = [
       { slug: "try-it", file: "docs/try-it.md", name: "Run Harbor locally", about: "The whole of Harbor on your own computer, with an invented club in it." },
     ] },
     { name: "Daily work", folder: "docs/using", pages: [] },
+    { name: "Front desk", folder: "docs/desk", pages: [] },
     { name: "Members and families", folder: "docs/members", pages: [] },
     { name: "Memberships", folder: "docs/memberships", pages: [] },
     { name: "Billing and payments", folder: "docs/payments", waits: true, pages: [] },
     { name: "Schedule", folder: "docs/schedule", pages: [] },
+    { name: "Papers to sign", folder: "docs/papers", pages: [] },
+    { name: "Messages", folder: "docs/messages", pages: [] },
     { name: "Staff", folder: "docs/staff", pages: [] },
   ] },
   { name: "Migration", sections: [
@@ -140,4 +143,9 @@ export const SAME = [
   ["webhook", "event", "notification"],
   ["delete", "remove", "uninstall"],
   ["note", "comment"],
+  ["waiver", "paper", "document", "contract", "sign", "signature"],
+  ["sell", "sale", "shop", "receipt", "till"],
+  ["entry", "door", "scan", "gate", "visit"],
+  ["message", "email", "text", "sms", "mail"],
+  ["guest", "visitor", "pass"],
 ];

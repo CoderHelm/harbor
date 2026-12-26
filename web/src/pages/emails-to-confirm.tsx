@@ -4,7 +4,6 @@ import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../api";
 import { count, date, many } from "../format";
 import { useKept } from "../kept";
-import { useMay } from "../session";
 import { Button, Empty, Failed, Field, Loading, More, Page, Section, TextButton, Tick, toast } from "../ui";
 import { EmailChange } from "./email-change";
 import { list, seen } from "./memberships/data";
@@ -16,16 +15,7 @@ import "./move.css";
 type One = Schemas["EmailToConfirm"];
 type Right = Schemas["RightToConfirm"];
 type Refused = Schemas["EmailProblem"] & { name: string };
-const here = "/emails-to-confirm";
 const lookAt = (after?: string) => ask(api.GET("/v1/emails-to-confirm", { params: { query: { after } } }));
-
-/** Says that there are some, where members begin to sign in. */
-export function EmailsWait() {
-  const reads = useMay("people.read"), writes = useMay("people.write");
-  const q = useQuery({ queryKey: ["emails-to-confirm", "any"], queryFn: () => lookAt(), enabled: reads && writes, refetchOnMount: "always" });
-  if (!q.data?.length) return null;
-  return <p className="waits">Some members act or pay for others with an email or a right that nobody has confirmed. They can sign in, and do nothing for the others until somebody does. <Link className="link" to={here}>Confirm them</Link></p>;
-}
 
 const may = (p: One, r: Right) => `${p.name} may ${can(r.rights)} for ${r.name}${r.ends_on ? ` until ${date(r.ends_on)}` : ""}.`;
 function does(p: One) {
@@ -90,7 +80,7 @@ export function EmailsToConfirm() {
     </Section>
   );
   return (
-    <Page title="Emails and rights" about="These members act or pay for others, with an email or a right that nobody here has confirmed. Until somebody does, they sign in and do nothing for the others.">
+    <Page title="Emails and rights" about="These members act or pay for others, with an email or a right that nobody here has confirmed. Until somebody does, they may do nothing for the others.">
       {refused.length > 0 && !asking && <NotConfirmed all={refused} />}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={5} /> : !rows.length ? !refused.length && <Empty title="Everything is confirmed" /> : (
         <>

@@ -16,7 +16,7 @@ The membership starts on the day you choose, and you see the first payment befor
 5. Write why they join, such as a visit or a friend.
 6. Read **What it costs**, and press **Start the membership**.
 
-![Selling a membership: the member, the club and the plans with their prices](../images/sell-light.webp)
+![Selling a membership: the member, the club and the plans with their prices](../images/sell-wide-light.webp)
 
 What is owed goes on the next bill. Harbor takes no payment at this step.
 

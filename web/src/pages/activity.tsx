@@ -1,11 +1,12 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { clock, count, date, dayOf, local, moment, today } from "../format";
 import { useAddress } from "./content/data";
 import { moneyDetail, moneyWords } from "./billing/words";
 import { detail, done } from "./settings/words";
-import { Addresses, Empty, Failed, Loading, More, Page } from "../ui";
+import { Addresses, Empty, Failed, Loading, More, Page, Tick } from "../ui";
 import { scheduleWords } from "./schedule/words";
 
 type AuditEntry = Schemas["AuditEntry"];
@@ -17,23 +18,9 @@ function sentence(e: AuditEntry, own?: boolean) {
   switch (e.action) {
     case "person.created": return "Added";
     case "person.updated": return "Changed";
-    case "note.added": return "Wrote a note about";
     case "person.adult_said": return `${after.adult_said == null ? "Took back whether they are an adult" : after.adult_said ? "Said they are an adult" : "Said they are a child"}. ${after.reason}${own ? "" : ":"}`;
+    case "note.added": return "Wrote a note about";
     case "session.started": return "Signed in";
-    case "member.signed_in": return own ? "Signed in" : "Member sign-in:";
-    case "member.signed_out": return own ? "Signed out" : "Member sign-out:";
-    case "member.sign_in_refused": return own ? `Refused a sign-in as them, because ${after.reason}` : `Refused a sign-in, because ${after.reason}:`;
-    case "member.sign_in_reused": return own ? "Signed out, because somebody else had a copy of the sign-in" : "Signed out, because somebody else had a copy of the sign-in:";
-    case "member.signed_out_everywhere": return own ? "Signed out everywhere" : "Signed out everywhere:";
-    case "member.passkey_added": return own ? "Added a passkey" : "Passkey added:";
-    case "member.passkey_removed": return own ? "Removed a passkey" : "Passkey removed:";
-    case "member.password_set": return own ? "Set a password" : "Password set:";
-    case "member.password_removed": return own ? "Removed the password" : "Password removed:";
-    case "member.account_linked": return own ? "Linked another account to sign in with" : "Account linked to sign in with:";
-    case "member.account_unlinked": return own ? "Unlinked an account" : "Account unlinked:";
-    case "member.app_allowed": return own ? "Let another company's app in" : "Let another company's app in:";
-    case "member.app_refused": return own ? `Did not let ${after.app} in` : `Did not let ${after.app} in:`;
-    case "member.app_ended": return own ? "Stopped another company's app" : "Stopped another company's app:";
     case "person.email_objected": return own ? "Said the new email is not theirs" : "Said the new email is not theirs:";
     case "person.email_changed": return `${after.email ? "Changed the email" : "Took the email away"}. ${after.reason}${own ? "" : ":"}`;
     case "person.email_settled": return `${after.theirs ? `Settled that ${after.email} is theirs` : "Settled which email is right"}. ${after.reason}${own ? "" : ":"}`;
@@ -126,10 +113,10 @@ export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean
 }
 
 /** All of it, or what is about one person. */
-export function Log({ person }: { person?: string }) {
+export function Log({ person, signIns = true }: { person?: string; signIns?: boolean }) {
   const q = useInfiniteQuery({
-    queryKey: ["audit", person], initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => ask(api.GET("/v1/audit-log", { params: { query: { person_id: person, after: pageParam } } })),
+    queryKey: ["audit", person, signIns], placeholderData: keepPreviousData, initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => ask(api.GET("/v1/audit-log", { params: { query: { person_id: person, after: pageParam, sign_ins: signIns } } })),
     getNextPageParam: (last) => last.next ?? undefined,
   });
   const entries = q.data?.pages.flatMap((p) => p.entries) ?? [];
@@ -139,4 +126,12 @@ export function Log({ person }: { person?: string }) {
   return <><Entries entries={entries} own={Boolean(person)} />{q.hasNextPage && <More busy={q.isFetchingNextPage} load={() => q.fetchNextPage()} />}</>;
 }
 
-export const Activity = () => <Page title="Activity" about="Every change, by people and programs. Nobody can edit it."><Log /></Page>;
+export function Activity() {
+  const [shown, setShown] = useState(false);
+  return (
+    <Page title="Activity" about="Every change, by people and programs. Nobody can edit it.">
+      <div className="search"><Tick label="Show sign ins" checked={shown} onChange={(e) => setShown(e.target.checked)} /></div>
+      <Log signIns={shown} />
+    </Page>
+  );
+}

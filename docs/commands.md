@@ -56,7 +56,7 @@ The folder holds Harbor's own files, or another system's files with the `mapping
 
 ### harbor demo
 
-Works in a database that is empty or holds nothing but the invented clubs, and refuses any other. It also switches [members' sign-in](developers/sign-in.md) on there, for the example website.
+Works in a database that is empty or holds nothing but the invented clubs, and refuses any other.
 
 | Option | What it does |
 | --- | --- |

@@ -23,6 +23,7 @@ const problems: Record<string, [name: string, todo: string]> = {
   other_payer: ["The membership names a card of somebody else", "Correct who pays, or which card, in the old system"],
   no_provider: ["No payment provider here takes this kind", "Add a provider account for it"],
   wrong_account: ["Stored in another merchant account", "Add that merchant account, or send them a link"],
+  not_here: ["A card is needed at this club", "It is stored where another club of theirs collects. Send them a link to add one"],
   unproven: ["Not looked up at the provider yet", "Look them all up"],
   expired: ["Expired", "Send them a link to add another"],
   expiring: ["Expires before the first charge", "Send them a link to add another"],

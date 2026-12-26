@@ -13,8 +13,12 @@ import { codeBlock } from "./code.mjs";
 import { samples } from "./samples.mjs";
 
 const ROOT = join(import.meta.dirname, "../..");
-export const SPEC_TEXT = readFileSync(join(ROOT, "web/openapi.json"), "utf8");
-const spec = JSON.parse(SPEC_TEXT), SHAPES = spec.components.schemas;
+const spec = JSON.parse(readFileSync(join(ROOT, "web/openapi.json"), "utf8"));
+/** What no server of Harbor answers is not told either. */
+const CLOSED = [...readFileSync(join(ROOT, "crates/harbor-server/src/developer/open.rs"), "utf8").match(/CLOSED: &\[&str\] =([^;]*);/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+for (const path of Object.keys(spec.paths)) if (CLOSED.some((area) => path === area || path.startsWith(`${area}/`))) delete spec.paths[path];
+export const SPEC_TEXT = JSON.stringify(spec, null, 2);
+const SHAPES = spec.components.schemas;
 const at = join(ROOT, "site/record/examples.json"), EXAMPLES = existsSync(at) ? JSON.parse(readFileSync(at, "utf8")) : {};
 
 const words = (text = "") => esc(text).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>').replace(/\n/g, " ");
@@ -27,8 +31,15 @@ export const method = (m, small = false) => `<span class="method" data-is="${m}"
 const ASKS = new Map(), table = join(ROOT, "crates/harbor-server/tests/routes");
 for (const file of readdirSync(table)) for (const [, id, rest] of readFileSync(join(table, file), "utf8").matchAll(/^\s*\(\s*"(\w+)",\s*(.*)$/gm)) {
   const upTo = rest.split(/,\s*(?:json!|none|NOBODY|query|\{)/)[0];
-  ASKS.set(id, { names: [...upTo.matchAll(/"([a-z_]+\.[a-z_]+)"/g)].map((m) => m[1]), all: /Both\(/.test(upTo), person: /^person\(/.test(upTo), open: /^Nothing/.test(upTo), itsOwn: /^ItsOwnKey/.test(upTo), signedIn: /^(SignedIn|AnyRole)/.test(upTo) });
+  ASKS.set(id, { names: [...upTo.matchAll(/"([a-z_]+\.[a-z_]+)"/g)].map((m) => m[1]), all: /Both\(/.test(upTo), person: /^person\(/.test(upTo), open: /^Nothing/.test(upTo), signedIn: /^(SignedIn|AnyRole)/.test(upTo) });
 }
+
+/** What a route asks for in place of a key of Harbor, from its `security` in the description: its header, the variable of the examples, and where one gets it. */
+const OWN = { publishable_key: "HARBOR_APP_KEY", member: "MEMBER_TOKEN", machine: "MACHINE_KEY", pairing_code: "PAIRING_CODE", signing_link: "SIGNING_LINK", sender_signature: "SENDER_SIGNATURE" };
+const ownWay = (op) => {
+  const name = (op.security ?? []).flatMap((s) => Object.keys(s)).find((n) => OWN[n]), scheme = spec.components.securitySchemes?.[name];
+  return scheme && { header: scheme.name ?? "Authorization", before: scheme.name ? "" : "Bearer ", env: OWN[name], about: scheme.name ? scheme.description : "The access token of the member, after `Bearer`." };
+};
 
 /** Every route by its operation, and the resources with theirs. A route nobody has placed gets a resource of its own, so that the site still builds. `npm test` says so. */
 const BY_ID = new Map(Object.entries(spec.paths).flatMap(([path, methods]) => Object.entries(methods).map(([m, op]) => [op.operationId, { id: op.operationId, path, method: m.toUpperCase(), op }])));
@@ -41,8 +52,8 @@ export const PARTS = [...REFERENCE, ...(left.length ? [{ name: "Other", resource
     const resource = { ...r, part: part.name, path: `/docs/api/${r.slug}/` };
     resource.routes = r.routes.filter(([id]) => BY_ID.has(id)).map(([id, title, says]) => ({ ...BY_ID.get(id), title, says: says ?? summaryOf(BY_ID.get(id).op), resource, address: `${resource.path}${slug(title)}/` }));
     return resource;
-  }),
-}));
+  }).filter((r) => r.routes.length),
+})).filter((part) => part.resources.length);
 export const RESOURCES = PARTS.flatMap((p) => p.resources);
 const ROUTES = RESOURCES.flatMap((r) => r.routes);
 /** The summary without what the tables of the page say already. */
@@ -172,9 +183,7 @@ const MISSING = new Set();
 /** A request in each language, under a tab. */
 const tabs = (all) => `<div class="tabs panel">${all.map(([name, code, lang]) => `<section data-tab="${name}"><p class="tab-name">${name}</p>${codeBlock(code, lang)}</section>`).join("")}</div>`;
 
-const isJson = (type) => /json/.test(type ?? ""), isForm = (type) => /form-urlencoded/.test(type ?? "");
-/** What a member has to have allowed for a route about them, or null for a route that is not about a member. */
-const allowed = (op) => op.security?.find((s) => s.member)?.member ?? null;
+const isJson = (type) => /json/.test(type ?? "");
 
 /** A body in which something may be sent and nothing must is shown with its first field. */
 function something(schema) {
@@ -182,12 +191,13 @@ function something(schema) {
   return first && !Array.isArray(body) && !Object.keys(body).length ? { [first[0]]: madeUp(first[1], { deep: 1, name: first[0], shape: told(schema).name }) } : body;
 }
 export function request({ path: address, method: verb, op, id }) {
-  const asks = ASKS.get(id), by = asks?.person ? "person" : asks?.open ? "none" : allowed(op) ? "member" : asks?.itsOwn ? "site" : "key";
+  const asks = ASKS.get(id), by = asks?.person ? "person" : asks?.open ? "none" : "key";
   if (EXAMPLES[id]) return { by, ...EXAMPLES[id] };
+  const own = ownWay(op);
   const path = address.replace("{id}", `{${(thingOf(address) ?? "id").replace("person's place in the", "place in").replace(/\W+/g, "_")}}`);
   const { type, schema } = bodyOf(op), back = answerOf(op);
-  const query = verb === "GET" && ALSO_SENT[id] ? new URLSearchParams(ALSO_SENT[id]) : (op.parameters ?? []).filter((p) => p.in === "query" && p.required).map((p) => `${p.name}=${madeUp(p.schema, { name: p.name })}`).join("&");
-  return { by, method: verb, path: path + (query && `?${query}`), body: isJson(type) || isForm(type) ? ALSO_SENT[id] ? { ...madeUp(schema), ...ALSO_SENT[id] } : something(schema) : undefined, form: isForm(type), key: verb !== "GET" && !isForm(type), version: takesVersion(op) ? SENT : null, file: back.type && !isJson(back.type) ? { "text/csv": "file.csv", "application/zip": "file.zip", "image/jpeg": "image.jpg" }[back.type] ?? "file" : undefined };
+  const query = (op.parameters ?? []).filter((p) => p.in === "query" && p.required).map((p) => `${p.name}=${madeUp(p.schema, { name: p.name })}`).join("&");
+  return { by, own, method: verb, path: path + (query && `?${query}`), body: isJson(type) ? ALSO_SENT[id] ? { ...something(schema), ...ALSO_SENT[id] } : something(schema) : undefined, key: verb !== "GET", version: takesVersion(op) ? SENT : null, file: back.type && !isJson(back.type) ? { "text/csv": "file.csv", "application/zip": "file.zip", "image/jpeg": "image.jpg" }[back.type] ?? "file" : undefined };
 }
 /** The version that a made request says it has read. */
 const SENT = 3;
@@ -198,7 +208,7 @@ const raised = (v) => (Array.isArray(v) ? v.map(raised) : v && typeof v === "obj
 export function response(r) {
   const e = EXAMPLES[r.id], { status, type, schema } = answerOf(r.op);
   if (e) return { status: e.status, value: e.answer, recorded: true };
-  const made = isJson(type) && schema ? madeUp(schema, { asks: false }) : undefined, left = (v) => ({ ...v, ...AFTER[r.id] }), value = !AFTER[r.id] ? made : Array.isArray(made) ? made.map(left) : left(made);
+  const made = isJson(type) && schema ? madeUp(schema, { asks: false }) : undefined, left = (v) => ({ ...v, ...AFTER[r.id] }), value = Array.isArray(AFTER[r.id]) ? AFTER[r.id] : !AFTER[r.id] ? made : Array.isArray(made) ? made.map(left) : left(made);
   return { status, value: takesVersion(r.op) ? raised(value) : value, type };
 }
 const NAMES = { 200: "OK", 201: "Created", 202: "Accepted", 204: "No content", 303: "See other", 304: "Not modified", 400: "Bad request", 401: "Unauthorized", 403: "Forbidden", 404: "Not found", 409: "Conflict", 412: "Precondition failed", 422: "Unprocessable", 428: "Precondition required", 503: "Unavailable" };
@@ -207,7 +217,7 @@ const panel = (title, more, code, lang) => `<section class="panel answer" aria-l
 
 /** Every refusal a route can give: the ones its code names, and the ones that follow from what it asks for. */
 function refusals({ op, id, method: verb }) {
-  const asks = ASKS.get(id), codes = new Map(Object.entries(op.responses).filter(([s]) => s >= 400).map(([s, a]) => [Number(s), a.description]));
+  const asks = ASKS.get(id), own = ownWay(op), codes = new Map(Object.entries(op.responses).filter(([s]) => s >= 400).map(([s, a]) => [Number(s), a.description]));
   const need = (op.parameters ?? []).some((p) => p.name === "If-Match" && p.required), keyed = needsKey(op), sends = verb !== "GET" && verb !== "DELETE" && op.requestBody;
   if (keyed) codes.set(400, codes.get(400));
   if (asks && !asks.open && !codes.has(401)) codes.set(401);
@@ -215,20 +225,18 @@ function refusals({ op, id, method: verb }) {
   if (need) codes.set(428, codes.get(428));
   const code = (names) => names.map((n) => `<code>${n}</code>`);
   const why = {
-    400: "The header <code>Idempotency-Key</code> is missing.", 401: allowed(op) ? "There is no token of a member, or it no longer works." : asks?.itsOwn ? "There is no publishable key, or it no longer works." : asks?.open ? "The sign in did not work or has run out." : "There is no key, or it no longer works.",
-    403: allowed(op) ? "The member did not allow this, or it is not theirs to do." : asks?.itsOwn ? "The page is on an address that the website was not given." : asks?.person ? "A key was used, or the person may not do this." : asks?.names.length ? `The key does not have ${code(asks.names).join(asks.all ? " and " : " or ")}, or not at this club.` : "It is not allowed.",
+    400: "The header <code>Idempotency-Key</code> is missing.", 401: asks?.open ? "The sign in did not work or has run out." : own ? `The header <code>${own.header}</code> is missing, or what it holds no longer works.` : "There is no key, or it no longer works.",
+    403: asks?.person ? "A key was used, or the person may not do this." : asks?.names.length ? `The key does not have ${code(asks.names).join(asks.all ? " and " : " or ")}, or not at this club.` : "It is not allowed.",
     404: "Nothing has this id, or the key may not see it.", 409: "It cannot be done as things are now. <code>detail</code> says why.", 412: "The record was changed since you read it. Read it again.",
     422: sends ? "A field is missing or wrong. <code>field</code> says which one." : "A value is missing or wrong. <code>field</code> says which one.", 428: "The header <code>If-Match</code> is missing.", 503: "The database cannot be read right now. Ask again in a moment.",
   };
   return [...codes].sort(([a], [b]) => a - b).map(([s, own]) => ({ status: s, why: own ? `${words(own)}.` : why[s] ?? NAMES[s] ?? "" }));
 }
 
-const asksFor = (id) => {
-  const a = ASKS.get(id);
+const asksFor = ({ id, op }) => {
+  const a = ASKS.get(id), own = ownWay(op);
+  if (own) return `Needs the header <code>${own.header}</code>. ${words(own.about)}`;
   if (!a) return "";
-  const scopes = allowed(BY_ID.get(id).op);
-  if (scopes) return `Needs the <a href="/docs/developers/sign-in/">token of a member</a>${scopes.length ? ` who allowed ${scopes.map((s) => `<code>${s}</code>`).join(" and ")}` : ""}. A token that is tied to a key is sent as <code>DPoP</code> with a proof, in place of <code>Bearer</code>.`;
-  if (a.itsOwn) return 'Needs the <a href="/docs/developers/keys-and-rules/">publishable key</a> of a website or app.';
   const link = (n) => `<a href="/docs/api/authentication/#permissions"><code>${n}</code></a>`;
   const what = a.names.length ? `Needs the permission ${a.names.map(link).join(a.all ? " and " : " or ")}.` : a.open ? "Works without a key." : a.signedIn ? "Any key or person can use it." : "";
   return `${what}${a.person ? " Only for a person who is signed in, and never for a key." : ""}`.trim();
@@ -246,17 +254,17 @@ function sent(s) {
 /** The page of one route: what it does and takes on the left, the request and its answer beside it. */
 export function routePage(r) {
   const { op, path, method: verb, id, title, says, resource } = r, asked = samples(request(r)), back = response(r), good = answerOf(op);
-  const all = [...(op.parameters ?? []), ...(verb === "GET" || isForm(bodyOf(op).type) ? [] : [KEY(needsKey(op))])];
+  const all = [...(op.parameters ?? []), ...(verb === "GET" ? [] : [KEY(needsKey(op))])];
   const group = (where) => { const some = all.filter((p) => p.in === where).sort((a, b) => !!b.required - !!a.required); return some.length ? `<dl class="fields">${some.map((p) => field(p.name, { ...p.schema, description: p.description ?? p.schema?.description }, { required: p.required, sends: true, place: where, thing: thingOf(path), above: [] })).join("")}</dl>` : ""; };
   const { type, schema } = bodyOf(op), array = schema && told(schema);
-  const body = !schema ? "" : !isJson(type) && !isForm(type) ? `<p>The file itself, as <code>${esc(type)}</code>.</p>` : `${/^array/.test(array.type) ? `<p>An ${esc(array.type)}, each with:</p>` : ""}${sent(array.inside ?? schema)}${fields(array.inside ?? schema, { sends: true, above: array.name ? [array.name] : [], like: [request(r).body].flat()[0] })}`;
+  const body = !schema ? "" : !isJson(type) ? `<p>The file itself, as <code>${esc(type)}</code>.</p>` : `${/^array/.test(array.type) ? `<p>An ${esc(array.type)}, each with:</p>` : ""}${sent(array.inside ?? schema)}${fields(array.inside ?? schema, { sends: true, above: array.name ? [array.name] : [], like: [request(r).body].flat()[0] })}`;
   const what = good.schema && isJson(good.type) ? told(good.schema) : null;
   const codes = Object.entries(op.responses).filter(([s]) => s < 400);
   const lines = codes.map(([s, a]) => { const [t, c] = Object.entries(a.content ?? {})[0] ?? []; return `<p class="status"><code>${s}</code> ${NAMES[s] ?? ""}<span>${c?.schema && isJson(t) ? esc(told(c.schema).type) : t ? `the file, as ${esc(t === "*/*" ? "an image" : t)}` : Number(s) === 304 ? "nothing has changed" : "no body"}</span></p>`; }).join("");
   const inside = what?.inside ? `${/^array/.test(what.type) ? "<p>Each object has:</p>" : ""}${fields(what.inside, { above: what.name ? [what.name] : [], like: [back.value].flat()[0] })}` : "";
   const wrong = refusals(r);
   const html = `<div class="route"><header class="route-head"><h1>${esc(title)}</h1><p class="says">${words(says)}</p>
-<div class="address" data-copy="path">${method(verb)}<code>${esc(path).replace(/\//g, "/<wbr>")}</code></div><p class="asks">${asksFor(id)}</p></header>
+<div class="address" data-copy="path">${method(verb)}<code>${esc(path).replace(/\//g, "/<wbr>")}</code></div><p class="asks">${asksFor({ id, op })}</p></header>
 <div class="sample">${tabs(asked)}${panel("Response", back.value === undefined ? `${back.status} ${NAMES[back.status] ?? ""}` : back.recorded ? `${back.status}` : `${back.status}, example values`, back.value === undefined ? (back.type || typeof back.value === "string" ? "The file itself." : "No body.") : show(back.value), "json")}</div>
 <div class="route-body">${section("path", "Path parameters", group("path"))}${section("query", "Query parameters", group("query"))}${section("headers", "Headers", group("header"))}${section("body", "Body", body)}${section("response", "Response", lines + inside)}${section("errors", "Errors", wrong.length ? `<dl class="errors">${wrong.map((e) => `<div><dt><a href="/docs/api/errors/#${e.status}"><code>${e.status}</code></a></dt><dd>${e.why}</dd></div>`).join("")}</dl>` : "")}</div></div>`;
   return { html, headings: [] };
@@ -285,9 +293,9 @@ export function resourcePage(r) {
 const site = (href) => `https://harborforclubs.com${href.slice(0, -1)}.md`;
 export function plainRoute(r) {
   const e = response(r), flat = (list) => list.map(([n, s, must]) => { const t = told(s), says = said(n, s); return `- \`${n}\` (${t.type}${must ? ", required" : ""})${says ? `: ${says.replace(/\n/g, " ").replace(/\]\(\/([^)#]*?)\/(#[^)]*)?\)/g, "](https://harborforclubs.com/$1.md$2)")}` : ""}`; }).join("\n");
-  const params = (r.op.parameters ?? []).map((p) => [p.name, { ...p.schema, description: p.description ?? PLACES[`${p.in}.${p.name}`]?.replace("{thing}", thingOf(r.path) ?? "record") }, p.required]), { type, schema } = bodyOf(r.op), m = isJson(type) || isForm(type) ? merged(schema) : null;
+  const params = (r.op.parameters ?? []).map((p) => [p.name, { ...p.schema, description: p.description ?? PLACES[`${p.in}.${p.name}`]?.replace("{thing}", thingOf(r.path) ?? "record") }, p.required]), { type, schema } = bodyOf(r.op), m = isJson(type) ? merged(schema) : null;
   const body = m && Object.entries(m.properties).map(([n, s]) => [n, s, m.required.includes(n)]);
-  return [`# ${r.title}`, `\`${r.method} ${r.path}\``, r.says, noTags(asksFor(r.id), "").replace(/&[a-z]+;/g, ""), params.length ? `## Parameters\n\n${flat(params)}` : "", body?.length ? `## Body\n\n${flat(body)}` : "", `## Request\n\n\`\`\`sh\n${samples(request(r))[0][1]}\n\`\`\``, e.value === undefined ? `## Response\n\n${e.status}` : `## Response\n\n${e.status}${e.recorded ? "" : ", with example values"}\n\n\`\`\`json\n${show(e.value)}\n\`\`\``].filter(Boolean).join("\n\n");
+  return [`# ${r.title}`, `\`${r.method} ${r.path}\``, r.says, noTags(asksFor(r), "").replace(/&[a-z]+;/g, ""), params.length ? `## Parameters\n\n${flat(params)}` : "", body?.length ? `## Body\n\n${flat(body)}` : "", `## Request\n\n\`\`\`sh\n${samples(request(r))[0][1]}\n\`\`\``, e.value === undefined ? `## Response\n\n${e.status}` : `## Response\n\n${e.status}${e.recorded ? "" : ", with example values"}\n\n\`\`\`json\n${show(e.value)}\n\`\`\``].filter(Boolean).join("\n\n");
 }
 export const plainResource = (r) => `# ${r.name}\n\n${r.about}\n\n${r.routes.map((x) => `- [${x.title}](${site(x.address)}): \`${x.method} ${x.path}\``).join("\n")}${r.object ? `\n\n## Example\n\n\`\`\`json\n${show(example(r.object) ?? fits(r.object))}\n\`\`\`` : ""}`;
 

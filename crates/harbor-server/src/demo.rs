@@ -12,7 +12,7 @@ use crate::db::fixed;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
 use crate::memberships::today_in;
-use crate::{billing, content, demo_memberships, demo_staff, developer, schedule};
+use crate::{billing, content, demo_desk, demo_memberships, demo_staff, developer, schedule};
 
 /// What the invented files say they come from.
 const SOURCE: &str = "tidewater-old";
@@ -119,10 +119,17 @@ pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Res
     if !mistakes {
         Box::pin(demo_memberships::more(app, staff)).await?;
     }
+    Box::pin(demo_desk::front_desk(app)).await?;
     Box::pin(billing::demo::fill(app)).await?;
+    demo_desk::asks_about_bills(&app.pool).await?;
     Box::pin(schedule::demo::seed(app)).await?;
+    if staff {
+        Box::pin(developer::demo::add(&app.pool)).await?;
+    }
     // It adds its editor and its approver where they are not among the staff.
     Box::pin(content::demo::tidewater(app)).await?;
+    // What the invented past holds sets nothing off. What happens from here on does.
+    sqlx::query("UPDATE platform.outbox_event SET routed_at = now() WHERE routed_at IS NULL").execute(&app.pool).await?;
     Ok(import)
 }
 

@@ -19,7 +19,7 @@ curl -H "X-Api-Key: $HARBOR_KEY" $HARBOR/v1/clubs
 
 Make one under **Settings**, **API keys**. Say what it is for, what it can do, for which clubs and until when. You see the key once, because Harbor does not keep it. To stop a key, press **Turn off** beside it. It stops at once.
 
-![Making a key: what it is for, how long it works and the clubs](../images/key-light.webp)
+![Making a key: what it is for, how long it works and the clubs](../images/key-wide-light.webp)
 
 Everything a key does is under **Activity**, with its name.
 
@@ -42,6 +42,12 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `schedule.read` | See the schedule |
 | `schedule.write` | Change the schedule |
 | `bookings.write` | Book, cancel and check in |
+| `desk.use` | Work at the front desk: entries, guests, sales and drawers |
+| `access.manage` | Change who may come in, doors and machines, and what a desk sells |
+| `documents.read` | See signed papers |
+| `documents.write` | Ask for signatures, and add or take off files |
+| `messages.send` | Write and send messages |
+| `webhooks.manage` | Choose the addresses that hear events |
 | `imports.run` | Move data in |
 | `export.read` | Take a copy of everything |
 | `audit.read` | See activity |
@@ -50,9 +56,9 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `settings.manage` | See keys and sign-in |
 | `health.read` | See answers about health. Only an administrator can give it to a key |
 
-**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in, start an update, approve or start a billing run, approve a write off, change the payment provider, change who pays for a membership, go against the terms of one, give rights over somebody, correct an email, change a birth date that is set, make an adult of a child, confirm an email or a right, or make a child of somebody who can sign in or whom somebody holds rights over. The reference says so at each of these routes.
+**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in, start an update, approve or start a billing run, approve a write off, change the payment provider, take back sold items, put a sale on an account, change who pays for a membership, go against the terms of one, give rights over somebody, correct an email, change a birth date that is set, make an adult of a child, confirm an email or a right, or make a child of somebody whom others hold rights over. The reference says so at each of these routes.
 
-An import is no way around this. What a key loads is written, but rights over somebody, any email for a person who holds such rights, and whatever changes who counts as an adult [wait for a person](../moving-in.md#4-load). Anybody else can get their first email or another one from an import. With it they sign in as themselves, and act for nobody until a person says that the email is theirs. The same goes for freezing or ending a membership that others are on. `decided` on a contact tells whether somebody did, and `unconfirmed` on a right that nobody has confirmed yet. `GET /v1/emails-to-confirm` lists those who wait for either, for a key with `people.read` and `people.write`. Each email from an import is in the member's history, and the address they had before is told.
+An import is no way around this. What a key loads is written, but rights over somebody, any email for a person who holds such rights, and whatever changes who counts as an adult [wait for a person](../moving-in.md#4-load). Anybody else can get their first email or another one from an import. They act for nobody with it until a person says that the email is theirs. The same goes for freezing or ending a membership that others are on. `decided` on a contact tells whether somebody did, and `unconfirmed` on a right that nobody has confirmed yet. `GET /v1/emails-to-confirm` lists those who wait for either, for a key with `people.read` and `people.write`. Each email from an import is in the member's history.
 
 ## Repeat a request safely
 

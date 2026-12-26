@@ -14,7 +14,7 @@ Changing a member system is frightening because it touches money and doors on th
 - **A bad row never blocks a good one.** It is refused with a reason, along with rows that depend on it, and listed for fixing. Good rows load.
 - **Work done in Harbor is not lost.** If staff changed a record after it was loaded, a later import leaves it alone and reports it. Overwriting is a deliberate choice.
 - **A removed card stays removed.** A way to pay that was removed in Harbor is not in an export, and no import brings it back, not even one that overwrites. The member can store it again.
-- **A person decides about rights.** Rights over somebody, an email for whoever holds them, another birth date for somebody who has one, and who is an adult can open or end a sign-in. Whoever sent the files, signed in within the last ten minutes and may edit members at every club brings them in with the load. In a load by anybody or anything else, the command line too, they wait on the page of the import, and the rest is loaded. A right also waits in their own load while its holder has an email that no person decided about. Until then what is in Harbor stays, and a new tie is there without a right.
+- **A person decides about rights.** Rights over somebody, an email for whoever holds them, another birth date for somebody who has one, and who is an adult decide who acts for whom. Whoever sent the files, signed in within the last ten minutes and may edit members at every club brings them in with the load. In a load by anybody or anything else, the command line too, they wait on the page of the import, and the rest is loaded. A right also waits in their own load while its holder has an email that no person decided about. Until then what is in Harbor stays, and a new tie is there without a right.
 - **An old price does not win over Harbor's.** After going back, a row of `price_changes.csv` that was loaded before the switch and has not changed since is not loaded again. One that was changed in the old system is.
 - **Nothing is deleted.** A row that disappears from a newer folder is reported.
 - **Every row is accounted for.** After a load, reconcile proves that rows in the files equal rows loaded plus rows refused, and that money agrees by club and currency. It does not agree while something is left on the account of a closed record, since the payer who was kept is then asked for the wrong amount. The page names them, and a person moves it.
@@ -61,6 +61,10 @@ A folder, or a zip of it, with a small `harbor.json` and the CSV files you have.
 | `class_bookings.csv` | Who is booked and who waits, in order |
 
 The class files are in Harbor's own format only. They may lie in the same folder as foreign exports, and then go along as they are. New files and new optional columns are additions, so a version 1 folder keeps working.
+
+Papers signed in the old system are written down with `POST /v1/documents/signed-before`, up to 500 at a time, by the old id of each person and with the name of that system. Sending them again writes nothing twice.
+
+Packs and gift cards join the format later. Entries stay where they were made.
 
 ## A move as a project
 

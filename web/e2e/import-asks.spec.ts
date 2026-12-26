@@ -136,8 +136,7 @@ test("staff look through the emails nobody has confirmed and confirm several", a
     await expect.poll(state).toBe("done");
   };
 
-  await page.goto("/developers/new");
-  await page.getByRole("link", { name: "Confirm them" }).click();
+  await page.goto("/emails-to-confirm");
   await expect(page.getByRole("heading", { name: "Emails and rights" })).toBeVisible();
   const ines = page.getByLabel(`ines.${now}@example.com`), otis = page.getByLabel(`otis.${now}@example.com`);
   await expect(ines).not.toBeChecked();

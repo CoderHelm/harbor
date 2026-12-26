@@ -4,6 +4,7 @@
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, TimeZone};
 
 use crate::check::Folder;
+use crate::zone::Zone;
 
 macro_rules! files {
     ($($name:literal),* $(,)?) => { &[$(($name, include_str!(concat!("../../../../examples/moving/", $name)))),*] };
@@ -27,7 +28,7 @@ const FILES: &[(&str, &str)] = files![
     "billed/North, this month.csv",
 ];
 
-const ZONE: chrono_tz::Tz = chrono_tz::America::New_York;
+const ZONE: &str = "America/New_York";
 
 /// The day the files are written for.
 pub const WRITTEN: NaiveDate = NaiveDate::from_ymd_opt(2030, 3, 12).expect("a day");
@@ -79,7 +80,7 @@ fn redated(text: &str, to: impl Fn(NaiveDate) -> NaiveDate) -> String {
         };
         let time = text.get(at + 10..at + 19).and_then(|t| NaiveDateTime::parse_from_str(&format!("{}{t}", to(day)), "%Y-%m-%dT%H:%M:%S").ok());
         // A class is at the same hour on the wall, whatever the season.
-        match time.filter(|_| text.get(at + 19..at + 20) == Some("-")).and_then(|t| ZONE.from_local_datetime(&t).earliest()) {
+        match time.filter(|_| text.get(at + 19..at + 20) == Some("-")).and_then(|t| Zone::of_club(ZONE).from_local_datetime(&t).earliest()) {
             Some(t) => {
                 out.push_str(&t.to_rfc3339());
                 at += 25;

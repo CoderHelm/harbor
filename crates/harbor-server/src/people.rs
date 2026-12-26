@@ -330,6 +330,11 @@ pub struct Note {
     pub body: String,
     pub author: Option<String>,
     pub written_at: DateTime<Utc>,
+    pub club_id: Option<Uuid>,
+    /// `everyone`, or `club` for staff of that club only.
+    pub visible_to: String,
+    /// Comes up at the front desk until someone has dealt with it.
+    pub at_desk: bool,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -460,7 +465,8 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let prices = caller.clubs_or_none("memberships.read");
     let terms: Vec<MembershipTerms> = sqlx::query_as(
         "SELECT m.id, pl.name AS plan, pl.billing_cadence, c.name AS club, m.state, m.starts_on, m.ends_on, m.commitment_ends_on, m.billed_through,
-           CASE WHEN $3::uuid[] IS NULL OR m.club_id = ANY($3) THEN coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id))), 0)::bigint END AS amount_minor,
+           CASE WHEN $3::uuid[] IS NULL OR m.club_id = ANY($3) THEN coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= greatest(m.starts_on, platform.today(m.club_id))
+             AND (l.ends_on IS NULL OR l.ends_on >= greatest(m.starts_on, platform.today(m.club_id)))), 0)::bigint END AS amount_minor,
            a.currency::text AS currency, payer.id AS payer_id, payer.first_name || ' ' || payer.last_name AS payer_name
          FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN platform.club c ON c.id = m.club_id
          JOIN billing.account a ON a.id = m.account_id JOIN people.person payer ON payer.id = a.person_id
@@ -492,10 +498,14 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
          LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id AND is_default) pm ON true
          WHERE a.person_id = $1 AND ($2::uuid[] IS NULL OR a.club_id = ANY($2)) ORDER BY c.name, a.id",
     ).bind(id).bind(overlap(mine.clone(), caller.clubs_or_none("accounts.read"))).fetch_all(&mut *db).await?;
-    let notes: Vec<Note> = sqlx::query_as("SELECT id, body, author, written_at FROM people.person_note WHERE person_id = $1 ORDER BY written_at DESC, id DESC")
-        .bind(id)
-        .fetch_all(&mut *db)
-        .await?;
+    let notes: Vec<Note> = sqlx::query_as(
+        "SELECT id, body, author, written_at, club_id, visible_to, at_desk FROM people.person_note
+         WHERE person_id = $1 AND (visible_to = 'everyone' OR $2::uuid[] IS NULL OR club_id = ANY($2)) ORDER BY written_at DESC, id DESC",
+    )
+    .bind(id)
+    .bind(&mine)
+    .fetch_all(&mut *db)
+    .await?;
     let old_ids: Vec<OldId> =
         sqlx::query_as("SELECT system, value FROM people.person_external_ref WHERE person_id = $1 ORDER BY system, value").bind(id).fetch_all(&mut *db).await?;
     let flags = flags(&profile, &memberships, &accounts, &relationships, crate::db::today(&mut db, profile.home_club_id).await?);
@@ -806,6 +816,14 @@ fn differences(before: &Profile, after: &Profile) -> Result<(Fields, Fields)> {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewNote {
     pub body: String,
+    /// The club it is about.
+    pub club_id: Option<Uuid>,
+    /// Only staff of that club may read it.
+    #[serde(default)]
+    pub club_only: bool,
+    /// Bring it up at the front desk the next time they come in.
+    #[serde(default)]
+    pub at_desk: bool,
 }
 
 /// Write a note about a person.
@@ -823,6 +841,11 @@ pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     if harbor_core::check::holds_card_number(text) {
         return Err(Error::invalid("body", "This seems to hold a card number. Never write one in a note."));
     }
+    match body.club_id {
+        Some(club) => caller.need_at("people.write", club)?,
+        None if body.club_only => return Err(Error::invalid("club_id", "Choose the club whose staff may read it.")),
+        None => {}
+    }
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/notes")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
@@ -831,14 +854,20 @@ pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let id = known_at(tx, id, &mine).await?;
     let actor = caller.actor();
     let author = actor["name"].as_str().unwrap_or_default().to_string();
-    let note: Note =
-        sqlx::query_as("INSERT INTO people.person_note (id, person_id, body, author) VALUES ($1, $2, $3, $4) RETURNING id, body, author, written_at")
-            .bind(Uuid::now_v7())
-            .bind(id)
-            .bind(text)
-            .bind(author)
-            .fetch_one(&mut **tx)
-            .await?;
+    let note: Note = sqlx::query_as(
+        "INSERT INTO people.person_note (id, person_id, body, author, author_id, club_id, visible_to, at_desk) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             RETURNING id, body, author, written_at, club_id, visible_to, at_desk",
+    )
+    .bind(Uuid::now_v7())
+    .bind(id)
+    .bind(text)
+    .bind(author)
+    .bind(caller.id())
+    .bind(body.club_id)
+    .bind(if body.club_only { "club" } else { "everyone" })
+    .bind(body.at_desk)
+    .fetch_one(&mut **tx)
+    .await?;
     audit(tx, &actor, "note.added", ("person_note", note.id), Some(id), None, None).await?;
     event(tx, &actor, "person.note_added", ("person", id), 1, json!({ "note_id": note.id })).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &note)?;

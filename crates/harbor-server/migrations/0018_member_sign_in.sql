@@ -377,6 +377,16 @@ CREATE TRIGGER relationship_grows BEFORE UPDATE ON people.relationship FOR EACH 
 UPDATE people.relationship t SET confirmed = true WHERE rights <> '{}' AND version = 1 AND EXISTS (SELECT 1 FROM platform.audit_log l
   WHERE l.person_id = t.to_person_id AND l.action = 'relationship.added' AND l.subject_id = t.id AND l.occurred_at = t.created_at AND l.actor ->> 'kind' = 'staff');
 
+-- At the front desk such a right opens nothing either: no account to charge, and no paper to sign.
+CREATE OR REPLACE FUNCTION desk.payers(person uuid, today date) RETURNS uuid[] LANGUAGE sql STABLE AS $$
+  SELECT array_agg(DISTINCT id) FROM (
+    SELECT person AS id
+    UNION SELECT from_person_id FROM people.relationship WHERE to_person_id = person AND 'pay_for' = ANY(rights) AND confirmed
+      AND (starts_on IS NULL OR starts_on <= today) AND (ends_on IS NULL OR ends_on >= today)
+    UNION SELECT a.person_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN billing.account a ON a.id = m.account_id
+      WHERE mp.person_id = person AND m.state <> 'ended' AND (mp.ends_on IS NULL OR mp.ends_on >= today)) x
+$$;
+
 -- The emails somebody can sign in with, the main one first, and whether a person decided that they are theirs.
 CREATE FUNCTION people.emails_of(who uuid) RETURNS TABLE (email text, decided boolean) LANGUAGE sql STABLE AS $$
   SELECT lower(c.value), bool_or(d.person_id IS NOT NULL) FROM people.person_contact c
@@ -413,14 +423,13 @@ CREATE VIEW members.live_sign_in AS SELECT session_id, person_id, app_id, key_po
 -- that what a change would make of them can be worked out before it is made.
 CREATE OR REPLACE VIEW people.adult_now AS
   SELECT p.id AS person_id,
-    CASE WHEN p.birth_date IS NOT NULL THEN people.adult_on(p.birth_date) <= (now() AT TIME ZONE z.zone)::date
+    CASE WHEN p.birth_date IS NOT NULL THEN people.adult_on(p.birth_date) <= members.day(p.home_club_id)
       WHEN p.adult_said IS NOT NULL THEN p.adult_said
       ELSE s.looks_adult
     END AS adult,
-    people.adult_on(p.birth_date)::timestamp AT TIME ZONE z.zone AS adult_from,
+    members.day_begins(people.adult_on(p.birth_date), p.home_club_id) AS adult_from,
     s.looks_adult
-  FROM people.person p LEFT JOIN platform.club h ON h.id = p.home_club_id
-    CROSS JOIN LATERAL (SELECT coalesce(h.time_zone, (SELECT people.last_zone())) AS zone) z
+  FROM people.person p
     CROSS JOIN LATERAL (SELECT NOT EXISTS (SELECT 1 FROM people.relationship r WHERE r.to_person_id = p.id AND r.kind IN ('guardian', 'caregiver'))
        AND NOT EXISTS (SELECT 1 FROM people.household_member h WHERE h.person_id = p.id AND h.role = 'child')
        AND (p.category IS NULL OR p.category !~* '\m(child|children|kids?|juniors?|youths?|teens?|minors?|infants?|bab(y|ies)|toddlers?)\M') AS looks_adult) s;

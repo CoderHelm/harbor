@@ -139,11 +139,13 @@ pub struct Field {
     /// The currency of an amount, or null where there is none. Amounts of two currencies are never compared: sorted by them, all
     /// of one stand together, those of the currency most clubs use at the end that goes down.
     of: &'static str,
+    /// Holds for the rows an amount can be compared with, where a list has rows of several currencies.
+    within: &'static str,
 }
 
 impl Field {
     pub const fn new(name: &'static str, holds: Holds) -> Self {
-        Self { name, holds, is: "", empty: "", sort: &[], join: "", some: "", of: "" }
+        Self { name, holds, is: "", empty: "", sort: &[], join: "", some: "", of: "", within: "" }
     }
     pub const fn is(mut self, sql: &'static str) -> Self {
         self.is = sql;
@@ -167,6 +169,10 @@ impl Field {
     }
     pub const fn of(mut self, sql: &'static str) -> Self {
         self.of = sql;
+        self
+    }
+    pub const fn within(mut self, sql: &'static str) -> Self {
+        self.within = sql;
         self
     }
 
@@ -398,6 +404,9 @@ impl List {
                 let number = value.parse().map_err(|_| Error::invalid("where", format!("{value} is not a whole number.")))?;
                 if how == "over" && number >= 0 && !field.some.is_empty() {
                     tests.push(Test::Some(field.some));
+                }
+                if !field.within.is_empty() {
+                    tests.push(Test::Some(field.within));
                 }
                 Test::Number(field.is, if how == "over" { ">" } else { "<" }, number)
             }

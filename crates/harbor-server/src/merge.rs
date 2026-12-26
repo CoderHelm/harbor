@@ -19,7 +19,7 @@ use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::schedule::{By, joining};
-use crate::{emails, family, memberships, people};
+use crate::{emails, family, keeping, memberships, people};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Side {
@@ -114,6 +114,9 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
         .collect();
     let twice = joining::look(db, keep.id, other.id).await?;
     stops.extend(twice.stops.into_iter().map(|(text, program)| MergeStop { text, person_id: None, program_id: Some(program) }));
+    let papers = keeping::twice(db, keep.id, other.id).await?;
+    stops.extend(papers.stop.map(|(text, person)| MergeStop { text, person_id: Some(person), program_id: None }));
+    let settles = [twice.settles, papers.settles].concat();
     let mut doubts = Vec::new();
     if let (Some(a), Some(b)) = (keep.birth_date, other.birth_date)
         && a != b
@@ -137,7 +140,7 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
     .bind(vec![keep.id, other.id])
     .fetch_all(db)
     .await?;
-    Ok(Pair { keep, other, stops, settles: twice.settles, doubts, undecided })
+    Ok(Pair { keep, other, stops, settles, doubts, undecided })
 }
 
 /// Two records side by side, before they are made one.
@@ -195,7 +198,7 @@ const BY_HAND: &[&str] = &[
 ];
 
 /// Every column anywhere that points at this table, so an area added later is never forgotten.
-async fn pointing_at(db: &mut PgConnection, table: &str) -> Result<Vec<(String, String)>> {
+pub(crate) async fn pointing_at(db: &mut PgConnection, table: &str) -> Result<Vec<(String, String)>> {
     Ok(sqlx::query_as(
         "SELECT n.nspname || '.' || t.relname, a.attname::text FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
          JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
@@ -266,6 +269,7 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     hold_family(tx, id, gone).await?;
     let locked: Vec<(Uuid, i32)> =
         sqlx::query_as("SELECT id, version FROM people.person WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(vec![id, gone]).fetch_all(&mut **tx).await?;
+    keeping::wait_for_wishes(tx, id, gone).await?;
     let both = pair(tx, id, gone).await?;
     let version = |p: Uuid| locked.iter().find(|l| l.0 == p).map(|l| l.1);
     if version(id) != Some(expected) || version(gone) != Some(body.other_version) {
@@ -532,6 +536,7 @@ async fn accounts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, acto
     .fetch_all(&mut *db)
     .await?;
     let columns = pointing_at(db, "billing.account").await?;
+    let mut both = Vec::new();
     for (old, kept) in list {
         let Some(kept) = kept else {
             sqlx::query("UPDATE billing.account SET person_id = $1 WHERE id = $2").bind(id).bind(old).execute(&mut *db).await?;
@@ -543,6 +548,21 @@ async fn accounts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, acto
             .bind(old)
             .execute(&mut *db)
             .await?;
+        both.push((old, kept));
+    }
+    // One card can be at several clubs and never with two payers, so these change hands together.
+    let (old, kept): (Vec<Uuid>, Vec<Uuid>) = both.iter().copied().unzip();
+    let ways =
+        sqlx::query("UPDATE billing.payment_method m SET account_id = x.kept FROM unnest($1::uuid[], $2::uuid[]) x (old, kept) WHERE m.account_id = x.old")
+            .bind(old)
+            .bind(kept)
+            .execute(&mut *db)
+            .await?
+            .rows_affected();
+    if ways > 0 {
+        *moved.entry("billing.payment_method".into()).or_default() += ways;
+    }
+    for (old, kept) in both {
         for (table, column) in &columns {
             // The ledger is only added to, an opening balance belongs to its entry, and a billing run keeps who was in it.
             if !["billing.account", "billing.ledger_entry", "billing.opening_balance", "billing.run_item"].contains(&table.as_str()) {

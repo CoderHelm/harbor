@@ -48,10 +48,7 @@ pub async fn clubs(State(app): State<App>, site: Site) -> Result<Kept<Vec<Public
 /// The club's zone and today's date there, for a club this app shows.
 pub async fn club_today(db: &mut PgConnection, site: &Site, club: Uuid) -> Result<(String, NaiveDate)> {
     site.shows(club)?;
-    let row = sqlx::query_as("SELECT time_zone, (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE id = $1 AND state = 'open'")
-        .bind(club)
-        .fetch_optional(db)
-        .await?;
+    let row = sqlx::query_as("SELECT time_zone, platform.today(id) FROM platform.club WHERE id = $1 AND state = 'open'").bind(club).fetch_optional(db).await?;
     row.ok_or_else(|| Error::not_found("club"))
 }
 

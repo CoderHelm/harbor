@@ -259,7 +259,8 @@ impl World {
         assert_eq!(
             self.number(
                 "SELECT count(*) FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id WHERE m.club_id = $1 AND d.billed_by = 'harbor'
-                   AND d.amount_minor <> (SELECT coalesce(sum(l.net_minor), 0) FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.billed_days_id = d.id AND i.kind = 'invoice')"
+                   AND d.amount_minor <> (SELECT coalesce(sum(l.net_minor + CASE WHEN d.prices_include_tax THEN l.tax_minor ELSE 0 END), 0) FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
+                     WHERE l.billed_days_id = d.id AND i.kind = 'invoice')"
             )
             .await,
             0,
@@ -267,6 +268,16 @@ impl World {
         );
         assert_eq!(self.unnamed().await, 0, "everybody is billed, excused or listed");
         assert_eq!(self.number("SELECT count(*) FROM billing.owing_off($1)").await, 0, "the list of who owes is what the ledger says");
+        assert_eq!(
+            self.number(
+                "SELECT count(*) FROM billing.payment p WHERE p.club_id = $1 AND p.cause <> 'history' AND NOT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id)
+                   AND ((p.state = 'declined' AND p.method_id IS NOT NULL) OR EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state <> 'won'))
+                   AND NOT EXISTS (SELECT 1 FROM billing.unread_failure u WHERE u.payment_id = p.id)"
+            )
+            .await,
+            0,
+            "a failure that nobody read is on the list"
+        );
         // Invoice numbers run from one without a hole.
         assert_eq!(
             self.number("SELECT coalesce(max(number) - count(*), 0)::bigint FROM billing.invoice WHERE club_id = $1 AND kind = 'invoice'").await,
@@ -288,6 +299,16 @@ impl World {
         for (name, value) in row.as_object().unwrap() {
             assert!(["id", "name", "waits"].contains(&name.as_str()) || &line[name] == value, "{name} on the page: {value}, {}", line[name]);
         }
+        let books: Value = sqlx::query_scalar(
+            "SELECT jsonb_build_object('collected_minor', coalesce(sum(l.amount_minor) FILTER (WHERE l.kind IN ('payment', 'refund') AND l.entry_date >= date_trunc('month', now() AT TIME ZONE c.time_zone)::date), 0)::bigint,
+               'on_the_way_minor', coalesce(sum(l.amount_minor) FILTER (WHERE l.ledger_code IN ('clearing', 'undeposited')), 0)::bigint)
+             FROM billing.ledger_line l JOIN platform.club c ON c.id = $1 WHERE l.club_id = $1 AND l.ledger_code IN ('clearing', 'undeposited', 'bank', 'unmatched')",
+        )
+        .bind(self.club)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        assert_eq!(self.get(&format!("/v1/billing?club_id={}&sums=true", self.club)).await["sums"], books, "what the books say of the money");
         // The numbers are the lists behind them.
         let calls = self.get(&format!("/v1/billing/debts?club_id={}&filter=person", self.club)).await;
         assert_eq!(calls["count"], line["needs_person"], "payers who need a call");

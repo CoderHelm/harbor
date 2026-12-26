@@ -1,6 +1,6 @@
 # 11. Building on Harbor
 
-A club can put Harbor inside its own website or app, or let somebody else build one. This page says who may call the API, how each of them proves who they are, and what each can never reach. How to use it is in the [developer guide](../developers/README.md).
+A club can put Harbor inside its own website or app, or let somebody else build one. This page says who may call the API, how each of them proves who they are, and what each can never reach.
 
 ## Who calls
 
@@ -34,29 +34,31 @@ Answers carry `Access-Control-Allow-Origin` with the one origin that asked, neve
 
 ## Members signing in
 
-OAuth 2.1, authorization code with PKCE. This is the plain way through. Passkeys, passwords, providers, tokens tied to a device, apps of other companies and the threats are in [How members sign in](18-member-sign-in.md).
+OAuth 2.1, authorization code with PKCE, for apps that hold no secret.
 
-1. The website or app sends the browser to `/v1/oauth/authorize`, with a `state` and an `S256` challenge.
-2. On Harbor's own page the member types their email address. The page answers the same for every address.
-3. A worker looks the address up and sends a code by email, if there is a reason to.
-4. The member types the code from the email on Harbor's page.
-5. Harbor sends the browser back to the exact redirect address, with the `state` and an authorization code.
-6. The website or app sends the authorization code and its verifier to `/v1/oauth/token`, and gets an access token and a refresh token.
+1. The website or app opens `/v1/oauth/authorize` on Harbor's own page, with the `S256` challenge.
+2. The member types an email address there, and a worker sends a code to it if there is a reason to.
+3. The member types the code from the email on the same page.
+4. Harbor goes back to the exact address of the app, with a code that works once.
+5. The app sends that code to `/v1/oauth/token`, with the verifier.
+6. Harbor answers with an access token for 10 minutes and a refresh token.
 
 - The email address and the code are typed only on Harbor's own page. The app never sees them. The page cannot be put in a frame.
 - **`state`, `S256` and an exact redirect address are required.** When the app or the address is not known, Harbor shows an error and sends nobody anywhere.
 - An authorization code lasts one minute and works once. Used twice, the sign-in made with it ends.
 - **An access token** lasts ten minutes. It is a random value looked up on every request and not a signed document, so signing out works at once.
-- **A refresh token** works once and is replaced each time. Using an old one again ends the whole sign-in, because it means two holders have it, unless the answer to the first use was lost and nobody has used what was in it. A sign-in ends after 30 days without use, and after 90 days in any case.
+- **A refresh token** works once and is replaced each time. Using an old one again ends the whole sign-in, because it means two holders have it. A sign-in ends after 30 days without use, and after 90 days in any case.
 - Only hashes of tokens and codes are stored.
 - Signing out ends the sign-in on the server. A member sees every place they are signed in and can end any of them. Staff see the same on the member's page and can end all of them.
-- **A sign-in lasts only as long as what it stood on.** It ends in the same transaction when the email it was opened with ends or changes, when the record is closed or made one with another, and when the record says child. The tables themselves see to it, so an import does the same as a person at the desk. A right over a child is looked at in every request, so when it ends the adult can do nothing more for that child, and stays signed in.
+- **A sign-in lasts only as long as what it stood on.** It ends in the same transaction when the email it was opened with ends or changes, when the record is closed or made one with another, when the record says child, and when a right the member held for somebody ends early. The tables themselves see to it, so an import does the same as a person at the desk. A right that ends on its own date needs nothing: every request looks at the date.
 - Every step of signing in names, in one statement, the state it expects. A code proves the email it was sent to and no other, and a proven attempt keeps its email.
 - A member's sign-in shares nothing with staff: other tables, other tokens, other routes, other pages. A person who is both has two.
 
 ### Why an email code, and why not the staff directory
 
 The staff directory on AWS is an Amazon Cognito pool where nobody can sign up, everybody has an authenticator app, and the gateway turns its tokens into staff sessions. Putting members in it would tear down that wall. A second pool would need the API to reach Cognito, and the API has no way to the internet. So Harbor keeps member sign-in itself: a code by email, sent by the functions that already send the club's messages.
+
+**Passkeys** are the next step and are not built. They belong on the same page of Harbor's, tied to its address, and nothing in the flow above changes for an app when they arrive.
 
 ### Never telling who is a member
 
@@ -129,9 +131,9 @@ The routes here hold the rules about who may do what. What a class, a price or a
 | `papers`, `sign_link` | documents |
 | `receipts`, `payment_page` | billing |
 
-Sending the code by email is one function, `send_code` in `developer/mail.rs`, and nothing else in the sign-in sends a message. A server on your own machine writes it into its folder of files.
+Sending the code by email is one function, `send_code` in `developer/mail.rs`. A server on your own machine writes the message into its folder of files.
 
-When no module answers for a part, its routes return `501` with the type `not_ready`. For trying the elements, `harbor serve --sample-parts` answers with invented classes, prices and bills.
+A route whose module is not there returns `501` with the type `not_ready`. For trying the elements, `harbor serve --sample-parts` answers with invented classes, prices and bills.
 
 ## The packages
 
@@ -141,6 +143,6 @@ When no module answers for a part, its routes return `501` with the type `not_re
 | `@harborforclubs/react` | Elements for a club's site, and the hooks they are made of |
 | `harbor.js` | The same elements as custom elements, for a site without React. Served by Harbor itself |
 
-Both are built from the repository, as the guide says.
+They are built from the repository, as the guide says, and are not on npm.
 
 The elements never touch card data. Paying and storing a card happen on the payment provider's own page, whose address comes from billing.

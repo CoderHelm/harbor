@@ -15,7 +15,7 @@ You can find any member from any page, by name, email, phone or card number.
 2. Type a part of the name. A phone number, an email or a card number works too, and so does the number somebody had in your old system.
 3. Move with the arrow keys and press Enter.
 
-![The search with a name typed, and people below it with their email and status](../images/search-light.webp)
+![The search with a name typed, and people below it with their email and status](../images/search-wide-light.webp)
 
 The search shows eight people at most. When it says that there are more, add another letter or the first name.
 
@@ -26,7 +26,7 @@ Open **Members**. Above the list are the views asked for most: who owes money, w
 - Press a row to see the person beside the list. The arrow keys go on to the next one. Enter opens the whole page.
 - Press the head of a column to sort by it. The button for columns at the right shows others, such as the age or the company.
 
-![The members page with views for everybody, owing, frozen and leaving soon](../images/members-light.webp)
+![The members page with views for everybody, owing, frozen and leaving soon](../images/members-wide-light.webp)
 
 ## If a member is not found
 

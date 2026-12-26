@@ -9,7 +9,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Request};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD as B64;
-use harbor::app::{App, Job, router_with};
+use harbor::app::{App, Job, behind};
 use harbor::developer::passwords::Old;
 use harbor::developer::sample::Sample;
 use harbor::imports;
@@ -24,6 +24,10 @@ pub const HOME: &str = "https://harbor.example.com";
 pub const SITE: &str = "https://www.example.com";
 pub const BACK: &str = "https://www.example.com/account";
 pub const VERIFIER: &str = "a-verifier-that-is-long-enough-for-the-rules-0001";
+
+/// The sign-in pages, which are in no description.
+pub const PAGES: [&str; 12] =
+    ["email", "code", "person", "password", "passkey", "passkey/ask", "go-on", "provider", "back", "my-sign-in", "my-sign-in/ask", "not-me"];
 
 pub struct Reply {
     pub status: u16,
@@ -153,7 +157,7 @@ impl World {
                 .body(Body::from(url::form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish())),
             None => r.body(Body::empty()),
         };
-        let mut router = router_with(program(&self.app).await, std::sync::Arc::new(Sample::default()));
+        let mut router = behind(program(&self.app).await, std::sync::Arc::new(Sample::default()));
         if let Some(old) = &self.old {
             router = router.layer(axum::Extension(old.clone()));
         }
@@ -254,8 +258,7 @@ impl World {
 
 /// Asks every route for members, with every method, and holds each answer against that of an address Harbor does not have.
 pub async fn there_is_no_sign_in(app: &App, headers: &[(&str, &str)]) {
-    let pages = ["email", "code", "person", "password", "passkey", "passkey/ask", "go-on", "provider", "back", "my-sign-in", "my-sign-in/ask", "not-me"];
-    let mut paths: Vec<String> = pages.iter().map(|p| format!("/v1/oauth/{p}")).collect();
+    let mut paths: Vec<String> = PAGES.iter().map(|p| format!("/v1/oauth/{p}")).collect();
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let described = spec["paths"].as_object().unwrap().keys().filter(|p| harbor::developer::open::is_for_members(p));
     paths.extend(described.map(|p| p.replace("{id}", "0190a000-0000-7000-8000-000000000000")));
