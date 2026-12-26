@@ -109,7 +109,9 @@ fn amount(text: &str, currency: &str) -> Result<i64, String> {
 #[utoipa::path(post, path = "/v1/billing/runs/{id}/comparisons", operation_id = "compareBillingRun", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewComparison,
     responses((status = 201, body = Comparison), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewComparison>) -> Result<Answer> {
-    caller.need_any(&["billing.write"])?;
+    for permission in caller.bills_a_club() {
+        caller.need_any(&[permission])?;
+    }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/runs/{id}/comparisons"));
     let tx = &mut change.tx;
     let run: Option<(Uuid, String, String)> =
@@ -118,7 +120,9 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             .fetch_optional(&mut **tx)
             .await?;
     let (club, state, currency) = run.ok_or_else(|| Error::not_found("billing run"))?;
-    caller.need_of("billing.write", club, "billing run")?;
+    for permission in caller.bills_a_club() {
+        caller.need_of(permission, club, "billing run")?;
+    }
     if state == "previewing" || state == "failed" {
         return Err(Error::conflict("The month has not been worked out yet."));
     }

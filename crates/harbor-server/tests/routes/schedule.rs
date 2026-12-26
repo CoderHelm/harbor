@@ -40,7 +40,7 @@ pub fn routes() -> Vec<Route> {
         ("setScore", May("bookings.write", Its), json!({ "home": 30, "away": 30 })),
         ("endInstructorAway", Any(&["schedule.away", "schedule.write"]), none()),
         ("previewInstructorAway", Any(&["schedule.away", "schedule.write"]), query("first_day=2030-01-07&last_day=2030-01-07")),
-        ("listUncovered", May("schedule.read", Its), none()),
+        ("listUncovered", May("schedule.write", Its), none()),
         (
             "settleUncovered",
             Any(&["schedule.away", "schedule.write"]),
@@ -48,6 +48,9 @@ pub fn routes() -> Vec<Route> {
         ),
         ("endInstructorQualification", May("schedule.write", Its), none()),
         ("listInstructors", May("schedule.read", Its), none()),
+        ("pageInstructors", May("schedule.read", Its), none()),
+        ("markInstructors", May("schedule.read", Its), none()),
+        ("findCoaches", May("schedule.read", Its), none()),
         ("addInstructor", May("schedule.write", Named), json!({ "name": "x", "club_ids": [NOBODY] })),
         ("listInstructorExceptions", May("schedule.read", Its), none()),
         ("readInstructor", May("schedule.read", Its), none()),

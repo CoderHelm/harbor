@@ -108,7 +108,7 @@ function One({ paper, page, n, header, onSigned }: { paper: Paper; page: Schemas
         {paper.signed_as === "guardian" && <div className="field"><Tick label={`I am ${child}'s parent or guardian`} name="may_sign" checked={may} onChange={(e) => setMay(e.target.checked)} aria-invalid={wrong("may_sign") ? true : undefined} />{wrong("may_sign") && <p className="wrong">{wrong("may_sign")}</p>}</div>}
         <div className="field"><Tick label="I have read this and I agree" name="agreed" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} aria-invalid={wrong("agreed") ? true : undefined} />{wrong("agreed") && <p className="wrong">{wrong("agreed")}</p>}</div>
         {sign.error && !placed && <Failed error={sign.error} again={sign.error instanceof Failure && sign.error.status === 409 ? () => window.location.reload() : undefined} />}
-        <Button type="submit" kind="blue" busy={sign.busy}>{child ? `Sign for ${child}` : "Sign"}</Button>
+        <Button type="submit" kind="main" busy={sign.busy}>{child ? `Sign for ${child}` : "Sign"}</Button>
       </form>
     </>
   );
@@ -139,7 +139,7 @@ function Code({ page, header, onSent, onPass }: { page: Schemas["SignPage"]; hea
       <h1 tabIndex={-1}>Confirm it is you</h1>
       <p className="sign-for">So no one else can sign for you, {page.club} will email you a six digit code.</p>
       {send.error && <Failed error={send.error} />}
-      <Button kind="blue" busy={send.busy} onClick={() => send.go()}>Email me a code</Button>
+      <Button kind="main" busy={send.busy} onClick={() => send.go()}>Email me a code</Button>
     </>
   );
   return (
@@ -151,7 +151,7 @@ function Code({ page, header, onSent, onPass }: { page: Schemas["SignPage"]; hea
         {check.error && !check.wrong("code") && <Failed error={check.error} />}
         {send.error && <Failed error={send.error} />}
         <TextButton disabled={send.busy} onClick={() => { check.clear(); send.go(); }}>Send a new code</TextButton>
-        <Button type="submit" kind="blue" busy={check.busy}>Continue</Button>
+        <Button type="submit" kind="main" busy={check.busy}>Continue</Button>
       </form>
     </>
   );
@@ -168,7 +168,7 @@ function Agree({ page, text, header, onAgreed }: { page: Schemas["SignPage"]; te
       <p className="sign-for">{page.signer}, {page.papers.length === 1 ? "there is one paper" : `there are ${page.papers.length} papers`} to read and sign.</p>
       <Words text={text} heading="h2" />
       {agree.error && <Failed error={agree.error} again={agree.error instanceof Failure && agree.error.status === 409 ? () => window.location.reload() : undefined} />}
-      <div className="sign-steps"><Button kind="blue" busy={agree.busy} onClick={() => agree.go()}>Agree and continue</Button><TextButton onClick={() => setPaper(true)}>Sign on paper instead</TextButton></div>
+      <div className="sign-steps"><Button kind="main" busy={agree.busy} onClick={() => agree.go()}>Agree and continue</Button><TextButton onClick={() => setPaper(true)}>Sign on paper instead</TextButton></div>
     </>
   );
 }

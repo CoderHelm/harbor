@@ -14,7 +14,6 @@ fn kind() -> Kind {
             { "name": "body", "label": "Body", "type": "rich", "fill": [{ "value": "member_name", "label": "Name" }] },
             { "name": "clubs", "label": "Clubs", "type": "clubs" },
             { "name": "secret", "label": "Note", "type": "text", "private": true },
-            { "name": "path", "label": "Address", "type": "slug" },
             { "name": "starts_on", "label": "From", "type": "date" },
             { "name": "ends_on", "label": "Until", "type": "date" },
             { "name": "steps", "label": "Steps", "type": "lines", "fields": [
@@ -31,7 +30,7 @@ fn values(v: Value) -> Values {
 
 #[test]
 fn values_are_put_in_order_and_empty_ones_left_out() {
-    let v = shape(&kind(), &values(json!({ "name": "  All Clubs ", "notice_days": null, "path": "", "steps": [{ "after": 3 }, {}] }))).unwrap();
+    let v = shape(&kind(), &values(json!({ "name": "  All Clubs ", "notice_days": null, "secret": "", "steps": [{ "after": 3 }, {}] }))).unwrap();
     assert_eq!(Value::Object(v), json!({ "name": "All Clubs", "steps": [{ "after": 3 }, {}] }));
 }
 
@@ -64,9 +63,6 @@ fn what_is_left_to_do_is_listed() {
     assert_eq!(found(json!({ "name": "A", "change": "set" })), [] as [&str; 0]);
     assert_eq!(found(json!({ "name": "A", "price": { "amount_minor": -1, "currency": "USD" } })), ["price"]);
     assert_eq!(found(json!({ "name": "A", "starts_on": "2030-02-01", "ends_on": "2030-01-01" })), ["ends_on"]);
-    for (path, good) in [("opening-hours", true), ("clubs/harbour", true), ("Opening Hours", false), ("a--b", false), ("../x", false)] {
-        assert_eq!(found(json!({ "name": "A", "path": path })).is_empty(), good, "{path}");
-    }
     assert_eq!(found(json!({ "name": "A", "body": [{ "type": "text", "text": [{ "text": "Dear {member_name} of {planet}" }] }] })), ["body"]);
 }
 
@@ -122,7 +118,7 @@ fn a_change_reads_in_plain_words() {
     let before =
         values(json!({ "name": "All Clubs", "notice_days": 30, "price": { "amount_minor": 18900, "currency": "USD" }, "change": "percent", "percent": 5 }));
     let after = values(
-        json!({ "name": "All Clubs", "notice_days": 1, "price": { "amount_minor": 19900, "currency": "USD" }, "change": "set", "percent": 5, "clubs": [club], "path": "all-clubs" }),
+        json!({ "name": "All Clubs", "notice_days": 1, "price": { "amount_minor": 19900, "currency": "USD" }, "change": "set", "percent": 5, "clubs": [club] }),
     );
     let said: Vec<_> =
         changes(&kind(), Some(&before), &after, &names).into_iter().map(|c| (c.label, c.before.unwrap_or_default(), c.after.unwrap_or_default())).collect();
@@ -136,7 +132,6 @@ fn a_change_reads_in_plain_words() {
             // Hidden now, so it no longer counts.
             row("Percentage", "5%", ""),
             row("Clubs", "Every club", "Tidewater Harbour"),
-            row("Address", "", "/all-clubs"),
         ]
     );
 }

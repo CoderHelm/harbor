@@ -23,11 +23,12 @@ A deploy to the hosted Harbor goes like this:
 
 1. The release's files are fetched, and their signature is checked against Harbor's own release workflow.
 2. CI has to be green for the commit the release was made from.
-3. The change is prepared and refused if it would replace the database, the files or a list of people.
-4. It is applied. If requests start to fail within ten minutes, AWS takes it back.
-5. The address is asked for its version. If it does not answer with the new one within five minutes, the version before goes in again.
+3. The roles in AWS are compared with what the release needs. If a right is missing, the run names it and stops, and nothing has changed.
+4. The change is prepared and refused if it would replace the database, the files or a list of people.
+5. It is applied. If requests start to fail within ten minutes, AWS takes it back.
+6. The address is asked for its version. If it does not answer with the new one within five minutes, the version before goes in again.
 
-If step 4 or 5 takes the release back, the run is red. Going back never undoes a change to the database: such changes always work with the release before, and the older program leaves alone what it does not know.
+If step 5 or 6 takes the release back, the run is red. The demo does step 3 too. Going back never undoes a change to the database: such changes always work with the release before, and the older program leaves alone what it does not know.
 
 ## What GitHub can access
 
@@ -35,7 +36,7 @@ There is no AWS key on GitHub. A job proves with a signed note from GitHub which
 
 | Role | What it can do | What it cannot |
 | --- | --- | --- |
-| Website | Write the site's bucket, clear its cache, change its stack | Anything else |
+| Website | Write the site's bucket, clear its cache, and change its stack: the bucket, the distribution, its function and its headers | Anything else |
 | Demo, Hosted | Start CloudFormation on its one stack, always with the service role | Delete the stack, look into it, use another role |
 | Service role | Make and change what a Harbor stack holds, by name, by tag or by exact id | Reach another product, people in IAM, billing, the organisation or these roles |
 | Roles inside the stack | What Harbor needs to run | Go past the limit every one of them carries, or change the stack |
@@ -52,9 +53,9 @@ A Harbor made this way has `RolesBoundary` filled in. It has no role to update i
 
 ## Manual steps
 
-- A change to the roles themselves.
+- A change to the roles themselves, before the deploy that needs it. The first deploy of the website that changes its headers is red until the role with `SiteHeaders` is in place.
 - A first deploy, and a release that adds or replaces something AWS names by an id, such as the gateway. For that time the service role gets wider rights, and an administrator takes them away again.
-- A change to the website's certificate, headers or records.
+- A change to the website's certificate, its DNS records or its origin access control. The role may read some of these and change none, so an administrator updates the stack.
 - A red run. Look at it before you start the next one.
 
 ## Start a deploy by hand

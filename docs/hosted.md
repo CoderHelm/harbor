@@ -31,7 +31,7 @@ Only want to look? Press **Add invented people**. **Take them out**, at the top 
 
 ## Messages to your members
 
-Email comes from the address of the server, with the name of your club, and a reply goes to your club. Open **Settings**, **Messages**, **Setup** and press **Add one**. Choose **Harbor, for email**, and write the name of the club and the address for replies. Then [begin](messages/begin.md).
+Email comes from the address of the server, with the name of your club, and a reply goes to your club. Open **Members**, **Messages**, **Setup** and press **Add one**. Choose **Harbor, for email**, and write the name of the club and the address for replies. Then [begin](messages/begin.md).
 
 An organization can send 5,000 emails a day. What is over that goes out the next day.
 

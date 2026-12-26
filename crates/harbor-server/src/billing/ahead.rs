@@ -68,14 +68,15 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
     if tax != 0 {
         parts.push(part("Tax".into(), None, tax));
     }
-    let credit = ledger::credit(db, own).await? + invoices::paid_ahead(db, own).await?;
+    let credit = ledger::free_credit(db, own).await? + invoices::paid_ahead(db, own).await?;
     if left < 0 {
         parts.push(part("Kept as account credit".into(), None, -left));
     } else if credit.min(left) > 0 {
         parts.push(part("Account credit".into(), None, -credit.min(left)));
     }
     let on = owed.iter().filter(|o| o.amount() != 0).map(|o| o.from).min().unwrap_or(month).max(club.today);
-    out.next = Some(ExpectedPayment { on, amount_minor: (left - credit).max(0), parts });
+    let whole = club.settings.prices_include_tax && bill.priced.tax > 0 && bill.credit() == 0 && credit <= 0;
+    out.next = Some(ExpectedPayment { on, amount_minor: (left - credit).max(0), parts, tax_included_minor: whole.then_some(bill.priced.tax) });
     Ok(out)
 }
 
@@ -90,7 +91,7 @@ fn parts(life: &Life, owed: &[Owed], own: Uuid) -> Vec<ExpectedPart> {
         .map(|l| {
             let text = match &l.item {
                 Item::Membership => life.term_on(l.from).plan.clone(),
-                Item::Frozen => "Frozen".into(),
+                Item::Frozen => if l.amount_minor > 0 { "Freeze fee" } else { "Frozen" }.into(),
                 Item::Free => "Free days".into(),
                 Item::Addon { name, .. } => name.clone(),
                 Item::Once { .. } => "To leave before the commitment ends".into(),

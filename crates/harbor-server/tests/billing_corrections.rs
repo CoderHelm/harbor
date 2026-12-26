@@ -4,10 +4,13 @@
 mod billing_help;
 mod common;
 
+use std::panic::{AssertUnwindSafe, resume_unwind};
+
 use axum::http::StatusCode;
 use billing_help::{World, change, club, days_in_month, dispute, membership, month, on, send, world};
 use chrono::{Days, Months};
-use common::{app, with_key};
+use common::{app, with_key, with_person};
+use futures_util::FutureExt;
 use harbor::billing::{check, payments, runs, stops};
 use harbor_core::membership::What;
 use serde_json::{Value, json};
@@ -40,7 +43,7 @@ async fn next_month(w: &World) -> Value {
     let run = w.looked_at(month().0 + Months::new(1), false).await;
     let seen = w.get(&format!("/v1/billing/runs/{run}")).await;
     w.say_start(run).await;
-    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
     w.sound().await;
     seen
 }
@@ -136,32 +139,59 @@ async fn killed_at_any_step_every_correction_is_made_once(pool: PgPool) {
     let app = app(pool);
     let mut steps = 0;
     for n in 1.. {
-        let (w, owed) = changed(app.clone(), &format!("c{n}x")).await;
-        let run = w.started().await;
-        // The worker does this on a thread of the usual size.
-        assert!(size_of_val(&runs::bill(&app, run, None)) < 16 * 1024);
-        let finished = stops::run(n, runs::bill(&app, run, None)).await;
-        if finished.is_none() {
-            steps += 1;
-            if stops::run(1 + n % 5, runs::bill(&app, run, None)).await.is_none() {
-                assert!(runs::bill(&app, run, None).await.unwrap());
+        let round = AssertUnwindSafe(killed_at(&app, n)).catch_unwind().await;
+        match round {
+            Ok(true) => break,
+            Ok(false) => steps += 1,
+            Err(why) => {
+                println!("{}", as_it_stands(&app, n).await);
+                resume_unwind(why);
             }
-        }
-        payments::loose_ends(&app, w.club, None).await.unwrap();
-        w.sound().await;
-        for (account, owed) in owed.iter().enumerate() {
-            assert_eq!(paid_for(&w, account).await, *owed, "stop {n}: account {account}");
-            assert_eq!(w.owes(account).await, 0, "stop {n}: account {account}");
-        }
-        assert_eq!(corrections(&w).await.len(), 4, "stop {n}");
-        // The one who left has no bill to come.
-        let left = found(&w, run).await.credit_left;
-        assert_eq!(left.iter().map(|l| (l.account_id, l.amount_minor)).collect::<Vec<_>>(), [(w.accounts[3], PRICE - owed[3])], "stop {n}");
-        if finished.is_some() {
-            break;
         }
     }
     assert!(steps > 15, "it was killed at only {steps} places");
+}
+
+/// What a round left behind, when it went wrong: how far its runs came, every correction, and what the books say of each payer.
+async fn as_it_stands(app: &harbor::app::App, n: usize) -> String {
+    let all: Vec<Value> = sqlx::query_scalar(
+        "WITH c AS (SELECT id FROM platform.club ORDER BY created_at DESC, id DESC LIMIT 1)
+         SELECT jsonb_build_object('run', r.state, 'why', r.failure, 'payers', (SELECT jsonb_object_agg(x.state, x.n) FROM (SELECT state, count(*) AS n FROM billing.run_item WHERE run_id = r.id GROUP BY state) x))
+           FROM billing.run r WHERE r.club_id IN (SELECT id FROM c)
+         UNION ALL SELECT jsonb_build_object('correction', x.how, 'net', x.net_minor, 'tax', x.tax_minor, 'times', count(*), 'days', d.first_day || ' to ' || d.last_day)
+           FROM billing.correction x JOIN billing.billed_days d ON d.id = x.billed_days_id WHERE d.club_id IN (SELECT id FROM c) GROUP BY x.how, x.net_minor, x.tax_minor, d.id
+         UNION ALL SELECT jsonb_build_object('payer', a.n, 'books', (SELECT jsonb_object_agg(l.ledger_code, l.minor) FROM (SELECT ledger_code, sum(amount_minor) AS minor FROM billing.ledger_entry WHERE account_id = a.id GROUP BY 1) l),
+             'payments', (SELECT jsonb_agg(jsonb_build_array(p.state, p.amount_minor) ORDER BY p.id) FROM billing.payment p WHERE p.account_id = a.id))
+           FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM billing.account WHERE club_id IN (SELECT id FROM c)) a",
+    )
+    .fetch_all(&app.pool)
+    .await
+    .unwrap_or_else(|e| vec![json!({ "not readable": e.to_string() })]);
+    let lines: Vec<String> = all.iter().map(Value::to_string).collect();
+    format!("stopped at step {n}, and then again at {}\n{}", 1 + n % 5, lines.join("\n"))
+}
+
+/// One round of its own: a run killed at the step, killed again, and then left to end. Whether it ended before that step.
+async fn killed_at(app: &harbor::app::App, n: usize) -> bool {
+    let (w, owed) = changed(app.clone(), &format!("c{n}x")).await;
+    let run = w.started().await;
+    // The worker does this on a thread of the usual size.
+    assert!(size_of_val(&runs::bill(&crate::common::program(app).await, run, None)) < 16 * 1024);
+    let finished = stops::run(n, runs::bill(&crate::common::program(app).await, run, None)).await;
+    if finished.is_none() && stops::run(1 + n % 5, runs::bill(&crate::common::program(app).await, run, None)).await.is_none() {
+        assert!(runs::bill(&crate::common::program(app).await, run, None).await.unwrap());
+    }
+    payments::loose_ends(&crate::common::program(app).await, w.club, None).await.unwrap();
+    w.sound().await;
+    for (account, owed) in owed.iter().enumerate() {
+        assert_eq!(paid_for(&w, account).await, *owed, "stop {n}");
+        assert_eq!(w.owes(account).await, 0, "stop {n}");
+    }
+    assert_eq!(corrections(&w).await.len(), 4, "stop {n}");
+    // The one who left has no bill to come.
+    let left = found(&w, run).await.credit_left;
+    assert_eq!(left.iter().map(|l| (l.account_id, l.amount_minor)).collect::<Vec<_>>(), [(w.accounts[3], PRICE - owed[3])], "stop {n}");
+    finished.is_some()
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -172,13 +202,13 @@ async fn workers_at_once_make_a_correction_once(pool: PgPool) {
     let workers: Vec<_> = (0..4)
         .map(|_| {
             let app = app.clone();
-            tokio::spawn(async move { runs::bill(&app, run, None).await })
+            tokio::spawn(async move { runs::bill(&crate::common::program(&app).await, run, None).await })
         })
         .collect();
     for worker in workers {
         assert!(worker.await.unwrap().unwrap());
     }
-    payments::loose_ends(&app, w.club, None).await.unwrap();
+    payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
     w.sound().await;
     assert_eq!(corrections(&w).await.len(), 4);
     for (account, owed) in owed.iter().enumerate() {
@@ -336,10 +366,10 @@ async fn whatever_changes_every_day_is_paid_once(pool: PgPool) {
             done[n][slot] = Some((did, change(&w, n, on(from), what).await));
         }
         let run = w.started().await;
-        if stops::run(1 + pick(60) as usize, runs::bill(&app, run, None)).await.is_none() {
-            assert!(runs::bill(&app, run, None).await.unwrap());
+        if stops::run(1 + pick(60) as usize, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none() {
+            assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
         }
-        payments::loose_ends(&app, w.club, None).await.unwrap();
+        payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
         for (n, slots) in done.iter().enumerate() {
             let mut at = PRICE;
             let mut owed = 0;
@@ -372,7 +402,7 @@ async fn the_sum_said_at_the_desk_is_the_sum_that_is_taken(pool: PgPool) {
     w.billed().await;
     let before = w.provider_took().await;
     let id = membership(&w, 0).await;
-    let desk = with_key(&w.app, &["memberships.read", "memberships.write", "people.read"]).await;
+    let desk = with_person(&w.app, &["memberships.read", "memberships.sell", "memberships.write", "people.read"]).await;
     let today = harbor::billing::settings::today("America/New_York");
     let until = month().0 + Months::new(2);
     let ask = json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": today, "until": until, "reason": "Asked at the desk" });

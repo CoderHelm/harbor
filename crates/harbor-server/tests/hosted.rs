@@ -102,7 +102,8 @@ async fn databases(main: &App, names: &[String]) -> i64 {
 async fn job(demo: &Demo, place: &App, job: Job) {
     // As the worker does it: the file's name says whose job it is.
     let name = &place.place.as_ref().unwrap().name;
-    demo.of_job(&format!("jobs/{name}/{}.json", Uuid::now_v7())).await.unwrap().unwrap().run(job, None).await.unwrap();
+    let copy = demo.of_job(&format!("jobs/{name}/{}.json", Uuid::now_v7())).await.unwrap().unwrap();
+    common::program(&copy).await.run(job, None).await.unwrap();
 }
 
 /// Everything at the same moment, as a crowd does it.
@@ -175,7 +176,11 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     assert_eq!(main.files.get(&format!("imports/{name}/{import}/0")).await.unwrap().unwrap(), sheet);
     assert_eq!(main.files.get(&format!("imports/{import}/0")).await.unwrap(), None);
     // A job in the other's name finds nothing there.
-    demo.of_job(&format!("jobs/{}/1.json", of_b.place.as_ref().unwrap().name)).await.unwrap().unwrap().run(Job::Check(import), None).await.ok();
+    common::program(&demo.of_job(&format!("jobs/{}/1.json", of_b.place.as_ref().unwrap().name)).await.unwrap().unwrap())
+        .await
+        .run(Job::Check(import), None)
+        .await
+        .ok();
     assert_eq!(a.get(&format!("/v1/imports/{import}")).await.body["state"], "checking");
     job(&demo, &of_a, Job::Check(import)).await;
     assert_eq!(a.get(&format!("/v1/imports/{import}")).await.body["state"], "mapping");
@@ -270,9 +275,9 @@ async fn a_visitor_sees_the_invented_pictures_and_adds_their_own(pool: PgPool) {
             assert_eq!(shown(&a.get(&format!("/v1/content/images/{}/{width}", i["id"].as_str().unwrap())).await), size);
         }
     }
-    // As a website shows it, on a page that is published.
-    let pages = a.get("/v1/content?kind=page").await.body["items"].as_array().unwrap().clone();
-    let picture = pages.iter().find_map(|p| p["image"].as_str()).unwrap().to_string();
+    // As a website shows it, with a plan that is published.
+    let plans = a.get("/v1/content?kind=plan").await.body["items"].as_array().unwrap().clone();
+    let picture = plans.iter().filter(|p| p["live"] == true).find_map(|p| p["image"].as_str()).unwrap().to_string();
     for visitor in [&mut a, &mut b] {
         shown(&visitor.get(&format!("/v1/published/images/{picture}/800")).await);
     }
@@ -443,12 +448,14 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
     // Who somebody is can be changed to the invented staff and to nobody else.
     let staff = a.get("/v1/demo").await.body["staff"].clone();
     let names: Vec<&str> = staff.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["Grace Lin", "Maya Lund", "Jo Ek", "Priya Santoro"]);
+    assert_eq!(names, ["Grace Lin", "Nora Whitfield", "Maya Lund", "Jo Ek", "Priya Santoro", "Ines Duarte"]);
     let place = a.place(&main).await;
     let omar: Uuid = sqlx::query_scalar("SELECT id FROM platform.staff_user WHERE name = 'Omar Dahl'").fetch_one(&place.pool).await.unwrap();
-    assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "id": omar })).await.status, 404);
+    for nobody in [json!("Omar Dahl"), json!(omar), json!("schedule-manager"), json!("Coach"), json!("")] {
+        assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "as": nobody })).await.status, 404, "{nobody}");
+    }
     assert_eq!(a.get("/v1/imports").await.status, 200);
-    assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "id": staff[2]["id"] })).await.status, 200);
+    assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "as": "front-desk" })).await.status, 200);
     let session = a.get("/v1/session").await.body;
     assert_eq!(session["name"], "Jo Ek");
     assert!(session["permissions"]["people.read"].is_array(), "{session}");
@@ -460,7 +467,7 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
     assert_eq!(a.get("/v1/people").await.status, 200);
     assert_eq!(a.get("/v1/imports").await.status, 403);
     assert_eq!(a.get("/v1/staff").await.status, 403);
-    assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "id": staff[3]["id"] })).await.status, 200);
+    assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "as": "coach" })).await.status, 200);
     let day = a.get("/v1/my-day").await.body;
     assert!(!day["sessions"].as_array().unwrap().is_empty(), "{day}");
     assert_eq!(day["busy_days"].as_array().unwrap().len(), 7, "{day}");
@@ -468,9 +475,10 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
 
     // Without a copy there is nothing to see but the page, and it says what it is.
     let mut nobody = Visitor::new(&demo, "192.0.2.9");
-    for path in ["/v1/demo", "/v1/people", "/v1/exports/1", "/v1/nothing"] {
+    for path in ["/v1/demo", "/v1/people", "/v1/exports/1"] {
         assert_eq!(nobody.get(path).await.status, 401, "{path}");
     }
+    assert_eq!(nobody.get("/v1/nothing").await.status, 404);
     assert_eq!(nobody.get("/v1/health").await.status, 200);
     assert_eq!(&nobody.get("/v1/demo/old-system.zip").await.bytes[..2], b"PK");
     end(&main).await;
@@ -498,6 +506,68 @@ async fn a_made_up_address_gets_nobody_more_copies(pool: PgPool) {
         states.push(front::router(demo.clone()).oneshot(r).await.unwrap().status().as_u16());
     }
     assert_eq!(states, [200, 429, 429, 200]);
+}
+
+/// Each role is a real session of one person, with the rights that person has anywhere.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_visitor_is_one_role_at_a_time_with_its_own_rights(pool: PgPool) {
+    let main = app(pool);
+    let small = Limits { ready: 1, ..limits() };
+    keep(&main, &small, true).await.unwrap();
+    let demo = Demo::new(main.clone(), small, 2, 4);
+    let mut a = Visitor::new(&demo, "192.0.2.1");
+    // A role nobody has takes no copy.
+    assert_eq!(a.send("POST", "/v1/demo?as=owner", json!({})).await.status, 404);
+    assert!(a.cookies.is_empty());
+    // A link can name the role to begin with.
+    assert_eq!(a.send("POST", "/v1/demo?as=coach", json!({})).await.status, 200);
+    assert_eq!(a.get("/v1/session").await.body["name"], "Priya Santoro");
+    let place = a.place(&main).await;
+    let club = |name: &'static str| sqlx::query_scalar::<_, Uuid>("SELECT id FROM platform.club WHERE name = $1").bind(name);
+    let harbour = club("Tidewater Harbour").fetch_one(&place.pool).await.unwrap();
+    let foundry = club("Tidewater Foundry").fetch_one(&place.pool).await.unwrap();
+    let classes = |c: Uuid| format!("/v1/schedule?club_id={c}&from=2030-01-07&to=2030-01-09");
+
+    // Role, person, what they open, and what they are refused.
+    let (here, there) = (classes(harbour), classes(foundry));
+    let table: [(&str, &str, &[&str], &[&str]); 6] = [
+        ("administrator", "Grace Lin", &["/v1/staff", "/v1/roles", "/v1/audit-log", "/v1/people", &here, &there], &[]),
+        ("regional-manager", "Nora Whitfield", &["/v1/people", "/v1/audit-log", &here], &[&there, "/v1/imports", "/v1/keys"]),
+        ("club-manager", "Maya Lund", &["/v1/people", "/v1/audit-log", &here], &[&there, "/v1/imports", "/v1/keys"]),
+        ("front-desk", "Jo Ek", &["/v1/people", &here], &[&there, "/v1/audit-log", "/v1/staff"]),
+        ("coach", "Priya Santoro", &["/v1/my-day"], &["/v1/people", "/v1/audit-log", "/v1/staff"]),
+        ("billing", "Ines Duarte", &["/v1/people", "/v1/invoices", "/v1/audit-log"], &["/v1/staff", "/v1/imports", &here]),
+    ];
+    assert_eq!(table.map(|t| t.0).to_vec(), harbor::hosted::ROLES.iter().map(|r| r.0).collect::<Vec<_>>());
+    for (role, name, opens, refused) in table {
+        let mut before = Visitor::new(&demo, "192.0.2.1");
+        before.cookies = a.cookies.clone();
+        assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "as": role })).await.status, 200, "{role}");
+        assert_eq!(a.get("/v1/session").await.body["name"], name);
+        // The session they had is over.
+        assert_eq!(before.get("/v1/session").await.status, 401, "{role}");
+        for path in opens {
+            let r = a.get(path).await;
+            assert_eq!(r.status, 200, "{role} {path}: {}", r.body);
+        }
+        for path in refused {
+            let status = a.get(path).await.status.as_u16();
+            assert!([403, 404].contains(&status), "{role} {path}: {status}");
+        }
+    }
+    let open: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.staff_session WHERE ended_at IS NULL").fetch_one(&place.pool).await.unwrap();
+    assert_eq!(open, 1);
+
+    // What somebody does stands in the activity under their own name.
+    assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "as": "front-desk" })).await.status, 200);
+    let new = a.send("POST", "/v1/people", json!({ "first_name": "Quillon", "last_name": "Zebedee", "home_club_id": harbour })).await;
+    assert_eq!(new.status, 201, "{}", new.body);
+    let by: String =
+        sqlx::query_scalar("SELECT actor->>'name' FROM platform.audit_log WHERE action = 'person.created' ORDER BY occurred_at DESC, id DESC LIMIT 1")
+            .fetch_one(&place.pool)
+            .await
+            .unwrap();
+    assert_eq!(by, "Jo Ek");
     end(&main).await;
 }
 
@@ -533,7 +603,7 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     // Everything a card can do, with the provider that only pretends.
     let (account, club): (Uuid, Uuid) = sqlx::query_as(
         "SELECT a.id, a.club_id FROM billing.account a JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL
-         WHERE a.person_id IS NOT NULL AND m.token_ref !~ '_(declined|stolen|silent)' AND EXISTS (SELECT 1 FROM billing.run WHERE club_id = a.club_id AND started_at IS NOT NULL) ORDER BY a.id LIMIT 1",
+         WHERE a.person_id IS NOT NULL AND m.kind = 'card' AND m.token_ref !~ '_(declined|stolen|silent|expired)' AND EXISTS (SELECT 1 FROM billing.run WHERE club_id = a.club_id AND started_at IS NOT NULL) ORDER BY a.id LIMIT 1",
     )
     .fetch_one(&of_a.pool)
     .await
@@ -772,7 +842,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     let before = doors(&of_a).await;
     assert_eq!(doors(&of_b).await, before);
     let first = |at: usize| before[at][0]["id"].as_str().unwrap().to_string();
-    let (role, key, staff, site) = (first(0), first(8), first(9), first(10));
+    let (role, key, staff) = (first(0), first(8), first(9));
 
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut routes = Vec::new();
@@ -788,9 +858,9 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         let asks = if let PersonOnly(inside) = asks { &**inside } else { asks };
         let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
         // What a club decides about its billing and its move asks for the same, and can be tried in a copy. So can a
-        // new club, card readers and the test of a connection.
+        // new club, a set of clubs, card readers and the test of a connection. Websites are closed on every server.
         if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _))
-            || ["/v1/clubs/", "/v1/moves/", "/v1/terminals/", "/v1/billing/"].iter().any(|of| path.starts_with(of))
+            || ["/v1/clubs/", "/v1/club-sets", "/v1/moves/", "/v1/terminals/", "/v1/billing/", "/v1/apps"].iter().any(|of| path.starts_with(of))
             || *name == "addClub"
         {
             continue;
@@ -800,8 +870,6 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
             &role
         } else if path.starts_with("/v1/keys") {
             &key
-        } else if path.starts_with("/v1/apps") {
-            &site
         } else {
             &staff
         };
@@ -868,37 +936,28 @@ async fn no_website_and_no_member_comes_into_a_copy(pool: PgPool) {
     let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club LIMIT 1").fetch_one(&of_a.pool).await.unwrap();
     let site = "http://127.0.0.1:4620";
 
-    // The key every copy shows works in an install that is no demo.
+    // Behind the door the key every copy shows works, so it is the door that refuses.
     demo::fill(&main, 12, false).await.unwrap();
     let own = Client::new(&main).with("x-harbor-key", harbor::developer::demo::KEY).with("origin", site);
     assert_eq!(own.get("/v1/public/clubs").await.status, 200);
 
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut asked: Vec<(String, String)> = ["email", "code", "person"].map(|p| ("POST".into(), format!("/v1/oauth/{p}"))).into();
-    for (path, methods) in spec["paths"].as_object().unwrap() {
-        if path == "/v1/me" || ["/v1/me/", "/v1/public/", "/v1/oauth/"].iter().any(|p| path.starts_with(p)) {
-            let path = path.replace("{id}", NOBODY);
-            asked.push(("OPTIONS".into(), path.clone()));
-            asked.extend(methods.as_object().unwrap().keys().map(|m| (m.to_uppercase(), path.clone())));
-        }
-    }
-    assert!(asked.len() > 25, "{asked:?}");
-    asked.push(("GET".into(), "/elements/harbor.js".into()));
     // From a club's own website there is no cookie. A visitor who tries it by hand has one.
     let elsewhere = Visitor::new(&demo, "192.0.2.2");
     for mut who in [a, elsewhere] {
         who.extra = vec![("x-harbor-key".into(), harbor::developer::demo::KEY.into()), ("origin".into(), site.into())];
-        for (method, path) in &asked {
-            let reply = who.send(method, &format!("{path}?club_id={club}"), json!({ "email": "ada@example.com" })).await;
-            assert_eq!(reply.status, 403, "{method} {path}: {}", reply.body);
-            assert!(!reply.headers.contains_key("access-control-allow-origin"), "{method} {path}");
+        for (method, path) in &common::closed(club) {
+            let reply = who.send(method, path, json!({ "email": "ada@example.com" })).await;
+            assert_eq!(reply.status, 404, "{method} {path}: {}", reply.body);
+            let nobodys = who.send(method, "/v1/nothing-here", json!({})).await;
+            assert_eq!((nobodys.status, nobodys.body), (reply.status, reply.body), "{method} {path}");
+            assert!(!["access-control-allow-origin", "allow"].iter().any(|h| reply.headers.contains_key(*h)), "{method} {path}");
         }
         assert_eq!(who.get("/v1/reference").await.status, 200);
     }
     let left: i64 =
         sqlx::query_scalar("SELECT (SELECT count(*) FROM members.attempt) + (SELECT count(*) FROM members.session)").fetch_one(&of_a.pool).await.unwrap();
     assert_eq!(left, 0);
-    // Past that refusal, the database says no and a code has no way out.
+    // Past the door, the database says no and a code has no way out.
     let one = sqlx::query(
         "INSERT INTO members.app (id, name, key, origins, redirects, scopes, made_by) SELECT gen_random_uuid(), 'x', 'hbp_x', origins, redirects, scopes, made_by FROM members.app",
     );
@@ -1228,7 +1287,7 @@ async fn an_install_that_is_no_demo_has_none_of_it(pool: PgPool) {
     demo::fill(&main, 60, false).await.unwrap();
     let client = Client::new(&main).with("x-harbor-request", "1");
     for (method, path) in [("POST", "/v1/demo"), ("GET", "/v1/demo"), ("POST", "/v1/demo/staff"), ("GET", "/v1/demo/old-system.zip")] {
-        assert!([404, 405].contains(&client.send(method, path, Some(json!({}))).await.status.as_u16()), "{method} {path}");
+        assert_eq!(client.send(method, path, Some(json!({ "as": "coach" }))).await.status, 404, "{method} {path}");
     }
     // A cookie of the demo opens nothing here, and signing in works as it always did.
     let visit = Client::new(&main).with("cookie", "harbor-visit=x");

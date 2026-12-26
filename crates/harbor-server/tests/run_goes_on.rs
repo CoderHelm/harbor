@@ -9,10 +9,11 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use billing_help::{World, club, send, world};
-use chrono::{Days, Months};
+use chrono::{Days, Months, NaiveDate};
 use common::app;
 use harbor::app::{App, Job, Work};
 use harbor::billing::{runs, stops};
+use harbor_core::membership::What;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -48,7 +49,7 @@ async fn goes_back_during<T>(w: &World, work: impl Future<Output = T>) -> T {
 }
 
 async fn bill(w: &World, run: Uuid) {
-    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
 }
 
 async fn seen(w: &World, run: Uuid) -> Value {
@@ -85,7 +86,7 @@ async fn all_once(w: &World, run: Uuid) {
 async fn breaks(w: &World, table: &str, payer: usize, what: &str) {
     let sql = format!(
         "CREATE SEQUENCE IF NOT EXISTS public.met;
-         CREATE OR REPLACE FUNCTION public.breaks() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.account_id = '{}' THEN {what} END IF; RETURN NEW; END $$;
+         CREATE OR REPLACE FUNCTION public.breaks() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN IF NEW.account_id = '{}' THEN {what} END IF; RETURN NEW; END $$;
          CREATE OR REPLACE TRIGGER breaks BEFORE INSERT ON {table} FOR EACH ROW EXECUTE FUNCTION public.breaks();",
         w.accounts[payer]
     );
@@ -108,7 +109,7 @@ async fn billed_and_not_charged(app: &App, name: &str) -> (World, Uuid) {
     for n in 1..40 {
         let w = club(app.clone(), &format!("{name}{n}x"), &["good"]).await;
         let run = w.started().await;
-        assert!(stops::run(n, runs::bill(app, run, None)).await.is_none(), "the run ended before anybody was only billed");
+        assert!(stops::run(n, runs::bill(&crate::common::program(app).await, run, None)).await.is_none(), "the run ended before anybody was only billed");
         if states(&w, run).await == ["invoiced"] {
             return (w, run);
         }
@@ -221,40 +222,153 @@ async fn after_a_few_tries_a_person_is_told_and_one_payer_does_not_hold_up_the_m
             // The bill is there, and it is charged once by the regular work.
             let club = harbor::billing::settings::club(&mut w.pool.acquire().await.unwrap(), w.club).await.unwrap();
             for _ in 0..2 {
-                runs::held_back(&app, &club).await.unwrap();
+                runs::held_back(&crate::common::program(&app).await, &club).await.unwrap();
             }
             all_once(&w, run).await;
         }
     }
 }
 
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn whoever_was_left_out_months_ago_can_still_be_billed_for_that_month(pool: PgPool) {
-    let w = world(app(pool), &["good"]).await;
-    breaks(&w, "billing.invoice", 0, "RAISE EXCEPTION 'broken';").await;
+/// A run of this month that leaves this payer out, and nobody else.
+async fn leaves_out(w: &World, payer: usize) -> Uuid {
+    breaks(w, "billing.invoice", payer, "RAISE EXCEPTION 'broken';").await;
     let run = w.started().await;
     for _ in 1..=5 {
-        bill(&w, run).await;
+        bill(w, run).await;
     }
-    go_on(&w, run).await;
-    bill(&w, run).await;
-    assert_eq!(states(&w, run).await, ["held"]);
-    mended(&w, "billing.invoice").await;
-    // Two months go by in which nobody looks.
-    let then = billing_help::month().0 - Months::new(2);
-    sqlx::query("UPDATE billing.run SET period_start = $2, period_end = $3 WHERE id = $1")
+    go_on(w, run).await;
+    bill(w, run).await;
+    mended(w, "billing.invoice").await;
+    run
+}
+
+/// Lets months go by in which nobody looks at the run, nor at this payer. The first day of the month it is for then.
+async fn months_ago(w: &World, run: Uuid, payer: usize, months: u32) -> NaiveDate {
+    let then = billing_help::month().0 - Months::new(months);
+    sqlx::query("UPDATE billing.run SET period_start = $2, period_end = $3, created_at = created_at - make_interval(months => $4) WHERE id = $1")
         .bind(run)
         .bind(then)
         .bind(then + Months::new(1) - Days::new(1))
+        .bind(months as i32)
         .execute(&w.pool)
         .await
         .unwrap();
     sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE account_id = $1")
-        .bind(w.accounts[0])
+        .bind(w.accounts[payer])
         .bind(then - Days::new(1))
         .execute(&w.pool)
         .await
         .unwrap();
+    then
+}
+
+/// The last day of a membership was at the end of this month.
+async fn left_after(w: &World, payer: usize, month: NaiveDate) {
+    sqlx::query("UPDATE memberships.membership SET ends_on = $2, state = 'ended' WHERE account_id = $1")
+        .bind(w.accounts[payer])
+        .bind(month + Months::new(1) - Days::new(1))
+        .execute(&w.pool)
+        .await
+        .unwrap();
+}
+
+/// What the page over all clubs says about this one: how much waits there, for how many payers in each month, and whether it is
+/// among the clubs where something waits for somebody. A line, the page, the filter and the places spread over it say the same.
+async fn waits(w: &World) -> (i64, Vec<(NaiveDate, i64)>, bool) {
+    let page = w.get("/v1/billing/clubs/page").await;
+    let row = page["rows"].as_array().unwrap().iter().find(|r| r["id"] == json!(w.club)).unwrap();
+    let found = w.get("/v1/billing/clubs/page?where=waits:empty:no").await;
+    let there = found["rows"].as_array().unwrap().iter().any(|r| r["id"] == json!(w.club));
+    let count = found["rows"].as_array().unwrap().len();
+    assert_eq!(found["total"]["count"].as_u64(), Some(count as u64));
+    assert_eq!(w.get("/v1/billing/clubs/marks?where=waits:empty:no").await["marks"].as_array().map(|m| m.is_empty()), Some(count == 0));
+    let most = w.get("/v1/billing/clubs/page?sort=-waits").await["rows"][0]["waits"].as_i64();
+    assert_eq!(most, page["rows"].as_array().unwrap().iter().map(|r| r["waits"].as_i64()).max().unwrap());
+    for other in [
+        w.get(&format!("/v1/billing?club_id={}", w.club)).await,
+        w.get("/v1/billing/clubs").await.as_array().unwrap().iter().find(|c| c["club_id"] == json!(w.club)).unwrap().clone(),
+    ] {
+        assert_eq!(other["left_out"], row["left_out"]);
+    }
+    let months = row["left_out"].as_array().unwrap().iter().map(|l| (l["month"].as_str().unwrap().parse().unwrap(), l["payers"].as_i64().unwrap())).collect();
+    (row["waits"].as_i64().unwrap(), months, there)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_an_older_run_left_out_waits_for_somebody_until_they_are_billed(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app.clone(), &["good", "good"]).await;
+    club(app, "b", &["good"]).await;
+    let run = leaves_out(&w, 0).await;
+    let then = months_ago(&w, run, 0, 2).await;
+    left_after(&w, 0, then).await;
+    let newest = w.billed().await;
+    assert_eq!(seen(&w, newest).await["left_over"], 0);
+    assert_eq!(waits(&w).await, (1, vec![(then, 1)], true));
+
+    let rest = w.looked_at(then, false).await;
+    // A run that has not ended says nothing about anybody yet.
+    assert_eq!(waits(&w).await, (1, vec![(then, 1)], true));
+    w.say_start(rest).await;
+    bill(&w, rest).await;
+    assert_eq!(waits(&w).await, (0, vec![], false));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_an_older_run_left_out_waits_no_more_when_somebody_decides(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let run = leaves_out(&w, 0).await;
+    let then = months_ago(&w, run, 0, 2).await;
+    let last = then + Months::new(1) - Days::new(1);
+    left_after(&w, 0, then).await;
+    w.billed().await;
+    assert_eq!(waits(&w).await, (1, vec![(then, 1)], true));
+    billing_help::change(&w, 0, then, What::FreeDays { until: last }).await;
+    assert_eq!(waits(&w).await, (0, vec![], false));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payer_whom_two_runs_left_out_is_one_payer(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    let older = leaves_out(&w, 0).await;
+    months_ago(&w, older, 0, 1).await;
+    let newest = leaves_out(&w, 0).await;
+    let this = billing_help::month().0;
+    assert_eq!((states(&w, older).await[0].as_str(), states(&w, newest).await[0].as_str()), ("held", "held"));
+    assert_eq!(seen(&w, newest).await["left_over"], 1);
+    assert_eq!(waits(&w).await, (1, vec![(this, 1)], true));
+
+    // Somebody else whom only an older run left out comes on top.
+    let long_ago = Uuid::now_v7();
+    sqlx::query("INSERT INTO billing.run SELECT (jsonb_populate_record(r, jsonb_build_object('id', $2::uuid))).* FROM billing.run r WHERE r.id = $1")
+        .bind(newest)
+        .bind(long_ago)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO billing.run_item SELECT (jsonb_populate_record(i, jsonb_build_object('id', gen_random_uuid(), 'run_id', $2::uuid, 'account_id', $4::uuid, 'memberships', jsonb_build_array($5::uuid)))).*
+         FROM billing.run_item i WHERE i.run_id = $1 AND i.account_id = $3",
+    )
+    .bind(newest)
+    .bind(long_ago)
+    .bind(w.accounts[0])
+    .bind(w.accounts[1])
+    .bind(billing_help::membership(&w, 1).await)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    let then = months_ago(&w, long_ago, 1, 3).await;
+    assert_eq!(waits(&w).await, (2, vec![(this, 1), (then, 1)], true));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_was_left_out_months_ago_can_still_be_billed_for_that_month(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let run = leaves_out(&w, 0).await;
+    assert_eq!(states(&w, run).await, ["held"]);
+    let then = months_ago(&w, run, 0, 2).await;
 
     let billing = format!("/v1/billing?club_id={}", w.club);
     let preview = |month| json!({ "club_id": w.club, "month": month, "compare": false });
@@ -289,10 +403,12 @@ async fn the_regular_work_goes_on_where_a_server_died(pool: PgPool) {
     for n in [1, 4, 6] {
         let w = club(app.clone(), &format!("d{n}x"), &["good", "good", "good"]).await;
         let run = w.started().await;
-        assert!(stops::run(n, runs::bill(&app, run, None)).await.is_none(), "stop {n}");
+        assert!(stops::run(n, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none(), "stop {n}");
         // Two servers look at the same moment.
         let (a, b) = (server(&app), server(&app));
-        let (a, b) = tokio::join!(a.run(Job::Follow, None), b.run(Job::Follow, None));
+        let (a, b) = tokio::join!(async { crate::common::program(&a).await.run(Job::Follow, None).await }, async {
+            crate::common::program(&b).await.run(Job::Follow, None).await
+        });
         a.unwrap();
         b.unwrap();
         ends_or_asks(&w, run).await;
@@ -315,7 +431,7 @@ async fn ends_or_asks(w: &World, run: Uuid) {
         .execute(&w.pool)
         .await
         .unwrap();
-    server(&w.app).run(Job::Follow, None).await.unwrap();
+    crate::common::program(&server(&w.app)).await.run(Job::Follow, None).await.unwrap();
     ends(w, run).await;
 }
 
@@ -423,7 +539,7 @@ async fn a_run_that_stops_the_server_each_time_waits_for_a_person(pool: PgPool) 
     let w = world(app.clone(), &["good", "good"]).await;
     let run = w.started().await;
     for _ in 0..5 {
-        assert!(stops::run(1, runs::bill(&app, run, None)).await.is_none());
+        assert!(stops::run(1, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none());
     }
     assert_eq!(seen(&w, run).await["state"], "running");
     bill(&w, run).await;

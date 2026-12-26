@@ -10,12 +10,12 @@ also: waiver contract form template release liability consent agreement text
 
 From then on Harbor asks everybody it is meant for, and shows who has not signed.
 
-1. Open **Members**, **Documents**, **Texts**.
+1. Open **Members**, **Signatures**, **Texts**.
 2. Press **Write a text**, or open one that is there.
 3. Press **Save draft**, then **Publish**. A published text is never changed. If you change it later, it becomes the next version.
 4. Open **Who signs what** and press **Require a signature**.
 5. Choose the text, the ages, the plan and how often.
-6. If somebody should not come in without it, tick **Required to check in**. The desk then says **Ask first**.
+6. If somebody should not come in without it, tick **Required to check in**. The desk then says **Check first**.
 7. Press **Require it**.
 
 > [!NOTE]

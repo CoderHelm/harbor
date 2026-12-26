@@ -142,9 +142,12 @@ async fn patterns_carry_on_after_a_stop_and_never_make_a_session_twice(pool: PgP
     // A week goes by: the last seven days were never made.
     t.sql("DELETE FROM bookings.session WHERE pattern_date > current_date + 7; UPDATE bookings.pattern SET made_through = current_date + 7").await.unwrap();
     let left = t.number("SELECT count(*) FROM bookings.session").await;
-    assert!(!patterns::extend_all(&t.app, Some(Instant::now() - Time::from_secs(1))).await.unwrap(), "no time left, so it says it is not done");
+    assert!(
+        !patterns::extend_all(&crate::common::program(&t.app).await, Some(Instant::now() - Time::from_secs(1))).await.unwrap(),
+        "no time left, so it says it is not done"
+    );
     assert_eq!(t.number("SELECT count(*) FROM bookings.session").await, left);
-    let runs = (0..4).map(|_| t.app.run(Job::Schedule, None));
+    let runs = (0..4).map(|_| async { crate::common::program(&t.app).await.run(Job::Schedule, None).await });
     for run in futures_util::future::join_all(runs).await {
         run.unwrap();
     }
@@ -177,7 +180,7 @@ async fn a_date_a_pattern_cannot_fill_is_told_and_filled_when_it_can_be(pool: Pg
     for s in [&other, &busy] {
         t.made(&format!("/v1/schedule/sessions/{}/cancel", id(s)), json!({ "reason": "Not needed" })).await;
     }
-    t.app.run(Job::Schedule, None).await.unwrap();
+    crate::common::program(&t.app).await.run(Job::Schedule, None).await.unwrap();
     let listed = t.get(&format!("/v1/schedule/patterns?club_id={}", t.club)).await;
     assert_eq!(listed[0]["gaps"].as_array().unwrap().len(), 1, "the room is free now, and only the instructor is missing");
 }
@@ -210,7 +213,7 @@ async fn a_change_to_a_pattern_leaves_alone_what_was_changed_by_hand(pool: PgPoo
 
     let ended = t.made(&format!("{path}/end"), json!({ "last_day": today() + chrono::Duration::days(3), "reason": "Low season" })).await;
     assert_eq!(ended["cancelled"], 2);
-    t.app.run(Job::Schedule, None).await.unwrap();
+    crate::common::program(&t.app).await.run(Job::Schedule, None).await.unwrap();
     assert_eq!(t.number("SELECT count(*) FROM bookings.session WHERE state <> 'cancelled'").await, 2);
 }
 
@@ -309,7 +312,7 @@ async fn a_qualification_is_warned_of_before_and_needs_a_reason_after(pool: PgPo
     assert!(t.refused(path, on(11, Value::Null), 422).await.contains("runs out on"));
 
     for _ in 0..2 {
-        t.app.run(Job::Schedule, None).await.unwrap();
+        crate::common::program(&t.app).await.run(Job::Schedule, None).await.unwrap();
     }
     assert_eq!(t.events("instructor.qualification_expiring").await.len(), 1, "warned once");
     assert_eq!(t.get("/v1/instructors/exceptions").await, json!([]));
@@ -526,7 +529,7 @@ async fn a_schedule_kept_elsewhere_is_copied_quietly_and_then_carried_on_here(po
     assert_eq!(t.number("SELECT count(*) FROM platform.outbox_event WHERE type ~ '^(booking|session|pattern)'").await, 0, "nobody is told of a copy");
 
     // It is changed where it is kept, and Harbor makes nothing of its own.
-    t.app.run(Job::Schedule, None).await.unwrap();
+    crate::common::program(&t.app).await.run(Job::Schedule, None).await.unwrap();
     assert_eq!(t.number("SELECT count(*) FROM bookings.session").await, 1);
     let r1 = t.change("PATCH", &path, &copy["version"], json!({ "minutes": 45 })).await;
     assert_eq!((r1.status.as_u16(), r1.body["detail"].clone()), (409, json!("This class is still kept in old. Change it there.")));

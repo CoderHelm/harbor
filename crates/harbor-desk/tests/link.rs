@@ -119,6 +119,7 @@ async fn place(pool: PgPool) -> Place {
         directory: None,
         may_call: Arc::default(),
         address: None,
+        asking: Default::default(),
         place: None,
         team: None,
     };

@@ -13,7 +13,7 @@ export const useKinds = () => useQuery({ queryKey: ["message-kinds"], queryFn: (
 /** How it goes, in a few words. */
 export const howOf = (k: Kind) => (!k.switched_on ? "Off" : [k.email && "Email", k.sms && "text"].filter(Boolean).join(" and ").replace(/^t/, "T"));
 
-/** Every message there is, on or off, in the order of a membership's life. */
+/** Every message that can go, on or off, in the order of a membership's life. One that nothing sets off yet is left out. */
 export function Kinds() {
   const all = useKinds();
   const [text, setText] = useState("");
@@ -29,7 +29,7 @@ export function Kinds() {
         <select aria-label="Which" value={show} onChange={(e) => setShow(e.target.value)}><option value="">All</option><option value="on">On</option><option value="off">Off</option></select>
       </Search>
       {!rows.length && <Empty title="No messages match" action={<Button onClick={() => { setText(""); setShow(""); }}>Show all</Button>} />}
-      {groups.map((g) => (
+      <div className="even">{groups.map((g) => (
         <Section key={g} title={g}>
           <List label={g} first="Message" rows={rows.filter((k) => k.group === g)} id={(k) => k.kind} name={(k) => k.name} to={(k) => `/messages/texts/${k.kind}`}
             sub={(k) => (k.own && k.event ? eventWords(k.event) : k.when)}
@@ -39,7 +39,7 @@ export function Kinds() {
               { name: "Last 30 days", right: true, cell: (k) => <>{k.sent_30_days > 0 && count(k.sent_30_days)}{k.failed_30_days > 0 && <small><Problem>{count(k.failed_30_days)} not delivered</Problem></small>}</> },
             ]} />
         </Section>
-      ))}
+      ))}</div>
       <Before kinds={["message"]}>Older messages from Website</Before>
     </>
   );

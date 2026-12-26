@@ -190,7 +190,7 @@ test("a picture opens larger and closes", async ({ page }) => {
 });
 
 test("on paper only the page is left", async ({ page }) => {
-  await page.goto("/docs/how-a-move-goes/");
+  await page.goto("/docs/moving/");
   await page.emulateMedia({ media: "print" });
   for (const gone of [".bar", ".side", ".end", ".turn"]) await expect(page.locator(gone)).toBeHidden();
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();

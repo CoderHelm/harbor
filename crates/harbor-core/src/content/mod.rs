@@ -78,8 +78,6 @@ pub enum FieldType {
     Images,
     /// Rows with fields of their own.
     Lines,
-    /// The end of a web address.
-    Slug,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]

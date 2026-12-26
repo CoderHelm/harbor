@@ -16,6 +16,8 @@ import { allow, arn, assumedBy, iam, NAME, policy, ref, s3, sub, tags, when } fr
 
 /** Only on a server with many teams. Elsewhere it is not part of the policy at all. */
 export const ifMany = (statement) => when("HoldsMany", statement);
+/** Only the program that deletes a team for good. A role that something puts on keeps its own name here. */
+export const isKeeper = { Condition: { ArnEquals: { "aws:PrincipalArn": sub(iam(`role/${NAME}-keeper`)) } } };
 /** What makes and looks after a team's own pool of accounts. Each pool carries the install's tag. */
 export const POOLS = ["cognito-idp:SetUserPoolMfaConfig", "cognito-idp:CreateUserPoolDomain", "cognito-idp:ListUserPoolClients", "cognito-idp:CreateUserPoolClient", "cognito-idp:CreateManagedLoginBranding", "cognito-idp:DeleteUserPoolDomain", "cognito-idp:DeleteUserPool"];
 export const PEOPLE = ["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"];
@@ -48,6 +50,8 @@ export function access() {
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", "secret:rds!cluster-*")),
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", `secret:${NAME}-payments-*`)),
     allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-migrate`)),
+    allow("lambda:GetAccountSettings", "*"),
+    allow(["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"], arn("lambda", `function:${NAME}-api`)),
     allow(["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"], [arn("ssm", `parameter/${NAME}/directory`), arn("ssm", `parameter/${NAME}/directory/*`)]),
     allow(["kms:Encrypt", "kms:Decrypt"], arn("kms", "key/*"), { Condition: { StringEquals: { "kms:ViaService": sub("ssm.${AWS::Region}.amazonaws.com") } } }),
     allow(["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"], arn("cognito-idp", "userpool/*"), { Condition: tagged }),
@@ -57,7 +61,7 @@ export function access() {
     ifMany(allow("rds-db:connect", arn("rds-db", "dbuser:*/harbor_team_*"))),
     ifMany(allow("sts:AssumeRole", iam(`role/${NAME}-team-files`))),
     ifMany(allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))),
-    ifMany(allow("s3:BypassGovernanceRetention", s3("kept", "/kept/*"))),
+    ifMany(allow("s3:BypassGovernanceRetention", s3("kept", "/kept/*"), isKeeper)),
     ...makesPools().map(ifMany),
   );
 
@@ -74,6 +78,7 @@ export function access() {
     allow(["logs:DescribeLogGroups", "logs:CreateLogDelivery", "logs:GetLogDelivery", "logs:UpdateLogDelivery", "logs:DeleteLogDelivery", "logs:ListLogDeliveries", "logs:PutResourcePolicy", "logs:DescribeResourcePolicies"], "*"),
     allow(["cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:TagResource", "cloudwatch:UntagResource", "cloudwatch:ListTagsForResource"], arn("cloudwatch", `alarm:${NAME}-*`)),
     allow("cloudwatch:DescribeAlarms", "*"),
+    allow(["cloudwatch:GetDashboard", "cloudwatch:PutDashboard", "cloudwatch:DeleteDashboards"], iam(`dashboard/${NAME}`).replace(":iam:", ":cloudwatch:")),
     allow(["rds:*"], ["cluster:", "db:", "subgrp:", "cluster-snapshot:"].map((k) => own("rds", k))),
     allow("rds:Describe*", "*"),
     // It can make the secret for payment keys, and cannot read what is put in it.

@@ -28,7 +28,7 @@ Harbor is where a club keeps its members, sells and changes memberships, plans c
 
 ## Costs
 
-Harbor is free, and there is no charge for each member. You pay for the servers it runs on. In your own AWS account the fixed parts come to about $53 a month, and use comes on top. [AWS costs](../costs.md) has the sums.
+Harbor is free, and there is no charge for each member. You pay for the servers it runs on. In your own AWS account the fixed parts come to about $56 a month, and use comes on top. [AWS costs](../costs.md) has the sums.
 
 ## Requirements
 
@@ -43,5 +43,5 @@ Your people, families, plans, memberships, balances and notes come out again as 
 ## Next steps
 
 - [Try the demo](look-around.md)
-- [How migration works](../how-a-move-goes.md)
+- [How migration works](../moving/README.md)
 - [Self hosted or hosted](your-account-or-ours.md)

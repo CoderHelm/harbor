@@ -234,9 +234,15 @@ async fn send_image(v: &mut Visitor) -> String {
     id
 }
 
-/// Writes news and publishes it, from a day on or at once, and gives its id.
-async fn tell(v: &mut Visitor, values: Value, on: Option<chrono::NaiveDate>) -> String {
-    let r = v.post("/v1/content", json!({ "kind": "news", "values": values })).await;
+/// What a team says about its first club, with an image.
+async fn about(v: &mut Visitor, image: &str) -> Value {
+    let club = v.get("/v1/clubs").await.body[0]["id"].clone();
+    json!({ "name": "Harbour", "clubs": [club], "image": image })
+}
+
+/// Writes something nobody has to approve and publishes it, from a day on or at once, and gives its id.
+async fn tell(v: &mut Visitor, kind: &str, values: Value, on: Option<chrono::NaiveDate>) -> String {
+    let r = v.post("/v1/content", json!({ "kind": kind, "values": values })).await;
     assert!(r.status.is_success(), "{}", r.body);
     let id = r.body["id"].as_str().unwrap().to_string();
     let draft = v.get(&format!("/v1/content/{id}")).await.body["draft"]["version"].clone();
@@ -286,6 +292,11 @@ async fn somebody_makes_a_team_and_is_in_it(pool: PgPool) {
         assert_eq!((r.status.as_u16(), &r.body["field"]), (422, &json!(field)), "{}", r.body);
     }
     let r = v.post("/v1/hosting/teams", json!({ "name": "Tidewater", "country": "NL", "address": "tidewater", "your_name": "Ada Moss", "agreed": true })).await;
+    // The answer may be lost on the way. Pressing again leads to the same team, and does not say that somebody has the address.
+    let second =
+        v.post("/v1/hosting/teams", json!({ "name": "Tidewater", "country": "NL", "address": "tidewater", "your_name": "Ada Moss", "agreed": true })).await;
+    assert_eq!((second.status.as_u16(), &second.body["id"]), (201, &r.body["id"]), "{}", second.body);
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.team").fetch_one(&s.main.pool).await.unwrap(), 1);
     assert_eq!((r.status.as_u16(), &r.body["state"], &r.body["host"]), (201, &json!("open"), &json!("tidewater.app.example.com")), "{}", r.body);
     let id = r.body["id"].as_str().unwrap().to_string();
     // The address is taken now, and so is one that looks like it.
@@ -404,7 +415,7 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
     let s = Server::new(pool).await;
     let a = s.team("tidewater", "ada@example.com").await;
     let b = s.team("saltmarsh", "ben@example.com").await;
-    let all: Vec<String> = auth::PERMISSIONS.iter().map(|p| p.to_string()).collect();
+    let all: Vec<String> = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect();
     let key = auth::create_key(&s.app("tidewater").await.pool, "everything", &all).await.unwrap();
 
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
@@ -421,6 +432,16 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
         v.extra = vec![("if-match".into(), "\"1\"".into())];
     }
     by_key.extra.push(("x-api-key".into(), key));
+    // Nobody changes roles here the way a visitor of the demo does, not even an owner of the team.
+    let mut owner = s.visitor();
+    owner.jars.insert(format!("tidewater.{BASE}"), a.cookies_of("tidewater"));
+    for v in [&mut owner, &mut session, &mut by_key] {
+        for team in ["tidewater", "saltmarsh"] {
+            for path in ["/v1/demo", "/v1/demo/staff"] {
+                assert_eq!(v.at(team).post(path, json!({ "as": "administrator" })).await.status, 404, "{path} at {team}");
+            }
+        }
+    }
     let before = everything(&s.app("saltmarsh").await.pool).await;
     let mut asked = 0;
     for (name, asks, body) in routes::all() {
@@ -434,7 +455,7 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
         for v in [&mut session, &mut by_key] {
             let r = v.at("saltmarsh").send(method, &path, body.clone()).await;
             if closed {
-                assert_eq!(r.status, 403, "{name}: {}", r.body);
+                assert_eq!(r.status, 404, "{name}: {}", r.body);
             } else if asks == ItsOwnKey {
                 assert_eq!(r.status, 401, "{name}: {}", r.body);
             } else {
@@ -454,6 +475,13 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
     session.jars.insert(format!("tidewater.{BASE}"), a.cookies_of("tidewater"));
     assert_eq!(session.at("tidewater").get("/v1/people").await.status, 200);
     assert_eq!(by_key.at("tidewater").get("/v1/people").await.status, 200);
+    // Members and other websites have no address in it, whoever asks.
+    for (method, path) in common::closed(NOBODY.parse().unwrap()) {
+        for v in [&mut session, &mut by_key] {
+            let r = v.at("tidewater").send(&method, &path, (method != "GET").then(|| json!({ "email": "ada@example.com" }))).await;
+            assert_eq!(r.status, 404, "{method} {path}: {}", r.body);
+        }
+    }
     drop(b);
     s.end().await;
 }
@@ -586,7 +614,8 @@ async fn what_a_team_publishes_is_shown_only_at_its_own_address(pool: PgPool) {
     let asked = a.at("tidewater").post("/v1/content/images", json!({ "name": "pool.png", "size": png().len(), "alt": "The pool" })).await.body;
     assert_eq!(b.at("saltmarsh").send_bytes("PUT", asked["url"].as_str().unwrap(), png()).await.status, 404);
     let image = send_image(&mut a).await;
-    let news = tell(&mut a, json!({ "title": "New pool", "summary": "It is wet.", "image": image }), None).await;
+    let says = about(&mut a, &image).await;
+    let record = tell(&mut a, "club_details", says, None).await;
     let open = format!("/v1/published/images/{image}/320");
     let mut guest = s.visitor();
     let seen = guest.at("tidewater").get(&open).await;
@@ -594,12 +623,13 @@ async fn what_a_team_publishes_is_shown_only_at_its_own_address(pool: PgPool) {
     for host in ["saltmarsh", BASE, "nobody"] {
         assert_eq!(guest.at(host).get(&open).await.status, 404, "{host}");
     }
-    for path in [format!("/v1/content/{news}"), format!("/v1/content/{news}/history"), format!("/v1/content/images/{image}/320")] {
+    for path in [format!("/v1/content/{record}"), format!("/v1/content/{record}/history"), format!("/v1/content/images/{image}/320")] {
         assert_eq!(a.get(&path).await.status, 200, "{path}");
         assert_eq!(b.get(&path).await.status, 404, "{path}");
     }
-    // Nor can another team put it into news of its own.
-    let r = b.post("/v1/content", json!({ "kind": "news", "values": { "title": "Ours", "summary": "Not so.", "image": image } })).await;
+    // Nor can another team put it into a record of its own.
+    let says = about(&mut b, &image).await;
+    let r = b.post("/v1/content", json!({ "kind": "club_details", "values": says })).await;
     if r.status.is_success() {
         let id = r.body["id"].as_str().unwrap().to_string();
         let draft = b.get(&format!("/v1/content/{id}")).await.body["draft"]["version"].clone();
@@ -615,8 +645,11 @@ async fn what_a_team_publishes_is_shown_only_at_its_own_address(pool: PgPool) {
 
     // The hourly work of each team says when its own day has come.
     let later = chrono::Utc::now().date_naive() + chrono::Days::new(20);
+    for app in [&of_a, &of_b] {
+        sqlx::query("UPDATE catalog.kind SET ended = false WHERE code = 'form'").execute(&app.pool).await.unwrap();
+    }
     for v in [&mut a, &mut b] {
-        tell(v, json!({ "title": "Summer", "summary": "It is warm." }), Some(later)).await;
+        tell(v, "form", json!({ "name": "Summer", "questions": [{ "question": "Can you swim?", "answer": "yes_no" }] }), Some(later)).await;
     }
     let begun = async |app: &App| {
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.outbox_event WHERE type = 'content.in_effect'").fetch_one(&app.pool).await.unwrap()
@@ -1147,7 +1180,7 @@ async fn an_install_for_one_team_has_none_of_it(pool: PgPool) {
     let app = common::app(pool);
     let client = Client::new(&app).with("x-harbor-request", "1");
     for (method, path) in [("POST", "/v1/hosting/links"), ("GET", "/v1/hosting/session"), ("POST", "/v1/hosting/teams")] {
-        assert!([404, 405].contains(&client.send(method, path, Some(json!({}))).await.status.as_u16()), "{method} {path}");
+        assert_eq!(client.send(method, path, Some(json!({}))).await.status, 404, "{method} {path}");
     }
     assert!(client.get("/v1/session/options").await.body["team"].is_null());
     let admin = common::with_key(&app, &["settings.manage"]).await;
@@ -1606,7 +1639,8 @@ async fn one_team_is_put_back_and_the_others_are_not_touched(pool: PgPool) {
     let then = s.app("tidewater").await;
     then.files.put("photos/a.webp", b"a picture".to_vec()).await.unwrap();
     let image = send_image(a.at("tidewater")).await;
-    tell(&mut a, json!({ "title": "New pool", "summary": "It is wet.", "image": image }), None).await;
+    let says = about(&mut a, &image).await;
+    tell(&mut a, "club_details", says, None).await;
     let shown = format!("/v1/published/images/{image}/320");
     let looks = s.visitor().at("tidewater").get(&shown).await.bytes;
     // Somebody whose place among the staff ends after the copy.
@@ -1686,6 +1720,55 @@ async fn one_team_is_put_back_and_the_others_are_not_touched(pool: PgPool) {
         sqlx::query_as("SELECT count(*) FROM platform.team_database WHERE state IN ('kept', 'loading', 'ending')").fetch_one(&s.main.pool).await.unwrap();
     assert_eq!(left, 0);
     assert_eq!(last_names(&s.app("tidewater").await).await, ["Wrong"]);
+    s.end().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_old_copy_gives_nobody_a_region_back(pool: PgPool) {
+    let s = Server::new(pool).await;
+    s.team("tidewater", "ada@example.com").await;
+    s.team("saltmarsh", "ben@example.com").await;
+    let then = s.app("tidewater").await;
+    let [north, south, pier, east, omar, maya] = [0; 6].map(|_| Uuid::now_v7());
+    let club = "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, $2, 'America/New_York', 'USD', 'US')";
+    for (id, name) in [(north, "Tidewater North"), (south, "Tidewater South")] {
+        sqlx::query(club).bind(id).bind(name).execute(&then.pool).await.unwrap();
+    }
+    for (id, name) in [(omar, "omar"), (maya, "maya")] {
+        let sql = "INSERT INTO platform.staff_user (id, email, name) VALUES ($1, $2 || '@example.com', $2)";
+        sqlx::query(sql).bind(id).bind(name).execute(&then.pool).await.unwrap();
+    }
+    sqlx::query("INSERT INTO platform.region (id, name) VALUES ($1, 'East')").bind(east).execute(&then.pool).await.unwrap();
+    let into = "INSERT INTO platform.club_region (club_id, region_id) VALUES ($1, $2)";
+    for id in [north, south] {
+        sqlx::query(into).bind(id).bind(east).execute(&then.pool).await.unwrap();
+    }
+    for id in [omar, maya] {
+        sqlx::query("INSERT INTO platform.role_over (staff_user_id, role_id, region_id) SELECT $1, id, $2 FROM platform.role WHERE name = 'Front desk'")
+            .bind(id)
+            .bind(east)
+            .execute(&then.pool)
+            .await
+            .unwrap();
+    }
+    s.teams.copy_all(None).await.unwrap();
+
+    // Since then Omar lost the role, South left the region, and a new club came into it.
+    sqlx::query("DELETE FROM platform.role_over WHERE staff_user_id = $1").bind(omar).execute(&then.pool).await.unwrap();
+    sqlx::query("DELETE FROM platform.club_region WHERE club_id = $1").bind(south).execute(&then.pool).await.unwrap();
+    sqlx::query(club).bind(pier).bind("Tidewater Pier").execute(&then.pool).await.unwrap();
+    sqlx::query(into).bind(pier).bind(east).execute(&then.pool).await.unwrap();
+    let copy = copies_of(&s, "tidewater").await.0[0].id.to_string();
+    let done = put_back(&s, "tidewater", &copy).await;
+    assert_eq!((done.state.as_str(), &done.problem), ("done", &None));
+    let now = s.app("tidewater").await;
+    let clubs: Vec<String> = sqlx::query_scalar("SELECT name FROM platform.club ORDER BY 1").fetch_all(&now.pool).await.unwrap();
+    assert_eq!(clubs, ["Tidewater North", "Tidewater South"], "the clubs are those of the copy");
+    let held: Vec<(Uuid, Vec<Uuid>)> =
+        sqlx::query_as("SELECT staff_user_id, clubs FROM platform.staff_role WHERE region_id IS NOT NULL").fetch_all(&now.pool).await.unwrap();
+    assert_eq!(held, [(maya, vec![north])], "and the rights are those of now");
+    let theirs: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.region").fetch_one(&s.app("saltmarsh").await.pool).await.unwrap();
+    assert_eq!(theirs, 0);
     s.end().await;
 }
 

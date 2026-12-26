@@ -1,22 +1,24 @@
 //! Who is at a billing run, and how often it was tried. A run that did not reach its end is taken up
 //! again by the regular work, and waits for a person after a few tries that came no further.
 
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
 use serde::Serialize;
 use serde_json::json;
-use sqlx::{Connection, PgConnection};
+use sqlx::{Connection, FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::fees::{self, Which};
+use super::fees::{self, KEY, Which};
 use super::harbor;
-use super::owed::{Since, owed};
+use super::owed::owe;
 use crate::app::App;
 use crate::change::event;
-use crate::db::lock_key;
+use crate::db::{fixed, lock_key};
 use crate::error::{BUSY, Error, Result};
+use crate::zones::UNSURE;
 
 /// So often Harbor tries by itself.
 pub(super) const MOST: i32 = 5;
@@ -50,6 +52,7 @@ pub(super) fn words(e: &Error) -> &'static str {
     }
     match e {
         Error::Told(p) if p.detail == BUSY => "Somebody else was changing the same thing for too long.",
+        Error::Told(p) if p.kind == UNSURE => "Harbor and its database do not agree on the clock of this club, so nothing is billed until they do.",
         _ => "Something went wrong in Harbor, and its log says what.",
     }
 }
@@ -185,35 +188,95 @@ pub struct LeftOutOfRun {
     pub payers: i64,
 }
 
-/// Each membership is with the newest run that left it out. Whoever was billed since, or owes nothing for these days any more, is not here.
-pub(super) async fn left_out(db: &mut PgConnection, club: Uuid) -> Result<Vec<LeftOutOfRun>> {
-    let runs: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
-        "SELECT r.id, r.period_start FROM billing.run r WHERE r.club_id = $1 AND r.kind = 'bill' AND r.state = 'done'
-           AND EXISTS (SELECT 1 FROM billing.run_item i WHERE i.run_id = r.id AND i.state = 'held' AND i.tries > 0) ORDER BY r.period_start DESC, r.finished_at DESC, r.id",
-    )
-    .bind(club)
-    .fetch_all(&mut *db)
-    .await?;
-    let mut out = Vec::new();
-    let mut seen: HashSet<Uuid> = HashSet::new();
-    for (run_id, month) in runs {
-        let items: Vec<(Uuid, Vec<Uuid>, Vec<Uuid>)> = sqlx::query_as(
-            "SELECT account_id, memberships, ARRAY(SELECT (l ->> 'booking_id')::uuid FROM jsonb_array_elements(lines) l WHERE l ->> 'booking_id' IS NOT NULL)
-             FROM billing.run_item WHERE run_id = $1 AND state = 'held' AND tries > 0",
-        )
-        .bind(run_id)
-        .fetch_all(&mut *db)
-        .await?;
-        let memberships: Vec<Uuid> = items.iter().flat_map(|i| &i.1).copied().filter(|m| !seen.contains(m)).collect();
-        let bookings: Vec<Uuid> = items.iter().flat_map(|i| &i.2).copied().filter(|b| !seen.contains(b)).collect();
-        seen.extend(memberships.iter().chain(&bookings));
-        let owes = owed(db, club, month, Since::LastBilled, Some(&memberships)).await?;
-        let mut open: HashSet<Uuid> = owes.iter().filter(|o| o.amount() != 0).map(|o| o.membership_id).collect();
-        open.extend(fees::open(db, club, Which { bookings: Some(&bookings), ..Which::default() }).await?.iter().map(|f| f.booking_id));
-        let payers: HashSet<Uuid> = items.iter().filter(|i| i.1.iter().chain(&i.2).any(|x| open.contains(x))).map(|i| i.0).collect();
-        if !payers.is_empty() {
-            out.push(LeftOutOfRun { run_id, month, payers: payers.len() as i64 });
+/// What the runs of one club left out and is still open.
+#[derive(Default)]
+pub(super) struct StillOpen {
+    /// The newest month first.
+    pub runs: Vec<LeftOutOfRun>,
+    /// Payers among them whom the newest run does not count, each once.
+    pub older: i64,
+}
+
+#[derive(FromRow)]
+struct Held {
+    club_id: Uuid,
+    run_id: Uuid,
+    month: NaiveDate,
+    account_id: Uuid,
+    memberships: Vec<Uuid>,
+    bookings: Vec<Uuid>,
+}
+
+/// Whoever a run left out, by club, until they are billed or owe nothing for these days any more. This decides who is named, who
+/// is counted and which clubs are found, so that all three say the same.
+///
+/// Each membership is with the newest run that left it out. The question skips payers whose days were billed since, which are
+/// nearly all of them. What the others still owe is worked out the way a run does it.
+pub(super) async fn still_open(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<HashMap<Uuid, StillOpen>> {
+    let sql = format!(
+        "SELECT r.club_id, r.id AS run_id, r.period_start AS month, i.account_id, i.memberships, ARRAY(SELECT (l ->> 'booking_id')::uuid FROM jsonb_array_elements(i.lines) l WHERE l ->> 'booking_id' IS NOT NULL) AS bookings
+         FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id
+         WHERE i.state = 'held' AND i.tries > 0 AND r.kind = 'bill' AND r.state = 'done' AND ($1::uuid[] IS NULL OR r.club_id = ANY($1))
+           AND (EXISTS (SELECT 1 FROM memberships.membership m WHERE m.id = ANY(i.memberships) AND (m.billed_through IS NULL OR m.billed_through + 1 < r.period_start + interval '1 month'
+               OR EXISTS (SELECT 1 FROM memberships.membership_addon WHERE membership_id = m.id)
+               OR EXISTS (SELECT 1 FROM memberships.membership_change WHERE membership_id = m.id AND kind IN ('buy_out', 'add_addon'))))
+             OR EXISTS (SELECT 1 FROM jsonb_array_elements(i.lines) l WHERE l ->> 'booking_id' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = '{KEY}' || (l ->> 'booking_id'))))
+         ORDER BY r.club_id, r.period_start DESC, r.finished_at DESC, r.id"
+    );
+    let held: Vec<Held> = sqlx::query_as(fixed(sql)).bind(clubs).fetch_all(&mut *db).await?;
+    if held.is_empty() {
+        return Ok(HashMap::new());
+    }
+    // The newest run that left something out at a club has it, and older ones do not.
+    let mut with: HashMap<(Uuid, Uuid), Uuid> = HashMap::new();
+    let (mut days, mut fees) = (Vec::new(), Vec::new());
+    for h in &held {
+        for (all, of_days) in [(&h.memberships, true), (&h.bookings, false)] {
+            for id in all {
+                if let Entry::Vacant(e) = with.entry((h.club_id, *id)) {
+                    e.insert(h.run_id);
+                    if of_days { days.push((h.club_id, h.month, *id)) } else { fees.push(*id) }
+                }
+            }
         }
     }
+    let owe = owe(db, &days).await?;
+    let mut open: HashSet<(Uuid, Uuid)> = days.iter().zip(owe).filter(|(_, owes)| *owes).map(|(d, _)| (d.0, d.2)).collect();
+    if !fees.is_empty() {
+        open.extend(fees::open(db, None::<Uuid>, Which { bookings: Some(&fees), ..Which::default() }).await?.iter().map(|f| (f.club_id, f.booking_id)));
+    }
+
+    let sql = "SELECT DISTINCT ON (club_id) club_id, left_who FROM billing.run WHERE kind = 'bill' AND state <> 'dropped' AND club_id = ANY($1) ORDER BY club_id, created_at DESC, id DESC";
+    let clubs: Vec<Uuid> = open.iter().map(|o| o.0).collect::<HashSet<_>>().into_iter().collect();
+    let newest: HashMap<Uuid, Vec<Uuid>> = sqlx::query_as::<_, (Uuid, Vec<Uuid>)>(sql).bind(clubs).fetch_all(&mut *db).await?.into_iter().collect();
+    let mut out: HashMap<Uuid, StillOpen> = HashMap::new();
+    let mut named = HashSet::new();
+    // Whether the newest run counts them, for each payer.
+    let mut payers: HashMap<(Uuid, Uuid), bool> = HashMap::new();
+    for h in &held {
+        let is_open = |id: &&Uuid| open.contains(&(h.club_id, **id)) && with.get(&(h.club_id, **id)) == Some(&h.run_id);
+        let mine: Vec<&Uuid> = h.memberships.iter().chain(&h.bookings).filter(is_open).collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let counted = newest.get(&h.club_id).is_some_and(|who| who.contains(&h.account_id) || mine.iter().any(|id| who.contains(id)));
+        *payers.entry((h.club_id, h.account_id)).or_default() |= counted;
+        if !named.insert((h.run_id, h.account_id)) {
+            continue;
+        }
+        let club = out.entry(h.club_id).or_default();
+        match club.runs.last_mut().filter(|l| l.run_id == h.run_id) {
+            Some(run) => run.payers += 1,
+            None => club.runs.push(LeftOutOfRun { run_id: h.run_id, month: h.month, payers: 1 }),
+        }
+    }
+    for ((club, _), counted) in payers {
+        out.entry(club).or_default().older += i64::from(!counted);
+    }
     Ok(out)
+}
+
+/// The same for one club.
+pub(super) async fn left_out(db: &mut PgConnection, club: Uuid) -> Result<Vec<LeftOutOfRun>> {
+    Ok(still_open(db, Some(&[club])).await?.remove(&club).unwrap_or_default().runs)
 }

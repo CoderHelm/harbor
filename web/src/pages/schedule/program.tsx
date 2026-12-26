@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import api, { Failure, type Schemas } from "../../api";
+import { useOnly } from "../../club";
 import { age, date, many } from "../../format";
 import { useMay } from "../../session";
 import { Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Menu, Page, PersonField, Problem, Section, type Someone, TextButton } from "../../ui";
@@ -20,6 +21,8 @@ type Doing = { what: "enrol" | "edit" | "part" | "when" | "cancel" | "team" | "g
 export function Program() {
   const { id = "" } = useParams();
   const q = useQuery({ queryKey: ["schedule", "program", id], queryFn: () => ask(api.GET("/v1/programs/{id}", { params: { path: { id } } })) });
+  const go = useNavigate();
+  useOnly(q.data?.season.club_id ?? "", () => go("/programs"));
   const [doing, setDoing] = useState<Doing>();
   const writes = useMay("schedule.write"), books = useMay("bookings.write");
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such program" action={<LinkButton to="/programs">Go to programs</LinkButton>} /></Page>;

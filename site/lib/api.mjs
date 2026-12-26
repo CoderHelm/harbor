@@ -13,8 +13,12 @@ import { codeBlock } from "./code.mjs";
 import { samples } from "./samples.mjs";
 
 const ROOT = join(import.meta.dirname, "../..");
-export const SPEC_TEXT = readFileSync(join(ROOT, "web/openapi.json"), "utf8");
-const spec = JSON.parse(SPEC_TEXT), SHAPES = spec.components.schemas;
+const spec = JSON.parse(readFileSync(join(ROOT, "web/openapi.json"), "utf8"));
+/** What no server of Harbor answers is not told either. */
+const CLOSED = [...readFileSync(join(ROOT, "crates/harbor-server/src/developer/open.rs"), "utf8").match(/CLOSED: &\[&str\] =([^;]*);/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+for (const path of Object.keys(spec.paths)) if (CLOSED.some((area) => path === area || path.startsWith(`${area}/`))) delete spec.paths[path];
+export const SPEC_TEXT = JSON.stringify(spec, null, 2);
+const SHAPES = spec.components.schemas;
 const at = join(ROOT, "site/record/examples.json"), EXAMPLES = existsSync(at) ? JSON.parse(readFileSync(at, "utf8")) : {};
 
 const words = (text = "") => esc(text).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>').replace(/\n/g, " ");
@@ -48,8 +52,8 @@ export const PARTS = [...REFERENCE, ...(left.length ? [{ name: "Other", resource
     const resource = { ...r, part: part.name, path: `/docs/api/${r.slug}/` };
     resource.routes = r.routes.filter(([id]) => BY_ID.has(id)).map(([id, title, says]) => ({ ...BY_ID.get(id), title, says: says ?? summaryOf(BY_ID.get(id).op), resource, address: `${resource.path}${slug(title)}/` }));
     return resource;
-  }),
-}));
+  }).filter((r) => r.routes.length),
+})).filter((part) => part.resources.length);
 export const RESOURCES = PARTS.flatMap((p) => p.resources);
 const ROUTES = RESOURCES.flatMap((r) => r.routes);
 /** The summary without what the tables of the page say already. */
@@ -207,7 +211,7 @@ export function response(r) {
   const made = isJson(type) && schema ? madeUp(schema, { asks: false }) : undefined, left = (v) => ({ ...v, ...AFTER[r.id] }), value = Array.isArray(AFTER[r.id]) ? AFTER[r.id] : !AFTER[r.id] ? made : Array.isArray(made) ? made.map(left) : left(made);
   return { status, value: takesVersion(r.op) ? raised(value) : value, type };
 }
-const NAMES = { 200: "OK", 201: "Created", 202: "Accepted", 204: "No content", 303: "See other", 304: "Not modified", 400: "Bad request", 401: "Unauthorized", 403: "Forbidden", 404: "Not found", 409: "Conflict", 412: "Precondition failed", 422: "Unprocessable", 428: "Precondition required" };
+const NAMES = { 200: "OK", 201: "Created", 202: "Accepted", 204: "No content", 303: "See other", 304: "Not modified", 400: "Bad request", 401: "Unauthorized", 403: "Forbidden", 404: "Not found", 409: "Conflict", 412: "Precondition failed", 422: "Unprocessable", 428: "Precondition required", 503: "Unavailable" };
 const show = (v) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
 const panel = (title, more, code, lang) => `<section class="panel answer" aria-label="${title}"><p class="panel-name">${title}${more ? ` <span>${more}</span>` : ""}</p>${codeBlock(code, lang)}</section>`;
 
@@ -224,7 +228,7 @@ function refusals({ op, id, method: verb }) {
     400: "The header <code>Idempotency-Key</code> is missing.", 401: asks?.open ? "The sign in did not work or has run out." : own ? `The header <code>${own.header}</code> is missing, or what it holds no longer works.` : "There is no key, or it no longer works.",
     403: asks?.person ? "A key was used, or the person may not do this." : asks?.names.length ? `The key does not have ${code(asks.names).join(asks.all ? " and " : " or ")}, or not at this club.` : "It is not allowed.",
     404: "Nothing has this id, or the key may not see it.", 409: "It cannot be done as things are now. <code>detail</code> says why.", 412: "The record was changed since you read it. Read it again.",
-    422: sends ? "A field is missing or wrong. <code>field</code> says which one." : "A value is missing or wrong. <code>field</code> says which one.", 428: "The header <code>If-Match</code> is missing.",
+    422: sends ? "A field is missing or wrong. <code>field</code> says which one." : "A value is missing or wrong. <code>field</code> says which one.", 428: "The header <code>If-Match</code> is missing.", 503: "The database cannot be read right now. Ask again in a moment.",
   };
   return [...codes].sort(([a], [b]) => a - b).map(([s, own]) => ({ status: s, why: own ? `${words(own)}.` : why[s] ?? NAMES[s] ?? "" }));
 }

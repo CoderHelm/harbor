@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router";
 import { useToday } from "../../club";
 import { many } from "../../format";
 import { useMay } from "../../session";
-import { Button, DateField, Dialog, Empty, Failed, IconButton, LinkButton, Loading, Page, toast } from "../../ui";
+import { Button, DateField, Dialog, Empty, Failed, Filters, IconButton, LinkButton, Loading, Page, TextButton, toast } from "../../ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClassForm, type Start } from "./class-form";
 import { changeSession, fresh, longDay, putAhead, spanKey, useLists, useOneClub, useSpan } from "./data";
@@ -46,15 +46,13 @@ export function Rooms() {
     }
   };
   const inside = span.data?.sessions.filter((s) => s.state !== "cancelled" && s.space_id) ?? [];
-  if (lists.ready && !lists.spaces.length) return <Page title="Courts and pools"><Empty title="No rooms yet" action={writes && <LinkButton to="/schedule-setup/rooms">Add a room</LinkButton>}>Add the rooms, courts and pools of {club?.name}, and nothing can be planned twice in one place.</Empty></Page>;
+  if (lists.ready && !lists.spaces.length) return <Page title="Room bookings"><Empty title="No rooms yet" action={writes && <LinkButton to="/schedule-setup/rooms">Add a room</LinkButton>}>Add the rooms, courts and pools of {club?.name}, and nothing can be planned twice in one place.</Empty></Page>;
   return (
-    <Page title={longDay(day)} about={span.data && `${many(inside.length, "class", "classes")} in ${many(new Set(inside.map((s) => s.space_id)).size, "room")}.`} actions={<>
-      <IconButton icon="back" label="Day before" onClick={() => set("day", shift(day, -1))} />
-      <div className="day-choice"><DateField label={<span className="hidden">Day</span>} value={day} onChange={(d) => d && set("day", d)} /></div>
-      <IconButton icon="next" label="Next day" onClick={() => set("day", shift(day, 1))} />
+    <Page title={longDay(day)} about={span.data && `${many(inside.length, "class", "classes")} in ${many(new Set(inside.map((s) => s.space_id)).size, "room")}.`} actions={<><LinkButton to="/closures">Closures</LinkButton>
       {writes && <Button onClick={() => setClosing({ local: `${day}T09:00` })}>Close a room</Button>}
       {writes && <Button kind="main" onClick={() => setAdding({ local: `${day}T09:00` })}>Add a class</Button>}
     </>}>
+      <Filters first={<div className="day-choice"><IconButton icon="back" label="Day before" onClick={() => set("day", shift(day, -1))} /><DateField label={<span className="hidden">Day</span>} value={day} onChange={(d) => d && set("day", d)} /><IconButton icon="next" label="Next day" onClick={() => set("day", shift(day, 1))} /></div>} results={day !== today ? <TextButton onClick={() => set("day")}>Go to today</TextButton> : undefined} />
       {span.error || lists.error ? <Failed error={span.error ?? lists.error} again={() => { void span.refetch(); lists.again(); }} /> : !span.data || !lists.ready ? <Loading rows={8} /> : (
         <Grid columns={columns} timetable={span.data} rooms={lists.rooms} open={open} may={(s) => writes && s.state !== "cancelled" && minutesOf(s.starts_local) > minutesOf(span.data!.now_local)}
           onOpen={(s) => set("class", s.id)} onMove={(s, to) => (s.state === "published" && s.taken + s.waiting > 0 ? setAsking({ s, to }) : void move(s, to))} onHold={setHold} onEmpty={writes ? setChoice : undefined} say={longDay} />

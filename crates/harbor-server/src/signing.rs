@@ -744,7 +744,7 @@ async fn page(db: &mut PgConnection, link: &LinkRow) -> Result<SignPage> {
     }
     let items: Vec<Item> = sqlx::query_as(
         "SELECT i.person_id, i.template_version_id, i.signed_as, i.club_id, i.document_id, v.title, v.body, v.questions, p.first_name || ' ' || p.last_name AS person, p.birth_date, d.body AS was, d.title AS was_title,
-           (SELECT coalesce(n.starts_on, (n.published_at AT TIME ZONE coalesce((SELECT time_zone FROM platform.club WHERE id = i.club_id), 'UTC'))::date) FROM documents.template_version n
+           (SELECT coalesce(n.starts_on, (SELECT platform.local(n.published_at, c.zone_moments, c.zone_offsets)::date FROM platform.club c WHERE c.id = i.club_id), (n.published_at AT TIME ZONE 'UTC')::date) FROM documents.template_version n
              WHERE i.document_id IS NULL AND n.id = documents.live_version(v.template_id, platform.today(i.club_id)) AND n.number > v.number) AS newer_since
          FROM documents.link_item i JOIN documents.template_version v ON v.id = i.template_version_id JOIN people.person p ON p.id = i.person_id LEFT JOIN documents.document d ON d.id = i.document_id
          WHERE i.link_id = $1 ORDER BY p.birth_date DESC NULLS LAST, i.person_id, v.title",

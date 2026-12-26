@@ -8,6 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use harbor_core::cover::{self as choose, Class, Coach, Filled, Found, Held, Suggested, Taught};
+use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::types::Json as Rows;
@@ -223,11 +224,11 @@ async fn suggestions(db: &mut PgConnection, sees: &Option<Vec<Uuid>>, all: &[Ses
             .fetch_all(&mut *db)
             .await?;
     let needs: HashMap<Uuid, (Uuid, i32)> = needs.into_iter().map(|(id, kind, level)| (id, (kind, level))).collect();
-    let zones: HashMap<Uuid, chrono_tz::Tz> = sites.iter().map(|(id, c)| Ok((*id, time::zone(&c.1)?))).collect::<Result<_>>()?;
+    let zones: HashMap<Uuid, Zone> = sites.iter().map(|(id, c)| Ok((*id, time::zone(&c.1)?))).collect::<Result<_>>()?;
     let classes: Vec<Class> = all
         .iter()
         .map(|s| {
-            let zone = zones.get(&s.club_id).copied().unwrap_or(chrono_tz::UTC);
+            let zone = zones[&s.club_id];
             let midnight = s.on_date.and_time(chrono::NaiveTime::MIN);
             let minute = |t| (time::local(zone, t) - midnight).num_minutes() as i32;
             Class {
@@ -372,7 +373,7 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct UncoveredFind {
-    /// Every club you may see when it is left out. Coaches are suggested for one club at a time only.
+    /// Every club whose schedule you look after when it is left out. Coaches are suggested for one club at a time only.
     pub club_id: Option<Uuid>,
     /// Today when it is left out.
     pub from: Option<NaiveDate>,
@@ -392,10 +393,10 @@ pub struct UncoveredClasses {
 #[utoipa::path(get, path = "/v1/schedule/uncovered", operation_id = "listUncovered", tag = "Instructors", params(UncoveredFind),
     responses((status = 200, body = UncoveredClasses), (status = 422, body = Problem)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<UncoveredFind>) -> Result<Json<UncoveredClasses>> {
-    let mut clubs = caller.clubs("schedule.read")?;
+    let mut clubs = caller.clubs("schedule.write")?;
     let mut db = app.pool.acquire().await?;
     if let Some(club) = q.club_id {
-        caller.need_at("schedule.read", club)?;
+        caller.need_at("schedule.write", club)?;
         clubs = Some(vec![club]);
     }
     let clubs: Vec<Uuid> = match clubs {
@@ -514,10 +515,10 @@ pub struct SettledClasses {
     responses((status = 200, body = SettledClasses), (status = 422, body = Problem)))]
 pub async fn settle(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<SettleMany>) -> Result<Answer> {
     caller.need_any(&["schedule.write", "schedule.away"])?;
-    let ids: HashSet<Uuid> = body.classes.iter().map(|c| c.session_id).collect();
-    if ids.is_empty() || body.classes.len() > AT_ONCE {
+    if !(1..=AT_ONCE).contains(&body.classes.len()) {
         return Err(Error::invalid("classes", format!("Send 1 to {AT_ONCE} classes at a time.")));
     }
+    let ids: HashSet<Uuid> = body.classes.iter().map(|c| c.session_id).collect();
     if ids.len() < body.classes.len() {
         return Err(Error::invalid("classes", "A class is in here twice."));
     }
@@ -533,7 +534,7 @@ pub async fn settle(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         None => request,
     };
     let part = Part { request, set };
-    let mut classes = Vec::with_capacity(body.classes.len());
+    let mut classes = Vec::new();
     let mut clubs: BTreeMap<Uuid, [i64; 3]> = BTreeMap::new();
     for c in &body.classes {
         let mut out = SettledClass { session_id: c.session_id, action: c.action.clone(), ..Default::default() };

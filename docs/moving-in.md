@@ -8,7 +8,7 @@ also: import upload migrate spreadsheet excel csv switch
 
 An import brings your members, families, memberships and balances into Harbor, and shows you that every row and every amount is accounted for. Send the spreadsheets your current system exports, as they are. Harbor works out what the columns mean, you correct it, and nothing is saved until every row has been read and you say so.
 
-This page is the walk through. [How migration works](how-a-move-goes.md) is the plan around it, from the first test to the day you switch.
+This page is the walk through. [How migration works](moving/README.md) is the plan around it, from the first test to the day you switch.
 
 ## What to export
 
@@ -35,7 +35,7 @@ Open **Settings**, then **Move data**, and drop the files. They are read, and no
 
 Harbor guesses what each file holds and what each column is, from its heading. Beside every column are the first values found in it, so a wrong guess is easy to see.
 
-![Matching a file: each column of the export with its first values, and what Harbor thinks it is](images/match-light.webp)
+![Matching a file: each column of the export with its first values, and what Harbor thinks it is](images/match-wide-light.webp)
 
 - Put right what is wrong. Choose **Not brought over** for a column you do not need.
 - A file you do not want at all is set to **Do not bring over**.
@@ -61,7 +61,7 @@ Press **Load**. You can close the page while it works. If the load is cut off, i
 
 When it is done, Harbor compares what it holds with your files, row by row, and adds up the money by club and currency on both sides.
 
-![An import after loading: every row accounted for, and the money of each club in the files and in Harbor](images/proof-light.webp)
+![An import after loading: every row accounted for, and the money of each club in the files and in Harbor](images/proof-wide-light.webp)
 
 If anything is missing, this page says exactly what.
 

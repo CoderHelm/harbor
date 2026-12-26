@@ -413,7 +413,7 @@ fn natural(file: &str) -> &'static [&'static str] {
         "memberships" => &["payer_person_id", "club_id", "plan_id", "starts_on"],
         "membership_people" => &["membership_id", "person_id"],
         "freezes" | "price_changes" => &["membership_id", "starts_on"],
-        "payment_methods" => &["provider", "token_ref"],
+        "payment_methods" => &["provider", "token_ref", "payer_person_id", "club_id"],
         "payments" => &["provider", "payment_ref"],
         "balances" => &["person_id", "club_id", "currency"],
         "notes" => &["person_id", "body"],
@@ -625,7 +625,7 @@ async fn take_out_freeze(db: &mut PgConnection, turn: Uuid, id: Uuid) -> Result<
     let state: Option<String> = sqlx::query_scalar(
         "UPDATE memberships.membership m SET next_on = NULL, updated_at = now(), state = CASE WHEN m.state = 'frozen' AND NOT EXISTS (
            SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND f.starts_on <= c.today AND (f.ends_on IS NULL OR f.ends_on >= c.today)) THEN 'active' ELSE m.state END
-         FROM (SELECT id, (now() AT TIME ZONE time_zone)::date AS today FROM platform.club) c WHERE c.id = m.club_id AND m.id = $1 RETURNING m.state",
+         FROM (SELECT id, platform.local(now(), zone_moments, zone_offsets)::date AS today FROM platform.club) c WHERE c.id = m.club_id AND m.id = $1 RETURNING m.state",
     )
     .bind(of)
     .fetch_optional(&mut *db)

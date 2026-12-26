@@ -67,6 +67,19 @@ pub async fn front_desk(app: &App) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// One club asks about overdue bills at the door from the first day.
+pub async fn asks_about_bills(db: &PgPool) -> anyhow::Result<()> {
+    sqlx::query("UPDATE billing.club_settings SET grace_days = 0 WHERE club_id IN (SELECT id FROM platform.club WHERE name = 'Tidewater Foundry')")
+        .execute(db)
+        .await?;
+    sqlx::query(
+        "INSERT INTO access.club_rule (club_id, owes_limit_minor) SELECT id, 0 FROM platform.club WHERE name = 'Tidewater Foundry' ON CONFLICT DO NOTHING",
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 async fn places(db: &PgPool, clubs: &[Club]) -> anyhow::Result<Vec<Uuid>> {
     let mut desks = Vec::new();
     for (n, club) in clubs.iter().enumerate() {
@@ -145,6 +158,15 @@ async fn stock(db: &PgPool, clubs: &[Club]) -> anyhow::Result<()> {
                 .bind(low)
                 .execute(db)
                 .await?;
+            // Members pay a little less for what they take after a swim.
+            if *category == "Drinks" {
+                sqlx::query("INSERT INTO desk.item_rate (item_id, club_id, price_minor) VALUES ($1, $2, $3)")
+                    .bind(item)
+                    .bind(club.id)
+                    .bind(price - 50)
+                    .execute(db)
+                    .await?;
+            }
             if !counted {
                 continue;
             }
@@ -258,7 +280,7 @@ async fn sign(app: &App, home: &Club, version: Uuid) -> anyhow::Result<()> {
            ARRAY(SELECT m.club_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
              WHERE mp.person_id = p.id AND m.state = 'active' AND people.is_adult(g))
          FROM people.person p JOIN people.relationship r ON r.to_person_id = p.id AND 'sign_for' = ANY(r.rights)
-         JOIN people.person g ON g.id = r.from_person_id WHERE p.birth_date > current_date - interval '18 years' ORDER BY p.id, g.id",
+         JOIN people.person g ON g.id = r.from_person_id WHERE p.birth_date > platform.today(coalesce(p.home_club_id, $1)) - interval '18 years' ORDER BY p.id, g.id",
     )
     .bind(home.id)
     .fetch_all(db)
@@ -326,7 +348,7 @@ async fn todos(db: &PgPool, club: &Club) -> anyhow::Result<()> {
     }
     // Somebody has a birthday today, whenever this is loaded.
     sqlx::query(
-        "UPDATE people.person SET birth_date = make_date(extract(year FROM birth_date)::int, extract(month FROM current_date)::int, least(extract(day FROM current_date)::int, 28))
+        "UPDATE people.person SET birth_date = make_date(extract(year FROM birth_date)::int, extract(month FROM platform.today($1))::int, least(extract(day FROM platform.today($1))::int, 28))
          WHERE id IN (SELECT mp.person_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id WHERE m.club_id = $1 AND m.state = 'active' ORDER BY mp.id OFFSET 20 LIMIT 2)",
     )
     .bind(club.id)
@@ -342,26 +364,24 @@ async fn entries(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
              WHERE m.club_id = $1 AND m.state IN ('active', 'frozen')),
            visit AS (SELECT d, k, (ARRAY[6, 7, 7, 8, 9, 10, 12, 12, 15, 16, 17, 17, 18, 18, 19, 20])[1 + (k * 7 + d * 3) % 16] AS hour, (k * 37 + d * 11) % 60 AS minute, (k * 131 + d * 977) AS pick
              FROM generate_series(0, 30) d, generate_series(1, 38) k WHERE k <= 24 + (d * 5) % 14),
-           came AS (SELECT v.*, m.person_id, ((((now() AT TIME ZONE $3)::date - d) + make_time(hour, minute, (k * 13) % 60)) AT TIME ZONE $3) AS at FROM visit v JOIN member m ON m.n = 1 + v.pick % m.many)
+           came AS (SELECT v.*, m.person_id, platform.moment(platform.today(c.id) - d + make_time(hour, minute, (k * 13) % 60), c.zone_moments, c.zone_offsets) AS at FROM visit v JOIN member m ON m.n = 1 + v.pick % m.many JOIN platform.club c ON c.id = $1)
          INSERT INTO access.entry (id, club_id, point_id, person_id, let_in, how, reason, words, overruled, note, actor, happened_at, recorded_at)
          SELECT gen_random_uuid(), $1, $2, person_id, k % 13 <> 0, CASE k % 5 WHEN 0 THEN 'card' WHEN 3 THEN 'no_card' ELSE 'code' END, CASE WHEN k % 13 = 0 THEN 'frozen' WHEN k % 29 = 0 THEN 'unsigned' ELSE 'ok' END,
-           CASE WHEN k % 13 = 0 THEN 'The plan is frozen.' WHEN k % 29 = 0 THEN 'Waiver for juniors must be signed first.' ELSE 'Come in' END, k % 29 = 0, CASE WHEN k % 29 = 0 THEN 'A parent is on the way to sign' END, $4, at, at
+           CASE WHEN k % 13 = 0 THEN 'The plan is frozen.' WHEN k % 29 = 0 THEN 'Waiver for juniors must be signed first.' ELSE 'Come in' END, k % 29 = 0, CASE WHEN k % 29 = 0 THEN 'A parent is on the way to sign' END, $3, at, at
          FROM came WHERE at < now()",
     )
     .bind(club.id)
     .bind(desk)
-    .bind(&club.time_zone)
     .bind(staff())
     .execute(db)
     .await?;
     for (n, name) in ["Priya Seaborne", "Tom Ashdown"].iter().enumerate() {
         sqlx::query(
-            "INSERT INTO access.guest_pass (id, club_id, host_person_id, name, valid_on, made_by) SELECT $1, $2, person_id, $3, (now() AT TIME ZONE $4)::date, $5 FROM access.entry WHERE club_id = $2 AND let_in ORDER BY happened_at DESC OFFSET $6 LIMIT 1",
+            "INSERT INTO access.guest_pass (id, club_id, host_person_id, name, valid_on, made_by) SELECT $1, $2, person_id, $3, platform.today($2), $4 FROM access.entry WHERE club_id = $2 AND let_in ORDER BY happened_at DESC OFFSET $5 LIMIT 1",
         )
         .bind(Uuid::now_v7())
         .bind(club.id)
         .bind(name)
-        .bind(&club.time_zone)
         .bind(staff())
         .bind(n as i64 * 3)
         .execute(db)
@@ -372,12 +392,20 @@ async fn entries(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
 
 async fn sales(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
     let drawer = Uuid::now_v7();
+    // Whoever works at this desk opened it, so they can count it as well.
+    let opener: Option<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('kind', 'staff', 'id', u.id, 'name', u.name) FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id
+         JOIN platform.staff_user u ON u.id = h.staff_user_id WHERE r.name = 'Front desk' AND $1 = ANY(h.clubs) ORDER BY u.name LIMIT 1",
+    )
+    .bind(club.id)
+    .fetch_optional(db)
+    .await?;
     sqlx::query("INSERT INTO desk.drawer (id, club_id, point_id, currency, float_minor, opened_by, opened_at) VALUES ($1, $2, $3, $4, 15000, $5, now() - interval '3 hours')")
         .bind(drawer)
         .bind(club.id)
         .bind(desk)
         .bind(&club.currency)
-        .bind(staff())
+        .bind(opener.unwrap_or_else(staff))
         .execute(db)
         .await?;
     let items: Vec<(Uuid, String, i64, i32, bool)> =
@@ -425,7 +453,7 @@ async fn sales(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
         }
         let on = club.clock(at).date();
         let p = Post { club: club.id, kind: "desk_sale", source: sale, on, currency: &club.currency, memo: "Desk sale", actor: &actor };
-        post(&mut tx, p, &[("undeposited", None, price + tax), ("desk_sales", None, -price), ("sales_tax", None, -tax)]).await?;
+        post(&mut tx, p, &[("undeposited", None, price + tax), ("desk_sales", None, -price), ("tax", None, -tax)]).await?;
         tx.commit().await?;
     }
     Ok(())

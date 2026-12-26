@@ -6,9 +6,13 @@ mod adyen;
 mod demo;
 mod stripe;
 
+pub(crate) use stripe::EVENTS as STRIPE_EVENTS;
+
 pub use demo::sign as sign_demo_notice;
 
 use std::collections::HashMap;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -98,6 +102,8 @@ pub enum What {
     Look(Look),
     /// Whether the keys and the account work. Charges nothing.
     Works,
+    /// What the provider has said lately, by its own list. Charges nothing.
+    Missed(Missed),
     /// A charge by whoever holds a card to the reader at the desk.
     DeskCharge(AtDesk),
     DeskState(AtDesk),
@@ -108,6 +114,30 @@ pub enum What {
         body: String,
     },
 }
+
+/// What is looked for in a provider's own list of news.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Missed {
+    pub since: DateTime<Utc>,
+    /// When it was asked. The next look begins there.
+    pub until: DateTime<Utc>,
+    /// The list was never read to its end before.
+    pub first: bool,
+    /// The ids of what has arrived already.
+    pub known: Vec<String>,
+    pub lists: Option<Lists>,
+}
+
+/// Disputes and fraud reports are also looked up themselves, since news is kept for a while only.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Lists {
+    pub since: DateTime<Utc>,
+    /// Disputes that have not ended here.
+    pub open: Vec<String>,
+}
+
+/// The id of something that was looked up itself, and not in the news, begins with this.
+pub const BY_LOOKING: &str = "look:";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Charge {
@@ -214,6 +244,14 @@ pub enum Answer {
     },
     Payouts(Vec<Payout>),
     Notices(Vec<Notice>),
+    /// News from the provider's own list.
+    Missed {
+        news: Vec<Notice>,
+        /// There was more than one look can read.
+        more: bool,
+        /// Why something could not be read.
+        failed: Option<String>,
+    },
     /// Payers that are not in here have not been looked up yet.
     Held(Vec<Held>),
     Works {
@@ -223,6 +261,8 @@ pub enum Answer {
     /// The question itself could not be asked, such as with a key that is wrong. Nothing was done.
     Refused {
         why: String,
+        #[serde(default)]
+        about: Whom,
     },
     /// No answer, or one that does not say. It may or may not have been done.
     Unknown {
@@ -230,11 +270,34 @@ pub enum Answer {
     },
 }
 
+/// Whom a question was turned down for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Whom {
+    /// The club: its key, or its account. It says nothing about the payer.
+    Club,
+    /// The payer: what the club holds for them is not there.
+    Payer,
+    /// One kind of payment or brand of card that the club's account does not take, while the others may well go through.
+    Kind,
+    /// Nobody can tell. One such answer stays with its payer, and several alike lie with the club.
+    #[default]
+    Odd,
+}
+
 impl Answer {
+    pub fn refused(why: impl Into<String>) -> Answer {
+        Answer::Refused { why: why.into(), about: Whom::Odd }
+    }
+
+    fn refused_club(why: impl Into<String>) -> Answer {
+        Answer::Refused { why: why.into(), about: Whom::Club }
+    }
+
     /// Why nothing was done, when the provider or Harbor itself turned a question down.
     pub fn turned_down(&self) -> Option<&str> {
         match self {
-            Answer::Refused { why } | Answer::Refund(RefundOutcome::Failed { provider_ref: None, why }) => Some(why),
+            Answer::Refused { why, .. } | Answer::Refund(RefundOutcome::Failed { provider_ref: None, why }) => Some(why),
             _ => None,
         }
     }
@@ -348,6 +411,9 @@ pub enum About {
         reason: Option<String>,
         #[serde(default)]
         code: Option<String>,
+        /// Until when the provider takes an answer, if it says so.
+        #[serde(default)]
+        answer_by: Option<DateTime<Utc>>,
     },
     /// The payer or the bank questions a payment, and no money has left yet.
     Warned {
@@ -390,9 +456,20 @@ pub enum About {
     /// A payout is ready to be matched.
     PayoutReady,
     Payouts(Vec<Payout>),
+    /// A report of disputes. Each row is what a notice of its own said, or would have said.
+    Disputes(Vec<Notice>),
     /// Nothing Harbor needs to act on.
     Other,
+    /// Something Harbor does not know. It is kept, for a person to look at.
+    Unknown,
 }
+
+/// The name of what a provider could not collect begins with this, and the reference of the payment follows.
+pub const NOT_COLLECTED: &str = "capture:";
+
+/// Why a payment is taken back when the provider had paid it out and never got the money itself. It can still come, and
+/// nobody knows until when.
+pub const MISSING: &str = "The money has not reached the provider.";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Payout {
@@ -464,6 +541,9 @@ pub(crate) trait Provider {
     async fn works(&self) -> Answer {
         cannot()
     }
+    async fn missed(&self, _: &Missed) -> Answer {
+        cannot()
+    }
     async fn desk_charge(&self, _: &AtDesk) -> Answer {
         cannot()
     }
@@ -487,13 +567,14 @@ pub(crate) trait Provider {
             What::Cancel(c) => self.cancel(c).await,
             What::Look(l) => self.look(l).await,
             What::Works => self.works().await,
+            What::Missed(m) => self.missed(m).await,
             What::DeskCharge(d) => self.desk_charge(d).await,
             What::DeskState(d) => self.desk_state(d).await,
             What::Notice { headers, body } => {
                 use base64::Engine;
                 match base64::prelude::BASE64_STANDARD.decode(body) {
                     Ok(bytes) => self.notice(headers, &bytes).await,
-                    Err(_) => Answer::Refused { why: "The notice could not be read.".into() },
+                    Err(_) => Answer::refused("The notice could not be read."),
                 }
             }
         }
@@ -510,7 +591,7 @@ pub fn looks(provider: &str) -> bool {
 }
 
 fn cannot() -> Answer {
-    Answer::Refused { why: "This payment provider cannot do that.".into() }
+    Answer::refused("This payment provider cannot do that.")
 }
 
 /// How long the same charge may be sent again under its key. Providers forget keys after some
@@ -539,9 +620,14 @@ impl What {
         match self {
             What::Charge(c) | What::ChargeState(c) => Moves::Charge(c),
             What::Refund(r) | What::RefundState(r) => Moves::Refund(r),
-            What::FindCharge(_) | What::FindRefund(_) | What::Cancel(_) | What::Look(_) | What::Works | What::Payouts { .. } | What::Notice { .. } => {
-                Moves::Nothing
-            }
+            What::FindCharge(_)
+            | What::FindRefund(_)
+            | What::Cancel(_)
+            | What::Look(_)
+            | What::Works
+            | What::Missed(_)
+            | What::Payouts { .. }
+            | What::Notice { .. } => Moves::Nothing,
             // Only the person in front of the page or the reader pays there. A reader is asked once, minutes after the checks at most.
             What::StorePage(_) | What::PayPage(_) | What::PayPageState(_) | What::PayPageClose(_) | What::DeskCharge(_) | What::DeskState(_) => Moves::Nothing,
         }
@@ -552,7 +638,29 @@ impl What {
         match self {
             What::Charge(c) | What::ChargeState(c) => What::FindCharge(c),
             What::Refund(r) | What::RefundState(r) => What::FindRefund(r),
+            What::DeskCharge(d) => What::DeskState(d),
             other => other,
+        }
+    }
+
+    /// The payment or refund that can move when this is asked now.
+    fn can_move(&self) -> Option<Uuid> {
+        let young = |asked_at| Utc::now() - asked_at < MAY_ARRIVE;
+        match self {
+            What::Charge(c) | What::ChargeState(c) if young(c.asked_at) => Some(c.reference),
+            What::Refund(r) | What::RefundState(r) if young(r.asked_at) => Some(r.reference),
+            What::DeskCharge(d) => Some(d.charge.reference),
+            _ => None,
+        }
+    }
+
+    /// The payment or refund this is about.
+    pub fn of(&self) -> Option<Uuid> {
+        match self {
+            What::Charge(c) | What::ChargeState(c) | What::FindCharge(c) => Some(c.reference),
+            What::Refund(r) | What::RefundState(r) | What::FindRefund(r) => Some(r.reference),
+            What::DeskCharge(d) | What::DeskState(d) => Some(d.charge.reference),
+            _ => None,
         }
     }
 
@@ -602,9 +710,177 @@ fn in_time(what: &What) -> What {
 /// by asking what became of it. It is never guessed.
 ///
 /// A question that is refused, such as for want of a key, leaves the money where it may be.
-pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
-    let ask = &Ask { what: in_time(&ask.what), ..ask.clone() };
-    let said = asked(files, keys, ask).await;
+/// An error means that nothing was sent this time.
+pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask, gate: &Gate<'_>) -> anyhow::Result<Answer> {
+    let ask = Ask { what: in_time(&ask.what), ..ask.clone() };
+    // Its type ends here, so that the work around it does not grow with everything a provider's client is made of.
+    let asked: Pin<Box<dyn Future<Output = anyhow::Result<Answer>> + Send + '_>> = Box::pin(asked(files, keys, &ask, gate));
+    asked.await
+}
+
+/// How long the function that asks providers may run at most, as the template says it.
+pub const ASKS_FOR: Duration = Duration::from_secs(240);
+
+/// A question is certainly over this long after its mark was written.
+const SURELY_OVER: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
+
+/// The queue brings a question back within this long after whoever asked it stopped halfway, or puts it aside.
+const COMES_BACK: chrono::TimeDelta = chrono::TimeDelta::hours(2);
+
+/// What every request that can move money goes through, so that none leaves once a person has stopped it.
+///
+/// Whoever asks writes "asking" and then reads "stopped". Whoever stops writes "stopped" and then reads "asking". The
+/// store gives everybody the latest write, so at least one of the two always sees the other.
+///
+/// "asking" stays until the answer is recorded, since a payment that was taken looks open until then. It names the file
+/// that is there for as long: first the question, which comes back when whoever asked it stopped halfway, then the answer.
+pub struct Gate<'a> {
+    marks: Option<(&'a Files, Uuid)>,
+    question: String,
+    until: tokio::time::Instant,
+    /// Something was sent that has no clear answer so far.
+    out: AtomicBool,
+}
+
+fn stopped(of: Uuid) -> String {
+    format!("payments/stopped/{of}")
+}
+
+pub(super) fn question_file(ask: Uuid) -> String {
+    format!("payments/asks/{ask}.json")
+}
+
+pub(super) fn answer_file(answer: Uuid) -> String {
+    format!("payments/answers/{answer}.json")
+}
+
+/// The payments and refunds an answer says something certain about.
+pub(super) fn settled(what: &What, said: &Answer) -> Vec<Uuid> {
+    match said {
+        Answer::Unknown { .. } | Answer::Charge(Outcome::Begun | Outcome::NotKnown) => Vec::new(),
+        Answer::Notices(all) => all
+            .iter()
+            .filter_map(|n| match &n.about {
+                About::Charge { reference, outcome: Outcome::Paid { .. } | Outcome::Pending { .. }, .. } => *reference,
+                _ => None,
+            })
+            .collect(),
+        _ => what.of().into_iter().collect(),
+    }
+}
+
+impl<'a> Gate<'a> {
+    /// For one question, which has to be over by `until`.
+    pub fn new(files: &'a Files, ask: Uuid, until: tokio::time::Instant) -> Self {
+        Gate { marks: Some((files, Uuid::now_v7())), question: question_file(ask), until, out: AtomicBool::new(false) }
+    }
+
+    /// For what stays in this program, where nothing waits that somebody could stop.
+    pub fn open() -> Self {
+        Gate { marks: None, question: String::new(), until: tokio::time::Instant::now() + ASKS_FOR, out: AtomicBool::new(false) }
+    }
+
+    /// Whether this must not be sent any more. An error means that nobody knows, so then it is not sent either.
+    async fn is_stopped(&self, what: &What, of: Uuid) -> anyhow::Result<bool> {
+        let Some((files, run)) = self.marks else { return Ok(false) };
+        files.put(&format!("payments/asking/{of}/{run}"), self.question.clone().into_bytes()).await?;
+        let stopped = match files.get(&stopped(of)).await {
+            Ok(mark) => mark.is_some(),
+            Err(e) => {
+                self.nothing_sent(of).await;
+                return Err(e);
+            }
+        };
+        let longest = Duration::from_secs(if matches!(what, What::DeskCharge(_)) { 180 } else { 100 });
+        if !stopped && self.until.saturating_duration_since(tokio::time::Instant::now()) < longest {
+            self.nothing_sent(of).await;
+            anyhow::bail!("too little time is left to ask, so nothing was sent");
+        }
+        if stopped {
+            self.nothing_sent(of).await;
+        } else {
+            self.out.store(true, Ordering::Relaxed);
+        }
+        Ok(stopped)
+    }
+
+    /// Takes the mark away, unless an earlier try may still be on its way. Without that it counts for five minutes.
+    async fn nothing_sent(&self, of: Uuid) {
+        if !self.out.load(Ordering::Relaxed) {
+            self.forget(of).await;
+        }
+    }
+
+    /// The answer is stored and waits to be recorded.
+    pub async fn waits(&self, what: &What, said: &Answer, answer: Uuid) -> anyhow::Result<()> {
+        let Some((files, run)) = self.marks else { return Ok(()) };
+        for of in settled(what, said) {
+            files.put(&format!("payments/asking/{of}/{run}"), answer_file(answer).into_bytes()).await?;
+        }
+        Ok(())
+    }
+
+    /// The answer was recorded right here.
+    pub async fn recorded(&self, what: &What, said: &Answer) {
+        for of in settled(what, said) {
+            self.forget(of).await;
+        }
+    }
+
+    async fn forget(&self, of: Uuid) {
+        let Some((files, run)) = self.marks else { return };
+        if let Err(e) = files.remove(&format!("payments/asking/{of}/{run}")).await {
+            tracing::warn!(error = %e, "the mark of a question that is over could not be removed");
+        }
+    }
+}
+
+/// What the marks of a payment or refund say at a moment.
+pub(super) struct Asked {
+    /// The provider's answers that are there and not recorded yet.
+    pub answers: Vec<Uuid>,
+    /// It is being asked for, or the question that may have moved the money can still come back.
+    pub open: bool,
+}
+
+pub(super) async fn asked_for(files: &Files, of: Uuid, now: DateTime<Utc>) -> anyhow::Result<Asked> {
+    let mut found = Asked { answers: Vec::new(), open: false };
+    for asking in files.list(&format!("payments/asking/{of}")).await? {
+        let Some(names) = files.get(&asking).await? else { continue };
+        let names = String::from_utf8(names)?;
+        let is_there = !names.is_empty() && files.stored_at(&names).await?.is_some();
+        if let Some(answer) = names.strip_prefix("payments/answers/").and_then(|a| a.strip_suffix(".json")) {
+            if is_there {
+                found.answers.push(answer.parse()?);
+            }
+            continue;
+        }
+        let at_most = if is_there { COMES_BACK } else { SURELY_OVER };
+        found.open |= files.stored_at(&asking).await?.is_some_and(|at| now - at < at_most);
+    }
+    Ok(found)
+}
+
+/// Stops every question about a payment or refund for good, also those that wait somewhere. After this only its end is
+/// looked for. Says whether one is being asked at this moment, or has an answer that is not recorded yet.
+pub(super) async fn stop(files: &Files, of: Uuid) -> anyhow::Result<bool> {
+    let mark = stopped(of);
+    files.put(&mark, Vec::new()).await?;
+    let now = files.stored_at(&mark).await?.ok_or_else(|| anyhow::anyhow!("a mark that was just written is not there"))?;
+    let asked = asked_for(files, of, now).await?;
+    Ok(asked.open || !asked.answers.is_empty())
+}
+
+/// Asks once. The second part says that somebody had stopped it, so that it was only looked for.
+async fn through(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask, gate: &Gate<'_>) -> anyhow::Result<(Answer, bool)> {
+    let Some(of) = ask.what.can_move() else { return Ok((read(files, keys, ask).await, false)) };
+    let stopped = gate.is_stopped(&ask.what, of).await?;
+    let said = if stopped { read(files, keys, &Ask { what: ask.what.clone().only_find(), ..ask.clone() }).await } else { read(files, keys, ask).await };
+    Ok((said, stopped))
+}
+
+async fn read(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
+    let said = once(files, keys, ask).await;
     let young = match &ask.what {
         What::FindCharge(c) => Utc::now() - c.asked_at < MAY_ARRIVE,
         What::FindRefund(r) => Utc::now() - r.asked_at < MAY_ARRIVE,
@@ -641,21 +917,32 @@ pub async fn over(files: &Files, ask: &Ask, said: &Answer) -> anyhow::Result<()>
     }
 }
 
-async fn asked(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
-    let first = once(files, keys, ask).await;
-    if !matches!(first, Answer::Unknown { .. }) || !ask.what.moves_money() || ask.provider == PRETEND {
-        return first;
+async fn asked(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask, gate: &Gate<'_>) -> anyhow::Result<Answer> {
+    let (first, stopped) = through(files, keys, ask, gate).await?;
+    if stopped || !matches!(first, Answer::Unknown { .. }) || !ask.what.moves_money() || ask.provider == PRETEND {
+        return Ok(first);
     }
     let again = ask.what.once_more();
     let mut last = first;
     for wait in [2, 6] {
         tokio::time::sleep(Duration::from_secs(wait)).await;
-        match once(files, keys, &Ask { what: again.clone(), ..ask.clone() }).await.for_a_repeat() {
+        let (said, stopped) = match through(files, keys, &Ask { what: again.clone(), ..ask.clone() }, gate).await {
+            Ok(said) => said,
+            // Nothing more was sent, and the regular work asks again.
+            Err(e) => {
+                tracing::warn!(error = %e, "a question about money was not repeated");
+                break;
+            }
+        };
+        match said.for_a_repeat() {
             unclear @ (Answer::Unknown { .. } | Answer::Charge(Outcome::Begun)) => last = unclear,
-            clear => return clear,
+            clear => return Ok(clear),
+        }
+        if stopped {
+            break;
         }
     }
-    last
+    Ok(last)
 }
 
 /// Each provider is boxed, so that what waits for an answer is no larger for having several.
@@ -669,7 +956,7 @@ async fn once(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer 
         "adyen" => match (with_keys(&ask.key_name).or_else(|| pretend_keys(&ask.settings)), adyen::Place::read(&ask.settings)) {
             (Some(keys), Some(place)) => Box::pin(adyen::Adyen { keys, http: http(), place }.ask(&ask.what)).await,
             (None, _) => no_keys(&ask.key_name),
-            (_, None) => Answer::Refused { why: "The merchant account is missing, or the prefix of the live address is not right.".into() },
+            (_, None) => Answer::refused_club("The merchant account is missing, or the prefix of the live address is not right."),
         },
         "stripe" => match with_keys(&ask.key_name).or_else(|| pretend_keys(&ask.settings)) {
             Some(keys) => {
@@ -678,12 +965,12 @@ async fn once(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer 
             }
             None => no_keys(&ask.key_name),
         },
-        other => Answer::Refused { why: format!("There is no payment provider called {other}.") },
+        other => Answer::refused_club(format!("There is no payment provider called {other}.")),
     }
 }
 
 fn no_keys(name: &str) -> Answer {
-    Answer::Refused { why: format!("No keys are stored under the name {name}.") }
+    Answer::refused_club(format!("No keys are stored under the name {name}."))
 }
 
 /// The keys on this machine: a file named by HARBOR_PAYMENT_KEYS, in the same shape as the secret on AWS.
@@ -742,9 +1029,9 @@ fn known(url: &reqwest::Url) -> bool {
 
 async fn reply(request: reqwest::RequestBuilder) -> Result<reqwest::Response, Answer> {
     let (client, request) = request.build_split();
-    let request = request.map_err(|_| Answer::Refused { why: "The request could not be written.".into() })?;
+    let request = request.map_err(|_| Answer::refused("The request could not be written."))?;
     if !known(request.url()) {
-        return Err(Answer::Refused { why: "This address does not belong to a payment provider.".into() });
+        return Err(Answer::refused("This address does not belong to a payment provider."));
     }
     client.execute(request).await.map_err(unheard)
 }
@@ -761,14 +1048,14 @@ async fn fetch(request: reqwest::RequestBuilder) -> Result<Vec<u8>, Answer> {
     let mut reply = reply(request).await?;
     match reply.status().as_u16() {
         200 => {}
-        status @ (401 | 403 | 404) => return Err(Answer::Refused { why: format!("The provider would not give the report. It answered {status}.") }),
+        status @ (401 | 403 | 404) => return Err(Answer::refused(format!("The provider would not give the report. It answered {status}."))),
         status => return Err(Answer::Unknown { why: format!("The provider answered {status}.") }),
     }
     let mut out = Vec::new();
     while let Some(part) = reply.chunk().await.map_err(unheard)? {
         out.extend_from_slice(&part);
         if out.len() > REPORT {
-            return Err(Answer::Refused { why: "The report is too large to read.".into() });
+            return Err(Answer::refused("The report is too large to read."));
         }
     }
     Ok(out)

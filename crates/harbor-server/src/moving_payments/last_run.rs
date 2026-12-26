@@ -15,7 +15,9 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::owed::month_of;
-use crate::billing::{runs, settings};
+use crate::billing::runs::NewPayers;
+use crate::billing::{accounts, runs, settings};
+use crate::db::one_moment;
 use crate::error::{Error, Problem, Result};
 
 #[derive(FromRow)]
@@ -68,7 +70,7 @@ pub async fn month(db: &mut PgConnection, club: Uuid) -> Result<Option<NaiveDate
 pub async fn hold(db: &mut PgConnection, club: Uuid, run: Option<Uuid>) -> Result<Option<LastRun>> {
     let Some(first) = month(db, club).await? else { return Ok(None) };
     let last = month_of(first).1;
-    let club = settings::club(db, club).await?;
+    let club = settings::as_it_is(db, club).await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT r.source_key, p.membership_id, p.account_id, p.paid_on, p.period_from, p.method_id, p.result, p.amount_minor FROM billing.old_payment p JOIN billing.account a ON a.id = p.account_id
          LEFT JOIN LATERAL (SELECT source_key FROM platform.import_record WHERE target_id = p.id AND file = 'payments' LIMIT 1) r ON true
@@ -95,7 +97,7 @@ pub async fn hold(db: &mut PgConnection, club: Uuid, run: Option<Uuid>) -> Resul
         })
         .collect();
     let would = match run {
-        None => would(runs::work_out(db, &club, first, true).await?.into_iter().map(|i| (i.account_id, i.method_id, i.lines)).collect()),
+        None => would(runs::work_out(db, &club, first, true, NewPayers::Named).await?.into_iter().map(|i| (i.account_id, i.method_id, i.lines)).collect()),
         Some(run) => {
             let items: Vec<(Uuid, Option<Uuid>, Value)> =
                 sqlx::query_as("SELECT account_id, method_id, lines FROM billing.run_item WHERE run_id = $1").bind(run).fetch_all(&mut *db).await?;
@@ -260,7 +262,7 @@ pub struct Against {
     responses((status = 200, body = LastRunCompared), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<Against>) -> Result<Json<LastRunCompared>> {
     caller.need_at("billing.read", id)?;
-    let mut db = app.pool.acquire().await?;
+    let mut db = one_moment(&app.pool).await?;
     if let Some(run) = q.run_id {
         let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.run WHERE id = $1").bind(run).fetch_optional(&mut *db).await?;
         if club != Some(id) {
@@ -268,11 +270,12 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         }
     }
     let run = hold(&mut db, id, q.run_id).await?.ok_or_else(|| Error::not_found("run of the old system"))?;
-    let club = settings::club(&mut db, id).await?;
+    let club = settings::as_it_is(&mut db, id).await?;
     let names: HashMap<Uuid, (Option<Uuid>, Option<String>)> = {
         let sql = format!("SELECT a.id, a.person_id, {} FROM billing.account a WHERE a.club_id = $1", crate::billing::ledger::PAYER);
         let rows: Vec<(Uuid, Option<Uuid>, Option<String>)> = sqlx::query_as(crate::db::fixed(sql)).bind(id).fetch_all(&mut *db).await?;
-        rows.into_iter().map(|(id, person, name)| (id, (person, name))).collect()
+        let to_come = accounts::to_come(&mut db, id).await?.into_iter().map(|(id, c)| (id, (None, Some(c.name))));
+        rows.into_iter().map(|(id, person, name)| (id, (person, name))).chain(to_come).collect()
     };
     let plans: HashMap<Uuid, String> =
         sqlx::query_as("SELECT m.id, p.name FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE m.club_id = $1")

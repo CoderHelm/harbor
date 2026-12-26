@@ -9,7 +9,7 @@ const zones = [
   { Id: "/hostedzone/ZRIGHT", Name: "example.com.", Config: { PrivateZone: false } },
 ];
 
-function account({ stack, answers = [], release = { version: "v0.2.0", template: "{}", program: "/dist/harbor.zip" }, bucketAfter = 2 } = {}) {
+function account({ stack, answers = [], release = { version: "v0.2.0", template: "{}", program: "/dist/harbor.zip" }, bucketAfter = 2, rights = "*" } = {}) {
   const calls = [], said = [];
   let now = stack, looks = 0;
   const io = {
@@ -19,6 +19,8 @@ function account({ stack, answers = [], release = { version: "v0.2.0", template:
       calls.push(args);
       switch (args[1]) {
         case "get-caller-identity": return { Account: "123456789012" };
+        case "get-policy": return { Policy: { DefaultVersionId: "v1" } };
+        case "get-policy-version": return { PolicyVersion: { Document: { Statement: [{ Effect: "Allow", Action: rights, Resource: "*" }] } } };
         case "list-hosted-zones": return { HostedZones: zones };
         case "describe-stacks": if (!now) throw new Error("Stack with id harbor-demo does not exist"); return { Stacks: [now] };
         case "create-stack": now = { StackStatus: "CREATE_COMPLETE", Parameters: [], Outputs: [] }; return {};
@@ -31,6 +33,7 @@ function account({ stack, answers = [], release = { version: "v0.2.0", template:
   return { io, said, did: (name) => calls.filter((c) => c[1] === name), order: () => calls.map((c) => c[1]) };
 }
 const demo = (version, on = "on") => ({ StackStatus: "CREATE_COMPLETE", Parameters: [{ ParameterKey: "Demo", ParameterValue: on }, { ParameterKey: "Standby", ParameterValue: "off" }], Outputs: [{ OutputKey: "Version", OutputValue: version }] });
+const ROLE = "arn:aws:iam::123456789012:role/harbor-deploys/harbor-deploys-demo-service";
 const o = { host: "demo.example.com", email: "ada@example.com", name: "demo", dist: "dist", yes: true };
 const given = (call) => Object.fromEntries(JSON.parse(call[call.indexOf("--parameters") + 1]).map((p) => [p.ParameterKey, p.ParameterValue ?? p.UsePreviousValue]));
 
@@ -79,12 +82,19 @@ test("a real install is never turned into a demo", async () => {
   assert.equal(it.did("update-stack").length, 0);
 });
 
+test("a right that is missing is said while the open copies of the demo still run", async () => {
+  const release = { version: "v0.2.0", template: '{"Resources":{"Dashboard":{"Type":"AWS::CloudWatch::Dashboard"}}}', program: "/dist/harbor.zip" };
+  const it = account({ stack: demo("v0.1.9"), bucketAfter: 1, release, rights: "sqs:*" });
+  await assert.rejects(deploy({ ...o, zone: "ZGIVEN", role: ROLE, boundary: "arn:limit" }, it.io), /cloudwatch:PutDashboard/);
+  for (const change of ["update-stack", "create-bucket", "put-object"]) assert.equal(it.did(change).length, 0, change);
+});
+
 test("from GitHub it looks nothing up, and CloudFormation works with its own role", async () => {
   const it = account({ stack: demo("v0.2.1"), bucketAfter: 1 });
-  assert.equal(await deploy({ ...o, email: undefined, zone: "ZGIVEN", role: "arn:role", boundary: "arn:limit" }, it.io), 0);
+  assert.equal(await deploy({ ...o, email: undefined, zone: "ZGIVEN", role: ROLE, boundary: "arn:limit" }, it.io), 0);
   assert.equal(it.did("list-hosted-zones").length, 0);
   const call = it.did("update-stack")[0];
-  assert.equal(call[call.indexOf("--role-arn") + 1], "arn:role");
+  assert.equal(call[call.indexOf("--role-arn") + 1], ROLE);
   assert.deepEqual([given(call).RolesBoundary, given(call).HostedZone], ["arn:limit", "ZGIVEN"]);
 });
 

@@ -22,6 +22,8 @@ CREATE TABLE access.club_rule (
   code_seconds        int NOT NULL DEFAULT 30 CHECK (code_seconds BETWEEN 10 AND 300),
   allow_list_hours    int NOT NULL DEFAULT 24 CHECK (allow_list_hours BETWEEN 1 AND 168),
   guest_passes_month  int NOT NULL DEFAULT 2 CHECK (guest_passes_month >= 0),
+  -- how many letters and digits a card of this club has. Empty when nobody said
+  card_lengths        int[] NOT NULL DEFAULT '{}' CHECK (4 <= ALL (card_lengths) AND 100 >= ALL (card_lengths) AND cardinality(card_lengths) <= 8),
   version             int NOT NULL DEFAULT 1,
   updated_at          timestamptz NOT NULL DEFAULT now()
 );
@@ -58,6 +60,11 @@ CREATE TABLE access.entry_credential (
 );
 CREATE UNIQUE INDEX entry_credential_live ON access.entry_credential (lower(value)) WHERE ended_at IS NULL;
 CREATE INDEX entry_credential_value ON access.entry_credential (lower(value));
+-- A code that was cut short is the beginning or the end of a card.
+CREATE INDEX entry_credential_begins ON access.entry_credential (lower(value) text_pattern_ops) WHERE ended_at IS NULL;
+CREATE INDEX entry_credential_ends ON access.entry_credential (reverse(lower(value)) text_pattern_ops) WHERE ended_at IS NULL;
+CREATE INDEX person_external_ref_begins ON people.person_external_ref (lower(value) text_pattern_ops);
+CREATE INDEX person_external_ref_ends ON people.person_external_ref (reverse(lower(value)) text_pattern_ops);
 CREATE INDEX entry_credential_person ON access.entry_credential (person_id);
 
 -- A desk or a door people come in by.
@@ -144,9 +151,20 @@ CREATE TABLE access.entry (
   CHECK ((machine_id IS NULL) = (sequence IS NULL)),
   UNIQUE (machine_id, sequence)
 );
-CREATE INDEX entry_club ON access.entry (club_id, happened_at DESC);
+CREATE INDEX entry_club ON access.entry (club_id, happened_at DESC, id DESC);
+-- A desk looks through the people of its own club first.
+CREATE INDEX person_home ON people.person (home_club_id);
 CREATE INDEX entry_person ON access.entry (person_id, happened_at DESC) WHERE person_id IS NOT NULL;
 CREATE INDEX entry_guest ON access.entry (guest_pass_id) WHERE guest_pass_id IS NOT NULL;
+
+-- Who at the desk is seeing to somebody who was not let in, so two desks do not both take the same person.
+CREATE TABLE access.entry_taken (
+  entry_id  uuid PRIMARY KEY REFERENCES access.entry (id),
+  -- the window of the desk, or else the session or the key
+  holder    uuid NOT NULL,
+  name      text NOT NULL,
+  until     timestamptz NOT NULL
+);
 
 -- An entry written by mistake. The entry stays, and is no longer counted.
 CREATE TABLE access.entry_undone (
@@ -192,6 +210,7 @@ CREATE INDEX item_barcode_item ON desk.item_barcode (item_id);
 
 -- An item at a club: its price there, and how many are on hand.
 CREATE TABLE desk.item_club (
+  id            uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
   item_id       uuid NOT NULL REFERENCES desk.item (id),
   club_id       uuid NOT NULL REFERENCES platform.club (id),
   price_minor   bigint NOT NULL CHECK (price_minor >= 0),
@@ -241,6 +260,8 @@ CREATE TABLE desk.drawer (
   CHECK (counted_minor = expected_minor OR note IS NOT NULL)
 );
 CREATE UNIQUE INDEX drawer_open ON desk.drawer (point_id) WHERE closed_at IS NULL;
+CREATE INDEX drawer_club ON desk.drawer (club_id, closed_at DESC, id DESC);
+CREATE INDEX drawer_differs ON desk.drawer (closed_at DESC, id DESC) WHERE counted_minor <> expected_minor;
 
 CREATE TABLE desk.sale (
   id            uuid PRIMARY KEY,
@@ -262,7 +283,7 @@ CREATE TABLE desk.sale (
   CHECK ((kind = 'return') = (returns_id IS NOT NULL)),
   CHECK (kind <> 'return' OR reason IS NOT NULL)
 );
-CREATE INDEX sale_club ON desk.sale (club_id, created_at DESC);
+CREATE INDEX sale_club ON desk.sale (club_id, created_at DESC, id DESC);
 CREATE INDEX sale_person ON desk.sale (person_id, created_at DESC) WHERE person_id IS NOT NULL;
 CREATE INDEX sale_returns ON desk.sale (returns_id) WHERE returns_id IS NOT NULL;
 
@@ -281,6 +302,20 @@ CREATE TABLE desk.sale_line (
 );
 CREATE INDEX sale_line_sale ON desk.sale_line (sale_id);
 CREATE INDEX sale_line_returns ON desk.sale_line (returns_line_id) WHERE returns_line_id IS NOT NULL;
+
+-- What somebody took along and has to give back, such as a towel or the lock of a locker.
+CREATE TABLE desk.loan (
+  id           uuid PRIMARY KEY,
+  club_id      uuid NOT NULL REFERENCES platform.club (id),
+  person_id    uuid NOT NULL REFERENCES people.person (id),
+  item         text NOT NULL CHECK (item = btrim(item) AND item <> ''),
+  lent_at      timestamptz NOT NULL DEFAULT now(),
+  lent_by      jsonb NOT NULL,
+  returned_at  timestamptz,
+  returned_by  jsonb,
+  CHECK ((returned_at IS NULL) = (returned_by IS NULL))
+);
+CREATE INDEX loan_open ON desk.loan (person_id) WHERE returned_at IS NULL;
 
 CREATE TABLE desk.sale_payment (
   id            uuid PRIMARY KEY,
@@ -378,7 +413,6 @@ CREATE CONSTRAINT TRIGGER sale_paid AFTER INSERT ON desk.sale DEFERRABLE INITIAL
 
 INSERT INTO billing.ledger_account VALUES
   ('desk_sales', 'Desk sales', 'income'),
-  ('sales_tax', 'Sales tax to pay over', 'liability'),
   ('drawer_difference', 'Drawer over and short', 'expense')
 ON CONFLICT (code) DO NOTHING;
 
@@ -627,9 +661,12 @@ $$;
 
 -- The day something was made, by the clock of its club. Without a club it is the latest day at any of them, so
 -- that nothing is ever deleted a day early.
+-- What it calls may come with a later step, so it is looked up when it runs.
+SET LOCAL check_function_bodies = off;
 CREATE FUNCTION documents.day_of(made timestamptz, club uuid) RETURNS date LANGUAGE sql STABLE AS $$
-  SELECT coalesce(max((made AT TIME ZONE c.time_zone)::date), made::date) FROM platform.club c WHERE club IS NULL OR c.id = club
+  SELECT coalesce(max(platform.local(made, c.zone_moments, c.zone_offsets)::date), (made AT TIME ZONE 'UTC')::date) FROM platform.club c WHERE club IS NULL OR c.id = club
 $$;
+SET LOCAL check_function_bodies = on;
 
 -- The first day a paper may be deleted. Empty while a membership goes on or something holds it.
 CREATE FUNCTION documents.kept_until(who uuid, what text, day date) RETURNS date LANGUAGE sql STABLE AS $$
@@ -996,25 +1033,23 @@ BEGIN
 END $$;
 
 -- Whom a desk knows: the people of its own clubs, whoever was there in the last day, and those whose plan opens every club.
+-- What it calls may come with a later step, so it is looked up when it runs.
+SET LOCAL check_function_bodies = off;
 CREATE FUNCTION access.at_desk(who uuid, known uuid[], desks uuid[]) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT people.at_clubs(who, known)
     OR EXISTS (SELECT 1 FROM access.entry WHERE person_id = who AND (desks IS NULL OR club_id = ANY(desks)) AND happened_at > now() - interval '1 day')
     OR (cardinality(desks) IS DISTINCT FROM 0 AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
          JOIN access.plan_access a ON a.plan_id = m.plan_id AND a.every_club WHERE mp.person_id = who AND m.state = 'active' AND (mp.ends_on IS NULL
-           OR mp.ends_on >= (SELECT (now() AT TIME ZONE c.time_zone)::date FROM platform.club c WHERE c.id = m.club_id))))
+           OR mp.ends_on >= platform.today(m.club_id))))
 $$;
 
--- Which staff may do something at a club, by a role of their own or through a group. Without a club it is those who may at every one.
+-- Which staff may do something at a club, however they came by the role. Without a club it is those who may at every one.
 CREATE FUNCTION platform.staff_who_may(needed text, club uuid) RETURNS SETOF uuid LANGUAGE sql STABLE AS $$
   SELECT u.id FROM platform.staff_user u WHERE u.disabled_at IS NULL AND EXISTS (
-    SELECT 1 FROM (
-      SELECT g.role_id, g.clubs FROM platform.role_grant g WHERE g.staff_user_id = u.id
-      UNION ALL
-      SELECT g.role_id, g.clubs FROM platform.staff_identity i JOIN platform.sign_in_provider p ON p.id = i.provider_id AND p.on_at IS NOT NULL
-        JOIN platform.group_rule g ON g.provider_id = p.id AND g.group_value = ANY(i.groups) WHERE i.staff_user_id = u.id
-    ) held JOIN platform.role r ON r.id = held.role_id
-    WHERE (r.everything OR needed = ANY(r.permissions)) AND (held.clubs IS NULL OR club = ANY(held.clubs)))
+    SELECT 1 FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id
+    WHERE h.staff_user_id = u.id AND (r.everything OR needed = ANY(r.permissions)) AND (h.clubs IS NULL OR club = ANY(h.clubs)))
 $$;
+SET LOCAL check_function_bodies = on;
 
 -- Two records of one person can become one. What is only added to then follows, and nothing else in it changes.
 CREATE FUNCTION platform.only_the_person_moves() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1128,11 +1163,19 @@ LANGUAGE sql STABLE SET timezone = 'UTC' SET datestyle = 'ISO' AS $$
 $$;
 
 -- An export of everything about one person.
-ALTER TABLE platform.export ADD COLUMN person_id uuid REFERENCES people.person (id);
+CREATE TABLE platform.export_person (
+  export_id  uuid PRIMARY KEY REFERENCES platform.export (id),
+  person_id  uuid NOT NULL REFERENCES people.person (id)
+);
 
 -- A stop on booking is a block like any other. The view keeps the old name for the release before this one.
 INSERT INTO people.block (id, person_id, scope, reason, starts_on, ends_on, made_by, created_at)
   SELECT id, person_id, '{book}', reason, starts_on, ends_on, '{"kind": "harbor", "name": "Harbor"}', created_at FROM bookings.booking_block;
 DROP TABLE bookings.booking_block;
 CREATE VIEW bookings.booking_block AS
-  SELECT id, person_id, reason, starts_on, ends_on, created_at FROM people.block WHERE 'book' = ANY(scope) AND lifted_at IS NULL;
+  SELECT id, person_id, reason, starts_on, ends_on, created_at, scope, made_by FROM people.block WHERE 'book' = ANY(scope) AND lifted_at IS NULL;
+-- That release writes here too, and does not know these two.
+ALTER VIEW bookings.booking_block ALTER COLUMN scope SET DEFAULT '{book}', ALTER COLUMN made_by SET DEFAULT '{"kind": "harbor", "name": "Harbor"}';
+
+-- Whoever has no birth date is looked at one by one, to see whether something says child.
+CREATE INDEX person_undated ON people.person (id) WHERE birth_date IS NULL;

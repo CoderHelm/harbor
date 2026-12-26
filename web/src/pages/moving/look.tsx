@@ -55,7 +55,7 @@ export function Look({ move: m }: { move: Move }) {
           title={now.name} about={[now.old_id && `Number ${now.old_id}`, now.why.join(", ")].filter(Boolean).join(". ")} to={`/members/${now.person_id}`} onClose={() => setOpen(undefined)}
           foot={<><Button onClick={() => setWrong(now)}>Wrong</Button><Button kind="main" busy={mark.isPending} onClick={() => mark.mutate({ p: now, state: "right" })}>Right</Button></>}
         >
-          <Facts rows={now.facts.map((f) => [f.label, f.value.split("; ").map((v) => <span className="line" key={v}>{local(v)}</span>)])} />
+          <Facts rows={now.facts.map((f) => [f.label, (f.label === "Status" ? f.value.replace(/^./, (c) => c.toUpperCase()) : f.value).split("; ").map((v) => <span className="line" key={v}>{local(v)}</span>)])} />
           {now.changed_since && <p>Harbor's data on this member changed after somebody compared it.</p>}
           {now.note && <p><Problem>{now.note}</Problem></p>}
           {mark.error && !wrong && <Failed error={mark.error} />}

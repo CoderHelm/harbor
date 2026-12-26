@@ -1,3 +1,5 @@
+import { ref } from "./names.mjs";
+
 /** What a person fills in. Only the email is needed. */
 export const parameters = {
   AdminEmail: {
@@ -22,11 +24,15 @@ export const parameters = {
   },
   DatabaseMin: {
     Type: "String", Default: "0.5", AllowedValues: ["0", "0.5", "1", "2", "4", "8"],
-    Description: "The least the database runs at. From 0.5 it is always awake. 0 is only for trying Harbor out: the database sleeps after 30 minutes without use, and then the first person, also one at the door, waits 15 seconds or more.",
+    Description: "The least the database runs at. From 0.5 it is always awake. 0 is for a public demo, whose database sleeps after 10 minutes without use. In an install for a club the regular work keeps the database awake, so 0 saves nothing.",
   },
   DatabaseMax: {
     Type: "Number", Default: 8, MinValue: 1, MaxValue: 128,
     Description: "The most the database grows to when it is busy.",
+  },
+  RequestsAtOnce: {
+    Type: "String", Default: "auto", AllowedPattern: "^(auto|0|[1-9][0-9]{0,2}|1000)$", ConstraintDescription: "auto, or a number up to 1000",
+    Description: "The most requests answered at the same moment. auto fits it to the database and to what the account has free. A number is taken as it is, as far as the account has it. 0 is no limit, or 60 with many teams.",
   },
   Standby: {
     Type: "String", Default: "off", AllowedValues: ["off", "on"],
@@ -84,7 +90,7 @@ export const parameters = {
 const groups = [
   ["You", ["AdminEmail", "Stage"]],
   ["Address", ["Hostname", "HostedZone", "DomainCertificateArn", "AccountInNames", "Firewall"]],
-  ["Database", ["DatabaseMin", "DatabaseMax", "Standby", "RestoreFromSnapshot"]],
+  ["Database", ["DatabaseMin", "DatabaseMax", "RequestsAtOnce", "Standby", "RestoreFromSnapshot"]],
   ["Updates", ["AutoUpdate", "UpdateDay", "UpdateHour", "UpdateTimezone", "RolesBoundary"]],
   ["Deleting", ["KeepFilesOnDelete"]],
   ["Many teams", ["Hosting", "MailFrom", "SignUp", "Terms"]],
@@ -104,6 +110,7 @@ export const conditions = {
   PointsItself: { "Fn::And": [{ Condition: "HasHostname" }, is("HostedZone", "")] },
   AccountInNames: is("AccountInNames", "on"),
   IsDemo: is("Demo", "on"),
+  RunsByTheClock: is("Demo", "off"),
   UpdatesItself: is("RolesBoundary", ""),
   HoldsMany: is("Hosting", "many"),
   HoldsOne: is("Hosting", "one"),
@@ -111,6 +118,7 @@ export const conditions = {
   MakesDatabases: { "Fn::Or": [is("Demo", "on"), is("Hosting", "many")] },
   SendsFromItsName: { "Fn::And": [is("Hosting", "many"), is("MailFrom", "")] },
   Sleeps: is("DatabaseMin", "0"),
+  LimitsRequests: { "Fn::And": [is("Hosting", "many"), not(is("RequestsAtOnce", "auto")), not(is("RequestsAtOnce", "0"))] },
   HasStandby: is("Standby", "on"),
   HasFirewall: { "Fn::And": [is("Firewall", "on"), is("AWS::Region", "us-east-1")] },
   FromSnapshot: not(is("RestoreFromSnapshot", "")),
@@ -122,6 +130,7 @@ export const rules = {
     Assertions: [
       { Assert: { "Fn::And": [not(is("Hostname", "")), not(is("HostedZone", ""))] }, AssertDescription: "Hosting many teams needs Hostname and HostedZone, because each team gets its own address under it." },
       { Assert: not(is("DatabaseMin", "0")), AssertDescription: "A server with many teams is never asleep. Choose a DatabaseMin of 0.5 or more." },
+      { Assert: not({ "Fn::Contains": [["1", "2", "3", "4", "5", "6", "7"], ref("DatabaseMax")] }), AssertDescription: "Each team has connections of its own, and a smaller database does not allow enough of them. Choose a DatabaseMax of 8 or more." },
       { Assert: is("Demo", "off"), AssertDescription: "A public demo cannot hold teams. Install it on its own." },
       { Assert: is("KeepFilesOnDelete", "true"), AssertDescription: "The files of teams are kept when the stack is deleted." },
     ],

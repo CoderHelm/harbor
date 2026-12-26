@@ -29,6 +29,7 @@ pub const ALLOWED: &[&str] = &[
     "messages.send",
     "webhooks.manage",
     "settings.manage",
+    "memberships.except",
 ];
 
 pub async fn person(db: &PgPool, club: Uuid, first: &str, born: &str) -> Uuid {

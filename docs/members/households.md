@@ -10,11 +10,11 @@ also: parent child guardian custody pick up partner spouse kids relationship con
 
 Harbor keeps two things apart. A **household** says who belongs together. **Who may do what** says what one person may do for another.
 
-![A household of three with the role of each](../images/household-light.webp)
+![A household of three with the role of each](../images/household-wide-light.webp)
 
 ## Set up a household
 
-1. Open one of them and choose **Household**.
+1. Open one of them. Beside **Household**, press **Open**.
 2. Press **Start a household**, or **Add a person** if there is one.
 3. Find the person and choose what they are: main contact, partner, child or other.
 4. Press **Add**.

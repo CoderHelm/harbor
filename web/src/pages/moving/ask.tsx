@@ -29,13 +29,17 @@ export function Ask({ move: m }: { move: Move }) {
           label="What to ask for" first="Kind of data" rows={asks} id={(a) => a.key} name={(a) => a.label} sub={(a) => a.holds}
           columns={[
             { name: "Why", cell: (a) => <>{a.why}<small>Usually called {a.called}{a.from_payments && ". From your payment provider"}</small></> },
-            { name: "Status", phone: true, cell: (a) => <>{word(a)}{a.note && <small>{a.note}</small>}{a.measured && <small>Seen in your files</small>}</> },
-            { name: "Change", quiet: true, right: true, cell: (a) => !a.measured && m.state === "preparing" && (
-              <Menu words="Change" look="link" label={`Change ${a.label}`} items={[
-                { name: "Asked for", on: a.state === "asked", do: () => save.mutate({ kind: a.key, state: "asked" }) },
-                { name: "It is here", on: a.state === "here", do: () => save.mutate({ kind: a.key, state: "here" }) },
-                { name: "Do without it", on: a.state === "none", do: () => setWithout(a) },
-              ]} />
+            { name: "Status", phone: true, cell: (a) => (
+              <>
+                {word(a)}{a.note && <small>{a.note}</small>}{a.measured && <small>Seen in your files</small>}
+                {!a.measured && m.state === "preparing" && (
+                  <span className="line"><Menu words="Change" look="link" label={`Change ${a.label}`} items={[
+                    { name: "Asked for", on: a.state === "asked", do: () => save.mutate({ kind: a.key, state: "asked" }) },
+                    { name: "It is here", on: a.state === "here", do: () => save.mutate({ kind: a.key, state: "here" }) },
+                    { name: "Do without it", on: a.state === "none", do: () => setWithout(a) },
+                  ]} /></span>
+                )}
+              </>
             ) },
           ]}
         />

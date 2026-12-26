@@ -6,11 +6,11 @@ import { useClub } from "../../club";
 import { ago, count, date, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
-import { failure, match, type Move, other, type Turn, turnWords, useDo } from "./use";
+import { failure, match, type Move, other, type Turn, underWay, useDo, wait } from "./use";
 import { Why } from "./why";
 
 /** One switch, of the club, some people or some classes: what is left to do about it, and the way back. */
-export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
+export function TurnView({ move: m, turn: id, lost }: { move: Move; turn: string; lost?: boolean }) {
   const t = m.turns.find((o) => o.id === id);
   const [back, setBack] = useState(false);
   const go = useNavigate();
@@ -21,11 +21,11 @@ export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
   return (
     <>
       <Now
-        label="Where it stands" title={`${t.rehearsal ? "Rehearsal" : what}: ${turnWords[t.state]?.toLowerCase()}`} problem={bills && !t.confirmed_at}
+        label="Where it stands" title={`${t.rehearsal ? "Rehearsal" : what}: ${(underWay(t.state, lost) ?? "").replace(/^./, (c) => c.toLowerCase())}`} problem={bills && !t.confirmed_at}
         action={live && <Button onClick={() => setBack(true)}>Go back</Button>}
       >
         <p role={busy ? "status" : undefined}>
-          {busy ? "This takes a few seconds. You can leave this page." : [t.switched_at && `Switched ${ago(t.switched_at)} by ${t.started_by}.`, t.returned_at && `Went back ${ago(t.returned_at)}: ${t.why_back}`, t.state === "stopped" && `${t.failure} Nothing changed.`].filter(Boolean).join(" ")}
+          {busy ? wait(lost) : [t.switched_at && `Switched ${ago(t.switched_at)} by ${t.started_by}.`, t.returned_at && `Went back ${ago(t.returned_at)}: ${t.why_back}`, t.state === "stopped" && `${t.failure} Nothing changed.`].filter(Boolean).join(" ")}
         </p>
         {t.state === "returning" && t.failure && <p><Problem>{t.failure}</Problem></p>}
         {bills && !t.confirmed_at && <p><Problem>Harbor charges none of them until you confirm that your current system has stopped.</Problem></p>}
@@ -92,12 +92,12 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : (
         <>
           <p>In your current system, stop the billing of each of these {many(q.data.length, "payer")}. Take out planned runs, retries and payment links too. Then say so here.</p>
-          <List label="Take them off the old billing" first="Payer" rows={q.data.slice(0, most)} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.name}</Link> : p.name)} sub={(p) => p.old_id && `Number ${p.old_id}`} columns={[
-            { name: "Pays for", phone: true, wraps: true, cell: (p) => p.plans }, { name: "Goes on there", cell: (p) => p.stays && <Problem>{p.stays}</Problem> },
+          <List label="Take them off the old billing" first="Payer" rows={q.data.slice(0, most)} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.name}</Link> : p.name)} sub={(p) => <>{p.old_id && `Number ${p.old_id}`}{p.stays && <span className="line"><Problem>Goes on there: {p.stays}</Problem></span>}</>} columns={[
+            { name: "Pays for", phone: true, wraps: true, cell: (p) => p.plans },
           ]} />
           {q.data.length > most && <More busy={false} load={() => setMost(most + 100)} />}
-          <Payments move={m} turn={t} />
-          <p><Button kind="blue" onClick={() => setAsking(true)}>They are all off</Button></p>
+            <Payments move={m} turn={t} />
+          <div className="actions"><Button kind="blue" onClick={() => setAsking(true)}>They are all off</Button></div>
           {asking && (
             <Dialog title="Your current system bills none of them" onClose={() => setAsking(false)}>
               <Effect><p>Harbor may charge these {many(q.data.length, "payer")} from now on.</p><p><Problem>If your current system still bills one of them, that person pays twice.</Problem></p></Effect>
@@ -226,6 +226,8 @@ function Billed({ move: m, turn: t }: { move: Move; turn: Turn }) {
 }
 
 type Change = Schemas["ChangeBack"];
+
+const typed = (c: Change) => (c.kind === "removed" ? "Take it out there" : c.lines.map((l) => <span className="line" key={l.field}>{l.field}: <strong>{l.now || "nothing"}</strong>{c.kind === "changed" && `, was ${l.was || "nothing"}`}</span>));
 /** Open bills are no change to type in. They have a list of their own. */
 const debts = "debts";
 /** No export has a file for these, so a person says that they are done. */
@@ -246,8 +248,8 @@ function Changes({ move: m, turn: t }: { move: Move; turn: Turn }) {
       {!all.length ? <p className="quiet">Nothing was changed in Harbor while it ran this.</p> : (
         <>
           <p>{open ? `${many(open, "change is", "changes are")} not in your current system yet. Type each in there. Harbor ticks it when the next export has it, and no export writes over it before.` : "Every change is dealt with."}</p>
-          <List label="Changed in Harbor" first="Who or what" rows={all} id={(c) => c.id} name={(c) => c.person ?? c.file.replaceAll("_", " ")} sub={(c) => `${kinds[c.kind] ?? c.kind}, ${c.file.replaceAll("_", " ")}${c.source_key ? ` ${c.source_key}` : ""}`} columns={[
-            { name: "What to type in", cell: (c) => (c.kind === "removed" ? "Take it out there" : c.lines.map((l) => <span className="line" key={l.field}>{l.field}: <strong>{l.now || "nothing"}</strong>{c.kind === "changed" && `, was ${l.was || "nothing"}`}</span>)) },
+          <List label="Changed in Harbor" first="Who or what" rows={all} id={(c) => c.id} name={(c) => c.person ?? c.file.replaceAll("_", " ")} sub={(c) => <>{kinds[c.kind] ?? c.kind}, {c.file.replaceAll("_", " ")}{c.source_key && ` ${c.source_key}`}<span className="on-phone">{typed(c)}</span></>} columns={[
+            { name: "What to type in", cell: typed },
             { name: "Status", phone: true, right: true, cell: (c) => <Menu look="link" label={`${words[c.state]}, ${c.person ?? c.file}`} words={words[c.state] ?? c.state} items={[
               { name: "To type in", on: c.state === "open", do: () => settle.mutate({ c, state: "open" }) },
               ...(c.kind === "added" && c.file !== "membership_changes" ? [{ name: "Write its number there", do: () => setNumbering(c) }] : []),

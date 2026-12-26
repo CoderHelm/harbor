@@ -19,10 +19,10 @@ Harbor offers the class to coaches who are qualified and free. They see it under
 
 ## Assign a coach
 
-1. Open **Schedule**, **Coaches**, **Cover**. Every class that needs a coach is there, with who is free and qualified.
-2. Press **Choose someone**, choose the coach and press **Give them the class**.
+1. Open **Calendar**, **Coaches**, **Cover**. Every class that needs a coach is there, with who is free and qualified.
+2. Press **Choose coach**, choose the coach and press **Give them the class**.
 
-![Two classes that need cover, each with the buttons Not needed and Choose someone](../images/cover-light.webp)
+![Two classes that need cover, with who is free and qualified, and the buttons Not needed and Choose coach](../images/cover-wide-light.webp)
 
 If the coach can teach after all, press **Not needed**.
 
@@ -30,12 +30,22 @@ If the coach can teach after all, press **Not needed**.
 
 **Nobody who is qualified is free then.** Open the class and give it to somebody with a reason, or cancel it.
 
-## Longer absences
+## Mark a coach as away
 
-1. Open the coach's page and press **Add time away**.
-2. Choose the first and the last day.
-3. Press **Save time away**. Harbor says how many of their classes need someone else.
+1. Open **Calendar**, choose **Day** and **By coach**, press the coach's name and choose **Mark as away**. The same button is on the coach's page.
+2. Choose the first and the last day. Tick **Only part of the time** to add hours.
+3. Look at the classes this leaves without a coach. Each has the coach who fits best beside it. Press the name to choose **Another coach**, **Ask who is free**, **Cancel the class** or **Leave it open**.
+4. Untick **Tell the members booked or waiting** if nobody should get a message. The number counts only classes that get a coach or are cancelled.
+5. Press **Mark as away and settle**.
 
-The coach stays on those classes until someone else takes them, and is not offered as free on those days. Ask for cover for each class, or assign a coach. If the coach comes back sooner, press **Take back** beside the days, and the classes nobody took are theirs again.
+A class that somebody else changed meanwhile stays in the list and says why. The absence itself is saved.
+
+The coach stays on every class you leave open until someone else takes it, and is not offered as free on those days. If the coach comes back sooner, open the coach's page and press **Take back** beside the days. The classes nobody took are theirs again.
+
+## Give many classes a coach
+
+1. In the calendar, press the red words at the top, such as **4 need cover, 1 no coach**.
+2. Press **Give** beside one class, or **Give all to the first suggestion**.
+3. Look at the list, change a coach or untick a class, and press **Give classes**.
 
 A coach is not paid for a class on a day they were away, when the absence was saved before the class began.

@@ -1,6 +1,6 @@
 # 11. Building on Harbor
 
-A club can put Harbor inside its own website or app, or let somebody else build one. This page says who may call the API, how each of them proves who they are, and what each can never reach. How to use it is in the [developer guide](../developers/README.md).
+A club can put Harbor inside its own website or app, or let somebody else build one. This page says who may call the API, how each of them proves who they are, and what each can never reach.
 
 ## Who calls
 

@@ -1,10 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import api, { ask, Failure, once, type Schemas } from "../../api";
+import api, { ask, Failure, type Key, type Schemas } from "../../api";
+import { useKept } from "../../kept";
 
 export type Move = Schemas["Move"];
 export type Turn = Schemas["Turn"];
-type Key = ReturnType<typeof once>;
 
 /** Harbor reads its own data for this, so everything on the page of a move may have changed after a change. */
 const touched = ["moves", "move", "imports", "feeds", "run-by", "clubs"];
@@ -12,15 +12,9 @@ const touched = ["moves", "move", "imports", "feeds", "run-by", "clubs"];
 /** One change of a move. When the answer was lost, pressing again sends the same key, so it never happens twice. */
 export function useDo<V = void, T = unknown>(run: (value: V, key: Key) => Promise<T>, done?: (made: T, value: V) => void) {
   const client = useQueryClient();
-  const key = useRef(once());
-  return useMutation({
-    mutationFn: (value: V) => run(value, key.current),
-    onSuccess: (made, value) => {
-      key.current = once();
-      for (const k of touched) client.invalidateQueries({ queryKey: [k] });
-      done?.(made, value);
-    },
-    onError: (e) => { if (e instanceof Failure && e.status > 0) key.current = once(); },
+  return useKept(run, (made: T, value: V) => {
+    for (const k of touched) client.invalidateQueries({ queryKey: [k] });
+    done?.(made, value);
   });
 }
 
@@ -31,7 +25,7 @@ export const useMoves = () => useQuery({ queryKey: ["moves"], queryFn: () => ask
 /** A move, looked at more often while a switch is under way. The rest of its pages is read again once a switch has come further. */
 export function useMove(id: string) {
   const client = useQueryClient();
-  const q = useQuery({ queryKey: ["move", id], queryFn: () => ask(api.GET("/v1/moves/{id}", { params: { path: { id } } })), refetchInterval: (q) => (q.state.data && turning(q.state.data) ? 1500 : 60_000) });
+  const q = useQuery({ queryKey: ["move", id], queryFn: () => ask(api.GET("/v1/moves/{id}", { params: { path: { id } } })), refetchInterval: (q) => (q.state.data && turning(q.state.data) ? 1500 : q.state.data && q.state.status === "error" ? 5000 : 60_000) });
   const now = q.data?.turns.map((t) => `${t.id} ${t.state}`).join();
   const before = useRef(now);
   useEffect(() => {
@@ -42,6 +36,10 @@ export function useMove(id: string) {
   }, [client, id, now]);
   return q;
 }
+
+/** What is said while something is under way. Without news of it nobody is promised a few seconds. */
+export const wait = (lost?: boolean) => (lost ? "How far it is cannot be read right now. It is done as a whole or not at all, so nothing is left half changed." : "This takes a few seconds. You can leave this page.");
+export const underWay = (state: string, lost?: boolean) => (!lost ? turnWords[state] : state === "switching" ? "The switch was started" : state === "returning" ? "Going back was started" : turnWords[state]);
 
 /** Where a step is worked on. */
 const views: Record<string, string> = { collect: "/ask", match: "/files", check: "/files", trial: "/files", look: "/look", current: "/files", billing: "/billing", rehearse: "/switch", switch: "/switch", close: "/after" };

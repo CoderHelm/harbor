@@ -1,5 +1,7 @@
 //! The people who work in Harbor, and the roles they hold.
 
+use std::collections::BTreeSet;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -15,16 +17,39 @@ use crate::auth::{self, Caller, PERMISSIONS};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::directory::{self, Act, PASSWORD, Question};
 use crate::error::{Error, Problem, Result};
-use crate::signin;
+use crate::{regions, signin};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct Grant {
     pub role_id: Uuid,
-    /// Null for every club.
+    /// The clubs that were named. Null for every club, and empty for a role over regions only.
     pub clubs: Option<Vec<Uuid>>,
+    /// The regions it is over. It counts at the clubs that are in them at that moment.
+    #[serde(default)]
+    pub regions: Option<Vec<Uuid>>,
 }
 
-#[derive(Serialize, FromRow, ToSchema)]
+impl Grant {
+    fn over(&self) -> &[Uuid] {
+        self.regions.as_deref().unwrap_or_default()
+    }
+
+    /// Whether both say the same, in whatever order.
+    fn same(&self, other: &Grant) -> bool {
+        let sorted = |ids: &[Uuid]| ids.iter().copied().collect::<BTreeSet<_>>();
+        self.role_id == other.role_id && self.clubs.as_deref().map(sorted) == other.clubs.as_deref().map(sorted) && sorted(self.over()) == sorted(other.over())
+    }
+}
+
+/// A role as it counts now: a region is worked out to its clubs.
+#[derive(Clone, Debug, FromRow)]
+pub struct Counts {
+    role_id: Uuid,
+    /// None is every club.
+    clubs: Option<Vec<Uuid>>,
+}
+
+#[derive(Serialize, Deserialize, FromRow, ToSchema)]
 pub struct StaffWay {
     /// Null for a password account.
     pub provider_id: Option<Uuid>,
@@ -37,19 +62,29 @@ pub struct StaffMember {
     pub id: Uuid,
     pub name: String,
     pub email: String,
+    /// The number the club gives them, where it gives one.
+    pub number: Option<String>,
     /// `active`, `invited` until the first sign in, `waiting` for a role, or `off`.
     pub state: String,
     /// Roles given by name.
     pub roles: Vec<Grant>,
     /// Roles that come from directory groups.
     pub group_roles: Vec<Grant>,
+    /// All of them as they count now.
+    #[serde(skip)]
+    #[schema(ignore)]
+    pub counts: Vec<Counts>,
     pub ways: Vec<StaffWay>,
+    /// Whether one of these is a company directory that is on. A role that needs one waits without it.
+    pub has_directory: bool,
     pub last_sign_in_at: Option<DateTime<Utc>>,
     /// When they last used Harbor.
     pub last_seen_at: Option<DateTime<Utc>>,
     pub added_at: DateTime<Utc>,
     /// Where they are signed in now.
     pub open_sessions: i64,
+    /// Whether their last sign in showed a second step. Null when their directory did not say.
+    pub two_step: Option<bool>,
     /// What went wrong with their password account.
     pub problem: Option<String>,
     pub version: i32,
@@ -60,36 +95,60 @@ struct Row {
     id: Uuid,
     name: String,
     email: String,
+    number: Option<String>,
     invited: bool,
     off: bool,
     last_sign_in_at: Option<DateTime<Utc>>,
     last_seen_at: Option<DateTime<Utc>>,
     added_at: DateTime<Utc>,
     open_sessions: i64,
+    two_step: Option<bool>,
     problem: Option<String>,
+    has_directory: bool,
     version: i32,
 }
 
-const ROW: &str = "SELECT u.id, u.name, u.email, u.invited_to IS NOT NULL AS invited, u.disabled_at IS NOT NULL AS off, u.last_sign_in_at,
+const ROW: &str = "SELECT u.id, u.name, u.email, u.number, u.invited_to IS NOT NULL AS invited, u.disabled_at IS NOT NULL AS off, u.last_sign_in_at,
     GREATEST(u.last_sign_in_at, (SELECT max(last_seen_at) FROM platform.staff_session WHERE staff_user_id = u.id)) AS last_seen_at, u.created_at AS added_at,
-    (SELECT count(*) FROM platform.staff_session WHERE staff_user_id = u.id AND ended_at IS NULL AND expires_at > now()) AS open_sessions, u.problem, u.version
+    (SELECT count(*) FROM platform.staff_session WHERE staff_user_id = u.id AND ended_at IS NULL AND expires_at > now()) AS open_sessions,
+    (SELECT two_step FROM platform.staff_identity WHERE staff_user_id = u.id ORDER BY last_sign_in_at DESC LIMIT 1) AS two_step, u.problem, u.version,
+    EXISTS (SELECT 1 FROM platform.staff_identity i JOIN platform.sign_in_provider p ON p.id = i.provider_id WHERE i.staff_user_id = u.id AND p.on_at IS NOT NULL) AS has_directory
     FROM platform.staff_user u";
 
-async fn grants(db: &mut PgConnection, staff: Uuid) -> Result<Vec<Grant>> {
-    let rows: Vec<(Uuid, Option<Vec<Uuid>>)> = sqlx::query_as(
-        "SELECT g.role_id, g.clubs FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1 ORDER BY r.everything DESC, r.name",
-    )
-    .bind(staff)
-    .fetch_all(db)
-    .await?;
-    Ok(rows.into_iter().map(|(role_id, clubs)| Grant { role_id, clubs }).collect())
+#[derive(FromRow)]
+struct Held {
+    #[sqlx(flatten)]
+    counts: Counts,
+    region_id: Option<Uuid>,
+    by_group: bool,
+}
+
+/// Roles as they were given: one line for a role and the regions it is over, and one for each list of clubs a group gives.
+fn as_given(held: &[Held], by_group: bool) -> Vec<Grant> {
+    let mut all: Vec<Grant> = Vec::new();
+    for h in held.iter().filter(|h| h.by_group == by_group) {
+        let Counts { role_id, clubs } = h.counts.clone();
+        let Some(region) = h.region_id else {
+            let grant = Grant { role_id, clubs, regions: Some(vec![]) };
+            if !all.contains(&grant) {
+                all.push(grant);
+            }
+            continue;
+        };
+        // Every club and a region cannot be sent together, so they stay two lines here as well.
+        match all.iter_mut().find(|g| g.role_id == role_id && g.clubs.is_some()) {
+            Some(Grant { regions: Some(over), .. }) if over.contains(&region) => {}
+            Some(Grant { regions: Some(over), .. }) => over.push(region),
+            _ => all.push(Grant { role_id, clubs: Some(vec![]), regions: Some(vec![region]) }),
+        }
+    }
+    all
 }
 
 async fn whole(db: &mut PgConnection, r: Row) -> Result<StaffMember> {
-    let roles = grants(db, r.id).await?;
-    let group_roles: Vec<(Uuid, Option<Vec<Uuid>>)> = sqlx::query_as(
-        "SELECT DISTINCT g.role_id, g.clubs FROM platform.staff_identity i JOIN platform.sign_in_provider p ON p.id = i.provider_id AND p.on_at IS NOT NULL
-         JOIN platform.group_rule g ON g.provider_id = p.id AND g.group_value = ANY(i.groups) WHERE i.staff_user_id = $1",
+    let held: Vec<Held> = sqlx::query_as(
+        "SELECT h.role_id, h.clubs, h.region_id, h.identity_id IS NOT NULL AS by_group FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id
+         LEFT JOIN platform.region g ON g.id = h.region_id WHERE h.staff_user_id = $1 ORDER BY r.everything DESC, r.name, g.name NULLS FIRST",
     )
     .bind(r.id)
     .fetch_all(&mut *db)
@@ -104,21 +163,25 @@ async fn whole(db: &mut PgConnection, r: Row) -> Result<StaffMember> {
     let state = match () {
         () if r.off => "off",
         () if r.invited && r.last_sign_in_at.is_none() => "invited",
-        () if roles.is_empty() && group_roles.is_empty() => "waiting",
+        () if held.is_empty() => "waiting",
         () => "active",
     };
     Ok(StaffMember {
         id: r.id,
         name: r.name,
         email: r.email,
+        number: r.number,
         state: state.into(),
-        roles,
-        group_roles: group_roles.into_iter().map(|(role_id, clubs)| Grant { role_id, clubs }).collect(),
+        roles: as_given(&held, false),
+        group_roles: as_given(&held, true),
+        counts: held.into_iter().map(|h| h.counts).collect(),
         ways,
+        has_directory: r.has_directory,
         last_sign_in_at: r.last_sign_in_at,
         last_seen_at: r.last_seen_at,
         added_at: r.added_at,
         open_sessions: r.open_sessions,
+        two_step: r.two_step,
         problem: r.problem,
         version: r.version,
     })
@@ -133,16 +196,17 @@ async fn one(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<StaffMember>
 /// Whether someone looks after this member of staff: someone waiting for a role, or with one at their clubs.
 fn within(clubs: &Option<Vec<Uuid>>, s: &StaffMember) -> bool {
     let Some(mine) = clubs else { return true };
-    let mut all = s.roles.iter().chain(&s.group_roles).peekable();
-    all.peek().is_none() || all.any(|g| g.clubs.as_ref().is_some_and(|c| c.iter().any(|c| mine.contains(c))))
+    s.counts.is_empty() || s.counts.iter().any(|h| h.clubs.as_ref().is_some_and(|c| c.iter().any(|c| mine.contains(c))))
 }
 
-/// Reads what became of changes to password accounts.
-async fn settle(app: &App) -> Result<()> {
-    let waiting: Vec<(Uuid, Uuid, bool)> =
-        sqlx::query_as("SELECT id, asked, updated_at < now() - interval '5 minutes' FROM platform.staff_user WHERE asked IS NOT NULL")
-            .fetch_all(&app.pool)
-            .await?;
+/// Reads what became of changes to password accounts, of these people or of everyone.
+pub(crate) async fn settle(app: &App, ids: Option<&[Uuid]>) -> Result<()> {
+    let waiting: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
+        "SELECT id, asked, updated_at < now() - interval '5 minutes' FROM platform.staff_user WHERE asked IS NOT NULL AND ($1::uuid[] IS NULL OR id = ANY($1))",
+    )
+    .bind(ids)
+    .fetch_all(&app.pool)
+    .await?;
     for (id, asked, late) in waiting {
         let problem = match directory::answer_to(&app.files, asked).await? {
             Some(a) => a.trouble.map(|t| t.text),
@@ -164,7 +228,7 @@ async fn settle(app: &App) -> Result<()> {
 #[utoipa::path(get, path = "/v1/staff", operation_id = "listStaff", tag = "Administration", responses((status = 200, body = [StaffMember])))]
 pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<StaffMember>>> {
     let clubs = caller.clubs("staff.manage")?;
-    settle(&app).await?;
+    settle(&app, None).await?;
     let mut db = app.pool.acquire().await?;
     let rows: Vec<Row> = sqlx::query_as(crate::db::fixed(format!("{ROW} WHERE NOT u.support ORDER BY lower(u.name), u.id"))).fetch_all(&mut *db).await?;
     let mut all = Vec::with_capacity(rows.len());
@@ -173,6 +237,16 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Sta
     }
     all.retain(|s| within(&clubs, s));
     Ok(Json(all))
+}
+
+/// One member of the staff.
+#[utoipa::path(get, path = "/v1/staff/{id}", operation_id = "readStaff", tag = "Administration", params(("id" = Uuid, Path)),
+    responses((status = 200, body = StaffMember), (status = 404, body = Problem)))]
+pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<StaffMember>> {
+    let clubs = caller.clubs("staff.manage")?;
+    settle(&app, Some(&[id])).await?;
+    let staff = one(&mut *app.pool.acquire().await?, id, false).await?;
+    if within(&clubs, &staff) { Ok(Json(staff)) } else { Err(Error::not_found("staff member")) }
 }
 
 /// Whether this caller may give, or take, this role at these clubs. Gives its name.
@@ -192,14 +266,35 @@ async fn may_change(db: &mut PgConnection, caller: &Caller, s: &StaffMember) -> 
     if !within(&caller.clubs("staff.manage")?, s) {
         return Err(Error::not_found("staff member"));
     }
-    for g in s.roles.iter().chain(&s.group_roles) {
-        may_hand_out(db, caller, g.role_id, g.clubs.as_deref()).await?;
+    for h in &s.counts {
+        may_hand_out(db, caller, h.role_id, h.clubs.as_deref()).await?;
     }
     Ok(())
 }
 
-async fn give(db: &mut PgConnection, staff: Uuid, grants: &[Grant]) -> Result<()> {
+/// Whether this caller may give all of these, at the clubs named and at those the regions have at this moment.
+async fn may_give(db: &mut PgConnection, caller: &Caller, grants: &[Grant]) -> Result<()> {
+    auth::hold_regions(db, false).await?;
     for g in grants {
+        if !g.over().is_empty() && g.clubs.is_none() {
+            return Err(Error::invalid("roles", "A role is for every club or over regions, not both. Send `clubs` as an empty list with regions."));
+        }
+        if g.over().is_empty() || g.clubs.as_ref().is_none_or(|c| !c.is_empty()) {
+            may_hand_out(db, caller, g.role_id, g.clubs.as_deref()).await?;
+        }
+        for region in g.over() {
+            let clubs = regions::clubs(db, *region, "roles").await?;
+            may_hand_out(db, caller, g.role_id, Some(&clubs)).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes these all the roles somebody has by name.
+async fn give(db: &mut PgConnection, staff: Uuid, grants: &[Grant]) -> Result<()> {
+    auth::knows_regions(db).await?;
+    let named: Vec<&Grant> = grants.iter().filter(|g| g.over().is_empty() || g.clubs.as_ref().is_none_or(|c| !c.is_empty())).collect();
+    for g in &named {
         sqlx::query(
             "INSERT INTO platform.role_grant (staff_user_id, role_id, clubs) VALUES ($1, $2, $3) ON CONFLICT (staff_user_id, role_id) DO UPDATE SET clubs = excluded.clubs",
         )
@@ -213,6 +308,21 @@ async fn give(db: &mut PgConnection, staff: Uuid, grants: &[Grant]) -> Result<()
             _ => e.into(),
         })?;
     }
+    let kept: Vec<Uuid> = named.iter().map(|g| g.role_id).collect();
+    sqlx::query("DELETE FROM platform.role_grant WHERE staff_user_id = $1 AND role_id <> ALL($2)").bind(staff).bind(kept).execute(&mut *db).await?;
+    let (roles, over): (Vec<Uuid>, Vec<Uuid>) = grants.iter().flat_map(|g| g.over().iter().map(|r| (g.role_id, *r))).unzip();
+    sqlx::query("DELETE FROM platform.role_over WHERE staff_user_id = $1 AND (role_id, region_id) NOT IN (SELECT * FROM unnest($2::uuid[], $3::uuid[]))")
+        .bind(staff)
+        .bind(&roles)
+        .bind(&over)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query("INSERT INTO platform.role_over (staff_user_id, role_id, region_id) SELECT $1, * FROM unnest($2::uuid[], $3::uuid[]) ON CONFLICT DO NOTHING")
+        .bind(staff)
+        .bind(&roles)
+        .bind(&over)
+        .execute(db)
+        .await?;
     Ok(())
 }
 
@@ -225,9 +335,27 @@ async fn named(db: &mut PgConnection, grants: &[Grant]) -> Result<Value> {
             None => None,
             Some(c) => Some(sqlx::query_scalar("SELECT name FROM platform.club WHERE id = ANY($1) ORDER BY name").bind(c).fetch_all(&mut *db).await?),
         };
-        all.push(json!({ "role": name, "clubs": clubs }));
+        let mut one = json!({ "role": name, "clubs": clubs });
+        if !g.over().is_empty() {
+            let over: Vec<String> =
+                sqlx::query_scalar("SELECT name FROM platform.region WHERE id = ANY($1) ORDER BY name").bind(g.over()).fetch_all(&mut *db).await?;
+            one["regions"] = json!(over);
+        }
+        all.push(one);
     }
     Ok(Value::Array(all))
+}
+
+/// A number of their own, or none.
+fn numbered(number: &Option<String>) -> Result<Option<String>> {
+    match number.as_deref().map(str::trim) {
+        Some(n) if n.chars().count() > 40 => Err(Error::invalid("number", "This is longer than 40 characters.")),
+        n => Ok(n.filter(|n| !n.is_empty()).map(Into::into)),
+    }
+}
+
+fn taken_number() -> Error {
+    Error::invalid("number", "Somebody else on the staff has this number.")
 }
 
 fn one_each(grants: &[Grant]) -> Result<()> {
@@ -239,6 +367,9 @@ fn one_each(grants: &[Grant]) -> Result<()> {
 pub struct NewStaff {
     pub name: String,
     pub email: String,
+    /// The number the club gives them.
+    #[serde(default)]
+    pub number: Option<String>,
     /// The one way they may come in the first time: `password`, the id of a provider, or `link` where links are used.
     pub way: String,
     #[serde(default)]
@@ -259,13 +390,16 @@ pub async fn invite(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     if !crate::mail::good_address(&email) {
         return Err(Error::invalid("email", "That does not look like an email address."));
     }
+    let number = numbered(&body.number)?;
     one_each(&body.roles)?;
     let mut c = match change::begin(&app, &caller, &headers, &body, "inviteStaff").await? {
         Begin::New(c) => c,
         Begin::Repeat(a) => return Ok(a),
     };
-    for g in &body.roles {
-        may_hand_out(&mut c.tx, &caller, g.role_id, g.clubs.as_deref()).await?;
+    may_give(&mut c.tx, &caller, &body.roles).await?;
+    let (directory_only,): (bool,) = sqlx::query_as("SELECT directory_only FROM platform.sign_in_setting").fetch_one(&mut *c.tx).await?;
+    if directory_only && matches!(body.way.as_str(), "link" | PASSWORD) {
+        return Err(Error::invalid("way", "Staff sign in with the company directory only. Choose that."));
     }
     let invited_to = match body.way.as_str() {
         "link" if app.sign_in.links => None,
@@ -289,20 +423,22 @@ pub async fn invite(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     };
     let id = Uuid::now_v7();
     let asked = (invited_to.as_deref() == Some(PASSWORD)).then(Uuid::now_v7);
-    sqlx::query("INSERT INTO platform.staff_user (id, email, name, invited_to, asked) VALUES ($1, $2, $3, $4, $5)")
+    sqlx::query("INSERT INTO platform.staff_user (id, email, name, invited_to, asked, number) VALUES ($1, $2, $3, $4, $5, $6)")
         .bind(id)
         .bind(&email)
         .bind(name)
         .bind(&invited_to)
         .bind(asked)
+        .bind(&number)
         .execute(&mut *c.tx)
         .await
         .map_err(|e| match e.as_database_error() {
+            Some(d) if d.constraint() == Some("staff_user_number") => taken_number(),
             Some(d) if d.is_unique_violation() => Error::conflict("Someone with that email is already here. Give them roles in the list."),
             _ => e.into(),
         })?;
     give(&mut c.tx, id, &body.roles).await?;
-    let after = json!({ "name": name, "email": email, "way": body.way, "roles": named(&mut c.tx, &body.roles).await? });
+    let after = json!({ "name": name, "email": email, "number": number, "way": body.way, "roles": named(&mut c.tx, &body.roles).await? });
     audit(&mut c.tx, &caller.actor(), "staff.invited", ("staff_user", id), None, None, Some(after)).await?;
     event(&mut c.tx, &caller.actor(), "staff.invited", ("staff_user", id), 1, json!({})).await?;
     let made = one(&mut c.tx, id, false).await?;
@@ -317,6 +453,8 @@ pub async fn invite(State(app): State<App>, caller: Caller, headers: HeaderMap, 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct StaffChange {
     pub name: Option<String>,
+    /// Empty takes it away.
+    pub number: Option<String>,
     /// All the roles they should have from now on.
     pub roles: Option<Vec<Grant>>,
     /// True takes their access away at once, false gives it back.
@@ -331,6 +469,9 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     caller.clubs("staff.manage")?;
     let me = caller.person()?;
     caller.just_proved()?;
+    if caller.in_an_emergency() && (body.name.is_some() || body.roles.is_some() || body.off != Some(true)) {
+        return Err(signs_out_only());
+    }
     let expected = change::expected_version(&headers)?;
     let mut c = match change::begin(&app, &caller, &headers, &(id, &body, expected), "changeStaff").await? {
         Begin::New(c) => c,
@@ -341,6 +482,10 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     may_change(&mut c.tx, &caller, &was).await?;
     if was.version != expected {
         return Err(Error::stale());
+    }
+    // Or whoever has the emergency password could leave nobody who can stop them.
+    if caller.in_an_emergency() && administrates(&mut c.tx, id).await? {
+        return Err(signs_out_only());
     }
     if id == me && body.off == Some(true) {
         return Err(Error::conflict("You cannot take away your own access. Ask another administrator."));
@@ -353,16 +498,24 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if name != was.name {
         (before["name"], after["name"]) = (json!(was.name), json!(name));
     }
+    let number = if body.number.is_some() { numbered(&body.number)? } else { was.number.clone() };
+    if number != was.number {
+        (before["number"], after["number"]) = (json!(was.number), json!(number));
+    }
     if let Some(roles) = &body.roles {
         one_each(roles)?;
-        for g in roles {
-            may_hand_out(&mut c.tx, &caller, g.role_id, g.clubs.as_deref()).await?;
+        // A program that knows nothing of regions would take these away without a word.
+        if was.roles.iter().any(|g| !g.over().is_empty()) && roles.iter().any(|g| g.regions.is_none()) {
+            return Err(Error::invalid("roles", "This person has a role over a region. Send `regions` with each role."));
         }
-        if *roles != was.roles {
+        let had = |role: Uuid, region: &Uuid| was.roles.iter().any(|g| g.role_id == role && g.over().contains(region));
+        if id == me && roles.iter().any(|g| g.over().iter().any(|r| !had(g.role_id, r))) {
+            return Err(Error::forbidden("Nobody gives themselves a role over a region. Ask someone else who runs these clubs."));
+        }
+        may_give(&mut c.tx, &caller, roles).await?;
+        if roles.len() != was.roles.len() || !roles.iter().all(|g| was.roles.iter().any(|w| w.same(g))) {
             (before["roles"], after["roles"]) = (named(&mut c.tx, &was.roles).await?, named(&mut c.tx, roles).await?);
-            let kept: Vec<Uuid> = roles.iter().map(|g| g.role_id).collect();
             give(&mut c.tx, id, roles).await?;
-            sqlx::query("DELETE FROM platform.role_grant WHERE staff_user_id = $1 AND role_id <> ALL($2)").bind(id).bind(kept).execute(&mut *c.tx).await?;
         }
     }
     let off = body.off.unwrap_or(was.state == "off");
@@ -386,15 +539,20 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 .await?);
     let asked = (turned && has_password).then(Uuid::now_v7);
     sqlx::query(
-        "UPDATE platform.staff_user SET name = $2, disabled_at = CASE WHEN $3 THEN COALESCE(disabled_at, now()) END, asked = COALESCE($4, asked),
+        "UPDATE platform.staff_user SET name = $2, disabled_at = CASE WHEN $3 THEN COALESCE(disabled_at, now()) END, asked = COALESCE($4, asked), number = $5,
            version = version + 1, updated_at = now() WHERE id = $1",
     )
     .bind(id)
     .bind(&name)
     .bind(off)
     .bind(asked)
+    .bind(&number)
     .execute(&mut *c.tx)
-    .await?;
+    .await
+    .map_err(|e| match e.as_database_error() {
+        Some(d) if d.constraint() == Some("staff_user_number") => taken_number(),
+        _ => e.into(),
+    })?;
     let action = match (turned, off) {
         (true, true) => "staff.off",
         (true, false) => "staff.on",
@@ -412,6 +570,14 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         app.ask(asked, Question::Account { act, username: was.email, name }).await?;
     }
     Ok(answer)
+}
+
+fn signs_out_only() -> Error {
+    Error::because(403, "emergency", "The emergency sign in can sign people out and turn off somebody who is not an administrator, and nothing else here.")
+}
+
+async fn administrates(db: &mut PgConnection, staff: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.administrator WHERE id = $1)").bind(staff).fetch_one(db).await?)
 }
 
 /// Sign someone out everywhere.
@@ -452,10 +618,21 @@ pub async fn second_step(State(app): State<App>, caller: Caller, Path(id): Path<
     if app.sign_in.password.is_none() || !was.ways.iter().any(|w| w.provider_id.is_none()) {
         return Err(Error::conflict("They sign in with a company directory, so their second step is looked after there."));
     }
+    let (emergency,): (bool,) = sqlx::query_as("SELECT platform.needs_emergency() AND emergency_id IS NOT DISTINCT FROM $1 FROM platform.sign_in_setting")
+        .bind(id)
+        .fetch_one(&mut *c.tx)
+        .await?;
+    // Otherwise the one password that still opens Harbor would be guarded by another password.
+    if emergency && (caller.came() != Some(auth::Came::Directory) || !caller.is_administrator()) {
+        return Err(Error::because(403, "directory_needed", "This is the emergency administrator. Sign in with the company directory to do this."));
+    }
     let asked = Uuid::now_v7();
     sqlx::query("UPDATE platform.staff_user SET asked = $2, updated_at = now() WHERE id = $1").bind(id).bind(asked).execute(&mut *c.tx).await?;
     signin::end_all(&mut c.tx, id).await?;
     audit(&mut c.tx, &caller.actor(), "staff.second_step_reset", ("staff_user", id), None, None, None).await?;
+    if emergency {
+        crate::sign_in_rule::used(&app, &mut c.tx, "second_step_reset", id, &caller.actor()).await?;
+    }
     let now = one(&mut c.tx, id, false).await?;
     let answer = Answer::new(StatusCode::ACCEPTED, now.version, &now)?;
     let answer = c.finish(&app, answer).await?;
@@ -473,10 +650,18 @@ pub struct Role {
     /// Can do everything, and cannot be changed or removed.
     pub everything: bool,
     pub permissions: Vec<String>,
+    /// New permissions Harbor suggests for it. Saving the role answers them, whether they are taken or not.
+    pub offered: Vec<String>,
+    /// Permissions Harbor suggests to take from it. The same answer settles these.
+    pub offered_away: Vec<String>,
     /// Staff who hold it by name.
     pub people: i64,
     /// Directory groups that give it.
     pub groups: i64,
+    /// Whether it counts only for someone who signed in with the company directory.
+    pub needs_directory: bool,
+    /// How many of those who hold it by name have no way in with a directory.
+    pub without_directory: i64,
     pub version: i32,
 }
 
@@ -487,8 +672,15 @@ pub struct Roles {
     pub permissions: Vec<String>,
 }
 
-const ROLE: &str = "SELECT r.id, r.name, r.about, r.everything, r.permissions, (SELECT count(*) FROM platform.role_grant WHERE role_id = r.id) AS people,
-    (SELECT count(*) FROM platform.group_rule WHERE role_id = r.id) AS groups, r.version FROM platform.role r";
+const ROLE: &str =
+    "SELECT r.id, r.name, r.about, r.everything, r.permissions, r.offered, r.offered_away, (SELECT count(*) FROM (SELECT staff_user_id FROM platform.role_grant WHERE role_id = r.id
+      UNION SELECT staff_user_id FROM platform.role_over WHERE role_id = r.id) h) AS people,
+    (SELECT count(*) FROM (SELECT provider_id, group_value FROM platform.group_rule WHERE role_id = r.id
+      UNION SELECT provider_id, group_value FROM platform.group_over WHERE role_id = r.id) h) AS groups, r.needs_directory,
+    (SELECT count(*) FROM platform.staff_user u WHERE u.disabled_at IS NULL AND EXISTS (SELECT 1 FROM platform.role_grant WHERE staff_user_id = u.id AND role_id = r.id
+         UNION ALL SELECT 1 FROM platform.role_over WHERE staff_user_id = u.id AND role_id = r.id)
+       AND NOT EXISTS (SELECT 1 FROM platform.staff_identity i JOIN platform.sign_in_provider p ON p.id = i.provider_id WHERE i.staff_user_id = u.id AND p.on_at IS NOT NULL)) AS without_directory,
+    r.version FROM platform.role r";
 
 async fn role(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Role> {
     let sql = format!("{ROLE} WHERE r.id = $1 {}", if lock { "FOR UPDATE OF r" } else { "" });
@@ -587,7 +779,7 @@ pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<
     if was.version != expected {
         return Err(Error::stale());
     }
-    sqlx::query("UPDATE platform.role SET name = $2, about = $3, permissions = $4, version = version + 1, updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE platform.role SET name = $2, about = $3, permissions = $4, offered = '{}', offered_away = '{}', version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(&body.name)
         .bind(&body.about)
@@ -598,6 +790,74 @@ pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<
     let before = json!({ "name": was.name, "about": was.about, "permissions": was.permissions });
     audit(&mut c.tx, &caller.actor(), "role.changed", ("role", id), None, Some(before), Some(serde_json::to_value(&body)?)).await?;
     event(&mut c.tx, &caller.actor(), "role.changed", ("role", id), expected + 1, json!({})).await?;
+    let now = role(&mut c.tx, id, false).await?;
+    let answer = Answer::new(StatusCode::OK, now.version, &now)?;
+    c.finish(&app, answer).await
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct RoleDirectory {
+    /// True makes the role count only for someone who signed in with the company directory.
+    pub needs_directory: bool,
+}
+
+/// Say whether a role needs the company directory. Someone who came in another way keeps their other roles.
+#[utoipa::path(put, path = "/v1/roles/{id}/directory", operation_id = "changeRoleDirectory", tag = "Administration", request_body = RoleDirectory,
+    params(("id" = Uuid, Path), ("If-Match" = String, Header)),
+    responses((status = 200, body = Role), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
+pub async fn role_directory(
+    State(app): State<App>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(body): Json<RoleDirectory>,
+) -> Result<Answer> {
+    role_admin(&caller, None)?;
+    if caller.in_an_emergency() && body.needs_directory {
+        return Err(crate::sign_in_rule::not_in_an_emergency());
+    }
+    let expected = change::expected_version(&headers)?;
+    let mut c = match change::begin(&app, &caller, &headers, &(id, &body, expected), "changeRoleDirectory").await? {
+        Begin::New(c) => c,
+        Begin::Repeat(a) => return Ok(a),
+    };
+    auth::hold_administrators(&mut c.tx).await?;
+    let was = role(&mut c.tx, id, true).await?;
+    caller.may_give(was.everything, &was.permissions, None)?;
+    if was.version != expected {
+        return Err(Error::stale());
+    }
+    if was.needs_directory == body.needs_directory {
+        return c.finish(&app, Answer::new(StatusCode::OK, was.version, &was)?).await;
+    }
+    let (directory, emergency): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM platform.sign_in_provider WHERE on_at IS NOT NULL), emergency_id IS NOT NULL FROM platform.sign_in_setting",
+    )
+    .fetch_one(&mut *c.tx)
+    .await?;
+    if body.needs_directory && !directory {
+        return Err(Error::conflict("Connect a company directory and turn it on first."));
+    }
+    if body.needs_directory && was.everything {
+        if caller.came() != Some(auth::Came::Directory) {
+            return Err(Error::because(403, "directory_needed", "Sign in with the company directory to change this."));
+        }
+        if !emergency {
+            return Err(Error::conflict("Name an emergency administrator under Sign-in first, for the day the directory does not work."));
+        }
+    }
+    sqlx::query("UPDATE platform.role SET needs_directory = $2, version = version + 1, updated_at = now() WHERE id = $1")
+        .bind(id)
+        .bind(body.needs_directory)
+        .execute(&mut *c.tx)
+        .await?;
+    let before = json!({ "name": was.name, "needs_directory": was.needs_directory });
+    let after = json!({ "name": was.name, "needs_directory": body.needs_directory });
+    audit(&mut c.tx, &caller.actor(), "role.directory_changed", ("role", id), None, Some(before), Some(after)).await?;
+    event(&mut c.tx, &caller.actor(), "role.changed", ("role", id), expected + 1, json!({})).await?;
+    if caller.in_an_emergency() {
+        crate::sign_in_rule::used(&app, &mut c.tx, "rule_off", caller.id(), &caller.actor()).await?;
+    }
     let now = role(&mut c.tx, id, false).await?;
     let answer = Answer::new(StatusCode::OK, now.version, &now)?;
     c.finish(&app, answer).await

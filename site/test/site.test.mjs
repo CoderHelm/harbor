@@ -10,8 +10,8 @@ import { OLD_ANCHORS } from "../anchors.mjs";
 import { moved, operations, plainResource, request, RESOURCES, response, routePage } from "../lib/api.mjs";
 import { AFTER, BEFORE, REFERENCE } from "../reference.mjs";
 import { DRAWINGS, filesFor, FOLDER } from "../drawings.mjs";
-import { TEMPLATE } from "../infra/headers.mjs";
-import { different, pages as files } from "../infra/live.mjs";
+import { HEADERS, TEMPLATE } from "../infra/headers.mjs";
+import { different, otherHeaders, pages as files } from "../infra/live.mjs";
 import { store } from "../lib/files.mjs";
 import { plain, slug } from "../lib/html.mjs";
 import { gaps } from "../lib/pages.mjs";
@@ -259,6 +259,18 @@ test("the check of the live pages finds one that is old, and one that is missing
   await assert.rejects(different("https://x", mkdtempSync(join(tmpdir(), "harbor-live-")), get), /Build the site first/);
 });
 
+test("the check of the live site names the header that is old", () => {
+  // As many as the template adds, so that none is left out of the check.
+  assert.equal(Object.keys(HEADERS).length, TEMPLATE.split("SecurityHeadersConfig:")[1].split("\n  Distribution:")[0].match(/Override: true/g).length);
+  assert.deepEqual(otherHeaders(new Headers(HEADERS)), []);
+  const old = otherHeaders(new Headers({ ...HEADERS, "Content-Security-Policy": "default-src 'none'; script-src 'self'" }));
+  assert.equal(old.length, 1);
+  assert.match(old[0], /^The header Content-Security-Policy is not the one in site\/infra\/template\.yaml\.\n  people get: default-src 'none'; script-src 'self'\n/);
+  const { "X-Frame-Options": _, ...less } = HEADERS;
+  assert.match(otherHeaders(new Headers(less)).join(), /X-Frame-Options .*\n  people get: nothing/);
+  assert.equal(otherHeaders(undefined).length, 1);
+});
+
 test("the styles of the front page touch no other page", () => {
   const css = readFileSync(join(import.meta.dirname, "../styles/home.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   const all = [...css.matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim()).filter((s) => !s.startsWith("@")).flatMap((s) => s.split(/,\s*(?![^(]*\))/));
@@ -267,8 +279,8 @@ test("the styles of the front page touch no other page", () => {
 });
 
 test("a route that a key does not open shows the header that does", () => {
-  const of = (id) => routePage(ROUTES.find((r) => r.id === id)).html.replace(/<[^>]+>/g, "");
-  for (const [id, header, value] of [["readMe", "Authorization", "MEMBER_TOKEN"], ["listPublicClubs", "X-Harbor-Key", "HARBOR_APP_KEY"], ["openSignLink", "X-Harbor-Link", "SIGNING_LINK"], ["machineCheck", "X-Harbor-Machine", "MACHINE_KEY"], ["pairMachine", "X-Harbor-Pair", "PAIRING_CODE"]]) {
+  const of = (id) => plain(routePage(ROUTES.find((r) => r.id === id)).html);
+  for (const [id, header, value] of [["openSignLink", "X-Harbor-Link", "SIGNING_LINK"], ["machineCheck", "X-Harbor-Machine", "MACHINE_KEY"], ["pairMachine", "X-Harbor-Pair", "PAIRING_CODE"]]) {
     const page = of(id);
     assert.ok(page.includes(`Needs the header ${header}`) && page.includes(value), id);
     assert.ok(!page.includes("X-Api-Key"), id);

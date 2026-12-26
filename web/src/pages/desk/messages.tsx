@@ -32,10 +32,10 @@ export function MessageList({ query, person }: { query: ReturnType<typeof useMes
     <>
       <List label="Messages" first="Subject" rows={rows} old={query.isPlaceholderData} id={(x) => x.id} name={(x) => x.subject} sub={(x) => (x.test ? "Test" : names.get(x.kind) ?? (x.kind === "way_changed" ? "To Harbor administrators" : undefined))} open={(x) => setOpen(x.id)} current={open} columns={[
         ...(person ? [] : [{ name: "To", cell: (x: Message) => <>{x.person ?? x.address}{x.about && x.about !== x.person && <small>About {x.about}</small>}</> }]),
-        { name: "When", cell: (x) => when(x.sent_at ?? x.created_at) }, { name: "Status", phone: true, cell: (x) => <>{stateOf(x)}{x.state === "waiting" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>{`Goes ${when(x.due_at)}`.replaceAll(" ", "\u00a0")}</small>}{x.state === "would_send" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>{`Goes ${when(x.due_at)}`.replaceAll(" ", "\u00a0")}</small>}</> },
+        { name: "When", cell: (x) => when(x.sent_at ?? x.created_at, x.time_zone ?? undefined) }, { name: "Status", phone: true, cell: (x) => <>{stateOf(x)}{x.state === "waiting" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>{`Goes ${when(x.due_at, x.time_zone ?? undefined)}`.replaceAll(" ", "\u00a0")}</small>}{x.state === "would_send" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>{`Goes ${when(x.due_at, x.time_zone ?? undefined)}`.replaceAll(" ", "\u00a0")}</small>}</> },
       ]} more={query.hasNextPage ? { busy: query.isFetchingNextPage, load: () => query.fetchNextPage() } : undefined} />
       {m && (
-        <SidePanel title={m.subject} about={when(m.sent_at ?? m.created_at)} onClose={() => setOpen(undefined)}>
+        <SidePanel title={m.subject} about={when(m.sent_at ?? m.created_at, m.time_zone ?? undefined)} onClose={() => setOpen(undefined)}>
           <Facts rows={[["Status", stateOf(m)], ["Why", m.why], ["To", m.person_id ? <><Link className="link" to={`/members/${m.person_id}`}>{m.person}</Link><small>{m.address}</small></> : m.address], ["About", m.about !== m.person && m.about], ["Sent with", m.adapter]]} />
           <Section title="Text"><p className="said">{m.body}</p></Section>
         </SidePanel>

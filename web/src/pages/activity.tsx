@@ -1,12 +1,12 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { clock, count, date, dayOf, local, moment, today } from "../format";
 import { useAddress } from "./content/data";
-import { Addresses } from "./settings/email";
 import { moneyDetail, moneyWords } from "./billing/words";
 import { detail, done } from "./settings/words";
-import { Empty, Failed, Loading, More, Page } from "../ui";
+import { Addresses, Empty, Failed, Loading, More, Page, Tick } from "../ui";
 import { scheduleWords } from "./schedule/words";
 
 type AuditEntry = Schemas["AuditEntry"];
@@ -18,12 +18,12 @@ function sentence(e: AuditEntry, own?: boolean) {
   switch (e.action) {
     case "person.created": return "Added";
     case "person.updated": return "Changed";
-    case "note.added": return "Wrote a note about";
     case "person.adult_said": return `${after.adult_said == null ? "Took back whether they are an adult" : after.adult_said ? "Said they are an adult" : "Said they are a child"}. ${after.reason}${own ? "" : ":"}`;
+    case "note.added": return "Wrote a note about";
     case "session.started": return "Signed in";
-    case "member.signed_in": return own ? "Signed in" : "Member sign-in:";
-    case "member.signed_out": return own ? "Signed out" : "Member sign-out:";
     case "import.started": return "Sent files to move in";
+    case "import.same_membership": return `Said that memberships ${after.number} and ${after.other} are the same one`;
+    case "import.membership_allowed": return after.other ? `Let in membership ${after.number}, a second one beside ${after.other}` : `Let in membership ${after.number}, which Harbor charges for`;
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "export.started": return "Took a copy of everything";
     case "update.asked": return `Asked for the update to ${after.version}`;
@@ -56,10 +56,13 @@ function sentence(e: AuditEntry, own?: boolean) {
       const said = done(e) ?? moneyWords(e, own);
       if (said) return said;
       const words = scheduleWords(e.action, after, (e.before ?? {}) as Record<string, unknown>, !!e.person_id && !own);
-      return words ? words[0]!.toUpperCase() + words.slice(1) : typeof after.title === "string" ? after.title : e.action;
+      return words ? words[0]!.toUpperCase() + words.slice(1) : typeof after.title === "string" ? after.title : plainly(e.action);
     }
   }
 }
+
+/** An action nobody has written words for yet: "machine.code_made" reads "Machine code made". */
+const plainly = (action: string) => { const words = action.replace(/[._]/g, " "); return words[0]!.toUpperCase() + words.slice(1); };
 
 /** What a change to a membership said it would do. */
 const says = (after: unknown) => (after && typeof after === "object" && "says" in after && typeof after.says === "string" ? after.says : undefined);
@@ -106,10 +109,10 @@ export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean
 }
 
 /** All of it, or what is about one person. */
-export function Log({ person }: { person?: string }) {
+export function Log({ person, signIns = true }: { person?: string; signIns?: boolean }) {
   const q = useInfiniteQuery({
-    queryKey: ["audit", person], initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => ask(api.GET("/v1/audit-log", { params: { query: { person_id: person, after: pageParam } } })),
+    queryKey: ["audit", person, signIns], placeholderData: keepPreviousData, initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => ask(api.GET("/v1/audit-log", { params: { query: { person_id: person, after: pageParam, sign_ins: signIns } } })),
     getNextPageParam: (last) => last.next ?? undefined,
   });
   const entries = q.data?.pages.flatMap((p) => p.entries) ?? [];
@@ -119,4 +122,12 @@ export function Log({ person }: { person?: string }) {
   return <><Entries entries={entries} own={Boolean(person)} />{q.hasNextPage && <More busy={q.isFetchingNextPage} load={() => q.fetchNextPage()} />}</>;
 }
 
-export const Activity = () => <Page title="Activity" about="Every change, by people and programs. Nobody can edit it."><Log /></Page>;
+export function Activity() {
+  const [shown, setShown] = useState(false);
+  return (
+    <Page title="Activity" about="Every change, by people and programs. Nobody can edit it.">
+      <div className="search"><Tick label="Show sign ins" checked={shown} onChange={(e) => setShown(e.target.checked)} /></div>
+      <Log signIns={shown} />
+    </Page>
+  );
+}
