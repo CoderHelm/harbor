@@ -300,6 +300,15 @@ async fn after(app: &App, club: &Club) -> Result<()> {
     .bind(club.id)
     .execute(&mut *tx)
     .await?;
+    // A card is tried once a day, and today it was. Without this, a try whose day is over would wait in the past.
+    sqlx::query(
+        "INSERT INTO billing.debt_step_done (case_id, step_id, done_on) SELECT d.id, s.id, d.opened_on + s.after_days FROM billing.debt_case d JOIN billing.debt_step s ON s.club_id = d.club_id
+         WHERE d.club_id = $1 AND d.state = 'open' AND s.ended_at IS NULL AND s.action = 'retry' AND d.opened_on + s.after_days <= $2 ON CONFLICT DO NOTHING",
+    )
+    .bind(club.id)
+    .bind(club.today)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     debts::daily(app, club.id).await?;
 
