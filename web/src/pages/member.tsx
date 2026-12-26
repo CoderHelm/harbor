@@ -7,7 +7,9 @@ import { useToday } from "../club";
 import { age, date, local, many, money, month, phone } from "../format";
 import { everywhere, may, useSession } from "../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, Icon, LinkButton, Loading, Menu, Now, Page, TextButton, toast, Views } from "../ui";
+import { AdultOrNot } from "./adult";
 import { MemberPayments, Owes, TakeOwed } from "./billing/account";
+import { MemberMessages, MemberPapers, MemberVisits } from "./desk/member-parts";
 import { BlockDialog, Blocked } from "./memberships/blocks";
 import { History } from "./memberships/history";
 import { Household, rights } from "./memberships/household";
@@ -17,11 +19,12 @@ import { wrongIn } from "./memberships/saving";
 import { RunBy } from "./moving/run-by";
 import { AppointmentForm } from "./schedule/appointment";
 import { MemberBookings, NextBookings } from "./schedule/member";
+import { SignedIn } from "./signed-in";
 import { Needs } from "./settings/entry";
 
 type Person = Schemas["Person"];
 /** What the views of a member need beside the right to see members. */
-const needs: Record<string, string[]> = { bookings: ["schedule.read"], payments: ["accounts.read"], history: ["memberships.read"], merge: ["people.write"] };
+const needs: Record<string, string[]> = { bookings: ["schedule.read"], payments: ["accounts.read"], visits: ["desk.use"], documents: ["documents.read"], history: ["memberships.read"], merge: ["people.write"] };
 const list = new Intl.ListFormat(undefined, { type: "conjunction" });
 
 export function Member() {
@@ -63,9 +66,9 @@ export function Member() {
   if (view === "merge") return <Merge person={p.id} name={name} />;
   return (
     <Page title={name} initials={name} standing={standing} actions={<>{more.length > 0 && <Menu label={`More for ${name}`} look="button plain icon-only dots" words={<Icon name="more" size={18} />} items={more} />}{(owing || joins) && book(false)}{owing ? <>{join(false)}<TakeOwed main person={id} account={owing.id} /></> : next}</>}>
-      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", on: !view || view === "household" }, ...(sees && calendar ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(reads ? [{ to: `/members/${id}/payments`, name: "Payments" }] : []), ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
+      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", on: !view || view === "household" }, ...(may(session, ["desk.use"]) ? [{ to: `/members/${id}/visits`, name: "Visits" }] : []), ...(sees && calendar ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(reads ? [{ to: `/members/${id}/payments`, name: "Payments" }] : []), ...(may(session, ["documents.read"]) ? [{ to: `/members/${id}/documents`, name: "Documents" }] : []), { to: `/members/${id}/messages`, name: "Messages" }, ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
       {!view && may(session, ["imports.run"]) && <RunBy person={id} club={p.home_club_id} />}
-      {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view === "payments" ? <MemberPayments person={p.id} /> : view ? <Empty title="There is nothing at this address" /> : (
+      {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view === "payments" ? <MemberPayments person={p.id} /> : view === "visits" ? <MemberVisits person={p} /> : view === "documents" ? <MemberPapers person={p} /> : view === "messages" ? <MemberMessages person={p} /> : view ? <Empty title="There is nothing at this address" /> : (
         <Columns aside={<Beside person={p} onEdit={writes ? () => setDoing("edit") : undefined} />}>
           <Blocked person={p.id} />
           <Attention person={p} />
@@ -128,7 +131,7 @@ function Beside({ person: p, onEdit }: { person: Person; onEdit?: () => void }) 
       <Aside title="Details" action={onEdit && <TextButton aria-label="Edit details" onClick={onEdit}>Edit</TextButton>}>
         <ul>
           {p.preferred_name && <li>Goes by {p.preferred_name}</li>}
-          <li>{p.birth_date ? `${age(p.birth_date)} years old, born ${date(p.birth_date)}` : "No birth date"}</li>
+          <li>{p.birth_date ? `${age(p.birth_date)} years old, born ${date(p.birth_date)}` : <AdultOrNot person={p} />}</li>
           <li>{p.home_club ?? "No home club"}</li>
           {p.joined_on && <li>Added {month(p.joined_on, true)}</li>}
         </ul>
@@ -148,6 +151,7 @@ function Beside({ person: p, onEdit }: { person: Person; onEdit?: () => void }) 
         </Aside>
       )}
       {p.old_ids.length > 0 && <Aside title="Member and card numbers"><ul>{p.old_ids.map((o) => <li key={o.system + o.value}>{o.value}<small className="first-big">{o.system.replace(/[-_]+/g, " ")}</small></li>)}</ul></Aside>}
+      <SignedIn id={p.id} name={p.first_name} />
       {writing && <Note person={p} onClose={() => setWriting(false)} />}
     </>
   );

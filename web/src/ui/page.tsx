@@ -53,7 +53,7 @@ export type ListView = { key: string; name: string; to: string; on: boolean; /**
 const MOST = 4;
 
 /** The views of a long list, in one line with the title. More than four are not read, so the others are behind a button, where one types part of the name. */
-export function ViewLine({ views, children }: { views: ListView[]; children?: ReactNode }) {
+export function ViewLine({ views }: { views: ListView[] }) {
   const line = useRef<HTMLElement>(null), button = useRef<HTMLButtonElement>(null), go = useNavigate(), [open, setOpen] = useState(false);
   useLine(line);
   const tabs = views.filter((v) => !v.later).slice(0, MOST), others = views.filter((v) => !tabs.includes(v)), here = others.find((v) => v.on);
@@ -62,7 +62,6 @@ export function ViewLine({ views, children }: { views: ListView[]; children?: Re
       {tabs.map((v) => <Link key={v.key} to={v.to} aria-current={v.on ? "page" : undefined}>{v.name}{v.waits ? <span className="waits"><span aria-hidden="true">{count(v.waits)}</span><span className="hidden">, {count(v.waits)} waiting</span></span> : null}</Link>)}
       {others.length > 0 && <button type="button" ref={button} aria-haspopup="listbox" aria-expanded={open} aria-current={here ? "page" : undefined} onClick={() => setOpen(!open)}>{here ? <><span className="hidden">Views, now </span>{here.name}</> : "Views"}<Icon name="down" size={14} /></button>}
       {open && <Options at={button} label="Find a view" find options={others.map((v) => ({ value: v.key, name: v.name, note: v.note }))} value={here?.key} onChoose={(k) => { button.current?.focus(); void go(others.find((v) => v.key === k)!.to); }} onClose={() => setOpen(false)} />}
-      {children}
     </nav>
   );
 }
