@@ -8,6 +8,7 @@ import { useEverywhere, useMay } from "../../session";
 import { Button, Choose, type Col, Dialog, Effect, Facts, Failed, Field, type FilterField, ListPage, Loading, MoneyField, Panel, PickerField, Problem, Section, TextButton, Tick, toast, type View } from "../../ui";
 import { club, useColumns, useCurrency } from "../lists/shared";
 import { Sure, useChange, useWhen } from "./common";
+import { Rates, ratesOf, wantedRates } from "./rates";
 
 type Item = Schemas["Shelf"];
 type Row = Schemas["ListedItem"];
@@ -64,7 +65,7 @@ function ItemPanel({ item: i, club, clubs, onClose }: { item: Item; club: Club; 
   const retire = useChange((_: null, key) => ask(api.POST("/v1/stock/{id}/retire", { params: { path: { id: i.id } }, headers: key })), { fresh: ["stock", "list"], done: () => { toast(`${i.name} is no longer sold.`); onClose(); } });
   return (
     <Panel title={i.name} about={i.counted ? `${i.on_hand} on hand` : "Not counted"} follows onClose={onClose} foot={<>{sets && <Button onClick={() => setOpen("edit")}>Edit</Button>}{i.counted && <Button kind="main" onClick={() => setOpen("count")}>Change the count</Button>}</>}>
-      <Facts rows={[["Price", money(i.price_minor, i.currency)], ["Tax", i.tax_rate ? `${i.tax_rate / 100}%` : "None"], ["Barcodes", i.barcodes.join(", ") || "None"], ["Low stock at", i.counted && (i.low_at ?? "Not set")]]} />
+      <Facts rows={[["Price", money(i.price_minor, i.currency)], ["Members pay", i.rates.length > 0 && <>{i.rates.map((r) => <span key={r.plan_id ?? "every"} className="full">{money(r.price_minor, i.currency)}{r.plan && ` with ${r.plan}`}</span>)}</>], ["Tax", i.tax_rate ? `${i.tax_rate / 100}%` : "None"], ["Barcodes", i.barcodes.join(", ") || "None"], ["Low stock at", i.counted && (i.low_at ?? "Not set")]]} />
       {i.counted && (
         <Section title="Stock history">
           {moves.error ? <Failed error={moves.error} again={() => moves.refetch()} /> : !moves.data ? <Loading rows={3} /> : !moves.data.length ? <p className="quiet">Nothing yet.</p> : (
@@ -108,20 +109,22 @@ function CountDialog({ item: i, club, clubs, onClose }: { item: Item; club: Club
 function ItemDialog({ item: i, club, onClose }: { item?: Item; club: Club; onClose: () => void }) {
   const [price, setPrice] = useState<number | null>(i?.price_minor ?? null);
   const [counted, setCounted] = useState(i?.counted ?? true);
+  const [rates, setRates] = useState(() => ratesOf(i));
   const save = useChange((body: Schemas["ItemTerms"], key) => (i
     ? ask(api.PUT("/v1/stock/{id}", { params: { path: { id: i.id }, header: { "If-Match": `"${i.version}"` } }, headers: key, body }))
     : ask(api.POST("/v1/stock", { headers: key, body }))), { fresh: ["stock", "list"], done: (now) => { toast(i ? "Changes saved." : `${now.name} is added.`); onClose(); } });
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget), get = (n: string) => String(form.get(n) ?? "").trim(), whole = (n: string) => (/^\d+$/.test(get(n)) ? Number(get(n)) : undefined);
-    save.go({ club_id: club.id, name: get("name"), category: get("category") || undefined, barcodes: get("barcodes").split(/[\s,]+/).filter(Boolean), price_minor: price ?? 0, tax_rate: Math.round(Number(get("tax").replace(",", ".") || 0) * 100), counted, low_at: counted ? whole("low_at") : undefined, on_hand: !i && counted ? whole("on_hand") ?? 0 : undefined });
+    save.go({ club_id: club.id, name: get("name"), category: get("category") || undefined, barcodes: get("barcodes").split(/[\s,]+/).filter(Boolean), price_minor: price ?? 0, tax_rate: Math.round(Number(get("tax").replace(",", ".") || 0) * 100), counted, low_at: counted ? whole("low_at") : undefined, on_hand: !i && counted ? whole("on_hand") ?? 0 : undefined, rates: wantedRates(rates) });
   };
-  const fields = ["name", "category", "barcodes", "price_minor", "tax_rate", "low_at", "on_hand"];
+  const fields = ["name", "category", "barcodes", "price_minor", "tax_rate", "low_at", "on_hand", "rates"];
   return (
     <Dialog title={i ? `Edit ${i.name}` : "Add an item"} onClose={onClose}>
       <form onSubmit={submit} noValidate>
         <div className="two"><Field label="Name" name="name" defaultValue={i?.name} error={save.wrong("name")} autoComplete="off" /><Field label="Category" optional name="category" defaultValue={i?.category ?? ""} hint="Such as Drinks" error={save.wrong("category")} autoComplete="off" /></div>
         <div className="two"><MoneyField label={`Price at ${club.name}`} currency={club.currency} value={price} onChange={setPrice} error={save.wrong("price_minor")} /><Field label="Tax in percent" optional name="tax" inputMode="decimal" defaultValue={i?.tax_rate ? i.tax_rate / 100 : ""} hint="Added to the price" error={save.wrong("tax_rate")} autoComplete="off" /></div>
+        <Rates rates={rates} currency={club.currency} error={save.wrong("rates")} onChange={setRates} />
         <Field label="Barcodes" optional name="barcodes" defaultValue={i?.barcodes.join(" ")} hint="Scan it here. Put a space between several." error={save.wrong("barcodes")} autoComplete="off" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.value += " "; } }} />
         <Tick label="Track stock" checked={counted} onChange={(e) => setCounted(e.target.checked)} />
         {counted && <div className="two">{!i && <Field label="On hand now" name="on_hand" inputMode="numeric" defaultValue="0" error={save.wrong("on_hand")} autoComplete="off" />}<Field label="Low stock at" optional name="low_at" inputMode="numeric" defaultValue={i?.low_at ?? ""} error={save.wrong("low_at")} autoComplete="off" /></div>}

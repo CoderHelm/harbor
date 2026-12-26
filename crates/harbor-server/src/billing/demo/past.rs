@@ -77,7 +77,7 @@ pub const MOVES: &[(&str, &str)] = &[
     ("billing.owing", "sure_until"),
     ("billing.pages_stopped", "until"),
     ("billing.payment", "created_at hangs_since received_on settled_at tried_on"),
-    ("billing.payment_failure", "answer_by created_at lifted_at updated_at waits_since"),
+    ("billing.payment_failure", "answer_by created_at lifted_at reminded_at updated_at waits_since"),
     ("billing.payment_method", "agreed_on created_at ended_at ended_on proved_at updated_at"),
     ("billing.payout", "arrived_on created_at"),
     ("billing.payout_usual", "first"),
@@ -86,6 +86,7 @@ pub const MOVES: &[(&str, &str)] = &[
     ("billing.provider_account", "created_at payouts_to updated_at"),
     ("billing.provider_ask", "answered_at created_at"),
     ("billing.provider_notice", "received_at"),
+    ("billing.provider_refusal", "began_at ended_at"),
     ("billing.refund", "created_at settled_at"),
     ("billing.run", "created_at finished_at previewed_at started_at updated_at"),
     ("billing.run_item", "updated_at"),
@@ -96,6 +97,7 @@ pub const MOVES: &[(&str, &str)] = &[
     ("billing.tax_rate", "created_at"),
     ("billing.terminal", "created_at ended_at"),
     ("billing.unpaid", "late_since told_on"),
+    ("billing.untried", "at"),
     ("billing.write_off", "created_at decided_at"),
 ];
 
