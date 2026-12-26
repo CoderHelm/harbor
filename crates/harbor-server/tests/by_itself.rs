@@ -1251,6 +1251,89 @@ async fn high_fees_for_a_freeze_or_for_leaving_from_before_are_one_question_each
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_fee_that_a_person_enters_again_against_the_terms_is_not_asked_about_twice(pool: PgPool) {
+    let w = world(app(pool), &["good"; 3]).await;
+    on_and_due(&w).await;
+    let first = month().0;
+    change(&w, 0, first, What::Freeze { until: None, code: "medical".into(), fee_minor: PRICE * 2, extends: false, note: None }).await;
+    work(&w).await;
+    let run = run_of(&w).await;
+    assert_eq!((run["prices"][0]["price_minor"].as_i64(), w.provider_took().await), (Some(PRICE * 2), PRICE * 2), "{run}");
+    let r = says(&w.desk, &run, PRICE * 2, false).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    typed_long_ago(&w).await;
+    assert_eq!(undo(&w, 0).await.status, StatusCode::OK);
+
+    let person = with_person(&w.app, harbor::auth::PERMISSIONS).await;
+    let enter = async |by: &common::Client, n: usize, on: NaiveDate, reason: &str| {
+        let id = membership(&w, n).await;
+        let version: i32 = sqlx::query_scalar("SELECT version FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&w.pool).await.unwrap();
+        let ask = json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": on, "fee_minor": PRICE * 2, "waive": true, "reason": reason });
+        send(by, "POST", &format!("/v1/memberships/{id}/changes"), ask, Some(version.into())).await
+    };
+    let key = with_key(&w.app, harbor::auth::PERMISSIONS).await;
+    assert_eq!(enter(&key, 0, first, "Agreed with them").await.status, StatusCode::FORBIDDEN, "a key never goes against the terms");
+    assert_eq!(enter(&person, 0, first, "").await.status, StatusCode::UNPROCESSABLE_ENTITY, "not without a reason");
+    let r = enter(&person, 0, first, "Agreed with them").await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let kept = "SELECT count(*) FROM memberships.membership_change WHERE $1::uuid IS NOT NULL AND kind = 'freeze' AND state = 'done' AND waived AND reason = 'Agreed with them' AND made_by ->> 'kind' = 'staff'";
+    assert_eq!(w.number(kept).await, 1);
+    a_day_later(&w).await;
+    work(&w).await;
+    assert_eq!(w.provider_took().await, PRICE * 4, "{:?}", all(&w).await);
+    assert_eq!(all(&w).await.last().unwrap()["state"], "done");
+
+    // The month of the others is billed, and theirs is now.
+    for n in [0, 1] {
+        let r = enter(&person, n, first - Duration::days(3), "Agreed with them").await;
+        assert_eq!((r.status, r.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("on")), "{}", r.body);
+        assert!(r.body["detail"].as_str().unwrap().starts_with("These days are on the bill of "), "{}", r.body);
+    }
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refusal_by_the_provider_and_a_restore_on_top_are_answered_each_on_its_own(pool: PgPool) {
+    let mut w = world(app(pool), &["good"; 3]).await;
+    on_and_due(&w).await;
+    let run = w.looked(false).await;
+    does(&w, run, "start").await;
+    // The provider refuses the club before anybody is charged. The backup is from this moment.
+    sql(&w, "UPDATE billing.run SET state = 'paused', refused = true, failure = 'Refused'").await;
+    sql(&w, "INSERT INTO billing.provider_refusal (id, provider_account_id, said) SELECT gen_random_uuid(), id, 'Invalid API Key' FROM billing.provider_account WHERE state = 'on'").await;
+    let (one, two) = (backup(&mut w).await, backup(&mut w).await);
+    let works_again = async |w: &World| {
+        let r = send(&w.desk, "POST", &format!("/v1/clubs/{}/billing/works-again", w.club), json!({ "runs": [run] }), None).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        work(w).await;
+    };
+    let failure = async |w: &World| w.get(&format!("/v1/billing/runs/{run}")).await["failure"].as_str().unwrap_or_default().to_owned();
+    works_again(&w).await;
+    assert_eq!(taken(&w).await, PRICE * 3);
+
+    // First that the provider works again, then that the club goes on after the restore.
+    work(&one).await;
+    assert_eq!((taken(&one).await, failure(&one).await.as_str()), (PRICE * 3, "Refused"));
+    works_again(&one).await;
+    assert_eq!(taken(&one).await, PRICE * 3, "one answer is not enough");
+    assert!(failure(&one).await.starts_with("The database was put back"), "{}", failure(&one).await);
+    let let_go = "SELECT count(*) FROM billing.on_record WHERE club_id = $1 AND let_go IS NOT NULL";
+    assert_eq!(one.number(let_go).await, 0);
+    does(&one, run, "resume").await;
+    assert_eq!(one.number(let_go).await, 1);
+
+    // The other way round. Letting the run go on says nothing about the restore while the provider refuses the club.
+    let version = two.get(&format!("/v1/billing/runs/{run}")).await["version"].as_i64();
+    send(&two.desk, "POST", &format!("/v1/billing/runs/{run}"), json!({ "action": "resume" }), version).await;
+    work(&two).await;
+    assert_eq!((taken(&two).await, two.number(let_go).await), (PRICE * 3, 0), "{}", failure(&two).await);
+    works_again(&two).await;
+    assert_eq!((taken(&two).await, two.number(let_go).await), (PRICE * 3, 0), "{}", failure(&two).await);
+    gone(one).await;
+    gone(two).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn members_are_told_the_billing_day_and_not_charged_before_it(pool: PgPool) {
     let w = world(app(pool), &["good"; 3]).await;
     on(&w).await;

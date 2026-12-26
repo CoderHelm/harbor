@@ -319,6 +319,21 @@ fn month_before(day: NaiveDate) -> NaiveDate {
     day.with_day(1).unwrap_or(day) - Months::new(1)
 }
 
+/// Refuses a day that has passed when a bill of this membership was made after it, since that bill has settled the day.
+async fn no_bill_since(db: &mut PgConnection, r: &Record, day: NaiveDate, field: &'static str) -> Result<()> {
+    let made: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
+        "SELECT max(greatest(d.created_at, k.created_at)) FROM billing.billed_days d LEFT JOIN billing.correction k ON k.billed_days_id = d.id WHERE d.membership_id = $1 AND d.last_day >= $2",
+    )
+    .bind(r.row.id)
+    .bind(day)
+    .fetch_one(db)
+    .await?;
+    match made.map(|at| store::today_in(&r.row.time_zone, at)).filter(|made| *made > day) {
+        Some(made) => Err(Error::invalid(field, format!("These days are on the bill of {}. Choose a later day.", crate::documents::long(made)))),
+        None => Ok(()),
+    }
+}
+
 /// Works a request out against the terms, into a change that has everything decided.
 pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask: &NewChange) -> Result<Worked> {
     let today = r.today;
@@ -405,6 +420,7 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
                 return Err(Error::invalid("last_day", "Choose today or a later day."));
             }
             if last < today {
+                no_bill_since(db, r, last, "last_day").await?;
                 backdate = (today - last).num_days();
                 says_if(false, "That day has passed.".into());
             }
@@ -594,6 +610,7 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
         if !matches!(ask.change, Wanted::Freeze { .. }) || on < back {
             return Err(Error::invalid("on", how_far));
         }
+        no_bill_since(db, r, on, "on").await?;
         says.push(Says { ok: false, text: how_far });
     }
     if let Some(text) = &too_much {
@@ -744,6 +761,10 @@ pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         caller.may_except(p.record.row.club_id)?;
     }
     let made = save(tx, &caller.actor(), &p, None).await?;
+    // A person just decided on this fee against the terms, so the billing run does not ask about it again.
+    if p.worked.says.iter().any(|s| !s.ok) {
+        crate::billing::slips::decided(tx, p.record.row.club_id, id, &p.worked.what, &caller.actor()).await?;
+    }
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     change.finish(&app, answer).await
 }

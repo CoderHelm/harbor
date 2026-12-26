@@ -60,7 +60,7 @@ pub struct RaisedPrice {
     pub membership_id: Uuid,
     /// The plan, or the extra by its name and how often it is paid.
     pub about_id: Uuid,
-    /// The membership, the extra of this one membership, or the person with the fee.
+    /// The membership, its fee for a freeze or for leaving, the extra of this one membership, or the person with the fee.
     pub own_id: Uuid,
     pub name: String,
     /// The price for a whole period.
@@ -333,10 +333,31 @@ async fn corrected(db: &mut PgConnection, club: &Club, now: &[Owed], dearer: &[(
     Ok(())
 }
 
+const FREEZE: &str = "freeze fee";
+const LEAVING: &str = "leaving early";
+
+/// The fee of this one membership.
+fn own_fee(membership: Uuid, what: &str) -> Uuid {
+    id_for(&format!("{what} {membership}"))
+}
+
+/// Somebody who may make exceptions typed this fee against the terms, with a reason. That is an answer for this membership.
+pub(crate) async fn decided(tx: &mut PgConnection, club: Uuid, membership: Uuid, what: &What, actor: &Value) -> Result<()> {
+    let (about, fee) = match what {
+        What::Freeze { fee_minor, .. } => (FREEZE, *fee_minor),
+        What::BuyOut { fee_minor, .. } => (LEAVING, *fee_minor),
+        _ => return Ok(()),
+    };
+    if fee <= 0 {
+        return Ok(());
+    }
+    said(tx, club, &[own_fee(membership, about)], &[fee], true, actor).await
+}
+
 /// Freezes that cost more than a month of the membership, and leaving early for more than what was left. They are refused when they are
 /// typed, so these are from before that, or a person went above it.
 async fn freezes_and_ends(db: &mut PgConnection, club: &Club, all: &[&Owed], out: &mut Found) -> Result<()> {
-    let (freeze, leaving) = (id_for("freeze fee"), id_for("leaving early"));
+    let (freeze, leaving) = (id_for(FREEZE), id_for(LEAVING));
     let mut found: HashMap<(Uuid, Uuid), (&Owed, i64)> = HashMap::new();
     for &o in all {
         let month = |day| (a_year(o.plan_cadence, standing(o, day).unwrap_or(0)) + 11) / 12;
@@ -350,10 +371,12 @@ async fn freezes_and_ends(db: &mut PgConnection, club: &Club, all: &[&Owed], out
             one.1 = one.1.max(fee);
         }
     }
-    let about: Vec<Uuid> = found.keys().map(|k| k.0).chain([freeze, leaving]).collect();
+    let own = |id: Uuid, about: Uuid| own_fee(id, if about == freeze { FREEZE } else { LEAVING });
+    let about: Vec<Uuid> = found.keys().map(|k| own(k.0, k.1)).chain([freeze, leaving]).collect();
     let said = right(db, club.id, &about).await?;
     for ((id, about_id), (o, fee)) in found {
-        if said.iter().any(|(about, amount)| *about == about_id && fee == *amount || *about == id && fee <= *amount) {
+        let own_id = own(id, about_id);
+        if said.iter().any(|(about, amount)| *about == about_id && fee == *amount || *about == own_id && fee <= *amount) {
             *out.settled.entry(id).or_default() += fee;
             continue;
         }
@@ -361,7 +384,7 @@ async fn freezes_and_ends(db: &mut PgConnection, club: &Club, all: &[&Owed], out
             kind: Kind::Fee,
             membership_id: id,
             about_id,
-            own_id: id,
+            own_id,
             name: if about_id == freeze { "A month of a freeze" } else { "Leaving early" }.into(),
             price_minor: fee,
             was_minor: None,
