@@ -1765,6 +1765,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/content/differences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What was published about unpaid balances, bookings and accounting and is not what Harbor does, until somebody has seen it. */
+        get: operations["listContentDifferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/differences/{version_id}/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say that you have seen a difference. Nothing else changes, and nobody is told about it again. */
+        post: operations["seeContentDifference"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/content/images": {
         parameters: {
             query?: never;
@@ -3231,6 +3265,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/membership-exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What was done against the rules, latest first, and what waits for a second person. */
+        get: operations["listMembershipExceptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/membership-exceptions/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say yes or no to an exception that waits. It takes `memberships.except`, a person, and somebody else than who asked. With a yes the change is made as it was asked for, or not at all when it would now go further against the rules.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["answerMembershipException"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/memberships": {
         parameters: {
             query?: never;
@@ -3316,6 +3387,23 @@ export interface paths {
         put?: never;
         /** See exactly what a change would do. Nothing is saved. */
         post: operations["previewMembershipChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memberships/{id}/freezes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The kinds of freeze there are for a membership, with the days that are allowed, what is left in the year and the cost. */
+        get: operations["listFreezeWays"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5316,6 +5404,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/rules/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Places spread over the list of rules, for moving through it quickly. */
+        get: operations["markRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rules/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page of the rules for freezes, for leaving, for changing plan and for exceptions, and of the kinds of freeze and the reasons they name. */
+        get: operations["pageRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/run-by": {
         parameters: {
             query?: never;
@@ -6604,7 +6726,7 @@ export interface components {
             amount_minor: number;
             /**
              * @description `started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,
-             *     `leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed.
+             *     `joining` for the fee on joining, `leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed.
              */
             kind: string;
             /**
@@ -6952,6 +7074,16 @@ export interface components {
             now: string;
             was: string;
         };
+        ChangeReason: {
+            for_freezing: boolean;
+            for_leaving: boolean;
+            /**
+             * Format: uuid
+             * @description Send this as `reason_id`.
+             */
+            id: string;
+            name: string;
+        };
         /** @description One to choose. */
         Choice: {
             /** @description Whether it needs a reason. */
@@ -6979,8 +7111,9 @@ export interface components {
         Choices: {
             addons: components["schemas"]["KnownAddon"][];
             approvers: components["schemas"]["Approver"][];
-            freeze_kinds: components["schemas"]["FreezeKind"][];
             price_reasons: components["schemas"]["PriceReason"][];
+            /** @description Why somebody leaves or freezes. */
+            reasons: components["schemas"]["ChangeReason"][];
         };
         /** @description Who to bring, by their keys in the current system. Several kinds add up. */
         Chosen: {
@@ -7478,6 +7611,7 @@ export interface components {
             live?: components["schemas"]["ContentVersion"] | null;
             may: components["schemas"]["ContentMay"];
             missing: components["schemas"]["ContentMissing"][];
+            not_applied?: components["schemas"]["ContentVersion"] | null;
             related: components["schemas"]["ContentRelated"][];
             title: string;
         };
@@ -7539,6 +7673,8 @@ export interface components {
             long: boolean;
         };
         ContentChecked: {
+            /** @description Who a rule for freezes or leaving is for, and what stays as it was, in numbers. */
+            counted: string[];
             found: components["schemas"]["ContentFound"][];
             /**
              * Format: int64
@@ -7571,6 +7707,18 @@ export interface components {
              *     an offer, and `planned` for a release that is not published yet.
              */
             what: string;
+        };
+        ContentDifference: {
+            /**
+             * Format: uuid
+             * @description The record it is from.
+             */
+            id: string;
+            kind: string;
+            lines: components["schemas"]["ContentUnlike"][];
+            title: string;
+            /** Format: uuid */
+            version_id: string;
         };
         ContentDraft: {
             answer?: components["schemas"]["ContentGiven"] | null;
@@ -7712,6 +7860,8 @@ export interface components {
         ContentKind: {
             about: string;
             code: string;
+            /** @description It is written somewhere else now. What is here can be read and no longer changed. */
+            ended?: boolean;
             fields: components["schemas"]["ContentField"][];
             /** @description One of them, such as "Plan". */
             name: string;
@@ -7740,7 +7890,7 @@ export interface components {
             club: string;
             /** Format: uuid */
             club_id: string;
-            /** @description `price` or `account_map`. */
+            /** @description `price`. */
             kind: string;
         };
         ContentNewImage: {
@@ -7813,6 +7963,8 @@ export interface components {
             names: Record<string, never>;
             /** Format: date */
             on: string;
+            /** @description The whole rule in a few sentences. Given for a rule about freezes, leaving, changing plan or exceptions. */
+            says?: string | null;
             sold?: components["schemas"]["ContentSold"] | null;
             title: string;
             values: Record<string, never>;
@@ -7941,8 +8093,14 @@ export interface components {
              * @description The day the next published version starts.
              */
             next_on?: string | null;
+            /** @description Whether it was published while nothing followed it, and nobody has published it again. */
+            not_applied: boolean;
             /** @description The standing prices of something that is sold. */
             prices: components["schemas"]["ContentAmountAt"][];
+            /** @description What a rule says in each of its fields, in words, by the name of the field. Empty for anything that is no rule. */
+            says: {
+                [key: string]: string;
+            };
             /** @description What tells it from the next one, in words. */
             summary: string[];
             title: string;
@@ -7983,6 +8141,14 @@ export interface components {
         };
         /** @enum {string} */
         ContentStatus: "writing" | "asked" | "sent_back" | "approved";
+        /** @description The same two answers for one or more places. */
+        ContentUnlike: {
+            /** @description What Harbor does. */
+            applied: string;
+            /** @description Clubs, or a plan at a club. */
+            places: string[];
+            published: string;
+        };
         ContentVersion: {
             approved_by?: components["schemas"]["ContentBy"] | null;
             /** @description What differs from the version before it. */
@@ -8020,7 +8186,7 @@ export interface components {
             title: string;
         };
         /** @enum {string} */
-        ContentWhen: "in_effect" | "later" | "before" | "called_off";
+        ContentWhen: "in_effect" | "later" | "before" | "called_off" | "not_applied";
         /** @description Something to put right, and where. */
         ContentWrong: {
             /** @description The field, or a row's field such as `steps.0.after_days`. */
@@ -8439,6 +8605,8 @@ export interface components {
              * @description The same for days that another system billed. Harbor does not give this back or take it by itself.
              */
             paid_elsewhere_minor: number;
+            /** @description The rule that asks for a second person before this is done, when it is set aside this far. */
+            second_person?: string | null;
             /** @description Planned changes that will not happen any more. */
             set_aside: components["schemas"]["Set"][];
             terms: components["schemas"]["Says"][];
@@ -8588,6 +8756,11 @@ export interface components {
         Example: {
             details: components["schemas"]["Detail"][];
             name: string;
+        };
+        ExceptionAnswer: {
+            approved: boolean;
+            /** @description Needed for a no. */
+            note?: string | null;
         };
         ExpectedPart: {
             /** Format: int64 */
@@ -8901,13 +9074,102 @@ export interface components {
             /** Format: date */
             starts_on: string;
         };
-        FreezeKind: {
-            /** Format: int32 */
-            backdate_days: number;
+        /** @description A kind of freeze, and what the rules say about it for this membership. */
+        FreezeTerms: {
+            /**
+             * Format: int64
+             * @description How many days in the past it may begin.
+             */
+            back_days: number;
+            /** @description It begins only on the first day of a month. */
+            begins_with_month: boolean;
+            /** @description Send this as `freeze_kind`. */
             code: string;
+            /** @description Whether it counts toward the most in a year. */
             counts: boolean;
-            has_fee: boolean;
+            /**
+             * Format: int64
+             * @description The most days in a year. Missing when there is no limit.
+             */
+            days_a_year?: number | null;
+            /** @description Whether the shortest stay gets longer by the same time. */
+            extends_commitment: boolean;
+            /**
+             * Format: int64
+             * @description For each month of the freeze, or for all of it with `fee_once`.
+             */
+            fee_minor: number;
+            fee_once: boolean;
+            /** Format: int64 */
+            max_days?: number | null;
+            /** Format: int64 */
+            min_days?: number | null;
             name: string;
+            /** @description Not once somebody said they leave. */
+            not_after_notice: boolean;
+            /**
+             * Format: int64
+             * @description Not in this many days from when the membership began.
+             */
+            not_first_days: number;
+            not_while_owing: boolean;
+            /**
+             * Format: int64
+             * @description How many days ahead it is asked for.
+             */
+            notice_days: number;
+            /** @description A year is counted from the day the membership began, and is any twelve months otherwise. */
+            own_year: boolean;
+            /** @description The paper that somebody has to have seen, such as a letter from a doctor. */
+            paper?: string | null;
+            rule: string;
+            /**
+             * Format: uuid
+             * @description The rule this is from.
+             */
+            rule_id: string;
+            /**
+             * Format: int64
+             * @description The most freezes in a year.
+             */
+            times_a_year?: number | null;
+            /** @description Why it is this rule and not another. */
+            why: string;
+        };
+        /** @description One kind of freeze, and what is possible with it for this membership. */
+        FreezeWay: components["schemas"]["FreezeTerms"] & {
+            /**
+             * Format: int64
+             * @description How many days of the year's most are left on that day. Missing without a most.
+             */
+            days_left?: number | null;
+            /**
+             * Format: date
+             * @description The first day it may begin.
+             */
+            first_day: string;
+            /**
+             * Format: date
+             * @description The last day of the longest one. Missing when nothing limits it.
+             */
+            longest?: string | null;
+            /** @description Why there can be none of this kind now. Missing when there can. */
+            no?: string | null;
+            /**
+             * Format: date
+             * @description The day it begins in the days below: the one that was asked for, or `first_day`.
+             */
+            on: string;
+            /**
+             * Format: date
+             * @description The last day of the shortest one that begins on that day.
+             */
+            shortest: string;
+            /**
+             * Format: int64
+             * @description How many freezes of the year's most are left.
+             */
+            times_left?: number | null;
         };
         Gap: {
             /** Format: date */
@@ -9068,11 +9330,14 @@ export interface components {
              * @description The first last day the terms allow, for someone who asks today.
              */
             earliest_end: string;
+            /** @description The kinds of freeze the rules offer today. */
+            freeze_kinds: components["schemas"]["FreezeTerms"][];
             freezes: components["schemas"]["HeldFreeze"][];
             /** Format: uuid */
             holder_id?: string | null;
             /** Format: uuid */
             id: string;
+            leaving: components["schemas"]["LeavingTerms"];
             /** Format: int32 */
             notice_days: number;
             outlook: components["schemas"]["Outlook"];
@@ -9566,6 +9831,15 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        JoiningFee: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            /** @description Set when somebody chose to sell it without the fee. */
+            left_out: boolean;
+            /** @description The name of the payer. They pay all of it, also when a company pays a part of the price. */
+            paid_by: string;
+        };
         JournalRow: {
             code: string;
             /** Format: int64 */
@@ -9643,6 +9917,32 @@ export interface components {
             left_out: boolean;
             /** Format: uuid */
             membership_id: string;
+            why?: string | null;
+        };
+        /** @description What it takes to leave early and to take a purchase back, for this membership. */
+        LeavingTerms: {
+            /** Format: int64 */
+            cooling_days: number;
+            /** @description What it costs to leave before the shortest stay is over, in words. */
+            early: string;
+            /**
+             * Format: int64
+             * @description The part of what is left, where the cost is one.
+             */
+            early_percent?: number | null;
+            /** @description The last day is the end of the month in which the notice is over. */
+            ends_with_month: boolean;
+            /** @description The reasons for which leaving early costs nothing. */
+            free_for: string[];
+            /** @description What staff offer first: `freeze` and `plan`. */
+            offer: string[];
+            rule?: string | null;
+            /**
+             * Format: uuid
+             * @description The rule this is from. Missing at a club that has none.
+             */
+            rule_id?: string | null;
+            /** @description Why it is this rule and not another. */
             why?: string | null;
         };
         LedgerAccount: {
@@ -10002,7 +10302,10 @@ export interface components {
             membership_id: string;
             /** Format: date */
             on: string;
-            /** @description `done` when it is in effect already, else `scheduled`. */
+            /**
+             * @description `done` when it is in effect already, else `scheduled`. `waiting` when a second person has to agree first: nothing
+             *     is changed then, and `id` is the one of the exception.
+             */
             state: string;
             text: string;
             title: string;
@@ -10118,6 +10421,8 @@ export interface components {
             on: string;
             plan?: string | null;
             reason?: string | null;
+            /** @description The reason that was chosen from the list. Missing when none was recorded. */
+            reason_name?: string | null;
             /** @description `scheduled`, `done`, `undone`, or `passed_over` when it never got to happen. */
             state: string;
             text: string;
@@ -10131,6 +10436,60 @@ export interface components {
             waived: boolean;
             /** @description Why it will not happen, for one that is set aside. */
             why_not?: string | null;
+        };
+        MembershipException: {
+            /** Format: date-time */
+            answered_at?: string | null;
+            /** @description The second person, where one was needed. */
+            answered_by?: string | null;
+            /** Format: date-time */
+            asked_at: string;
+            asked_by: string;
+            /** @description What the rules say about it, one line for each that was set aside. */
+            broken: string[];
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            currency: string;
+            /**
+             * Format: int64
+             * @description What the member does not pay because of it.
+             */
+            gives_up_minor: number;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            membership_id: string;
+            note?: string | null;
+            /**
+             * Format: int32
+             * @description Days more, or sooner, than the rules allow.
+             */
+            over_days: number;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            /** @description Why, in the words of whoever asked. */
+            reason: string;
+            /** @description `waiting`, `made` or `refused`. */
+            state: string;
+            text: string;
+            title: string;
+            /** @description Whether you may answer it. Nobody answers their own. */
+            yours_to_answer: boolean;
+        };
+        MembershipExceptions: {
+            exceptions: components["schemas"]["MembershipException"][];
+            /**
+             * Format: uuid
+             * @description Send this back as `after` for more.
+             */
+            next?: string | null;
+            /**
+             * Format: int64
+             * @description How many wait for a second person, for the same club.
+             */
+            waiting: number;
         };
         /** @description Everybody who pays for one membership, and what each pays on the next bills. */
         MembershipShares: {
@@ -10512,8 +10871,13 @@ export interface components {
              * @description The day it takes effect. Leave out for today. A cancel goes by its last day instead.
              */
             on?: string | null;
-            /** @description Why. Needed to save, and kept for good. */
+            /** @description Why, in your own words. Kept for good, and needed to save when no `reason_id` is given. */
             reason?: string;
+            /**
+             * Format: uuid
+             * @description Why somebody leaves or freezes, from the reasons in the membership choices. It is counted as "Not recorded" without one.
+             */
+            reason_id?: string | null;
             /** @description Set the terms aside where they say no. */
             waive?: boolean;
         };
@@ -10783,6 +11147,8 @@ export interface components {
              * @description Who holds it.
              */
             holder_id: string;
+            /** @description Sells it without the fee on joining, and why. Only a person with `memberships.except` may. */
+            leave_out_joining_fee?: string | null;
             /**
              * Format: uuid
              * @description Who pays. They need not be covered.
@@ -12104,6 +12470,8 @@ export interface components {
             version: number;
         };
         Plan: {
+            /** @description Other terms at some clubs. What is missing in one is as above. */
+            at_clubs: components["schemas"]["PlanTermsAt"][];
             billing_cadence: string;
             /** Format: int32 */
             commitment_months?: number | null;
@@ -12137,6 +12505,13 @@ export interface components {
             /** Format: uuid */
             plan_id: string;
             tax_category: string;
+        };
+        PlanTermsAt: {
+            clubs: string[];
+            /** Format: int32 */
+            commitment_months?: number | null;
+            /** Format: int32 */
+            notice_days?: number | null;
         };
         Planned: {
             /** Format: date */
@@ -12520,6 +12895,7 @@ export interface components {
             first_minor: number;
             /** Format: date */
             first_until?: string | null;
+            joining_fee?: components["schemas"]["JoiningFee"] | null;
             /**
              * Format: int64
              * @description The plan's own price, to see a price set by hand against.
@@ -12673,7 +13049,10 @@ export interface components {
              * @description The first and the last day of a price or a discount.
              */
             starts_on?: string | null;
-            /** @description `live`, `later` when its day has not come, `draft` when it was never published, or `gone`. */
+            /**
+             * @description `live`, `later` when its day has not come, `draft` when it was never published, `not_applied` when it was
+             *     published before Harbor followed it, or `gone`.
+             */
             state: string;
             /** @description What tells it from the next one, in words, beside its clubs. */
             summary: string[];
@@ -13475,6 +13854,39 @@ export interface components {
             /** Format: int32 */
             waitlist_cutoff_minutes: number;
             who: string;
+        };
+        RulePage: components["schemas"]["ListPlace"] & {
+            rows: components["schemas"]["RuleRow"][];
+        };
+        RuleRow: {
+            /**
+             * Format: date-time
+             * @description Since when it waits for a second person. Null when it does not.
+             */
+            asked_at?: string | null;
+            /** Format: date-time */
+            changed_at: string;
+            changed_by?: string | null;
+            /** @description How far its draft is: `writing`, `asked`, `sent_back` or `approved`. Null without one. */
+            draft?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description `freeze_policy`, `cancel_policy`, `plan_change`, `exception_rule`, `freeze_kind` or `reason`. */
+            kind: string;
+            name: string;
+            /** @description The plan it is for, or how many there are. Null for a kind that is not about plans. */
+            plans?: string | null;
+            /** @description What it says in each of its fields, in words, by the name of the field. `early` is what leaving early costs. */
+            says: {
+                [key: string]: string;
+            };
+            /**
+             * @description `live`, `later` when its day has not come, `draft` when it was never published, `not_applied` when it was
+             *     published before rules like it were followed, or `gone`.
+             */
+            state: string;
+            /** @description The club it is for, or how many there are. */
+            where: string;
         };
         RunAction: {
             /** @description `approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`. Only a person can approve, start or resume. */
@@ -15014,13 +15426,15 @@ export interface components {
         Wanted: {
             /**
              * Format: int64
-             * @description Leave out for what the terms say. Zero for no fee.
+             * @description Leave out for what the rule says. Zero for no fee.
              */
             fee_minor?: number | null;
             /** @description A code from the list of freeze kinds, such as `medical`. */
             freeze_kind: string;
             /** @enum {string} */
             kind: "freeze";
+            /** @description Say true when you have seen the paper that the rule asks for. */
+            paper_seen?: boolean;
             /** Format: date */
             until?: string | null;
         } | {
@@ -19051,6 +19465,52 @@ export interface operations {
             };
         };
     };
+    listContentDifferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentDifference"][];
+                };
+            };
+        };
+    };
+    seeContentDifference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listImages: {
         parameters: {
             query?: {
@@ -22354,6 +22814,72 @@ export interface operations {
             };
         };
     };
+    listMembershipExceptions: {
+        parameters: {
+            query?: {
+                club_id?: string;
+                /** @description `waiting`, `made` or `refused`. */
+                state?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipExceptions"];
+                };
+            };
+        };
+    };
+    answerMembershipException: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExceptionAnswer"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipException"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     joinMembership: {
         parameters: {
             query?: never;
@@ -22486,6 +23012,15 @@ export interface operations {
                     "application/json": components["schemas"]["Made"];
                 };
             };
+            /** @description It waits for a second person */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Made"];
+                };
+            };
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22544,6 +23079,38 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listFreezeWays: {
+        parameters: {
+            query?: {
+                /** @description The first day of the freeze that is thought of. Leave out for the first one that is allowed. */
+                on?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FreezeWay"][];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26877,6 +27444,106 @@ export interface operations {
                 };
             };
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    markRules: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListMarks"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pageRules: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulePage"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

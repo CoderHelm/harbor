@@ -185,6 +185,7 @@ async fn the_front_desk_is_refused_the_club_s_money_its_changes_and_its_settings
         "/v1/companies".into(),
         "/v1/membership-changes".into(),
         "/v1/membership-changes/page".into(),
+        "/v1/membership-exceptions".into(),
         "/v1/price-increases".into(),
         "/v1/price-increases/page".into(),
         "/v1/reports".into(),

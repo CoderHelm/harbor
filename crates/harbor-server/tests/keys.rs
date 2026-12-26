@@ -92,6 +92,7 @@ const FREE: &[&str] = &[
     "POST /v1/content/releases",
     "PATCH /v1/content/releases/{id}",
     "POST /v1/content/releases/{id}/publish",
+    "POST /v1/content/differences/{version_id}/seen",
     "POST /v1/content/{id}/answer",
     "POST /v1/content/{id}/ask",
     "POST /v1/content/{id}/call-off",

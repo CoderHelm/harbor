@@ -85,7 +85,7 @@ async fn agree(w: &World) -> Vec<i64> {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_freeze_a_new_price_an_extra_and_free_days(pool: PgPool) {
     let w = world(app(pool), &["good"; 5]).await;
-    let freeze = What::Freeze { until: Some(on(20)), code: "ordinary".into(), fee_minor: 1_000, extends: true, note: None };
+    let freeze = What::Freeze { until: Some(on(20)), code: "ordinary".into(), fee_minor: 1_000, once_on: None, extends: true, note: None };
     change(&w, 0, on(11), freeze).await;
     let id = membership(&w, 1).await;
     let plan: Uuid = sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&w.pool).await.unwrap();
@@ -243,6 +243,31 @@ async fn leaving_early_is_paid_exactly_once(pool: PgPool) {
          SELECT gen_random_uuid(), invoice_id, 9, 'again', 0, 0, tax_category, ledger_code, membership_id, once_key FROM billing.invoice_line WHERE once_key LIKE 'once:%'",
     );
     assert!(copy.execute(&w.pool).await.is_err(), "the database refuses a second one");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_freeze_that_costs_something_once_is_billed_once(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let once = |until: Option<NaiveDate>| What::Freeze { until, code: "ordinary".into(), fee_minor: 1_000, once_on: Some(on(11)), extends: true, note: None };
+    let made = change(&w, 0, on(11), once(Some(on(20)))).await;
+    // The other one goes on past the end of the month, and is ended early in the next.
+    change(&w, 1, on(11), once(Some(month().1 + Days::new(40)))).await;
+    let n = days_in_month();
+    let live = PRICE * 10 / n;
+    assert_eq!(agree(&w).await, [PRICE - (PRICE * 20 / n - live) + 1_000, live + 1_000]);
+    change(&w, 1, month().1 + Days::new(1), What::Unfreeze).await;
+
+    let next = w.done("POST", "/v1/billing/runs", json!({ "club_id": w.club, "month": month().0 + Months::new(1) })).await;
+    let next: Uuid = next["id"].as_str().unwrap().parse().unwrap();
+    runs::preview(&w.app, next).await.unwrap();
+    assert_eq!(w.get(&format!("/v1/billing/runs/{next}")).await["net_minor"], PRICE * 2, "the cost of the freeze is not asked for again");
+
+    // It is on a bill, so taking the freeze back would leave the money behind.
+    let version: i32 =
+        sqlx::query_scalar("SELECT version FROM memberships.membership WHERE id = $1").bind(membership(&w, 0).await).fetch_one(&w.pool).await.unwrap();
+    let desk = common::with_person(&w.app, &["memberships.sell"]).await.with("idempotency-key", "once").with("if-match", &format!("\"{version}\""));
+    let no = desk.send("POST", &format!("/v1/membership-changes/{made}/undo"), Some(json!({}))).await;
+    assert_eq!(no.status, StatusCode::CONFLICT, "{}", no.body);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

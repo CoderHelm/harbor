@@ -24,6 +24,9 @@ export function History({ person }: { person: string }) {
   );
 }
 
+/** The reason from the list, then what was written beside it. */
+export const because = (e: Pick<Entry, "reason" | "reason_name">) => (e.reason_name && e.reason !== e.reason_name ? `${e.reason_name}. ${e.reason}` : e.reason);
+
 function Rows({ entries, when }: { entries: Entry[]; when: string }) {
   const [takeBack, sure] = useTakeBack(), session = useSession().data;
   return (
@@ -37,7 +40,7 @@ function Rows({ entries, when }: { entries: Entry[]; when: string }) {
             <td>
               {e.state === "undone" ? <s>{nameOf(e)}</s> : nameOf(e)}
               {e.text && <small>{local(e.text)}</small>}
-              {e.reason && <small>Reason: {e.reason}{e.waived && ". Against the terms"}</small>}
+              {e.reason && <small>Reason: {because(e)}{e.waived && ". Against the terms"}</small>}
               {e.state === "undone" && <small>Undone{e.undone_by ? ` by ${e.undone_by}` : ""}</small>}
               {e.why_not && <small>{e.state === "passed_over" ? "Did not happen" : "Will not happen"}. {local(e.why_not)}</small>}
             </td>

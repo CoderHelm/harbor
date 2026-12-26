@@ -4,6 +4,7 @@ import { find } from "../../lists";
 import { may, useSession } from "../../session";
 import { Button, type Col, type FilterField, ListPage, Panel, type View } from "../../ui";
 import { nameOf, rightToUndo } from "../memberships/data";
+import { because } from "../memberships/history";
 import { useTakeBack } from "../memberships/take-back";
 import { club, Facts, options, useColumns } from "./shared";
 
@@ -21,7 +22,7 @@ const all: Col<Change>[] = [
   { key: "text", name: "Details", width: 190, spare: 3, cell: (e) => <span title={said(e.text)}>{said(e.text)}</span> },
   { key: "on", name: "On", width: 120, sort: "on", cell: (e) => (e.why_not ? <span className="late">Will not happen</span> : date(e.on)), phone: "right" },
   { key: "by", name: "By", width: 140, spare: 2, cell: (e) => e.by },
-  { key: "reason", name: "Reason", width: 180, spare: 1, cell: (e) => e.reason },
+  { key: "reason", name: "Reason", width: 180, spare: 1, cell: because },
   { key: "plan", name: "Membership", width: 160, off: true, cell: (e) => e.plan },
 ];
 const views: View[] = [
@@ -42,7 +43,7 @@ export function Coming() {
       empty={{ title: "Nothing is planned", children: "A freeze, a new plan or a last day that is still ahead shows here." }}
       panel={(e, close) => (
         <Panel key={e.id} title={e.person ?? "Nobody"} about={[e.plan, e.club].filter(Boolean).join(", ")} to={e.person_id ? page(e) : undefined} follows onClose={close} foot={undoes(e) && <Button onClick={() => takeBack(e, close)}>Undo this change</Button>}>
-          <Facts rows={[["Change", nameOf(e)], ["Details", said(e.text)], ["On", date(e.on)], ["Will not happen", e.why_not && <span className="late">{said(e.why_not)}</span>], ["By", `${e.by}, ${date(e.at.slice(0, 10))}`], ["Reason", e.reason]]} />
+          <Facts rows={[["Change", nameOf(e)], ["Details", said(e.text)], ["On", date(e.on)], ["Will not happen", e.why_not && <span className="late">{said(e.why_not)}</span>], ["By", `${e.by}, ${date(e.at.slice(0, 10))}`], ["Reason", because(e)]]} />
         </Panel>
       )}
     />

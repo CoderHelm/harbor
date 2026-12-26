@@ -12,7 +12,7 @@ const places: Record<string, string | ((get: Get) => Promise<string>)> = {
   "a member who owes": async (get) => `/members/${((await get("/v1/people?standing=owes&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "a frozen member": async (get) => `/members/${((await get("/v1/people?standing=frozen&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "the history of a member": async (get) => `/members/${((await get("/v1/people?limit=1")) as { people: Row[] }).people[0]!.id}/history`,
-  plans: "/plans", prices: "/prices", discounts: "/discounts", "club hours": "/settings/club-hours", "tax codes": "/settings/tax-codes", "automatic messages": "/settings/messages", rules: "/rules", paperwork: "/paperwork", images: "/images",
+  plans: "/plans", prices: "/prices", discounts: "/discounts", "club hours": "/settings/club-hours", "automatic messages": "/settings/messages", rules: "/rules", "rules for leaving": "/rules?view=cancel_policy", reasons: "/rules?view=reason", paperwork: "/paperwork", images: "/images",
   "waiting for review": "/changes", "a review with a code in its name": "/changes", releases: "/changes/releases", calendar: "/changes/calendar",
   "a release": async (get) => `/changes/releases/${((await get("/v1/content/releases")) as Row[])[0]!.id}`,
   "a plan": record("plan", "/plans"), "a discount": record("offer", "/discounts"), "a freeze rule": record("freeze_policy", "/rules"), "a document": record("document", "/paperwork"), "a form": record("form", "/paperwork"),
@@ -60,7 +60,7 @@ const refused = ["omar", "grace", "nadine"].map((name, n) => {
 });
 
 /** Codes are pasted into names, from a till or an old system. */
-const coded = [{ id: "00000000-0000-7000-8000-000000000031", kind: "offer", title: "Rowers 4006381333931", summary: ["10 %", "Every club"], draft: {
+const coded = [{ id: "00000000-0000-7000-8000-000000000031", kind: "offer", title: "Rowers 4006381333931", summary: ["10 %", "All clubs"], draft: {
   version: 1, values: {}, retires: false, status: "asked", problems: [], changes: [{ field: "name", label: "Name", after: "Rowers 4006381333931", long: false }], writers: [],
   asked: { by: { kind: "staff", name: "Kofi Mensah" }, at: "2030-03-01T15:04:00Z", note: "The code is the one on the voucher, so the desk can scan it." }, outdated: false, updated_at: "2030-03-01T15:04:00Z" } }];
 

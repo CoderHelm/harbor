@@ -3652,22 +3652,6 @@
   "path": "/v1/membership-choices",
   "status": 200,
   "answer": {
-   "freeze_kinds": [
-    {
-     "code": "ordinary",
-     "name": "Ordinary",
-     "has_fee": true,
-     "counts": true,
-     "backdate_days": 0
-    },
-    {
-     "code": "medical",
-     "name": "Medical",
-     "has_fee": false,
-     "counts": false,
-     "backdate_days": 30
-    }
-   ],
    "price_reasons": [
     {
      "code": "staff_override",
@@ -3678,6 +3662,20 @@
      "code": "promotion",
      "name": "Campaign",
      "is_free": false
+    }
+   ],
+   "reasons": [
+    {
+     "id": "01a2a01b-3a11-7d24-8c06-2b71f0a4c913",
+     "name": "Moved away",
+     "for_leaving": true,
+     "for_freezing": false
+    },
+    {
+     "id": "01a2a01b-3a11-7d24-8c06-2b7a5d0e6f42",
+     "name": "Health",
+     "for_leaving": true,
+     "for_freezing": true
     }
    ],
    "approvers": [

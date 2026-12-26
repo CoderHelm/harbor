@@ -8,9 +8,10 @@ import { ago, date, local, many } from "../../format";
 import { useSession } from "../../session";
 import { type Action, Button, Empty, Failed, LinkButton, List, Loading, Menu, Now, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
 import { type Change, clubNames, draftWord, inside, type Item, type Kind, listed, type Money, pageOf, price, useAddress, useKinds, useTop, type Version, words } from "./data";
-import { IntoRelease, New, Note, Publish, Sure } from "./dialogs";
+import { Counted, IntoRelease, New, Note, Publish, Sure } from "./dialogs";
 import { Form } from "./fields";
 import { Preview } from "./preview";
+import { RuleForm, ruled } from "./rule";
 import { act, type Clash, useDraft } from "./saving";
 import "../content.css";
 
@@ -19,13 +20,13 @@ const useSmall = () => useSyncExternalStore((f) => { small.addEventListener("cha
 
 type Related = Schemas["ContentRelated"];
 type Next = Schemas["ContentNext"];
-type Open = "send" | "back" | "publish" | "release" | "drop" | "retire" | { add: "price" | "account_map" | "entitlement"; clubs?: string[] };
+type Open = "send" | "back" | "publish" | "release" | "drop" | "retire" | { add: "price" | "entitlement"; clubs?: string[] };
 
 /** One record: the form, and beside it what people would see. */
 export function Entry() {
   const { id = "", "*": view = "" } = useParams(), { pathname } = useLocation();
   const kinds = useKinds();
-  const d = useDraft(id);
+  const d = useDraft(id, (i) => !ruled(i.kind));
   const { item } = d;
   const kind = kinds.data?.find((k) => k.code === item?.kind);
   const error = d.error ?? kinds.error;
@@ -43,7 +44,7 @@ function stands(item: Item, kind: Kind) {
   return [
     live ? `${kind.name}, live${live.starts_on ? ` since ${date(live.starts_on)}` : ""}` : kind.name,
     next?.starts_on && `${next.retires ? "goes away" : live ? "changes" : "starts"} on ${date(next.starts_on)}`,
-    item.draft ? { writing: live || next ? "has a draft" : "draft", asked: "waits for review", sent_back: "sent back", approved: "approved" }[item.draft.status] : !live && !next && "not offered any more",
+    item.draft ? { writing: live || next ? "has a draft" : "draft", asked: "waits for review", sent_back: "sent back", approved: "approved" }[item.draft.status] : !live && !next && (item.not_applied ? "not applied yet" : "not offered any more"),
   ].filter(Boolean).join(", ") + ".";
 }
 
@@ -80,6 +81,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
     } else setOpen(what);
   };
   const approve = useMutation({ mutationFn: () => act.answer(item.id, draft!.version, true), onSuccess: (next) => { fresh(next); toast("Approved."); } });
+  const begin = useMutation({ mutationFn: async () => { await d.save({ seen: true }); await after(kind.needs_review ? "send" : "publish"); } });
   const seen = useMutation({ mutationFn: () => d.save({ seen: true }) });
   const leave = useMutation({
     mutationFn: async () => {
@@ -90,10 +92,11 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
     onError: (e) => toast(e.message),
   });
 
+  const rule = ruled(kind.code), typing = rule && Object.keys(d.typed).length > 0;
   const waiting = draft?.status === "asked", done = draft?.status === "approved" || !kind.needs_review;
   const main = !draft || waiting ? null
-    : done ? draft.release ? <LinkButton kind="main" to={`/changes/releases/${draft.release.id}`}>Open the release</LinkButton> : item.may.publish && <Button kind="main" onClick={() => void after("publish")}>Publish</Button>
-    : item.may.write && <Button kind="main" onClick={() => void after("send")}>Send for review</Button>;
+    : done ? draft.release ? <LinkButton kind="main" to={`/changes/releases/${draft.release.id}`}>Open the release</LinkButton> : item.may.publish && <Button kind={typing ? "plain" : "main"} onClick={() => void after("publish")}>Publish</Button>
+    : item.may.write && <Button kind={typing ? "plain" : "main"} onClick={() => void after("send")}>Send for review</Button>;
   const more: Action[] = [
     ...(item.may.write && draft && !draft.release ? [{ name: "Put in a release", do: () => void after("release") }] : []),
     ...(item.may.write && draft?.release ? [{ name: `Take out of ${draft.release.name}`, do: () => leave.mutate() }] : []),
@@ -102,8 +105,8 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
   ];
   const changes = draft?.changes.length ?? 0;
   const tabs = [
-    { to: base, name: "Edit", end: true },
-    ...(phone ? [{ to: `${base}/preview`, name: "Preview", end: true }] : []),
+    { to: base, name: kind.ended ? "Read" : "Edit", end: true },
+    ...(phone && !kind.ended && !rule ? [{ to: `${base}/preview`, name: "Preview", end: true }] : []),
     ...(draft && (item.live || item.later.length) ? [{ to: `${base}/changes`, name: "What changed", count: changes || undefined, end: true }] : []),
     { to: `${base}/history`, name: "History", end: true },
   ];
@@ -116,6 +119,8 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
     <Page title={item.title || `New ${kind.name.toLowerCase()}`} about={stands(item, kind)} actions={(main || more.length > 0) && <>{more.length > 0 && <Menu words="More" items={more} />}{main}</>}>
       {waiting && (
         <Now label="Review" title={`${draft.asked?.by.name ?? "Somebody"} asks for a review`} action={item.may.not_approve ? undefined : <><Button onClick={() => setOpen("back")}>Send back</Button><Button kind="main" busy={approve.isPending} onClick={() => approve.mutate()}>Approve</Button></>}>
+          {rule && <Said changes={draft.changes} />}
+          {kind.section === "rules" && <Counted item={item} />}
           {draft.asked?.note && <p className="their-words">{draft.asked.note}</p>}
           {item.may.not_approve && <p>{item.may.not_approve}</p>}
           {approve.error && <p className="wrong" role="alert">{approve.error.message}</p>}
@@ -124,25 +129,32 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
       {draft?.status === "sent_back" && draft.answer && <Now label="Sent back" title={`${draft.answer.by.name} sent it back`}><p className="their-words">{draft.answer.note}</p></Now>}
       {draft?.outdated && <Now label="Changed by an import" title="An import changed this after the draft was begun" action={<Button busy={seen.isPending} onClick={() => seen.mutate()}>Keep the draft as it is</Button>}><p>What changed shows how the draft differs from what is live now.</p></Now>}
       {draft?.retires && <Now label="Taken away" title="This draft takes it away" action={item.may.write && <Button onClick={() => void d.save({ retires: false })}>Keep offering it</Button>}><p>Once published, nobody can buy or see it. People who have it keep it.</p></Now>}
+      {item.not_applied && !draft && (
+        <Now label="Not applied yet" title="Harbor does not follow this rule yet" action={(kind.needs_review ? item.may.write : item.may.publish) && <Button kind="main" busy={begin.isPending} onClick={() => begin.mutate()}>{kind.needs_review ? "Send for review" : "Publish"}</Button>}>
+          <p>It was published on {date(item.not_applied.published_at.slice(0, 10))}, before rules like this were followed. Look it over, then {kind.needs_review ? "send it for review and publish it" : "publish it"}. Nothing starts by itself.</p>
+          {begin.error && <p className="wrong" role="alert">{begin.error.message}</p>}
+        </Now>
+      )}
       <Views label={item.title} items={tabs} />
       {view === "history" ? <History item={item} kind={kind} onBack={(next) => { fresh(next); void go(base); }} onChange={fresh} />
-        : view === "changes" ? draft && <Changes changes={draft.changes} back={item.may.write ? (c) => { const old = (item.live ?? item.later[0])?.values as { [f: string]: unknown } | undefined; d.set(c.field, old?.[c.field]); toast(`${c.label} is as it was.`); } : undefined} />
+        : view === "changes" ? !draft ? <Empty title="Nothing waits to be published" action={<LinkButton to={base}>Open {item.title || "it"}</LinkButton>}>There is no draft, so everything is as members see it.</Empty> : <Changes changes={draft.changes} back={item.may.write ? (c) => { const old = (item.live ?? item.later[0])?.values as { [f: string]: unknown } | undefined; d.set(c.field, old?.[c.field]); toast(`${c.label} is as it was.`); } : undefined} />
         : view === "preview" ? preview
-        : view ? <Empty title="There is nothing at this address" /> : (
-          <div className="editor">
+        : view ? <Empty title="There is nothing at this address" />
+        : rule ? <RuleForm item={item} d={d} wrong={wrong} /> : (
+          <div className={kind.ended ? "editor alone" : "editor"}>
             <fieldset disabled={!item.may.write} className="bare">
               <legend className="hidden">{kind.name}</legend>
-              <p className="saving quiet">{item.may.write ? <><span role="status">{said}</span> Members see nothing until it is published.</> : "You can look at this and not change it."}{draft?.release && <> Goes out with <Link className="link" to={`/changes/releases/${draft.release.id}`}>{draft.release.name}</Link>.</>}</p>
+              <p className="saving quiet">{item.may.write ? <><span role="status">{said}</span> Members see nothing until it is published.</> : kind.ended ? "This is kept to read. It is written somewhere else now." : "You can look at this and not change it."}{draft?.release && <> Goes out with <Link className="link" to={`/changes/releases/${draft.release.id}`}>{draft.release.name}</Link>.</>}</p>
               <Form fields={kind.fields} values={d.values} currency={currency} epoch={d.epoch} wrong={wrong}
                 set={(f, v) => { setTouched((t) => (t.has(f) ? t : new Set(t).add(f))); d.set(f, v); }}
                 aside={(f) => d.clashes.filter((c) => c.field === f).map((c) => <Both key={c.field} clash={c} who={other} onChoose={(mine) => d.settle(c, mine)} />)}>
                 {kind.sold && <Around item={item} address={address} add={(add, at) => setOpen({ add, clubs: at })} />}
               </Form>
             </fieldset>
-            {!phone && <aside aria-label="Preview">{preview}</aside>}
+            {!phone && !kind.ended && <aside aria-label="Preview">{preview}</aside>}
           </div>
         )}
-      {open === "send" && <Note title="Send for review" label="What should they know?" hint="Somebody who did not write any of it has to approve it." button="Send" onClose={close} run={async (note) => { fresh(await act.ask(item.id, draft!.version, note)); toast("Sent for review."); }} />}
+      {open === "send" && <Note title="Send for review" label="What should they know?" hint="Somebody who did not write any of it has to approve it." button="Send" onClose={close} run={async (note) => { fresh(await act.ask(item.id, draft!.version, note)); toast("Sent for review."); }}>{rule && (item.live || item.later.length > 0) && <Said changes={draft?.changes ?? []} />}{kind.section === "rules" && <Counted item={item} />}</Note>}
       {open === "back" && <Note title="Send back" label="What has to change?" needed="Say what has to change." button="Send back" onClose={close} run={async (note) => { fresh(await act.answer(item.id, draft!.version, false, note)); toast("Sent back."); }} />}
       {open === "publish" && draft && <Publish item={item} onClose={close} onDone={(next) => { fresh(next); toast(next.later.length ? `Set for ${date(next.later.at(-1)!.starts_on ?? "")}.` : draft.retires ? "Not offered any more." : "Published."); }} />}
       {open === "release" && draft && <IntoRelease item={item} onClose={close} onDone={fresh} />}
@@ -181,10 +193,10 @@ function waitsFor(next: Next, me?: string) {
 }
 
 /** The records that make this one whole: what it costs, where it is booked, what it allows. */
-function Around({ item, address, add }: { item: Item; address: ReturnType<typeof useAddress>; add: (kind: "price" | "account_map" | "entitlement", clubs?: string[]) => void }) {
+function Around({ item, address, add }: { item: Item; address: ReturnType<typeof useAddress>; add: (kind: "price" | "entitlement", clubs?: string[]) => void }) {
   const kinds = useKinds().data;
   const { clubs } = useClub();
-  const missing = (["price", "account_map"] as const).map((kind) => ({ kind, at: item.missing.filter((m) => m.kind === kind) })).filter((m) => m.at.length);
+  const missing = item.missing.map((m) => m.club_id), everywhere = missing.length === clubs.length;
   const prices = item.related.filter((r) => r.kind === "price"), others = item.related.filter((r) => r.kind !== "price");
   const me = useSession().data?.id;
   const row = (r: Related, name: string, what?: string) => {
@@ -200,15 +212,12 @@ function Around({ item, address, add }: { item: Item; address: ReturnType<typeof
     <>
       <Section title="Price" aside={item.may.write && <TextButton onClick={() => add("price")}>Add a price</TextButton>}>
         {prices.length > 0 && <ul className="around">{prices.map((r) => row(r, listed(r.summary.map(local))))}</ul>}
-        {missing.map((m) => {
-          const everywhere = m.at.length === clubs.length;
-          return <p key={m.kind} className="lacks"><Problem>{m.kind === "price" ? "No price" : "No revenue account"} at {everywhere ? "any club" : clubNames(m.at.map((x) => x.club_id), clubs)}.</Problem>{item.may.write && <TextButton onClick={() => add(m.kind, everywhere ? undefined : m.at.map((x) => x.club_id))}>{m.kind === "price" ? "Add it" : "Say which"}</TextButton>}</p>;
-        })}
+        {missing.length > 0 && <p className="lacks"><Problem>No price at {everywhere ? "any club" : clubNames(missing, clubs)}.</Problem>{item.may.write && <TextButton onClick={() => add("price", everywhere ? undefined : missing)}>Add it</TextButton>}</p>}
         {!prices.length && !missing.length && <p className="quiet">None yet.</p>}
       </Section>
-      {(others.length > 0 || ["plan", "pack"].includes(item.kind)) && (
-        <Section title="Goes with it" aside={item.may.write && ["plan", "pack"].includes(item.kind) && <TextButton onClick={() => add("entitlement")}>Add what it allows</TextButton>}>
-          {others.length ? <ul className="around">{others.map((r) => row(r, r.title, kinds?.find((k) => k.code === r.kind)?.name))}</ul> : <p className="quiet">Nothing yet. Say where it lets people in and what they may book.</p>}
+      {(others.length > 0 || item.kind === "plan") && (
+        <Section title="Goes with it" aside={item.may.write && item.kind === "plan" && <TextButton onClick={() => add("entitlement")}>Add the clubs it opens</TextButton>}>
+          {others.length ? <ul className="around">{others.map((r) => row(r, r.title, kinds?.find((k) => k.code === r.kind)?.name))}</ul> : <p className="quiet">Nothing yet. Without more it is good at the club people join.</p>}
         </Section>
       )}
     </>
@@ -228,6 +237,14 @@ function Both({ clash, who, onChoose }: { clash: Clash; who?: string; onChoose: 
   );
 }
 
+/** What differs in a line each, such as "Limit in a year: 90 days, now 120 days". */
+const turned = ({ before, after }: Change) => {
+  const was = before && local(before), is = after && local(after);
+  if (was && is) return `${was}, now ${is}`;
+  return [is ?? was, is ? "new" : "taken off"].filter((w) => w !== "Yes").join(", ");
+};
+const Said = ({ changes }: { changes: Change[] }) => <ul className="said">{changes.map((c) => <li key={c.field}><b>{c.label}:</b> {turned(c)}</li>)}</ul>;
+
 /** What differs, field by field, the old beside the new. The names are headings, one level below what stands above. */
 export function Changes({ changes, back, as: Name = "h2" }: { changes: Change[]; back?: (change: Change) => void; as?: "h2" | "h4" }) {
   if (!changes.length) return <Empty title="Nothing differs">The draft says the same as what is published.</Empty>;
@@ -239,7 +256,7 @@ function Differs({ change: c }: { change: Change }): ReactNode {
   return <dl className="was-now"><div><dt>Was</dt><dd>{c.before ? local(c.before) : <span className="quiet">Empty</span>}</dd></div><div><dt>Now</dt><dd>{c.after ? local(c.after) : <span className="quiet">Empty</span>}</dd></div></dl>;
 }
 
-const whens: Record<Version["when"], string> = { in_effect: "In effect", later: "To come", before: "Earlier", called_off: "Called off" };
+const whens: Record<Version["when"], string> = { in_effect: "In effect", later: "To come", before: "Earlier", called_off: "Called off", not_applied: "Not applied" };
 
 function History({ item, kind, onBack, onChange }: { item: Item; kind: Kind; onBack: (item: Item) => void; onChange: (item: Item) => void }) {
   const q = useQuery({ queryKey: ["content", "history", item.id, item.live?.version_id, item.later.length], queryFn: () => ask(api.GET("/v1/content/{id}/history", { params: { path: { id: item.id } } })) });

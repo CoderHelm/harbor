@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, read, type Schemas } from "../../api";
 import { date, money } from "../../format";
+import type { Find } from "../../lists";
 
 export type Kind = Schemas["ContentKind"];
 export type Field = Schemas["ContentField"];
@@ -27,6 +28,15 @@ const inMenuWords = (kinds: Kind[]) => kinds.map((k) => ({ ...k, ...called[k.cod
 export const useKinds = () => useQuery({ queryKey: ["content-kinds"], queryFn: () => ask(api.GET("/v1/content/kinds")), staleTime: Infinity, select: inMenuWords });
 export const useItems = (kind: string | undefined, on = true) =>
   useQuery({ queryKey: ["content", "all", kind], queryFn: () => ask(api.GET("/v1/content", { params: { query: { kind, limit: 500 } } })), enabled: on, staleTime: 30_000 });
+
+/** Finds records of a kind for a picker, however many there are, also those that are not published yet. */
+export const records = (kind: string): Find => ({
+  key: ["find", `content-${kind}`],
+  get: async ({ search, ids }) => {
+    const its = await read<{ rows: { id: string; name: string; where: string }[]; next: string | null }>("/v1/content/page", { where: ids ? [`id:any:${ids.join(",")}`] : [`kind:any:${kind}`, "state:none:gone"], search: ids ? undefined : search, sort: "name", limit: 50 });
+    return { rows: its.rows.map((r) => ({ id: r.id, name: r.name, detail: kind === "plan" ? r.where : undefined })), more: its.next !== null };
+  },
+});
 
 /** The kinds with a page of their own. The others share the page of their section. */
 const own: Record<string, string> = { price: "/prices", offer: "/discounts", account_map: "/settings/tax-codes", message: "/settings/messages", club_details: "/settings/club-hours" };
@@ -67,7 +77,7 @@ export const shown = (f: Field, values: Values) => {
 };
 
 export const clubNames = (ids: string[], clubs: Schemas["Club"][] | undefined) => {
-  if (!ids.length) return "Every club";
+  if (!ids.length) return "All clubs";
   const names = ids.map((id) => short(clubs?.find((c) => c.id === id)?.name ?? "A closed club", clubs));
   return names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(" and ");
 };
@@ -81,18 +91,18 @@ const drafts: Record<string, string> = { writing: "Draft", asked: "Waits for rev
 export const draftWord = (status: string) => drafts[status] ?? status;
 
 /** How a record stands, and what is on its way to it. */
-export function standing(row: Pick<Row, "live" | "next_on" | "draft">): [word: string, coming?: string] {
+export function standing(row: Pick<Row, "live" | "next_on" | "draft" | "not_applied">): [word: string, coming?: string] {
   const next = row.next_on ? `${row.live ? "Changes" : "Starts"} ${date(row.next_on)}` : undefined;
   if (row.draft) return row.live ? ["Live", row.draft === "writing" ? "Has a draft" : `Change ${draftWord(row.draft).toLowerCase()}`] : [next ?? draftWord(row.draft), next && draftWord(row.draft)];
   if (row.live) return ["Live", next];
-  return [next ?? "Not offered any more"];
+  return [next ?? (row.not_applied ? "Not applied yet" : "Not offered any more")];
 }
 
 /** A name inside a sentence or a list of names. */
 export const inside = (name: string) => name.slice(0, 1).toLowerCase() + name.slice(1);
 
 /** What there is to say about a record, in one line. */
-export const listed = (parts: string[]) => parts.filter(Boolean).map((p, n) => (n && p === "Every club" ? "every club" : p)).join(", ");
+export const listed = (parts: string[]) => parts.filter(Boolean).map((p, n) => (n && p === "All clubs" ? "all clubs" : p)).join(", ");
 
 export const price = (m: Money) => money(m.amount_minor, m.currency);
 export const plain = (spans: Span[]) => spans.map((s) => s.text).join("");

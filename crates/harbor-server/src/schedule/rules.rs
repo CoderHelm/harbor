@@ -71,7 +71,7 @@ pub async fn cover(db: &mut PgConnection, person: Uuid, needs: Option<&str>, dat
            -- a freeze counts on the date of the session and not on the day of booking
            AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND f.starts_on <= $3 AND (f.ends_on IS NULL OR f.ends_on >= $3))
            AND (EXISTS (SELECT 1 FROM bookings.entitlement WHERE code = $2 AND every_plan)
-             OR EXISTS (SELECT 1 FROM bookings.plan_entitlement WHERE plan_id = m.plan_id AND entitlement = $2))
+             OR $2 = 'coaching' AND p.coaching)
          ORDER BY m.starts_on LIMIT 1",
     )
     .bind(person)

@@ -14,6 +14,7 @@ A list with `/page` in its address takes the same questions, whatever is in it.
 | Members | `/v1/people/page` |
 | Who owes | `/v1/unpaid/page` |
 | Products, prices and rules | `/v1/content/page` |
+| Rules for freezes, leaving, changing plan and exceptions | `/v1/rules/page` |
 | What everything costs | `/v1/prices/page` |
 | Club hours | `/v1/club-hours/page` |
 | Staff | `/v1/staff/page` |
@@ -97,7 +98,7 @@ Everything a club sells, asks for and says is in one list. Name the kinds you wa
 | --- | --- |
 | **`name`** | Only to sort by. A price has the name of what it is for |
 | **`kind`** | `any`, `none`: the codes of `/v1/content/kinds`, such as `plan`, `price` or `freeze_policy` |
-| **`state`** | `any`, `none`: `live`, `later` when its day has not come, `draft` when it was never published, `gone` when it is not offered any more |
+| **`state`** | `any`, `none`: `live`, `later` when its day has not come, `draft` when it was never published, `not_applied` when it was published before Harbor followed it, `gone` when it is not offered any more |
 | `draft` | `any`, `none`, `empty`: how far its draft is, `writing`, `asked`, `sent_back` or `approved` |
 | `club_id` | `any`, `none`: for this club or for every club |
 | **`club`** | Only to sort by. What is for every club comes first |
@@ -109,6 +110,23 @@ Everything a club sells, asks for and says is in one list. Name the kinds you wa
 | **`changed_at`** | `from`, `to` |
 
 The price of a product is the one of the club in `scope`. Without `scope` it is the one that counts at most clubs.
+
+### Rules
+
+What each rule says is in `says`, in words. Kinds of freeze and reasons are in this list too. Name the kinds you want, such as `where=kind:any:freeze_policy`.
+
+| Field | Operators |
+| --- | --- |
+| **`name`**, **`club`**, **`plans`**, **`freeze_kind`**, **`changed_by`** | Only to sort by. What is for every club or plan comes first |
+| **`kind`** | `any`, `none`: `freeze_policy`, `cancel_policy`, `plan_change`, `exception_rule`, `freeze_kind`, `reason` |
+| **`state`** | `any`, `none`: `live`, `later`, `draft`, `not_applied`, `gone` |
+| `draft` | `any`, `none`, `empty`: `writing`, `asked`, `sent_back` or `approved` |
+| **`asked_at`** | `from`, `to`, `empty`: since when it waits for a second person |
+| `club_id`, `plan_id` | `any`, `none`: for this one or for every one |
+| **`days_a_year`**, **`max_days`**, **`times_a_year`**, **`second_days`** | `over`, `under`, `empty`: a rule without a limit has none |
+| **`cooling_days`** | `over`, `under` |
+| **`amount`** | `over`, `under`, `empty`: the fee for a freeze, or from what amount an exception needs a second person |
+| **`changed_at`** | `from`, `to` |
 
 ### What everything costs
 

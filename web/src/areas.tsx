@@ -6,7 +6,8 @@ import { Calendar, OneRelease, Releases, Reviews } from "./pages/content/going";
 import { Images } from "./pages/content/images";
 import { ClubHours } from "./pages/lists/club-hours";
 import { Prices } from "./pages/lists/prices";
-import { Discounts, Messages, Paperwork, Rules, Sell, TaxCodes } from "./pages/lists/records";
+import { Discounts, Messages, Paperwork, Sell, TaxCodes } from "./pages/lists/records";
+import { Rules } from "./pages/lists/rules";
 import { Entry } from "./pages/content/record";
 import { InvoicePage } from "./pages/billing/invoices";
 import { Matching, PayoutPage } from "./pages/billing/matching";
@@ -20,6 +21,7 @@ import { Members } from "./pages/lists/members";
 import { Companies } from "./pages/lists/companies";
 import { Invoices } from "./pages/lists/invoices";
 import { Unpaid } from "./pages/lists/unpaid";
+import { Exceptions } from "./pages/memberships/exceptions";
 import { Coming } from "./pages/lists/coming";
 import { CompanyPage } from "./pages/memberships/companies";
 import { Increases } from "./pages/lists/increases";
@@ -89,6 +91,7 @@ export const places: Place[] = [
   { area: "Calendar", name: "Room bookings", to: "/rooms", page: Rooms, needs: ["schedule.read"], menu: ["schedule.write"], also: "rooms studios spaces courts pools" },
   { area: "Calendar", name: "Closures", to: "/closures", page: Closures, needs: ["schedule.read"], inner: { "*": Closures }, also: "holds rent rental requests", linked: true },
   { area: "Members", name: "Members", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find everyone" },
+  { area: "Members", name: "Exceptions", to: "/exceptions", page: Exceptions, needs: ["memberships.write", "memberships.except", "billing.read"], also: "approve against rules waived second person" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["memberships.write", "billing.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
   { area: "Members", name: "Scheduled changes", to: "/coming", page: Coming, needs: ["memberships.write", "billing.read"], also: "planned freezes leaving upcoming" },
   { area: "Billing", name: "Billing runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage, "pretend-pay/:id": PretendToPay }, below: { "share/:id": oneMember, "stored/:id": oneMember, "pretend/:id": oneMember, "pretend-pay/:id": oneMember }, also: "bill month charge" },
@@ -99,7 +102,7 @@ export const places: Place[] = [
   { area: "Products", name: "Products", to: "/plans", page: Sell, needs: ["content.read"], inner: { ":kind": Sell, ":kind/:id/*": Entry }, also: "plans memberships packs services fees shop what you sell" },
   { area: "Products", name: "Discounts", to: "/discounts", page: Discounts, needs: ["content.read"], inner: { ":kind": Discounts, ":kind/:id/*": Entry }, also: "offers codes promotions price rules" },
   { area: "Products", name: "Prices", to: "/prices", page: Prices, needs: ["content.read"], inner: { ":kind": Prices, ":kind/:id/*": Entry }, also: "price list cost" },
-  { area: "Products", name: "Policies", to: "/rules", page: Rules, needs: ["content.read"], inner: { ":kind": Rules, ":kind/:id/*": Entry }, also: "freeze cancel unpaid booking policy signature rules agreements" },
+  { area: "Products", name: "Policies", to: "/rules", page: Rules, needs: ["content.read"], inner: { ":kind": Rules, ":kind/:id/*": Entry }, also: "freeze cancel leaving reasons exceptions policy signature rules agreements" },
   { area: "Products", name: "Paperwork", to: "/paperwork", page: Paperwork, needs: ["content.read"], inner: { ":kind": Paperwork, ":kind/:id/*": Entry }, also: "documents waivers contracts forms signatures" },
   { area: "Products", name: "Images", to: "/images", page: Images, needs: ["content.read"], menu: ["content.write"], also: "photos pictures media library" },
   { area: "Products", name: "Price changes", to: "/price-increases", page: Increases, needs: ["memberships.write", "billing.read"], inner: { ":id": Increase } },
@@ -116,7 +119,7 @@ export const places: Place[] = [
   { area: "Settings", part: "People", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
   { area: "Settings", part: "Rules", name: "Schedule and booking", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications set up" },
   { area: "Settings", part: "Rules", name: "Automatic messages", to: "/settings/messages", page: Messages, needs: ["content.read"], inner: { ":kind": Messages, ":kind/:id/*": Entry }, also: "email text templates reminders" },
-  { area: "Settings", part: "Money", name: "Tax and account codes", to: "/settings/tax-codes", page: TaxCodes, needs: ["content.read"], inner: { ":kind": TaxCodes, ":kind/:id/*": Entry }, also: "accounting revenue ledger category" },
+  { area: "Settings", part: "Money", name: "Tax and account codes", to: "/settings/tax-codes", page: TaxCodes, needs: ["content.read"], inner: { ":kind": TaxCodes, ":kind/:id/*": Entry }, linked: true },
   { area: "Settings", part: "Money", name: "Billing setup", to: "/billing-setup", page: Setup, needs: ["billing.read"], inner: { "*": Setup }, also: "provider tax accounts journal export settings income accounts" },
   { area: "Settings", part: "Connections and data", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs developers" },
   { area: "Settings", part: "Connections and data", name: "Move data", to: "/move", page: MoveData, needs: ["imports.run", "export.read"], inner: { ":id": Import, "club/:id/*": MoveOf }, also: "import export files copy download" },

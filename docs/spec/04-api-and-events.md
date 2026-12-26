@@ -100,6 +100,7 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 | `membership.change_made` | A change was made or planned. `data` has its `kind` and `effective_on` |
 | `membership.change_applied` | Its day came |
 | `membership.change_undone`, `membership.change_passed_over` | It was undone, or the membership had ended by then |
+| `membership.exception_waits`, `membership.exception_answered` | A change that goes far against the rules was asked for, and a second person said yes or no. Until then nothing about the membership changes |
 | `membership.state_changed` | From and to `pending`, `active`, `frozen` or `ended`, with the day |
 | `price_increase.committed`, `price_increase.dropped` | A price increase was decided |
 | `person.merged` | Two records became one. `data` has `kept_id` and `gone_id`, and the API goes on answering to both. A place or an enrollment that both had is there once afterwards: the other is told as `booking.cancelled` or `enrolment.cancelled` with the `kept_id` of the one that stays, so nobody has to hear that a class was cancelled |

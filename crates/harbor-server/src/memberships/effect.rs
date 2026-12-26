@@ -90,6 +90,8 @@ pub struct Effect {
     pub terms: Vec<Says>,
     /// Whether the terms have to be set aside to do this.
     pub needs_waiver: bool,
+    /// The rule that asks for a second person before this is done, when it is set aside this far.
+    pub second_person: Option<String>,
     /// How much less the next bill takes, for days Harbor has billed that this makes cheaper. Below zero is more.
     pub paid_ahead_minor: i64,
     /// The same for days that another system billed. Harbor does not give this back or take it by itself.
@@ -207,6 +209,7 @@ pub(super) fn of(
         after: outlook(&after.life, r.today, is.next),
         lost: before.map(|b| lost(&b.life, &after.life, what, on, r, names)).unwrap_or_default(),
         needs_waiver: terms.iter().any(|t| !t.ok),
+        second_person: None,
         terms,
         paid_ahead_minor: was.corrected_minor - is.corrected_minor,
         paid_elsewhere_minor,

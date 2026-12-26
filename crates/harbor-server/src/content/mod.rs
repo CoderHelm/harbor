@@ -6,6 +6,7 @@
 
 mod check;
 pub mod demo;
+mod differences;
 mod draft;
 mod find;
 mod history;
@@ -17,6 +18,9 @@ mod publish;
 mod published;
 mod read;
 mod release;
+mod rule_find;
+mod sentence;
+mod touched;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,6 +37,7 @@ use crate::auth::Caller;
 use crate::error::{Error, Result};
 
 pub use check::*;
+pub use differences::*;
 pub use draft::*;
 pub use find::*;
 pub use history::*;
@@ -43,14 +48,20 @@ pub use publish::*;
 pub use published::*;
 pub use read::*;
 pub use release::*;
+pub use rule_find::*;
+
+/// What somebody wrote or brought. The rules that every Harbor begins with are not among them until somebody changes them.
+pub(crate) const OWN: &str = r#"SELECT 1 FROM catalog.item i WHERE (EXISTS (SELECT 1 FROM catalog.draft d WHERE d.item_id = i.id)
+  OR EXISTS (SELECT 1 FROM catalog.version v WHERE v.item_id = i.id AND v.published_by <> '{"kind": "system", "name": "Harbor"}'))"#;
 
 pub type Kinds = BTreeMap<String, Kind>;
 
 pub async fn kinds(db: &mut PgConnection) -> Result<Vec<Kind>> {
-    let rows: Vec<(Value,)> =
-        sqlx::query_as("SELECT definition || jsonb_build_object('code', code, 'needs_review', needs_review) FROM catalog.kind ORDER BY sort, code")
-            .fetch_all(db)
-            .await?;
+    let rows: Vec<(Value,)> = sqlx::query_as(
+        "SELECT definition || jsonb_build_object('code', code, 'needs_review', needs_review, 'ended', ended) FROM catalog.kind ORDER BY sort, code",
+    )
+    .fetch_all(db)
+    .await?;
     Ok(rows.into_iter().map(|(v,)| serde_json::from_value(v)).collect::<std::result::Result<_, _>>()?)
 }
 
@@ -60,6 +71,18 @@ async fn by_code(db: &mut PgConnection) -> Result<Kinds> {
 
 fn kind_of<'a>(kinds: &'a Kinds, code: &str) -> Result<&'a Kind> {
     kinds.get(code).ok_or_else(|| Error::invalid("kind", "There is no such kind of record."))
+}
+
+/// Refuses to write a kind that has a home of its own now, and says where that is.
+fn still_written(kind: &str, ended: bool) -> Result<()> {
+    let place = match (ended, kind) {
+        (false, _) => return Ok(()),
+        (_, "debt_policy") => "What happens when somebody owes is set under Billing, Setup.",
+        (_, "account_map") => "Accounts and tax are set under Billing, Setup.",
+        (_, "booking_policy") => "Booking rules are set under Schedule, Set up.",
+        _ => "Nothing in Harbor follows it.",
+    };
+    Err(Error::conflict(format!("This is kept to read. {place}")))
 }
 
 /// The clubs whose records the caller sees, drafts too. None is every club. A key that only reads is for
@@ -123,10 +146,13 @@ async fn seen(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<Vec<Ve
     if sets.iter().any(|s| overlaps(&mine, s)) { Ok(sets) } else { Err(Error::not_found("record")) }
 }
 
-/// Whether the caller may do this to a record: at every club it is for now, and at every club its draft is for.
+/// Whether the caller may change a record: its kind is still written here, and they may do this at every club it is for now, and at every club its draft is for.
 /// Otherwise somebody at one club could take a record away from another.
 async fn reach(db: &mut PgConnection, caller: &Caller, permission: &str, id: Uuid) -> Result<()> {
-    seen(db, caller, id).await?.iter().try_for_each(|clubs| covers(caller, permission, clubs))
+    seen(&mut *db, caller, id).await?.iter().try_for_each(|clubs| covers(caller, permission, clubs))?;
+    let (kind, ended): (String, bool) =
+        sqlx::query_as("SELECT k.code, k.ended FROM catalog.item i JOIN catalog.kind k ON k.code = i.kind WHERE i.id = $1").bind(id).fetch_one(db).await?;
+    still_written(&kind, ended)
 }
 
 /// A record named in what somebody writes has to be one they see.

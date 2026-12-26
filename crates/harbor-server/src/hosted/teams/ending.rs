@@ -318,8 +318,11 @@ async fn clear(sees: &Files, may: &Files, place: &str) -> anyhow::Result<()> {
 
 /// Whether there is something here that somebody would miss: a club, a person, or what is written for the website.
 pub(super) async fn has_begun(pool: &sqlx::PgPool) -> Result<bool> {
-    let sql = "SELECT EXISTS (SELECT 1 FROM platform.club) OR EXISTS (SELECT 1 FROM people.person) OR EXISTS (SELECT 1 FROM catalog.item) OR EXISTS (SELECT 1 FROM catalog.image)";
-    Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM platform.club) OR EXISTS (SELECT 1 FROM people.person) OR EXISTS ({}) OR EXISTS (SELECT 1 FROM catalog.image)",
+        crate::content::OWN
+    );
+    Ok(sqlx::query_scalar(crate::db::fixed(sql)).fetch_one(pool).await?)
 }
 
 /// Whether what is in this database was invented by Harbor.

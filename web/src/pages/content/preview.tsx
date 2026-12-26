@@ -4,13 +4,14 @@ import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { date, every, local, many, money } from "../../format";
 import { Choose, DateField, Facts, Failed, Loading, PersonField, type Someone, Sum, TextButton } from "../../ui";
+import { committed } from "../memberships/data";
 import { type Block, type Field, image, type Item, type Kind, same, type Values } from "./data";
 import { Rich } from "./rich";
 import { sent } from "./saving";
 
 type Seen = Schemas["ContentPreview"];
 type Sold = Schemas["ContentSold"];
-type Look = { seen: Seen; values: Values; kind: Kind };
+type Look = { seen: Seen; values: Values; kind: Kind; at: string };
 
 /** The same thing a moment after it stopped changing. */
 function useSettled<T>(value: T, wait = 350): T {
@@ -55,14 +56,14 @@ export function Preview({ item, kind, values, typed }: { item: Item; kind: Kind;
           {q.error && <p className="wrong" role="status">{q.error.message}</p>}
           {!seen.here && <p className="not-here">{item.draft?.retires ? "Once published, this is no longer offered." : `This is not for ${name}.`}</p>}
           {seen.here && person && kind.code === "offer" && seen.sold?.then && !seen.sold.then.lines.some((l) => l.item_id === item.id) && <p className="not-here">{person.name} does not get this.</p>}
-          <Shown seen={seen} values={{ ...seen.values, ...values }} kind={kind} />
+          <Shown seen={seen} values={{ ...seen.values, ...values }} kind={kind} at={at} />
         </>
       )}
     </div>
   );
 }
 
-const plainKinds = new Set(["price", "offer", "entitlement", "freeze_policy", "cancel_policy", "booking_policy"]);
+const plainKinds = new Set(["price", "offer", "entitlement", "freeze_policy", "cancel_policy", "freeze_kind", "reason"]);
 
 function Shown(look: Look) {
   const { seen, kind, values } = look;
@@ -129,11 +130,11 @@ function Card({ title, text, image: picture, price, children }: { title: ReactNo
   );
 }
 
-function Offered({ look: { seen, values, kind } }: { look: Look }) {
+function Offered({ look: { seen, values, kind, at } }: { look: Look }) {
   const story = values.story as Block[] | undefined;
   const sold = seen.sold && { ...seen.sold, values: { ...seen.sold.values, ...values } as Sold["values"] };
   const terms = [
-    typeof values.commitment_months === "number" && values.commitment_months > 0 ? `${many(values.commitment_months, "month")} commitment` : kind.code === "plan" && "No commitment",
+    kind.code === "plan" && committed(values, at).replace(/^n/, "N"),
     typeof values.people_covered === "number" && values.people_covered > 1 && `Up to ${values.people_covered} people`,
     typeof values.sessions === "number" && many(values.sessions, "session"),
     typeof values.minutes === "number" && many(values.minutes, "minute"),

@@ -225,6 +225,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "removeRole",
             "changeRoleDirectory",
             "inviteToDirectory",
+            "answerMembershipException",
         ],
     ),
     (
@@ -240,6 +241,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "listTerminals",
             "listAgreements",
             "readMembership",
+            "listFreezeWays",
             "listEndlessFreezes",
             "readMembershipChoices",
             "readPersonMemberships",
@@ -249,6 +251,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
     (
         &["Club manager", "Member services", "Finance"],
         &[
+            "listMembershipExceptions",
             "listUpcomingChanges",
             "pageUpcomingChanges",
             "markUpcomingChanges",
@@ -416,6 +419,8 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "markContent",
             "pagePrices",
             "markPrices",
+            "pageRules",
+            "markRules",
             "listProductPrices",
             "pageClubHours",
             "markClubHours",
@@ -449,7 +454,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "changeImage",
         ],
     ),
-    (&["Content approver"], &["answerContentReview", "publishContent", "callOffContent", "publishRelease"]),
+    (&["Content approver"], &["answerContentReview", "publishContent", "callOffContent", "publishRelease", "listContentDifferences", "seeContentDifference"]),
 ];
 
 /// Open to anyone, or to whoever is signed in and about themselves.

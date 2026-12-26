@@ -5,17 +5,17 @@ use std::collections::BTreeMap;
 use axum::Json;
 use axum::extract::{Path, State};
 use chrono::NaiveDate;
-use harbor_core::content::{self, Values};
+use harbor_core::content::{self, Kind, Values};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::read::as_version;
-use super::{Kinds, STORED, Stored, by_code, drafts, ids_in, kind_of, names, overlaps, seen, stored, title};
+use super::{Kinds, STORED, Stored, by_code, drafts, ids_in, kind_of, names, overlaps, seen, sentence, stored, title};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::catalog::{self, Policy, Price, Shelf, Version, Who};
+use crate::catalog::{self, Price, Shelf, Version, Who};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::people;
@@ -82,12 +82,24 @@ pub struct Preview {
     #[schema(value_type = Object)]
     pub values: Values,
     pub facts: Vec<Fact>,
+    /// The whole rule in a few sentences. Given for a rule about freezes, leaving, changing plan or exceptions.
+    pub says: Option<String>,
     pub sold: Option<Sold>,
     /// What the words in braces turn into for this person.
     pub fill: BTreeMap<String, String>,
     /// What each id in the values is called.
     #[schema(value_type = Object)]
     pub names: BTreeMap<Uuid, String>,
+}
+
+/// Puts what somebody typed and has not saved over what is there. A field that was emptied goes.
+fn typed(kind: &Kind, sent: &Values, over: &mut Values) -> Result<()> {
+    let shaped = content::shape(kind, sent).map_err(|w| Error::invalid(&w.field, w.message))?;
+    for name in sent.keys() {
+        over.remove(name);
+    }
+    over.extend(shaped);
+    Ok(())
 }
 
 /// What a member would see and pay with this draft published, at one club, for one person, on one day.
@@ -114,11 +126,7 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let (this, retires) = match stored(&mut db, id, false).await? {
         Some(mut d) => {
             let kind = kind_of(&kinds, &d.kind)?;
-            let typed = content::shape(kind, &ask.values).map_err(|w| Error::invalid(&w.field, w.message))?;
-            for name in ask.values.keys() {
-                d.body.remove(name);
-            }
-            d.body.extend(typed);
+            typed(kind, &ask.values, &mut d.body)?;
             d.title = title(kind, &d.body, &names(&mut db, &ids_in(&d.body)).await?);
             if d.release_id.is_some() {
                 let sql = format!("{STORED} WHERE d.release_id = $1 AND d.item_id <> $2");
@@ -128,7 +136,12 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
             }
             (as_version(&d, on), d.retires)
         }
-        None => (catalog::in_effect(&mut db, &[], None, on).await?.into_iter().find(|v| v.item_id == id).ok_or_else(|| Error::not_found("record"))?, false),
+        None => {
+            let mut live = catalog::in_effect(&mut db, &[], None, on).await?.into_iter().find(|v| v.item_id == id).ok_or_else(|| Error::not_found("record"))?;
+            typed(kind_of(&kinds, &live.kind)?, &ask.values, &mut live.values)?;
+            live.clubs = content::clubs(&live.values);
+            (live, false)
+        }
     };
     let mut shown = this.clone();
     if this.kind == "offer" && ask.person_id.is_none() {
@@ -156,15 +169,17 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
         now: before.item(p.item_id).and_then(|_| before.price(p.item_id, who.as_ref(), ask.code.as_deref())),
         then: after.item(p.item_id).and_then(|_| after.price(p.item_id, who.as_ref(), ask.code.as_deref())),
         allows: after.entitlements(p.item_id).into_iter().map(part).collect(),
-        rules: [Policy::Freeze, Policy::Cancellation, Policy::Booking].into_iter().filter_map(|r| after.policy(r, p.item_id)).map(part).collect(),
+        rules: after.rules(p.item_id).into_iter().map(part).collect(),
     });
     let fill = fill(&mut db, ask.person_id, ask.club_id, on, sold.as_ref()).await?;
     let mut called = names(&mut db, &ids_in(&this.values)).await?.into_iter().collect::<BTreeMap<_, _>>();
     if let Some(s) = &sold {
         called.insert(s.id, s.title.clone());
     }
+    let says = says(&mut db, &this).await?;
     Ok(Json(Preview {
         on,
+        says,
         here: !retires && (this.clubs.is_empty() || this.clubs.contains(&ask.club_id)),
         facts: facts(&this),
         kind: this.kind.clone(),
@@ -176,11 +191,30 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     }))
 }
 
+async fn says(db: &mut PgConnection, this: &Version) -> Result<Option<String>> {
+    if !matches!(this.kind.as_str(), "freeze_policy" | "cancel_policy" | "plan_change" | "exception_rule") {
+        return Ok(None);
+    }
+    let known = names(db, &ids_in(&this.values)).await?;
+    let called = |ids: Vec<Uuid>| ids.iter().map(|id| known.get(id).cloned().unwrap_or_else(|| "something removed".into())).collect::<Vec<_>>();
+    let (v, plans, clubs) = (&this.values, called(this.ids("products")), called(this.ids("clubs")));
+    match this.kind.as_str() {
+        "cancel_policy" => return Ok(Some(sentence::leaving(v, &plans, &clubs, &called(this.ids("free_for"))))),
+        "plan_change" => return Ok(Some(sentence::changing(v, &plans, &called(this.ids("into")), &clubs))),
+        "exception_rule" => return Ok(Some(sentence::exceptions(v, &clubs))),
+        _ => {}
+    }
+    let kind = this.ids("freeze_kind").first().copied();
+    let ordinary: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT FROM memberships.freeze_kind WHERE item_id = $1 AND code = 'ordinary')").bind(kind).fetch_one(db).await?;
+    let kind = kind.filter(|_| !ordinary).and_then(|k| known.get(&k));
+    Ok(Some(sentence::freeze(v, kind.map(String::as_str), &plans, &clubs)))
+}
+
 fn after_ids(this: &Version, shelf: &Shelf, product: Option<Uuid>) -> Vec<Uuid> {
     let mut out = ids_in(&this.values);
     if let Some(p) = product {
-        for v in shelf.entitlements(p).into_iter().chain([Policy::Freeze, Policy::Cancellation, Policy::Booking].into_iter().filter_map(|r| shelf.policy(r, p)))
-        {
+        for v in shelf.entitlements(p).into_iter().chain(shelf.rules(p)) {
             out.extend(ids_in(&v.values));
         }
     }
@@ -195,7 +229,7 @@ fn facts(kinds: &Kinds, v: &Version, known: &content::Names) -> Vec<Fact> {
 
 /// The product to show a price or a rule on: the first one it names, or the one most people hold there.
 async fn about(db: &mut PgConnection, this: &Version, shelf: &Shelf) -> Result<Option<Uuid>> {
-    if !matches!(this.kind.as_str(), "price" | "offer" | "entitlement" | "freeze_policy" | "cancel_policy" | "booking_policy") {
+    if !matches!(this.kind.as_str(), "price" | "offer" | "entitlement" | "freeze_policy" | "cancel_policy") {
         return Ok(None);
     }
     let named = this.ids("product").into_iter().chain(this.ids("products")).find(|p| shelf.item(*p).is_some());

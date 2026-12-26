@@ -125,8 +125,13 @@ pub struct Share {
 pub struct Charge {
     pub on: Day,
     pub amount_minor: i64,
+    /// `joining`, `freeze` or `buy_out`.
     pub what: String,
+    /// The change that led to it, or the membership itself for the fee on joining. Nothing is billed twice under one id.
     pub change_id: Uuid,
+    /// The code of its tax category at the club, when it is not taxed like the plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tax_category: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

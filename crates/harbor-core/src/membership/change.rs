@@ -12,7 +12,11 @@ pub enum What {
     Freeze {
         until: Option<Day>,
         code: String,
+        /// For each month of it, or for all of it when it is paid once.
         fee_minor: i64,
+        /// The day the fee is asked for, when it is paid once.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        once_on: Option<Day>,
         extends: bool,
         note: Option<String>,
     },
@@ -215,14 +219,20 @@ impl Life {
             return Err(format!("The membership starts on {}. Choose that day or a later one.", self.starts_on));
         }
         match &c.what {
-            What::Freeze { until, code, fee_minor, extends, note } => {
+            What::Freeze { until, code, fee_minor, once_on, extends, note } => {
                 if until.is_some_and(|u| u < on) {
                     return Err("The freeze would end before it begins.".into());
                 }
                 if let Some(f) = self.freezes.iter().find(|f| overlap((f.from, f.to), (on, *until))) {
                     return Err(format!("It is already frozen {}.", range(f.from, f.to)));
                 }
-                self.freezes.push(Freeze { from: on, to: *until, code: Some(code.clone()), fee_minor: *fee_minor, extends: *extends, note: note.clone() });
+                let monthly = if let Some(day) = once_on {
+                    self.charges.push(Charge { on: *day, amount_minor: *fee_minor, what: "freeze".into(), change_id: c.id, tax_category: None });
+                    0
+                } else {
+                    *fee_minor
+                };
+                self.freezes.push(Freeze { from: on, to: *until, code: Some(code.clone()), fee_minor: monthly, extends: *extends, note: note.clone() });
                 self.freezes.sort_by_key(|f| f.from);
             }
             What::Unfreeze => {
@@ -234,7 +244,7 @@ impl Life {
             What::Cancel { .. } => self.end(on)?,
             What::BuyOut { asked_on, fee_minor } => {
                 self.end(on)?;
-                self.charges.push(Charge { on: *asked_on, amount_minor: *fee_minor, what: "buy_out".into(), change_id: c.id });
+                self.charges.push(Charge { on: *asked_on, amount_minor: *fee_minor, what: "buy_out".into(), change_id: c.id, tax_category: None });
             }
             What::CoolOff => {
                 self.void_from = Some(on);
@@ -267,6 +277,12 @@ impl Life {
                 }
                 if now.from == on && on > self.starts_on {
                     return Err(format!("Another change to its plan, club or payer takes effect on {on}."));
+                }
+                if *currency != now.currency && self.charges.iter().any(|c| c.what == "joining" && c.on >= on) {
+                    return Err(format!(
+                        "The fee on joining is in {}. Move it after its first day, or call it off and sell it at the other club.",
+                        now.currency
+                    ));
                 }
                 let moved = Term { from: on, club_id: *club_id, account_id: *account_id, currency: currency.clone(), ..now.clone() };
                 let same = moved.currency == now.currency && self.base_on(on).is_some_and(|p| p.amount_minor == *amount_minor);

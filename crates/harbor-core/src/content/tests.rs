@@ -131,7 +131,7 @@ fn a_change_reads_in_plain_words() {
             row("Change", "A percentage off", "A new price"),
             // Hidden now, so it no longer counts.
             row("Percentage", "5%", ""),
-            row("Clubs", "Every club", "Tidewater Harbour"),
+            row("Clubs", "All clubs", "Tidewater Harbour"),
         ]
     );
 }

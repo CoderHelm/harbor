@@ -9,7 +9,7 @@ import { club, options, plan, useColumns } from "./shared";
 type Increase = Schemas["ListedIncrease"];
 
 const all: Col<Increase>[] = [
-  { key: "club", name: "Club", width: 170, sort: "club", cell: (r) => r.club ?? "Every club", phone: "below" },
+  { key: "club", name: "Club", width: 170, sort: "club", cell: (r) => r.club ?? "All clubs", phone: "below" },
   { key: "how", name: "Increase", width: 150, cell: how },
   { key: "effective_on", name: "From", width: 120, sort: "effective_on", cell: (r) => date(r.effective_on), phone: "right" },
   { key: "status", name: "Status", width: 140, cell: (r) => <span className={r.status === "draft" ? "stands" : undefined}>{standings[r.status] ?? r.status}</span>, phone: "below" },

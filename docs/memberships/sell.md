@@ -14,7 +14,8 @@ The membership starts on the day you choose, and you see the first payment befor
 3. Choose the first day, and who pays.
 4. If the plan covers more than one person, add the others.
 5. Write why they join, such as a visit or a friend.
-6. Read **What it costs**, and press **Start the membership**.
+6. If the plan has a joining fee, **What it costs** says how much it is and who pays it. To sell without it, tick **Without the joining fee** and say why.
+7. Read **What it costs**, and press **Start the membership**.
 
 ![Selling a membership: the member, the club and the plans with their prices](../images/sell-wide-light.webp)
 
@@ -24,6 +25,7 @@ What is owed goes on the next bill. Harbor takes no payment at this step.
 
 | What it says | What to do |
 | --- | --- |
+| Another system bills this payer, so Harbor does not ask for the joining fee, also not later. | Take the fee in the other system, if it is owed. |
 | Someone under 18 cannot be the payer. Choose an adult. | Choose a parent as the payer. The child is still the member. |
 | Nobody has set a price for this plan yet. Enter one. | Write the price for this member. |
 | No way to pay is chosen for the payer at this club. | You can go on. Ask for a card before the next payment. |
@@ -32,4 +34,5 @@ What is owed goes on the next bill. Harbor takes no payment at this step.
 ## Next steps
 
 - [Put the family in one household](../members/households.md)
+- [Ask for a joining fee](joining-fee.md) on a plan
 - [Freeze](freeze.md), [change](change.md) or [end](end.md) the membership later

@@ -66,7 +66,8 @@ A plan has the same id in `item` and in `plan`. `plan` is the copy that membersh
 | `brought_price` | A price with dates that was set before the membership was moved in | built |
 | `membership_start`, `membership_change` | How a membership stood at first, and each dated change since | built |
 | `freeze_kind`, `price_reason` | The kinds of freeze and the reasons for a price a club uses | built |
-| `policy` | What the terms allow, for all, for a club, for a plan, or for both | built, and moves to the catalog with versioned products |
+| `reason` | Why somebody leaves or freezes, chosen from a list. Kept in step with the published records | built |
+| `policy` | What the terms allowed before the published rules were followed. No longer read | kept |
 | `price_increase`, `price_increase_item` | A new price for everyone on a plan, and one membership in it | built |
 | `entitlement_grant`, `entitlement_usage` | What a person may use, and each use | |
 
@@ -112,7 +113,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `hold_kind`, `space_hold`, `rental_request` | A room kept for upkeep, own use or a rental, and somebody asking to rent one | built |
 | `booking` | One person's place or wait in one session, how it is covered, and whether they came | built |
 | `pack`, `booking_block`, `document_on_file` | Sessions paid for ahead, a stop on booking, a paper handed in. These stand in until the catalog and documents modules own them | built |
-| `entitlement`, `plan_entitlement` | What a plan lets a person book. Stands in until the catalog owns it | built |
+| `entitlement` | What every plan lets a person book. Coaching is on the plan itself | built |
 | `instructor`, `instructor_club`, `instructor_hours`, `instructor_away` | Who teaches, at which clubs, when they can be booked and when they are away | built |
 | `qualification_kind`, `instructor_qualification` | A qualification, and who holds it at which level, for which club and until when | built |
 | `pay_rate`, `cover_request` | A dated rate, and a session offered to those who can take it | built |

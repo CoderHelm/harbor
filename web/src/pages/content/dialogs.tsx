@@ -47,13 +47,14 @@ export function New({ kind, start = {}, goesWith, onClose, onMade }: { kind: Kin
 }
 
 /** A short message to go with a request or a refusal. */
-export function Note({ title, label, hint, button, needed, run, onClose }: { title: string; label: string; hint?: string; button: string; needed?: string; run: (note?: string) => Promise<unknown>; onClose: () => void }) {
+export function Note({ title, label, hint, button, needed, run, onClose, children }: { title: string; label: string; hint?: string; button: string; needed?: string; run: (note?: string) => Promise<unknown>; onClose: () => void; children?: ReactNode }) {
   const [note, setNote] = useState("");
   const [error, setError] = useState<string>();
   const send = useMutation({ mutationFn: () => run(note.trim() || undefined), onSuccess: onClose });
   return (
     <Dialog title={title} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (needed && !note.trim()) setError(needed); else send.mutate(); }}>
+        {children}
         <Area label={label} hint={hint} optional={!needed} error={error} maxLength={1000} value={note} onChange={(e) => { setNote(e.target.value); setError(undefined); }} />
         <Trouble error={send.error} />
         <footer><Button onClick={onClose}>Cancel</Button><Button kind="main" type="submit" busy={send.isPending}>{button}</Button></footer>
@@ -79,16 +80,26 @@ export function Found({ found, here, onClose }: { found: Schemas["ContentFound"]
 
 export const keeps = (n: number) => (n === 1 ? "1 membership keeps what it was sold." : `${many(n, "membership")} keep what they were sold.`);
 
+const useCheck = (item: Item, day?: string, enabled = true) => useQuery({
+  queryKey: ["content", "check", item.id, item.draft?.version, day], enabled, staleTime: 0,
+  queryFn: () => ask(api.POST("/v1/content/{id}/check", { params: { path: { id: item.id } }, body: { starts_on: day } })),
+});
+
+/** Who a rule is for, in numbers, for whoever asks for a review and whoever gives it. */
+export function Counted({ item }: { item: Item }) {
+  const check = useCheck(item);
+  if (check.error) return <Failed error={check.error} again={() => check.refetch()} />;
+  if (!check.data) return <Loading rows={1} label="Counting" />;
+  return check.data.counted.length > 0 && <ul>{check.data.counted.map((text) => <li key={text}>{text}</li>)}</ul>;
+}
+
 /** Now or on a day, with what the check finds and what changes for members, before it is done. */
 export function Publish({ item, onClose, onDone }: { item: Item; onClose: () => void; onDone: (item: Item) => void }) {
   const [later, setLater] = useState(false);
   const [on, setOn] = useState<string | null>(null);
   const now = useToday();
   const day = later ? on ?? undefined : undefined;
-  const check = useQuery({
-    queryKey: ["content", "check", item.id, item.draft?.version, day], enabled: !later || Boolean(on), staleTime: 0,
-    queryFn: () => ask(api.POST("/v1/content/{id}/check", { params: { path: { id: item.id } }, body: { starts_on: day } })),
-  });
+  const check = useCheck(item, day, !later || Boolean(on));
   const go = useMutation({ mutationFn: () => act.publish(item.id, item.draft!.version, day), onSuccess: (done) => { onDone(done); onClose(); } });
   const c = check.data, away = item.draft?.retires;
   const ready = Boolean(c?.ready) && !check.isFetching && (!later || on);
@@ -105,6 +116,7 @@ export function Publish({ item, onClose, onDone }: { item: Item; onClose: () => 
           <Effect title={c.ready ? "What changes" : "Put right first"}>
             {c.found.length > 0 && <Found found={c.found} here={item.id} onClose={onClose} />}
             {c.ready && <p>{away ? "Nobody can buy or see it" : "It counts"} from {later ? date(c.starts_on) : "now"}.{c.memberships > 0 && ` ${keeps(c.memberships)}`}</p>}
+            {c.counted.length > 0 && <ul>{c.counted.map((text) => <li key={text}>{text}</li>)}</ul>}
           </Effect>
         )}
         <Trouble error={go.error} />

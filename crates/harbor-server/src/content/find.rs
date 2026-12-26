@@ -24,12 +24,12 @@ const RECORDS_FROM: &str = "(WITH version AS MATERIALIZED (SELECT * FROM catalog
           record AS MATERIALIZED (
             SELECT i.id, i.kind, k.definition ->> 'title_from' AS title_from, b.body, b.body ->> 'name' AS called,
               ARRAY(SELECT c::uuid FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(b.body -> 'clubs') = 'array' THEN b.body -> 'clubs' ELSE '[]' END) c) AS clubs,
-              CASE WHEN NOT l.retires THEN 'live' WHEN NOT f.retires THEN 'later' WHEN d.item_id IS NOT NULL THEN 'draft' ELSE 'gone' END AS state,
+              CASE WHEN x.version_id IS NOT NULL THEN 'not_applied' WHEN NOT l.retires THEN 'live' WHEN NOT f.retires THEN 'later' WHEN d.item_id IS NOT NULL THEN 'draft' ELSE 'gone' END AS state,
               CASE WHEN d.item_id IS NULL THEN NULL WHEN a.approved THEN 'approved' WHEN NOT a.approved THEN 'sent_back' WHEN d.asked ->> 'draft_version' = d.version::text THEN 'asked' ELSE 'writing' END AS draft,
               greatest(d.updated_at, g.published_at) AS changed_at, CASE WHEN d.item_id IS NOT NULL THEN d.writers -> -1 ->> 'name' ELSE g.published_by ->> 'name' END AS changed_by,
               f.starts_on AS comes_on, CASE WHEN NOT f.retires THEN f.body END AS comes
             FROM catalog.item i JOIN catalog.kind k ON k.code = i.kind LEFT JOIN now l ON l.item_id = i.id LEFT JOIN coming f ON f.item_id = i.id
-              LEFT JOIN latest g ON g.item_id = i.id LEFT JOIN catalog.draft d ON d.item_id = i.id
+              LEFT JOIN latest g ON g.item_id = i.id LEFT JOIN catalog.not_applied x ON x.version_id = g.id LEFT JOIN catalog.draft d ON d.item_id = i.id
               LEFT JOIN LATERAL (SELECT x.approved FROM catalog.approval x WHERE x.item_id = d.item_id AND x.draft_version = d.version AND x.created_at >= d.created_at ORDER BY x.created_at DESC LIMIT 1) a ON true
               CROSS JOIN LATERAL (SELECT CASE WHEN NOT l.retires THEN l.body ELSE coalesce(d.body, f.body, g.body) END AS body) b
             WHERE b.body IS NOT NULL),
@@ -48,7 +48,7 @@ const RECORDS_FROM: &str = "(WITH version AS MATERIALIZED (SELECT * FROM catalog
           counted AS MATERIALIZED (SELECT plan_id, currency::text AS currency, sum(members)::bigint AS members, sum(month_minor)::bigint AS billed FROM catalog.plan_counts({today})
             WHERE ({at}::uuid[] IS NULL OR club_id = ANY({at})) AND ({currency}::text IS NULL OR currency = {currency}) GROUP BY plan_id, 2)
         SELECT t.id, t.kind, t.body, t.clubs, t.state, t.draft, t.changed_at, t.changed_by, coalesce(n.name, '') AS name,
-          CASE cardinality(t.clubs) WHEN 0 THEN 'Every club' WHEN 1 THEN coalesce(c.name, 'No club') ELSE cardinality(t.clubs) || ' clubs' END AS place,
+          CASE cardinality(t.clubs) WHEN 0 THEN 'All clubs' WHEN 1 THEN coalesce(c.name, 'No club') ELSE cardinality(t.clubs) || ' clubs' END AS place,
           (m.amount ->> 'amount_minor')::bigint AS amount_minor, coalesce(m.amount ->> 'currency', w.currency) AS currency, CASE WHEN 'plan' IN (t.kind, o.kind) THEN coalesce(t.body ->> 'billing_cadence', o.body ->> 'billing_cadence', 'monthly') END AS every,
           CASE WHEN t.kind IN ('price', 'offer') THEN (t.body ->> 'starts_on')::date END AS starts_on, CASE WHEN t.kind IN ('price', 'offer') THEN (t.body ->> 'ends_on')::date END AS ends_on,
           coalesce(w.members, 0) AS members, coalesce(b.billed, 0) AS billed, CASE WHEN t.kind = 'price' THEN t.comes_on ELSE z.starts_on END AS changes_on,
@@ -85,6 +85,10 @@ pub(crate) const RECORDS: List = List {
                 "entitlement",
                 "freeze_policy",
                 "cancel_policy",
+                "plan_change",
+                "exception_rule",
+                "freeze_kind",
+                "reason",
                 "debt_policy",
                 "booking_policy",
                 "account_map",
@@ -97,7 +101,7 @@ pub(crate) const RECORDS: List = List {
         )
         .is("r.kind = ANY({})")
         .sort(&["r.kind"]),
-        Field::new("state", Holds::OneOf(&["live", "later", "draft", "gone"])).is("r.state = ANY({})").sort(&["r.state"]),
+        Field::new("state", Holds::OneOf(&["live", "later", "draft", "not_applied", "gone"])).is("r.state = ANY({})").sort(&["r.state"]),
         Field::new("draft", Holds::OneOf(&["writing", "asked", "sent_back", "approved"])).is("r.draft = ANY({})").empty("r.draft IS NULL"),
         Field::new("club_id", Holds::Id).is(AT),
         // What is for every club stands above what is for some of them.
@@ -152,7 +156,8 @@ pub struct RecordRow {
     /// The club it is for, or how many there are.
     #[serde(rename = "where")]
     pub place: String,
-    /// `live`, `later` when its day has not come, `draft` when it was never published, or `gone`.
+    /// `live`, `later` when its day has not come, `draft` when it was never published, `not_applied` when it was
+    /// published before Harbor followed it, or `gone`.
     pub state: String,
     /// How far its draft is: `writing`, `asked`, `sent_back` or `approved`. Null without one.
     pub draft: Option<String>,

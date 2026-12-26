@@ -116,6 +116,8 @@ test("what two people type at once is never lost", async ({ browser }) => {
 
 test("a plan says what it will cost, from when and who has to approve it", async () => {
   await page.goto("/plans");
+  await page.getByRole("searchbox", { name: /^Search / }).fill("One Club");
+  await expect(page).toHaveURL(/search=One/);
   await page.getByRole("grid").getByRole("link", { name: "One Club", exact: true }).click();
   await page.getByRole("link", { name: "Edit", exact: true }).click();
   const change = page.locator(".around li").filter({ hasText: "Waits for approval by" });
@@ -127,7 +129,7 @@ test("a plan says what it will cost, from when and who has to approve it", async
 test("a change waits for a second person, and goes out once it is approved", async () => {
   await page.goto("/changes");
   await page.locator("tbody tr", { hasText: "days" }).or(page.locator("tbody tr", { hasText: "injury" })).first().getByRole("link", { name: /^Review / }).click();
-  await expect(page.locator(".changes")).toContainText("Longest freeze");
+  await expect(page.locator(".changes")).toContainText("Limit in a year");
   await page.getByRole("button", { name: "Approve" }).click();
   await page.getByRole("button", { name: "Publish" }).click();
   const dialog = page.getByRole("dialog");
@@ -144,12 +146,11 @@ test("prices, discounts and codes each have one place", async () => {
   await expect(page).toHaveURL(/\/discounts$/);
   await expect(marked).toHaveText(["Discounts"]);
   await page.goto("/settings/clubs");
-  await page.getByLabel("Find a setting").fill("accounting");
-  await menu.getByRole("link", { name: "Tax and account codes" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tax and account codes");
-  const codes = await (await page.request.get("/v1/content?kind=account_map&limit=1")).json();
-  await page.goto(`/prices/account_map/${codes.items[0].id}`);
-  await expect(page).toHaveURL(/\/settings\/tax-codes\/account_map\//);
+  await page.getByLabel("Find a setting").fill("tax");
+  await expect(menu.getByRole("link", { name: "Billing setup" })).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Tax and account codes" })).toHaveCount(0);
+  await page.goto("/settings/tax-codes");
+  await expect(page).toHaveURL(/\/billing-setup\/accounts$/);
 });
 
 test("opening hours are found in the settings", async () => {

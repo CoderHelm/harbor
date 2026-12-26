@@ -42,8 +42,8 @@ function Records(its: Asks) {
   if (kinds.error) return <Page title={its.title}><Failed error={kinds.error} again={() => kinds.refetch()} /></Page>;
   if (!kinds.data) return <Page title={its.title}><Loading rows={12} /></Page>;
   // Everything of the only kind of a page.
-  if (code === "all") return <Rows {...its} here={kinds.data.filter((k) => pageOf(k) === its.page)} />;
-  const here = kinds.data.filter((k) => pageOf(k) === its.page), kind = kinds.data.find((k) => k.code === code);
+  if (code === "all") return <Rows {...its} here={kinds.data.filter((k) => pageOf(k) === its.page && !k.ended)} />;
+  const here = kinds.data.filter((k) => pageOf(k) === its.page && !k.ended), kind = kinds.data.find((k) => k.code === code);
   if (code && !kind) return <Page title="Not found"><Empty title="There is nothing at this address" /></Page>;
   if (kind) return <Navigate to={here.length > 1 && here.includes(kind) ? `${its.page}?view=${kind.code}` : pageOf(kind)} replace />;
   return <Rows {...its} here={here} />;
@@ -89,7 +89,7 @@ export const AllPrices = () => <Records page="/prices" title="Prices" noun={["pr
   cost, where, { key: "starts_on", name: "From", width: 120, sort: "starts_on", cell: (r) => r.starts_on && date(r.starts_on) }, { key: "ends_on", name: "Until", width: 120, sort: "ends_on", cell: (r) => r.ends_on && date(r.ends_on) }, { ...changing, off: true }, ...ends,
 ]} />;
 export const Discounts = () => <Records page="/discounts" title="Discounts" noun={["discount", "discounts"]} views={[later, drafts]} columns={[said, where, ...ends]} />;
-export const TaxCodes = () => <Records page="/settings/tax-codes" title="Tax and account codes" noun={["code", "codes"]} columns={[said, ...ends]} />;
+/** They are set with the rest of billing now. A record from before can still be read. */
+export const TaxCodes = () => <Navigate to="/billing-setup/accounts" replace />;
 export const Messages = () => <Records page="/settings/messages" title="Automatic messages" noun={["message", "messages"]} columns={[said, where, ...ends]} />;
-export const Rules = () => <Records page="/rules" title="Policies" noun={["policy", "policies"]} columns={[{ ...said, width: 290 }, where, ...ends]} empty="What a freeze, a cancellation, a booking and an unpaid balance follow." />;
 export const Paperwork = () => <Records page="/paperwork" title="Paperwork" noun={["paper", "papers"]} add="New paperwork" columns={[where, ...ends, { ...said, off: true }]} empty="Documents to sign, forms to fill in, and who has to." />;

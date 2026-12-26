@@ -13,6 +13,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::draft::cannot_answer;
+use super::sentence::listed;
 use super::{
     By, Kinds, STORED, Status, Stored, by_code, covers, drafts, ids_in, kind_of, kinds, names, open_clubs, overlaps, seen, sees, stored, title, today,
 };
@@ -47,11 +48,15 @@ pub struct ItemRow {
     pub title: String,
     /// What tells it from the next one, in words.
     pub summary: Vec<String>,
+    /// What a rule says in each of its fields, in words, by the name of the field. Empty for anything that is no rule.
+    pub says: std::collections::BTreeMap<String, String>,
     /// None is every club.
     pub clubs: Vec<Uuid>,
     pub image: Option<Uuid>,
     /// Whether members can see it, or it counts, today.
     pub live: bool,
+    /// Whether it was published while nothing followed it, and nobody has published it again.
+    pub not_applied: bool,
     /// The day the next published version starts.
     pub next_on: Option<NaiveDate>,
     /// How far its draft is, when there is one.
@@ -94,6 +99,7 @@ struct Row {
     #[sqlx(json)]
     body: Values,
     live: bool,
+    not_applied: bool,
     next_on: Option<NaiveDate>,
     updated_at: DateTime<Utc>,
     updated_by: Option<String>,
@@ -107,12 +113,14 @@ pub async fn list_items(State(app): State<App>, caller: Caller, Query(q): Query<
     let on = today(&mut db, &[]).await?;
     let kinds = by_code(&mut db).await?;
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT i.id, i.kind, CASE WHEN NOT l.retires THEN l.body ELSE coalesce(d.body, n.body, g.body) END AS body, l.id IS NOT NULL AND NOT l.retires AS live, n.starts_on AS next_on,
+        "SELECT i.id, i.kind, CASE WHEN l.id IS NOT NULL AND NOT l.retires THEN l.body ELSE coalesce(d.body, n.body, g.body) END AS body, l.id IS NOT NULL AND NOT l.retires AS live, x.version_id IS NOT NULL AS not_applied, n.starts_on AS next_on,
            greatest(d.updated_at, g.published_at) AS updated_at, CASE WHEN d.item_id IS NOT NULL THEN d.writers -> -1 ->> 'name' ELSE g.published_by ->> 'name' END AS updated_by
          FROM catalog.item i LEFT JOIN catalog.draft d ON d.item_id = i.id
-         LEFT JOIN LATERAL (SELECT * FROM catalog.standing_version v WHERE v.item_id = i.id AND (v.starts_on IS NULL OR v.starts_on <= $1) ORDER BY v.starts_on DESC NULLS LAST, v.number DESC LIMIT 1) l ON true
-         LEFT JOIN LATERAL (SELECT * FROM catalog.standing_version v WHERE v.item_id = i.id AND v.starts_on > $1 ORDER BY v.starts_on, v.number DESC LIMIT 1) n ON true
+         LEFT JOIN LATERAL (SELECT * FROM catalog.standing_version v WHERE v.item_id = i.id AND (v.starts_on IS NULL OR v.starts_on <= $1)
+             AND v.id NOT IN (SELECT version_id FROM catalog.not_applied) ORDER BY v.starts_on DESC NULLS LAST, v.number DESC LIMIT 1) l ON true
+         LEFT JOIN LATERAL (SELECT * FROM catalog.standing_version v WHERE v.item_id = i.id AND v.starts_on > $1 AND v.id NOT IN (SELECT version_id FROM catalog.not_applied) ORDER BY v.starts_on, v.number DESC LIMIT 1) n ON true
          LEFT JOIN LATERAL (SELECT * FROM catalog.version v WHERE v.item_id = i.id ORDER BY v.number DESC LIMIT 1) g ON true
+         LEFT JOIN catalog.not_applied x ON x.version_id = g.id
          WHERE d.item_id IS NOT NULL OR g.id IS NOT NULL",
     )
     .bind(on)
@@ -134,9 +142,10 @@ pub async fn list_items(State(app): State<App>, caller: Caller, Query(q): Query<
         if !overlaps(&allowed, &clubs) || q.club_id.is_some_and(|c| !clubs.is_empty() && !clubs.contains(&c)) {
             continue;
         }
-        let Some(kind) = kinds.get(&r.kind) else { continue };
+        // What is only kept to read is shown when it is asked for.
+        let Some(kind) = kinds.get(&r.kind).filter(|k| !k.ended || q.kind.as_ref() == Some(&k.code)) else { continue };
         let draft = waiting.get(&r.id).copied();
-        let gone = !r.live && r.next_on.is_none() && draft.is_none();
+        let gone = !r.live && !r.not_applied && r.next_on.is_none() && draft.is_none();
         if !gone {
             *counts.entry(r.kind.clone()).or_insert(0) += 1;
         }
@@ -160,8 +169,10 @@ pub async fn list_items(State(app): State<App>, caller: Caller, Query(q): Query<
             id: r.id,
             title,
             summary: summary(kind, &r.body, &known),
+            says: if kind.section == "rules" { says(kind, &r.body, &known) } else { Default::default() },
             image: r.body.get("image").and_then(Value::as_str).and_then(|i| i.parse().ok()),
             live: r.live,
+            not_applied: r.not_applied,
             next_on: r.next_on,
             draft,
             prices: if kind.sold {
@@ -189,6 +200,14 @@ pub async fn list_items(State(app): State<App>, caller: Caller, Query(q): Query<
     let more = items.len() > limit;
     items.truncate(limit);
     Ok(Json(ItemPage { next: items.last().filter(|_| more).map(|i| i.id), items, counts }))
+}
+
+pub(super) fn says(kind: &Kind, values: &Values, names: &Names) -> std::collections::BTreeMap<String, String> {
+    let words = |f: &content::Field| match content::ids(values, &f.name)[..] {
+        [] | [_] => content::say(f, values.get(&f.name), names),
+        ref many => Some(listed(&many.iter().filter_map(|id| names.get(id).cloned()).collect::<Vec<_>>(), &f.label.to_lowercase())),
+    };
+    kind.fields.iter().filter(|f| content::shown(f, values)).filter_map(|f| Some((f.name.clone(), words(f)?))).collect()
 }
 
 pub(super) fn summary(kind: &Kind, values: &Values, names: &Names) -> Vec<String> {
@@ -256,6 +275,8 @@ pub enum When {
     Later,
     Before,
     CalledOff,
+    /// Published while nothing followed it. It counts once somebody publishes it again.
+    NotApplied,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -365,7 +386,7 @@ fn who_can_approve(all: &[Approver], draft: &Stored, places: &[Vec<Uuid>]) -> Ve
 #[derive(Serialize, ToSchema)]
 #[schema(as = ContentMissing)]
 pub struct Missing {
-    /// `price` or `account_map`.
+    /// `price`.
     pub kind: String,
     pub club_id: Uuid,
     pub club: String,
@@ -390,6 +411,8 @@ pub struct ItemAnswer {
     pub live: Option<VersionView>,
     /// Published versions whose day has not come.
     pub later: Vec<VersionView>,
+    /// The newest version, when it was published while nothing followed it.
+    pub not_applied: Option<VersionView>,
     pub related: Vec<Related>,
     pub missing: Vec<Missing>,
     /// Memberships on it today, for a plan.
@@ -417,10 +440,12 @@ pub(super) async fn versions(db: &mut PgConnection, kinds: &Kinds, id: Uuid) -> 
         published_at: DateTime<Utc>,
         release: Option<String>,
         called_off: bool,
+        not_applied: bool,
     }
     let rows: Vec<Raw> = sqlx::query_as(
         "SELECT v.id, i.kind, v.number, v.title, v.body, v.retires, v.starts_on, v.origin, v.restored_from, v.written_by, a.by AS approved_by, v.published_by, v.published_at,
-           r.name AS release, EXISTS (SELECT 1 FROM catalog.called_off WHERE version_id = v.id) AS called_off
+           r.name AS release, EXISTS (SELECT 1 FROM catalog.called_off WHERE version_id = v.id) AS called_off,
+           EXISTS (SELECT 1 FROM catalog.not_applied WHERE version_id = v.id) AS not_applied
          FROM catalog.version v JOIN catalog.item i ON i.id = v.item_id LEFT JOIN catalog.approval a ON a.id = v.approval_id LEFT JOIN catalog.release r ON r.id = v.release_id
          WHERE v.item_id = $1 ORDER BY v.number DESC",
     )
@@ -430,7 +455,7 @@ pub(super) async fn versions(db: &mut PgConnection, kinds: &Kinds, id: Uuid) -> 
     let Some(kind) = rows.first().map(|r| kind_of(kinds, &r.kind)).transpose()? else { return Ok(Vec::new()) };
     let on = today(db, &[]).await?;
     let known = names(db, &rows.iter().flat_map(|r| ids_in(&r.body)).collect::<Vec<_>>()).await?;
-    let started = |r: &&Raw| !r.called_off && r.starts_on.is_none_or(|d| d <= on);
+    let started = |r: &&Raw| !r.called_off && !r.not_applied && r.starts_on.is_none_or(|d| d <= on);
     let now = rows.iter().filter(started).max_by_key(|r| (r.starts_on, r.number)).map(|r| r.number);
     let mut out = Vec::with_capacity(rows.len());
     for (n, r) in rows.iter().enumerate() {
@@ -443,6 +468,7 @@ pub(super) async fn versions(db: &mut PgConnection, kinds: &Kinds, id: Uuid) -> 
             retires: r.retires,
             when: match r {
                 r if r.called_off => When::CalledOff,
+                r if r.not_applied => When::NotApplied,
                 r if Some(r.number) == now => When::InEffect,
                 r if r.starts_on.is_some_and(|d| d > on) => When::Later,
                 _ => When::Before,
@@ -510,9 +536,9 @@ pub(super) async fn item(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Re
     let values = draft.as_ref().map(|d| d.body.clone()).or(newest).ok_or_else(|| Error::not_found("record"))?;
     let clubs = content::clubs(&values);
     let may = May {
-        write: places.iter().all(|at| covers(caller, "content.write", at).is_ok()),
-        publish: places.iter().all(|at| covers(caller, "content.publish", at).is_ok()),
-        not_approve: draft.as_ref().and_then(|d| cannot_answer(caller, d)),
+        write: !kind.ended && places.iter().all(|at| covers(caller, "content.write", at).is_ok()),
+        publish: !kind.ended && places.iter().all(|at| covers(caller, "content.publish", at).is_ok()),
+        not_approve: if kind.ended { Some("This is kept to read.".into()) } else { draft.as_ref().and_then(|d| cannot_answer(caller, d)) },
     };
     let known = names(db, &ids_in(&values)).await?;
     let (related, missing) = around(db, caller, &kinds, kind, id, &clubs, &allowed).await?;
@@ -526,6 +552,8 @@ pub(super) async fn item(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Re
         later.push(all.remove(n));
     }
     later.sort_by_key(|v| (v.starts_on, v.number));
+    let not_applied =
+        all.iter().position(|v| v.when != When::CalledOff).filter(|n| later.is_empty() && all[*n].when == When::NotApplied).map(|n| all.remove(n));
     Ok(ItemAnswer {
         id,
         title: title(kind, &values, &known),
@@ -535,6 +563,7 @@ pub(super) async fn item(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Re
         },
         live: all.into_iter().find(|v| v.when == When::InEffect && !v.retires),
         later,
+        not_applied,
         related,
         missing,
         held_by,
@@ -557,7 +586,7 @@ async fn around(
     let live = catalog::in_effect(db, &[], None, on).await?;
     let drafts: Vec<Stored> = sqlx::query_as(STORED).fetch_all(&mut *db).await?;
     let later: Vec<Later> = sqlx::query_as(
-        "SELECT DISTINCT ON (item_id) item_id, kind, body, starts_on, retires FROM catalog.standing_version WHERE starts_on > $1 ORDER BY item_id, starts_on, number DESC",
+        "SELECT DISTINCT ON (item_id) item_id, kind, body, starts_on, retires FROM catalog.standing_version WHERE starts_on > $1 AND id NOT IN (SELECT version_id FROM catalog.not_applied) ORDER BY item_id, starts_on, number DESC",
     )
     .bind(on)
     .fetch_all(&mut *db)
@@ -566,7 +595,7 @@ async fn around(
     let written = live.iter().map(|v| &v.values).chain(later.iter().map(|v| &v.body)).chain(drafts.iter().map(|d| &d.body));
     let known = names(db, &written.flat_map(ids_in).collect::<Vec<_>>()).await?;
     let mut look = |item: Uuid, code: &str, values: &Values, is_live: bool| {
-        let Some(k) = kinds.get(code).filter(|_| overlaps(allowed, &content::clubs(values))) else { return };
+        let Some(k) = kinds.get(code).filter(|k| !k.ended && overlaps(allowed, &content::clubs(values))) else { return };
         let Some((field, ..)) = content::links(k, values).into_iter().find(|(_, _, to)| *to == id) else { return };
         if related.iter().any(|r| r.id == item) {
             return;
@@ -622,10 +651,8 @@ async fn around(
         }
         for club in open_clubs(db).await?.into_iter().filter(|c| (clubs.is_empty() || clubs.contains(&c.id)) && overlaps(allowed, &[c.id])) {
             let shelf = Shelf::from(&world, club.id, on);
-            for (what, there) in [("price", shelf.standing_price(id).is_some()), ("account_map", shelf.account(id).is_some())] {
-                if !there {
-                    missing.push(Missing { kind: what.into(), club_id: club.id, club: club.name.clone() });
-                }
+            if shelf.standing_price(id).is_none() {
+                missing.push(Missing { kind: "price".into(), club_id: club.id, club: club.name.clone() });
             }
         }
     }
@@ -684,6 +711,9 @@ pub async fn reviews(State(app): State<App>, caller: Caller) -> Result<Json<Vec<
             continue;
         }
         let kind = kind_of(&kinds, &d.kind)?;
+        if kind.ended {
+            continue;
+        }
         let known = names(&mut db, &ids_in(&d.body)).await?;
         out.push(Waiting {
             id: d.item_id,
