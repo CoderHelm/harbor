@@ -2,10 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use harbor_core::check::{Checked, Folder, Row};
 use harbor_core::format::{self, FILES, Kind};
 use harbor_core::money;
+use harbor_core::shares::billed::NEVER;
 use serde_json::{Map, Value, json};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
@@ -461,6 +462,11 @@ impl Open {
     /// Harbor's value of a column, with ids as the current system writes them.
     fn ours(&self, l: &Live, name: &str, kind: Kind) -> Option<String> {
         let text = plain(l.after.get(name), kind)?;
+        if matches!(kind, Kind::DateOrNever) && text == NEVER {
+            // As a checked file has it: billed up to the day before it began.
+            let starts: NaiveDate = l.after.get("starts_on")?.as_str()?.parse().ok()?;
+            return Some(starts.pred_opt()?.to_string());
+        }
         if matches!(kind, Kind::Ref(_)) { Some(text.parse().ok().and_then(|id: Uuid| self.keys.get(&id).cloned()).unwrap_or(text)) } else { Some(text) }
     }
 

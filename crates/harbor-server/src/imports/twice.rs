@@ -59,6 +59,7 @@ struct Brief {
     ends: Option<NaiveDate>,
     ended: bool,
     billed: Option<NaiveDate>,
+    /// The price, or one from `price_changes` when the usual one is nothing.
     amount: i64,
     currency: String,
     /// Everybody it covers.
@@ -127,6 +128,12 @@ impl Listed {
                 Some((r.id.clone(), brief))
             })
             .collect();
+        for r in file("price_changes") {
+            let later = r.values.get("amount").and_then(Value::as_i64).unwrap_or(0);
+            if let Some(m) = r.text("membership_id").and_then(|m| rows.get_mut(m)).filter(|m| m.amount == 0) {
+                m.amount = later;
+            }
+        }
         let mut covered = HashMap::new();
         for r in file("membership_people") {
             let (membership, person) = (text(r, "membership_id"), text(r, "person_id"));
@@ -310,7 +317,7 @@ impl Listed {
             let (says, raised) = self.billed(number);
             // A run looks one month back and no further.
             let first = today.with_day(1).unwrap_or(*today) - Months::new(1);
-            if says.is_none() && b.starts < *today && b.ends.is_none_or(|e| e >= first) {
+            if says.is_none() && b.amount > 0 && b.starts < *today && b.ends.is_none_or(|e| e >= first) {
                 let message = format!(
                     "The membership of {} began on {}, and the row has no last billed day. Harbor would bill days that may be paid. Write the last day that was billed, or the day before it began when none was.",
                     self.name("people", &b.payer),

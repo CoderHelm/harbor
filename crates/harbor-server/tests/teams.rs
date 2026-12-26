@@ -15,8 +15,9 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, header};
+use chrono::Datelike;
 use common::provider::{self, CLIENT, Provider};
-use common::{Client, Reply, actor, folder, shape};
+use common::{Client, Reply, actor, day, folder, shape};
 use futures_util::future::join_all;
 use harbor::app::{App, Job, Work};
 use harbor::directory::{self, Accounts, Answer, Directory, Keep, Question, Trouble, TroubleKind};
@@ -1563,9 +1564,10 @@ async fn old_payments_exceptions_and_card_readers_stay_in_their_team(pool: PgPoo
 async fn bring_members(app: &App, [club, solo, family]: [Uuid; 3], members: [(Uuid, &str); 2]) {
     let mut people = String::from("id,first_name,last_name,birth_date\n");
     let mut memberships = String::from("id,plan_id,club_id,payer_person_id,state,starts_on,ends_on,commitment_ends_on,billed_through,amount,currency\n");
+    let billed = day().with_day(1).unwrap().pred_opt().unwrap();
     for ((person, amount), plan) in members.iter().zip([solo, family]) {
         people += &format!("{person},Cleo,Moss,1990-05-06\n");
-        memberships += &format!("{person},{plan},{club},{person},active,2025-01-07,,,,{amount},USD\n");
+        memberships += &format!("{person},{plan},{club},{person},active,2025-01-07,,,{billed},{amount},USD\n");
     }
     let mut files = folder(&[
         ("clubs", &format!("id,name,time_zone,currency,country\n{club},Tidewater North,America/New_York,USD,US\n")),

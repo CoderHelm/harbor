@@ -69,20 +69,25 @@ async fn the_first_run_charges_nothing_that_the_other_system_took(pool: PgPool) 
     w.set(json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } })).await;
     w.billed().await;
 
-    let done = load(
-        &app,
-        &files(&[
-            ("Ada", "active", long_ago, None, &through, "129.00"),
-            ("Ben", "active", long_ago, None, "", "129.00"),
-            ("Cleo", "active", long_ago, None, "never", "129.00"),
-            ("Dee", "active", long_ago, None, "", "0.00"),
-            ("Eve", "ended", long_ago, Some(before), "", "129.00"),
-            ("Fay", "active", first, None, "never", "129.00"),
-        ]),
-    )
-    .await;
+    let sent = files(&[
+        ("Ada", "active", long_ago, None, &through, "129.00"),
+        ("Ben", "active", long_ago, None, "", "129.00"),
+        ("Cleo", "active", long_ago, None, "never", "129.00"),
+        ("Dee", "active", long_ago, None, "", "0.00"),
+        ("Eve", "ended", long_ago, Some(before), "", "129.00"),
+        ("Fay", "active", first, None, "never", "129.00"),
+    ]);
+    let done = load(&app, &sent).await;
     let is = |list: &[(&str, Option<NaiveDate>)]| list.iter().map(|(who, d)| (who.to_string(), *d)).collect::<Vec<_>>();
-    assert_eq!(held(&pool).await, is(&[("Ada", Some(last)), ("Dee", None), ("Eve", Some(before)), ("Fay", None)]));
+    // What costs nothing, now or later, is no question. Whom Harbor would charge, a person says.
+    assert_eq!(held(&pool).await, is(&[("Dee", None), ("Eve", Some(before))]));
+    let boss = someone(&app, &["imports.run"]).await;
+    let charge = json!({ "choices": ["M-Ada", "M-Fay"].map(|number| json!({ "number": number, "other": null, "same": false })) });
+    let said = boss.send("POST", &format!("/v1/imports/{}/arrivals", done.id), Some(charge)).await;
+    assert_eq!(said.status, 202, "{}", said.body);
+    app.run(Job::Check(done.id), None).await.unwrap();
+    let done = load(&app, &sent).await;
+    assert_eq!(held(&pool).await, is(&[("Ada", Some(last)), ("Dee", None), ("Eve", Some(before)), ("Fay", Some(before))]));
     let why = refused(&pool, done.id).await;
     assert_eq!(why.iter().map(|w| w.0.as_str()).collect::<Vec<_>>(), ["M-Ben", "M-Cleo"]);
     assert!(why[0].1.contains("Send the last day your current system billed"), "{}", why[0].1);

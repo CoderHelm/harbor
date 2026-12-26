@@ -2434,8 +2434,10 @@ async fn every_paid_membership_that_was_refused_holds_the_switch_until_each_is_d
         good("f1").replace(",80.00,", ",0.00,").replace(",solo,", ",gold,"),
         good("o1").replace(",active,", ",ended,"),
         "x1,solo\n".into(),
-        // At the other club, so its own move has it.
+        // At the other club. Fay pays here too, so it is about both.
         good("s1").replace(",N,", ",S,").replace(",solo,", ",gold,"),
+        // Cy pays only there, so its own move has it.
+        good("s2").replace(",N,", ",S,").replace(",solo,", ",gold,").replace(",fay,", ",cy,"),
     ];
     load(&app, &with_rows(&rows)).await;
     pass(&boss, &north).await;
@@ -2446,7 +2448,7 @@ async fn every_paid_membership_that_was_refused_holds_the_switch_until_each_is_d
         ids.sort();
         ids
     };
-    assert_eq!(ids(&open), ["e1", "p1", "p2", "p3", "w1", "x1"], "{open:?}");
+    assert_eq!(ids(&open), ["e1", "p1", "p2", "p3", "s1", "w1", "x1"], "{open:?}");
     let of = |id: &str| open.iter().find(|a| a["old_id"] == id).unwrap();
     assert!(open.iter().all(|a| a["says"] == json!(["nobody"])));
     assert_eq!((&of("p1")["cause"], &of("p1")["plan"], &of("p1")["import_minor"]), (&of("p3")["cause"], &json!("Plan gold"), &json!(8_000)));
@@ -2457,15 +2459,15 @@ async fn every_paid_membership_that_was_refused_holds_the_switch_until_each_is_d
     let others = boss.get(&format!("/v1/moves/{north}/refused")).await.body;
     let mut lines: Vec<i64> = others.as_array().unwrap().iter().flat_map(|r| r["lines"].as_array().unwrap()).map(|l| l.as_i64().unwrap()).collect();
     lines.sort_unstable();
-    assert_eq!(lines, [11, 12, 14], "{others}");
+    assert_eq!(lines, [11, 12], "{others}");
 
     let path = format!("/v1/moves/{north}/turns");
     let no = boss.send("POST", &path, Some(json!({ "what": "club" }))).await;
     assert_eq!(no.status, 409, "{}", no.body);
     let told = no.body["detail"].as_str().unwrap();
     assert!(
-        told.contains("6 memberships are paid for")
-            && told.contains("3 for one cause, such as Plan gold of Fay Lund (p1), memberships line 6: plan_id points at"),
+        told.contains("7 memberships are paid for")
+            && told.contains("4 for one cause, such as Plan gold of Fay Lund (p1), memberships line 6: plan_id points at"),
         "{told}"
     );
 
@@ -3886,15 +3888,15 @@ async fn only_fay_is_here(app: &App, boss: &Client, pool: &PgPool) -> String {
     let (n, fay) = (id(pool, "clubs", "N").await, id(pool, "people", "fay").await);
     let on = json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } });
     assert_eq!(boss.send("POST", &format!("/v1/clubs/{n}/billing"), Some(on)).await.status, 200);
-    comes(app, boss, &north, fay).await;
+    comes(app, boss, &north, fay, &[]).await;
     assert!(may_charge(pool, n, fay).await);
     north
 }
 
-async fn comes(app: &App, boss: &Client, north: &str, person: Uuid) {
+async fn comes(app: &App, boss: &Client, north: &str, person: Uuid, stay: &[Uuid]) {
     let reason = json!({ "about": "payer", "key": person, "reason": "Pays at the desk by check." });
     assert_eq!(boss.send("POST", &format!("/v1/moves/{north}/reasons"), Some(reason)).await.status, 201);
-    let moved = turn(app, boss, north, json!({ "what": "people", "who": { "people": [person] } })).await;
+    let moved = turn(app, boss, north, json!({ "what": "people", "who": { "people": [person], "leave_out": stay } })).await;
     assert_eq!((&moved["state"], &moved["people"]), (&json!("switched"), &json!(1)), "{moved}");
     here_from_now_on(boss, north, &moved).await;
 }
@@ -4626,9 +4628,9 @@ impl Dies {
     async fn new(app: &App, turn: Uuid) -> Self {
         sqlx::raw_sql(
             "CREATE SEQUENCE IF NOT EXISTS public.writes; CREATE TABLE IF NOT EXISTS public.dies (at_write bigint NOT NULL);
-             CREATE OR REPLACE FUNCTION public.writes() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+             CREATE OR REPLACE FUNCTION public.writes() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
                IF nextval('public.writes') = (SELECT at_write FROM public.dies) THEN RAISE EXCEPTION 'the program is gone'; END IF; RETURN NULL; END $$;
-             CREATE OR REPLACE FUNCTION public.saves() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+             CREATE OR REPLACE FUNCTION public.saves() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
                IF (SELECT at_write FROM public.dies) = 0 THEN RAISE EXCEPTION 'the program is gone'; END IF; RETURN NULL; END $$;
              DO $$ DECLARE t text; BEGIN
                FOR t IN SELECT format('%I.%I', schemaname, tablename) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema', 'public') LOOP
@@ -5058,8 +5060,9 @@ async fn a_month_that_waits_for_somebodys_credit_says_so(pool: PgPool) {
     let boss = someone(&app, ALL).await;
     let north = only_fay_is_here(&app, &boss, &pool).await;
     let (n, cy) = (id(&pool, "clubs", "N").await, id(&pool, "people", "cy").await);
+    let family = [id(&pool, "people", "ada").await, id(&pool, "people", "ben").await];
+    comes(&app, &boss, &north, cy, &family).await;
     shared_anyway(&pool, None).await;
-    comes(&app, &boss, &north, cy).await;
     let waits = async |on: bool| {
         let sql = if on {
             "INSERT INTO platform.balance_out (id, source, key, batch_id, old_id, payer_file, payer_key, club_key, currency, amount_text, amount_minor, file, line, cause, why)
@@ -5179,27 +5182,15 @@ async fn a_move_can_be_read_in_every_state_and_reading_it_leaves_nothing_behind(
     // A company pays half for Fay. It had no bill from Harbor, so it has no account, and the club decided nothing about its bills.
     let (n, m4, foods) = (id(&pool, "clubs", "N").await, id(&pool, "memberships", "m4").await, company(&pool, "Tidewater Foods").await);
     let half = half_for_fay(&pool, foods).await;
-    let what = json!({ "what": "start_share", "agreement_id": half, "company_id": foods, "company": "Tidewater Foods", "basis_points": 5_000, "until": null });
-    let mut tx = pool.begin().await.unwrap();
-    sqlx::query("SET LOCAL harbor.follows = 'on'").execute(&mut *tx).await.unwrap();
-    sqlx::query(
-        "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by) VALUES (gen_random_uuid(), $1, 1, 'start_share', $2, $3, 'Works there', 'done', '{}')",
-    )
-    .bind(m4)
-    .bind(first)
-    .bind(what)
-    .execute(&mut *tx)
-    .await
-    .unwrap();
+    // It came with the files, so nobody was asked who charges the company.
     sqlx::query("INSERT INTO memberships.membership_share (membership_id, agreement_id, company_id, basis_points, starts_on) VALUES ($1, $2, $3, 5000, $4)")
         .bind(m4)
         .bind(half)
         .bind(foods)
         .bind(first)
-        .execute(&mut *tx)
+        .execute(&pool)
         .await
         .unwrap();
-    tx.commit().await.unwrap();
     let accounts = async || {
         sqlx::query_scalar::<_, Uuid>("SELECT id FROM billing.account WHERE company_id = $1 AND club_id = $2")
             .bind(foods)
