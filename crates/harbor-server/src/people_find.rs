@@ -52,10 +52,17 @@ const WAY: Field = Field::new("way_to_pay", Holds::OneOf(&["card", "bank", "invo
 const BILLING: Field = Field::new("billing", Holds::OneOf(&["waits"]))
     .is("'waits' = ANY({}) AND r.id IN (SELECT a.person_id FROM platform.last_charge_now l JOIN billing.account a ON a.id = l.account_id
       WHERE l.open AND ({at}::uuid[] IS NULL OR a.club_id = ANY({at})))");
-/// A child nobody may sign for.
+/// A child nobody may sign for. Without a birth date `people.adult_now` says who is one, and that is worked out once, not for each person.
 macro_rules! no_guardian {
     ($today:literal) => {
-        concat!("r.signed_until < ", $today, " AND r.born_on > ", $today, " - interval '18 years' AND r.born_on < 'infinity'")
+        concat!(
+            "(r.signed_until < ",
+            $today,
+            " AND (r.born_on < 'infinity' AND r.born_on > ",
+            $today,
+            " - interval '18 years' OR r.born_on = 'infinity' AND r.id = ANY (ARRAY(
+               SELECT p.id FROM people.person p JOIN people.adult_now a ON a.person_id = p.id WHERE p.birth_date IS NULL AND NOT a.adult))))"
+        )
     };
 }
 /// Somebody frozen until nobody knows when. It is worked out once, not for each person.
@@ -89,8 +96,8 @@ const NEEDS: Field = Field::new("needs", Holds::OneOf(&["guardian", "way_to_pay"
         no_end!(),
         ")"
     ))
-    .empty(concat!("NOT (", no_guardian!("{today}"), ") AND NOT r.lacks_way AND NOT r.pays_for_nobody AND NOT ", no_end!()))
-    .some(concat!("r.lacks_way OR r.pays_for_nobody OR (", no_guardian!("{today}"), ") OR ", no_end!()));
+    .empty(concat!("NOT ", no_guardian!("{today}"), " AND NOT r.lacks_way AND NOT r.pays_for_nobody AND NOT ", no_end!()))
+    .some(concat!("r.lacks_way OR r.pays_for_nobody OR ", no_guardian!("{today}"), " OR ", no_end!()));
 
 const PEOPLE: List = List {
     name: "people",
@@ -137,8 +144,8 @@ const NEEDS_BUT_A_WAY: Field = Field::new("needs", Holds::OneOf(&["guardian", "n
         no_end!(),
         ")"
     ))
-    .empty(concat!("NOT (", no_guardian!("{today}"), ") AND NOT r.pays_for_nobody AND NOT ", no_end!()))
-    .some(concat!("r.pays_for_nobody OR (", no_guardian!("{today}"), ") OR ", no_end!()));
+    .empty(concat!("NOT ", no_guardian!("{today}"), " AND NOT r.pays_for_nobody AND NOT ", no_end!()))
+    .some(concat!("r.pays_for_nobody OR ", no_guardian!("{today}"), " OR ", no_end!()));
 
 /// For whoever may not read the bills of all the clubs they ask for.
 const WITHOUT_MONEY: List = List { fields: &[NAME, NUMBER, STATUS, PLAN, CLUB, COMPANY, JOINED, AGE, NEEDS_BUT_A_WAY], ..PEOPLE };

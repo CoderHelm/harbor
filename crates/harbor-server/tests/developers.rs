@@ -69,7 +69,7 @@ impl World {
             ),
             (
                 "memberships",
-                "id,plan_id,club_id,payer_person_id,state,starts_on,ends_on,commitment_ends_on,billed_through,amount,currency\nM1,L1,C1,P1,active,2024-01-01,,,,289.00,USD\nM2,L2,C1,P5,active,2024-01-01,,,,777.00,USD\nM3,L2,C1,P5,active,2024-01-01,,,,129.00,USD\n",
+                "id,plan_id,club_id,payer_person_id,state,starts_on,ends_on,commitment_ends_on,billed_through,amount,currency\nM1,L1,C1,P1,active,2024-01-01,,,2030-05-31,289.00,USD\nM2,L2,C1,P5,active,2024-01-01,,,2030-05-31,777.00,USD\nM3,L2,C1,P5,active,2024-01-01,,,2030-05-31,129.00,USD\n",
             ),
             ("membership_people", "id,membership_id,person_id,role\nX1,M1,P1,holder\nX2,M1,P2,covered\nX3,M1,P3,covered\nX4,M2,P5,holder\nX5,M3,P3,holder\n"),
             (
@@ -228,8 +228,8 @@ fn came_back(r: &Reply) -> (String, String) {
     (get("code"), get("state"))
 }
 
-/// Every route of the API, with ids filled in.
-fn routes() -> Vec<(String, String)> {
+/// Every route that is not open to anyone, with ids filled in. tests/api.rs says which may be open.
+fn closed_routes() -> Vec<(String, String)> {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut all = Vec::new();
     for (path, item) in spec["paths"].as_object().unwrap() {
@@ -237,11 +237,18 @@ fn routes() -> Vec<(String, String)> {
         while let (Some(a), Some(b)) = (whole.find('{'), whole.find('}')) {
             whole.replace_range(a..=b, "0190a000-0000-7000-8000-000000000000");
         }
-        for method in item.as_object().unwrap().keys().filter(|k| ["get", "post", "put", "patch", "delete"].contains(&k.as_str())) {
-            all.push((method.to_uppercase(), whole.clone()));
+        for (method, route) in item.as_object().unwrap() {
+            if route["security"] != json!([]) {
+                all.push((method.to_uppercase(), whole.clone()));
+            }
         }
     }
     all
+}
+
+/// All that a key can be allowed.
+fn for_a_key() -> Vec<String> {
+    auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect()
 }
 
 // ------------------------------------------------------------- who reaches what
@@ -253,15 +260,8 @@ async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
     let token = ada["access_token"].as_str().unwrap();
     let (bearer, mut tried, mut moving) = (format!("Bearer {token}"), 0, 0);
     let session = format!("harbor={token}; __Host-harbor={token}");
-    // What needs nobody signed in. The table in tests/routes says which those are.
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut open = Vec::new();
-    for (path, item) in spec["paths"].as_object().unwrap() {
-        open.extend(item.as_object().unwrap().iter().filter(|o| o.1["security"] == json!([])).map(|o| (o.0.to_uppercase(), path.clone())));
-    }
-    for (method, path) in routes() {
-        let theirs = path.starts_with("/v1/oauth/") || path == "/v1/me" || path.starts_with("/v1/me/");
-        if theirs || open.contains(&(method.clone(), path.clone())) {
+    for (method, path) in closed_routes() {
+        if path == "/v1/me" || path.starts_with("/v1/me/") {
             continue;
         }
         for headers in [&[("authorization", bearer.as_str())][..], &[("x-api-key", token)], &[("cookie", &session), ("x-harbor-request", "1")]] {
@@ -278,12 +278,12 @@ async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_but_a_members_own_token_opens_their_things(pool: PgPool) {
     let w = World::new(pool).await;
-    let staff = auth::create_key(&w.app.pool, "all", &auth::PERMISSIONS.iter().map(|p| p.to_string()).collect::<Vec<_>>()).await.unwrap();
+    let staff = auth::create_key(&w.app.pool, "all", &for_a_key()).await.unwrap();
     let ada = w.sign_in("ada@example.com", &[]).await;
     let (key, refresh) = (format!("Bearer {}", w.key), format!("Bearer {}", ada["refresh_token"].as_str().unwrap()));
     let staff_bearer = format!("Bearer {staff}");
     let mut tried = 0;
-    for (method, path) in routes().into_iter().filter(|r| r.1 == "/v1/me" || r.1.starts_with("/v1/me/")) {
+    for (method, path) in closed_routes().into_iter().filter(|r| r.1 == "/v1/me" || r.1.starts_with("/v1/me/")) {
         for headers in [
             &[][..],
             &[("x-api-key", staff.as_str())],
@@ -304,13 +304,8 @@ async fn nothing_but_a_members_own_token_opens_their_things(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_publishable_key_opens_only_what_is_public(pool: PgPool) {
     let w = World::new(pool).await;
-    for (method, path) in routes() {
-        if path.starts_with("/v1/public/")
-            || path.starts_with("/v1/oauth/")
-            || path.starts_with("/v1/session")
-            || path.starts_with("/.well-known/")
-            || path == "/v1/health"
-        {
+    for (method, path) in closed_routes() {
+        if path.starts_with("/v1/public/") {
             continue;
         }
         for headers in [&[("x-harbor-key", w.key.as_str())][..], &[("x-api-key", w.key.as_str())]] {
@@ -1426,7 +1421,8 @@ async fn a_member_changes_only_their_contact_details(pool: PgPool) {
 async fn booking_twice_is_done_once_and_lists_come_in_pages(pool: PgPool) {
     let w = World::new(pool).await;
     let (ada, eve) = (w.sign_in("ada@example.com", &[]).await, w.sign_in("eve@example.com", &[]).await);
-    let class = w.class("open").await;
+    // Chosen before anything is booked, since two bookings can fill the first.
+    let (class, full) = (w.class("open").await, w.class("waitlist").await);
     let body = json!({ "class_id": class }).to_string();
     let book = async |who: &Value| {
         let bearer = format!("Bearer {}", who["access_token"].as_str().unwrap());
@@ -1437,7 +1433,6 @@ async fn booking_twice_is_done_once_and_lists_come_in_pages(pool: PgPool) {
     // The same key from somebody else is another request.
     assert_ne!(book(&eve).await.body["id"], a.body["id"]);
     assert_eq!(w.me(&ada, "POST", "/v1/me/bookings", Some(json!({ "class_id": class }))).await.status, 409);
-    let full = w.class("waitlist").await;
     assert_eq!(w.me(&ada, "POST", "/v1/me/bookings", Some(json!({ "class_id": full }))).await.status, 409);
     let waiting = w.me(&ada, "POST", "/v1/me/bookings", Some(json!({ "class_id": full, "or_wait": true }))).await.body;
     assert_eq!((waiting["state"].as_str(), waiting["in_line"].as_i64()), (Some("waiting"), Some(1)));
