@@ -39,7 +39,7 @@ ALTER TABLE billing.payment_failure ADD COLUMN reminded_at timestamptz;
 -- itself until then.
 CREATE FUNCTION billing.is_unclear(payer uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT EXISTS (SELECT 1 FROM billing.payment_failure f JOIN billing.payment_method m ON m.id = f.method_id AND m.ended_at IS NULL JOIN billing.payment p ON p.id = f.payment_id
-    WHERE f.account_id = payer AND (f.kind = 'refused' OR (f.kind = 'news' AND p.state = 'missed')) AND f.next = 'person' AND f.lifted_at IS NULL)
+    WHERE f.account_id = payer AND f.kind = 'refused' AND f.next = 'person' AND f.lifted_at IS NULL)
 $$;
 
 -- What waits for a person at one club stops the card at the others too, but not when the provider refused to ask the bank.
@@ -47,7 +47,7 @@ $$;
 CREATE OR REPLACE FUNCTION billing.waits_for_person(payer uuid, method uuid) RETURNS boolean LANGUAGE plpgsql STABLE AS $$
 BEGIN
   RETURN billing.waits_here(payer, method)
-    OR EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.method_id = ANY (billing.same_card(method)) AND f.next = 'person' AND f.code <> 'let_go' AND f.kind <> 'refused' AND f.lifted_at IS NULL);
+    OR EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.method_id = ANY (billing.same_card(method)) AND f.next = 'person' AND f.code <> 'let_go' AND f.lifted_at IS NULL);
 END $$;
 CREATE OR REPLACE FUNCTION billing.overtaken(payer uuid, method uuid, asked_for text, actor jsonb, asked_at timestamptz) RETURNS boolean LANGUAGE plpgsql STABLE AS $$
 BEGIN
@@ -57,7 +57,7 @@ BEGIN
   RETURN NOT coalesce(billing.by_a_person(asked_for) AND actor ->> 'kind' = 'staff' AND asked_at > (
     SELECT max(coalesce(f.waits_since, 'infinity')) FROM billing.payment_failure f
     WHERE f.next = 'person' AND f.lifted_at IS NULL AND (f.method_id = method OR (f.account_id = payer AND f.code = 'let_go')
-      OR (f.method_id = ANY (billing.same_card(method)) AND f.code <> 'let_go' AND f.kind <> 'refused'))), false);
+      OR (f.method_id = ANY (billing.same_card(method)) AND f.code <> 'let_go'))), false);
 END $$;
 
 -- Whether the provider refuses the account that a payer would be charged through.

@@ -199,7 +199,7 @@ fn whom(status: u16, error: &Value) -> Whom {
     match (status, named("/code").as_str(), named("/param").as_str()) {
         (_, "api_key_expired" | "platform_api_key_expired" | "secret_key_required" | "account_invalid" | "testmode_charges_only", _) => Whom::Club,
         (_, "tls_version_unsupported", _) => Whom::Club,
-        (_, "capability_not_active" | "payment_method_unactivated" | "sepa_unsupported_account", _) => Whom::Kind,
+        (_, "capability_not_active" | "payment_method_unactivated" | "sepa_unsupported_account", _) => Whom::Club,
         // Stripe holds the request back until somebody looks at the account.
         (_, "action_blocked" | "anomalous_money_movement_request" | "inactive_api_operation_confirmation_required", _) => Whom::Club,
         (_, "resource_missing", "payment_method" | "customer") => Whom::Payer,
