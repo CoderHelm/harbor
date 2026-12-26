@@ -41,7 +41,7 @@ test("the publishing role adds a release and points to it, and can do nothing el
 });
 
 test("only a job in the environment releases can take the role, and it holds that one policy", () => {
-  const { Releases: role } = deploys().Resources;
+  const { Publisher: role } = deploys().Resources;
   assert.deepEqual(role.Properties.Policies.map((p) => p.PolicyDocument), [publisher]);
   assert.equal(role.Properties.ManagedPolicyArns, undefined);
   const [s, ...more] = role.Properties.AssumeRolePolicyDocument.Statement;

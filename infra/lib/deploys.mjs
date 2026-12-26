@@ -220,7 +220,7 @@ export function deploys() {
     Resources: {
       Provider: { Type: "AWS::IAM::OIDCProvider", Condition: "MakesProvider", DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain", Properties: { Url: `https://${GITHUB}`, ClientIdList: ["sts.amazonaws.com"] } },
       Website: role("HasWebsite", "website-github", "GitHub puts the website up with this.", { AssumeRolePolicyDocument: trust("website"), Policies: [{ PolicyName: "website", PolicyDocument: website }] }),
-      Releases: role("HasReleases", "releases-github", "GitHub adds the template of a release with this.", { AssumeRolePolicyDocument: trust("releases"), Policies: [{ PolicyName: "releases", PolicyDocument: publisher }] }),
+      Publisher: role("HasReleases", "releases-github", "GitHub adds the template of a release with this.", { AssumeRolePolicyDocument: trust("releases"), Policies: [{ PolicyName: "releases", PolicyDocument: publisher }] }),
       ...perStage(({ id, name }, stage) => ({
         [id]: role(`Has${id}`, `${stage}-github`, `GitHub starts deploys of ${name} with this.`, { MaxSessionDuration: 7200, AssumeRolePolicyDocument: trust(stage), Policies: [{ PolicyName: "start", PolicyDocument: starter(stage) }] }),
         [`${id}Service`]: role(`Has${id}`, `${stage}-service`, `CloudFormation makes ${name} with this.`, {
@@ -233,7 +233,7 @@ export function deploys() {
     },
     Outputs: {
       WebsiteRole: { Condition: "HasWebsite", Description: "AWS_ROLE in the environment website", Value: { "Fn::GetAtt": ["Website", "Arn"] } },
-      ReleasesRole: { Condition: "HasReleases", Description: "AWS_ROLE in the environment releases", Value: { "Fn::GetAtt": ["Releases", "Arn"] } },
+      ReleasesRole: { Condition: "HasReleases", Description: "AWS_ROLE in the environment releases", Value: { "Fn::GetAtt": ["Publisher", "Arn"] } },
       ...perStage(({ id }, stage) => ({
         [`${id}Role`]: { Condition: `Has${id}`, Description: `AWS_ROLE in the environment ${stage}`, Value: { "Fn::GetAtt": [id, "Arn"] } },
         [`${id}ServiceRole`]: { Condition: `Has${id}`, Description: `HARBOR_SERVICE_ROLE in the environment ${stage}`, Value: { "Fn::GetAtt": [`${id}Service`, "Arn"] } },
