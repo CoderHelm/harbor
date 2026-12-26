@@ -44,6 +44,7 @@ const ENTRIES: List = List {
     from: "access.entry r {sample}",
     mine: "r.club_id = ANY({})",
     at: "r.club_id = ANY({})",
+    many: None,
     search: "r.id IN (
         SELECT e.id FROM people.listed p JOIN access.entry e ON e.person_id = p.id WHERE p.words LIKE {}
         UNION ALL SELECT e.id FROM access.guest_pass g JOIN access.entry e ON e.guest_pass_id = g.id WHERE lower(g.name) LIKE {})",

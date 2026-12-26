@@ -308,6 +308,9 @@ pub async fn lift(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
+/// The most a program can send at once when it tells what came back.
+pub const MAX_WORD: usize = 64 * 1024;
+
 /// What came back about an address.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct MessageWord {
@@ -343,9 +346,12 @@ pub async fn word(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderM
     if !signed_by(&secret, signature, &body, Utc::now().timestamp()) {
         return Err(refused());
     }
-    let word: MessageWord = serde_json::from_slice(&body).map_err(|e| Error::invalid("body", e.to_string()))?;
+    let Json(word) = Json::<MessageWord>::from_bytes(&body).map_err(|e| Error::invalid("body", e.body_text()))?;
     if !["came_back", "complained", "stop", "start", "help"].contains(&word.kind.as_str()) {
         return Err(Error::invalid("type", "Use came_back, complained, stop, start or help."));
+    }
+    if word.reference.as_ref().is_some_and(|r| r.len() > 1_000) {
+        return Err(Error::invalid("reference", "Use at most 1,000 letters."));
     }
     if word.address.trim().is_empty() || word.address.len() > 320 {
         return Err(Error::invalid("address", "Say which address it is about."));

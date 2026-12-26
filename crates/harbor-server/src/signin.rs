@@ -639,7 +639,7 @@ async fn may_add(db: &mut PgConnection, session: &Here, attempt: &Attempt, who: 
         return Ok(());
     }
     let (waits,): (bool,) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1 AND r.needs_directory)",
+        "SELECT EXISTS (SELECT 1 FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id WHERE h.staff_user_id = $1 AND h.identity_id IS NULL AND r.needs_directory)",
     )
     .bind(session.staff)
     .fetch_one(db)
@@ -1146,6 +1146,8 @@ pub struct OwnRole {
     pub about: String,
     /// Null is every club.
     pub clubs: Option<Vec<Uuid>>,
+    /// The region it is over, which these clubs are in.
+    pub region: Option<String>,
     /// The directory group it came from.
     pub group: Option<String>,
 }
@@ -1167,10 +1169,9 @@ pub async fn profile(State(app): State<App>, Someone(caller): Someone) -> Result
     let staff = caller.person()?;
     let Caller::Staff { session, name, email, .. } = caller else { return Err(Error::signed_out()) };
     let roles = sqlx::query_as(
-        "SELECT r.name, r.about, g.clubs, NULL::text AS \"group\" FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1
-         UNION ALL SELECT r.name, r.about, g.clubs, COALESCE(NULLIF(g.label, ''), g.group_value) FROM platform.staff_session s
-         JOIN platform.staff_identity i ON i.id = s.identity_id JOIN platform.group_rule g ON g.provider_id = i.provider_id AND g.group_value = ANY(i.groups)
-         JOIN platform.role r ON r.id = g.role_id WHERE s.id = $2 ORDER BY 1",
+        "SELECT r.name, r.about, h.clubs, g.name AS region, h.by_group AS \"group\" FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id
+         LEFT JOIN platform.region g ON g.id = h.region_id WHERE h.staff_user_id = $1
+           AND (h.identity_id IS NULL OR h.identity_id = (SELECT identity_id FROM platform.staff_session WHERE id = $2)) ORDER BY 1, 4 NULLS FIRST, 5 NULLS FIRST",
     )
     .bind(staff)
     .bind(session)

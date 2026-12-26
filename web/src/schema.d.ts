@@ -1542,6 +1542,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/club-sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The sets of clubs with a club you may do anything in. */
+        get: operations["listClubSets"];
+        put?: never;
+        /** Keep some clubs under one name. */
+        post: operations["addClubSet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/club-sets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change the name or the clubs of a set. */
+        put: operations["changeClubSet"];
+        post?: never;
+        /** Remove a set. Its clubs stay as they are. */
+        delete: operations["removeClubSet"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/clubs": {
         parameters: {
             query?: never;
@@ -3560,6 +3596,23 @@ export interface paths {
         };
         /** Find a plan to choose. */
         get: operations["findPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/find/regions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find a region to choose. */
+        get: operations["findRegions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7779,6 +7832,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/regions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The regions with a club you may do anything in. */
+        get: operations["listRegions"];
+        put?: never;
+        /** Add a region. It has no clubs yet, so nobody can do more because of it. */
+        post: operations["addRegion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/regions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change a region: its name, the region it lies in, and its clubs. Roles over it count at the new clubs, and no longer at the old, from the next request on. */
+        put: operations["changeRegion"];
+        post?: never;
+        /** Remove a region that has no clubs, no regions inside it and no roles over it. */
+        delete: operations["removeRegion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/regions/{id}/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** See who would gain and who would lose a role at which club, before a region is changed. Nothing is saved. */
+        post: operations["lookAtRegionChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/relationships": {
         parameters: {
             query?: never;
@@ -10638,6 +10744,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /**
+             * Format: uuid
+             * @description The region it is in.
+             */
+            region_id?: string | null;
             state: string;
             time_zone: string;
         };
@@ -10849,6 +10960,22 @@ export interface components {
             /** @description `planned`, `open` or `closed`. */
             state: string;
             time_zone: string;
+        };
+        ClubSet: {
+            /** @description Its clubs that you see. */
+            clubs: string[];
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: int32 */
+            version: number;
+            /** @description False when there are clubs in it that you do not see. */
+            whole: boolean;
+        };
+        ClubSetTerms: {
+            /** @description All the clubs it should have. */
+            clubs: string[];
+            name: string;
         };
         ClubStanding: {
             /** Format: int64 */
@@ -13074,8 +13201,10 @@ export interface components {
             shares?: string | null;
         };
         Grant: {
-            /** @description Null for every club. */
+            /** @description The clubs that were named. Null for every club, and empty for a role over regions only. */
             clubs?: string[] | null;
+            /** @description The regions it is over. It counts at the clubs that are in them at that moment. */
+            regions?: string[] | null;
             /** Format: uuid */
             role_id: string;
         };
@@ -13098,6 +13227,11 @@ export interface components {
             id: string;
             /** @description What people call it. */
             label: string;
+            /**
+             * Format: uuid
+             * @description The region it is over. `clubs` is empty then.
+             */
+            region_id?: string | null;
             role: string;
             /** Format: uuid */
             role_id: string;
@@ -15665,11 +15799,16 @@ export interface components {
             reference?: string | null;
         };
         NewGroupRule: {
-            /** @description Left out for every club. */
+            /** @description Left out for every club. An empty list with a region. */
             clubs?: string[] | null;
             /** @description The group exactly as the directory sends it: a name, or an id for Microsoft. */
             group_value: string;
             label?: string;
+            /**
+             * Format: uuid
+             * @description The region the role is over, in place of clubs.
+             */
+            region_id?: string | null;
             /** Format: uuid */
             role_id: string;
         };
@@ -16106,6 +16245,14 @@ export interface components {
             /** @description Whether it also comes off the bill. When false they owe it again. */
             owes_less?: boolean;
             reason: string;
+        };
+        NewRegion: {
+            /**
+             * Format: uuid
+             * @description The region it lies in.
+             */
+            inside?: string | null;
+            name: string;
         };
         NewRental: {
             /** Format: int32 */
@@ -16749,6 +16896,8 @@ export interface components {
             /** @description The directory group it came from. */
             group?: string | null;
             name: string;
+            /** @description The region it is over, which these clubs are in. */
+            region?: string | null;
         };
         OwnWay: {
             email: string;
@@ -18545,6 +18694,45 @@ export interface components {
             /** @description Some of the values that are wrong, when the rows differ. */
             values: string[];
         };
+        Region: {
+            /**
+             * Format: int64
+             * @description How many clubs you see in it, with those of the regions inside it.
+             */
+            club_count: number;
+            /** @description Its own clubs that you see. Those of the regions inside it are not among them. */
+            clubs: string[];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The region it lies in, when you see that one.
+             */
+            inside?: string | null;
+            name: string;
+            /** Format: int32 */
+            version: number;
+            /** @description False when there are clubs in it that you do not see. Numbers are then about your clubs in it. */
+            whole: boolean;
+        };
+        RegionEffect: {
+            gains: components["schemas"]["RoleReach"][];
+            loses: components["schemas"]["RoleReach"][];
+            /** @description Send this with the change. It stands for exactly these lists. */
+            seen: string;
+        };
+        RegionTerms: {
+            /** @description All the clubs it should have itself. One that is in another region leaves that one. */
+            clubs: string[];
+            /**
+             * Format: uuid
+             * @description The region it lies in. Null for none.
+             */
+            inside?: string | null;
+            name: string;
+            /** @description What the look at this change answered as `seen`. Needed when somebody gains or loses a role at a club. */
+            seen?: string | null;
+        };
         /** @description A website or phone app the club lets in. */
         RegisteredApp: {
             /** @description The clubs it shows. Null is every club. */
@@ -19313,8 +19501,24 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description The region it is over, when it was given for one. */
+            region?: string | null;
             /** @description Whether it waits, because it needs the company directory and they have not signed in with it. */
             waits: boolean;
+        };
+        /** @description Somebody, or a directory group, and the clubs a role begins or stops to count at. */
+        RoleReach: {
+            clubs: components["schemas"]["ClubName"][];
+            /** @description The name of the person or of the group. */
+            name: string;
+            /** @description Whether they cannot sign in now. */
+            off: boolean;
+            role: string;
+            /**
+             * Format: uuid
+             * @description Null for a group.
+             */
+            staff_id?: string | null;
         };
         RoleTerms: {
             about?: string;
@@ -23698,7 +23902,7 @@ export interface operations {
     markBillingClubs: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -23768,7 +23972,7 @@ export interface operations {
     pageBillingClubs: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -26795,7 +26999,7 @@ export interface operations {
     markClubHours: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -26865,7 +27069,7 @@ export interface operations {
     pageClubHours: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -26923,6 +27127,215 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listClubSets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClubSet"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addClubSet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClubSetTerms"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClubSet"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeClubSet: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClubSetTerms"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClubSet"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeClubSet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -27033,7 +27446,7 @@ export interface operations {
     markClubs: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -27103,7 +27516,7 @@ export interface operations {
     pageClubs: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -28299,7 +28712,7 @@ export interface operations {
     markCompanies: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -28369,7 +28782,7 @@ export interface operations {
     pageCompanies: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -29280,7 +29693,7 @@ export interface operations {
     markContent: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -29350,7 +29763,7 @@ export interface operations {
     pageContent: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -30901,7 +31314,7 @@ export interface operations {
     markEntries: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -30971,7 +31384,7 @@ export interface operations {
     pageEntries: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -31866,7 +32279,7 @@ export interface operations {
     markSales: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -31936,7 +32349,7 @@ export interface operations {
     pageSales: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -33951,7 +34364,7 @@ export interface operations {
     findClub: {
         parameters: {
             query?: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. The likely ones come when it is left out. */
                 search?: string;
@@ -34073,7 +34486,7 @@ export interface operations {
     findCompany: {
         parameters: {
             query?: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. The likely ones come when it is left out. */
                 search?: string;
@@ -34129,7 +34542,7 @@ export interface operations {
     findPerson: {
         parameters: {
             query?: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. The likely ones come when it is left out. */
                 search?: string;
@@ -34185,7 +34598,63 @@ export interface operations {
     findPlan: {
         parameters: {
             query?: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. The likely ones come when it is left out. */
+                search?: string;
+                /** @description The names of these instead, up to 100 ids with commas between them. */
+                ids?: string;
+                /** @description 20 when it is left out, and 50 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChoiceList"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    findRegions: {
+        parameters: {
+            query?: {
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. The likely ones come when it is left out. */
                 search?: string;
@@ -34241,7 +34710,7 @@ export interface operations {
     findStaff: {
         parameters: {
             query?: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. The likely ones come when it is left out. */
                 search?: string;
@@ -35698,7 +36167,7 @@ export interface operations {
     markInstructors: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -35768,7 +36237,7 @@ export interface operations {
     pageInstructors: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -36370,7 +36839,7 @@ export interface operations {
     markInvoices: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -36440,7 +36909,7 @@ export interface operations {
     pageInvoices: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -38640,7 +39109,7 @@ export interface operations {
     markUpcomingChanges: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -38710,7 +39179,7 @@ export interface operations {
     pageUpcomingChanges: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -44501,7 +44970,7 @@ export interface operations {
     markPeople: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -44571,7 +45040,7 @@ export interface operations {
     pagePeople: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -47087,7 +47556,7 @@ export interface operations {
     markPriceIncreases: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -47157,7 +47626,7 @@ export interface operations {
     pagePriceIncreases: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -47517,7 +47986,7 @@ export interface operations {
     markPrices: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -47587,7 +48056,7 @@ export interface operations {
     pagePrices: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -49427,6 +49896,286 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Ready"];
+                };
+            };
+        };
+    };
+    listRegions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Region"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addRegion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRegion"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Region"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeRegion: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegionTerms"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Region"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeRegion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lookAtRegionChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegionTerms"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegionEffect"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -53184,7 +53933,7 @@ export interface operations {
     markStaff: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -53254,7 +54003,7 @@ export interface operations {
     pageStaff: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -53629,7 +54378,7 @@ export interface operations {
     markStock: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -53699,7 +54448,7 @@ export interface operations {
     pageStock: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -54299,7 +55048,7 @@ export interface operations {
     markUnpaid: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -54369,7 +55118,7 @@ export interface operations {
     pageUnpaid: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;

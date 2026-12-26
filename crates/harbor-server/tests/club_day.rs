@@ -428,7 +428,6 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/billing/matching.rs", &["let since = to.map_or("]),
     ("src/billing/provider/demo.rs", &[]),
     ("src/billing/provider/stripe.rs", &["DateTime::from_timestamp("]),
-    ("src/demo_desk.rs", &[]),
     ("src/demo_large.sql", &[]),
     ("src/demo_memberships.rs", &[]),
     ("src/hosted/front.rs", &["demo::old_system("]),
