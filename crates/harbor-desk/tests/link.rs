@@ -117,6 +117,8 @@ async fn place(pool: PgPool) -> Place {
         secure_cookie: false,
         sign_in: Arc::default(),
         directory: None,
+        reader: None,
+        reads_from: None,
         may_call: Arc::default(),
         address: None,
         asking: Default::default(),
