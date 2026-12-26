@@ -449,6 +449,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::read))
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
+        .routes(routes!(export::link))
         .routes(routes!(updates::read, updates::start))
         .routes(routes!(content::list_kinds))
         .routes(routes!(content::list_items, content::add))

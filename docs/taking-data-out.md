@@ -9,7 +9,9 @@ Harbor writes your clubs, people, families, plans, memberships, balances and not
 
 ## Export from Harbor
 
-Open **Settings**, then **Move data**, and choose **Make a copy**. When it is written, download the zip. Beside the button Harbor says how many rows it holds and how large it is. Harbor keeps it for a day and then deletes it.
+Open **Settings**, then **Move data**, and choose **Make a copy**. When it is written, download the zip. Beside the button Harbor says how many rows it holds and how large it is. Harbor deletes it within about a day.
+
+You need a sign in from the last ten minutes to make a copy and to download it. Every download is in the activity list.
 
 ## Export from a terminal
 
@@ -30,6 +32,8 @@ curl -L -H "X-Api-Key: $HARBOR_KEY" https://harbor.example.com/v1/exports/$ID/fi
 ```
 
 ## What an export contains
+
+Such a key can read everything about every member, so give it to one program only, with an end date. The list of keys shows when a copy was last taken with it, and the activity list has every start and every download.
 
 A small `harbor.json` and one CSV file for each kind of record, in the [import format](import-format-v1.md). Ids are Harbor's own, so everything still points at everything else.
 

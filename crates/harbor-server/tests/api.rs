@@ -3,10 +3,10 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{Client, actor, app, day, folder, with_key, with_person};
+use common::{Browser, Client, actor, app, day, folder, with_key, with_person};
 use harbor::app::Job;
 use harbor::{auth, demo, imports};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 
 const ALL: &[&str] = auth::PERMISSIONS;
@@ -311,4 +311,37 @@ async fn a_question_for_a_page_stops_when_nobody_waits_any_more(pool: PgPool) {
     assert!(!reply.body["detail"].as_str().unwrap().contains("changed"), "{}", reply.body);
     held.rollback().await.unwrap();
     assert_eq!(staff.get("/v1/people").await.status, 200);
+}
+
+/// A program takes the copy of every night by itself. A person at a screen shows who they are first.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_copy_of_everything_is_fetched_with_a_fresh_sign_in_or_a_key_and_every_fetch_is_known(pool: PgPool) {
+    let app = common::app(pool);
+    let boss = Browser::staff(&app, "boss@example.com", &[("Administrator", None)]).await;
+    let made = boss.post("/v1/keys", json!({ "name": "Warehouse", "permissions": ["export.read"], "clubs": null, "expires_at": "2099-01-01T00:00:00Z" })).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let key = Client::new(&app).with("x-api-key", made.body["key"].as_str().unwrap());
+    let copy = key.send("POST", "/v1/exports", None).await.body["id"].as_str().unwrap().to_string();
+    common::program(&app).await.run(Job::Export(copy.parse().unwrap()), None).await.unwrap();
+    let last = async || boss.get("/v1/keys").await.body[0]["last_copy_at"].clone();
+    assert_eq!(last().await, Value::Null, "one that was made and never fetched");
+    let (file, link) = (format!("/v1/exports/{copy}/file"), format!("/v1/exports/{copy}/link"));
+    assert_eq!(key.get(&file).await.status, 200);
+    assert!(last().await.is_string());
+
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&app.pool).await.unwrap();
+    for path in [&file, &link] {
+        let r = boss.get(path).await;
+        assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("prove_again")), "{path}");
+    }
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now()").execute(&app.pool).await.unwrap();
+    let url = boss.get(&link).await.body["url"].as_str().unwrap().to_string();
+    assert_eq!(boss.get(&url).await.status, 200);
+    let known: Vec<(String, String)> =
+        sqlx::query_as("SELECT action, actor ->> 'name' FROM platform.audit_log WHERE action LIKE 'export.%' ORDER BY occurred_at, id")
+            .fetch_all(&app.pool)
+            .await
+            .unwrap();
+    let known: Vec<(&str, &str)> = known.iter().map(|(a, n)| (a.as_str(), n.as_str())).collect();
+    assert_eq!(known, [("export.started", "Warehouse"), ("export.fetched", "Warehouse"), ("export.fetched", "boss")]);
 }

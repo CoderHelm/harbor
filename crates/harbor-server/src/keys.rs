@@ -29,6 +29,8 @@ pub struct ApiKey {
     pub created_at: DateTime<Utc>,
     pub expires_at: Option<DateTime<Utc>>,
     pub last_used_at: Option<DateTime<Utc>>,
+    /// When a copy of everything was last fetched with it.
+    pub last_copy_at: Option<DateTime<Utc>>,
     pub revoked_at: Option<DateTime<Utc>>,
 }
 
@@ -40,7 +42,8 @@ pub struct MadeKey {
     pub key: Option<Secret>,
 }
 
-const ROW: &str = "SELECT id, name, key_prefix, permissions, clubs, made_by, created_at, expires_at, last_used_at, revoked_at FROM platform.api_key";
+const ROW: &str = "SELECT id, name, key_prefix, permissions, clubs, made_by, created_at, expires_at, last_used_at, revoked_at,
+    (SELECT max(occurred_at) FROM platform.audit_log WHERE action = 'export.fetched' AND actor ->> 'id' = api_key.id::text) AS last_copy_at FROM platform.api_key";
 
 async fn one(db: &mut PgConnection, id: Uuid) -> Result<ApiKey> {
     sqlx::query_as(crate::db::fixed(format!("{ROW} WHERE id = $1 FOR UPDATE"))).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("key"))

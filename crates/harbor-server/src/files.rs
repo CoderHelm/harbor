@@ -250,7 +250,7 @@ impl Files {
             }
             #[cfg(feature = "aws")]
             Files::Bucket { client, bucket, .. } => {
-                let good_for = aws_sdk_s3::presigning::PresigningConfig::expires_in(std::time::Duration::from_secs(300))?;
+                let good_for = aws_sdk_s3::presigning::PresigningConfig::expires_in(std::time::Duration::from_secs(60))?;
                 let named = format!("attachment; filename=\"{name}\"");
                 let request = client.get_object().bucket(bucket).key(key).response_content_disposition(named).presigned(good_for).await?;
                 Ok(Some(request.uri().to_string()))

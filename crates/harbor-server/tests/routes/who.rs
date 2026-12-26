@@ -32,6 +32,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "startExport",
             "readExport",
             "downloadExport",
+            "linkExport",
             "readUpdates",
             "startUpdate",
             "readSignInSettings",

@@ -71,6 +71,7 @@ pub fn routes() -> Vec<Route> {
         ("startExport", May("export.read", Every), none()),
         ("readExport", May("export.read", Every), none()),
         ("downloadExport", May("export.read", Every), none()),
+        ("linkExport", May("export.read", Every), none()),
         ("readAuditLog", May("audit.read", Its), none()),
         ("readUpdates", person(May("settings.manage", Every)), none()),
         ("startUpdate", person(May("settings.manage", Every)), json!({ "version": "x" })),
