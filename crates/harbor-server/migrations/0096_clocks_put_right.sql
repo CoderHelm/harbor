@@ -144,16 +144,29 @@ BEGIN
   RETURN listed;
 END $$;
 
--- Whoever runs the classes of a club, each stays at the hour it has. So this work is let through where another system runs them.
-CREATE OR REPLACE FUNCTION platform.guard(runner text, what text) RETURNS void LANGUAGE plpgsql STABLE AS $$
-DECLARE follows boolean := coalesce(current_setting('harbor.follows', true), '') = 'on';
+-- Whoever runs the classes of a club, each stays at the hour it has. So `mend_clocks`, and nothing else, may move a class and
+-- take a coach off it where another system runs them. Bookings, memberships and payments are guarded as before.
+CREATE OR REPLACE FUNCTION platform.guard_classes() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE r jsonb := to_jsonb(NEW); own text[] := ARRAY['penalty', 'fee_minor', 'reason', 'version', 'updated_at'];
 BEGIN
-  IF coalesce(current_setting('harbor.puts_right', true), '') = 'on' THEN RETURN; END IF;
-  IF runner = 'there' AND NOT follows THEN
-    RAISE EXCEPTION 'the current system still runs %', what USING ERRCODE = 'HB012', DETAIL = what;
-  ELSIF runner = 'here' AND follows THEN
-    RAISE EXCEPTION 'Harbor runs % now', what USING ERRCODE = 'HB013', DETAIL = what;
+  -- Letting go of a fee is about what Harbor would bill, whoever runs the class today.
+  IF TG_TABLE_NAME = 'booking' AND TG_OP = 'UPDATE' AND r ->> 'penalty' IS DISTINCT FROM 'fee' AND r - own = to_jsonb(OLD) - own
+    AND coalesce(current_setting('harbor.follows', true), '') <> 'on' THEN
+    RETURN NEW;
   END IF;
+  PERFORM platform.steady();
+  IF TG_OP = 'UPDATE' AND TG_TABLE_NAME IN ('session', 'session_staff') AND coalesce(current_setting('harbor.puts_right', true), '') = 'on' THEN
+    RETURN NEW;
+  END IF;
+  IF NOT r ? 'activity_id' THEN
+    IF r ? 'session_id' THEN
+      EXECUTE 'SELECT to_jsonb(s) FROM bookings.session s WHERE id = $1' INTO r USING (r ->> 'session_id')::uuid;
+    ELSE
+      EXECUTE 'SELECT to_jsonb(p) FROM bookings.pattern p WHERE id = $1' INTO r USING (r ->> 'pattern_id')::uuid;
+    END IF;
+  END IF;
+  PERFORM platform.guard(platform.runner((r ->> 'club_id')::uuid, 'classes', NULL, (r ->> 'activity_id')::uuid), 'classes');
+  RETURN NEW;
 END $$;
 
 -- Holds one of them, and says whether it is still as it was listed.
@@ -211,14 +224,15 @@ END $$;
 
 -- Does the next ones on the list. `picked` is how many it looked at, and `done` how many of them are off the list.
 -- Without the two ways to join, classes are moved in the order of the list, so that one makes room for the next.
-CREATE FUNCTION platform.mend_clocks(most int, OUT picked int, OUT done int) LANGUAGE plpgsql SET enable_hashjoin = off SET enable_mergejoin = off AS $$
+CREATE FUNCTION platform.mend_clocks(most int, OUT picked int, OUT done int) LANGUAGE plpgsql
+  SET enable_hashjoin = off SET enable_mergejoin = off SET harbor.puts_right = 'on' AS $$
 DECLARE ids uuid[]; held uuid[]; r platform.clock_mended; its_space uuid; its_time tstzrange; with_turnover tstzrange; blocked int := 0; off uuid[]; coach uuid; other uuid; waits boolean;
 BEGIN
   ids := ARRAY(SELECT id FROM platform.clock_mended WHERE state = 'due' ORDER BY tries, place LIMIT most FOR UPDATE SKIP LOCKED);
   picked := cardinality(ids);
   done := 0;
   IF picked = 0 THEN RETURN; END IF;
-  PERFORM set_config('lock_timeout', '500ms', true), set_config('harbor.puts_right', 'on', true), set_config('harbor.clock', (SELECT max(release) FROM platform.clock_mended WHERE id = ANY(ids)), true);
+  PERFORM set_config('lock_timeout', '500ms', true), set_config('harbor.clock', (SELECT max(release) FROM platform.clock_mended WHERE id = ANY(ids)), true);
 
   -- All classes at once, which nearly always goes well and is much quicker.
   held := ARRAY(SELECT m.id FROM platform.clock_mended m JOIN bookings.session s ON s.id = m.record_id
@@ -294,5 +308,4 @@ BEGIN
       jsonb_build_object('club_id', s.club_id, 'changed', CASE WHEN m.coach_id IS NULL THEN '["time"]' ELSE '["time", "instructor"]' END::jsonb)
     FROM platform.clock_mended m JOIN bookings.session s ON s.id = m.record_id WHERE m.id = ANY(ids) AND m.state = 'moved' AND m.kind = 'session' AND NOT m.copied;
   done := (SELECT count(*) FROM platform.clock_mended WHERE id = ANY(ids) AND state <> 'due');
-  PERFORM set_config('harbor.puts_right', '', true);
 END $$;

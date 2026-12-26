@@ -8,7 +8,7 @@ use common::{Browser, with_person};
 use harbor::db::migrate;
 use harbor_core::zone;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{Acquire, PgConnection, PgPool};
 use town::{Town, at, id};
 
 /// Everything saved for later, as the clock of its club shows it.
@@ -229,7 +229,16 @@ async fn the_first_start_puts_right_what_the_releases_before_planned(pool: PgPoo
         format!("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), '{}', 'classes', 'there');", t.other),
     ];
     t.sql(&all.concat()).await.unwrap();
+    let copied = || sqlx::query_scalar::<_, Value>("SELECT to_jsonb(s) - 'clock_release' FROM bookings.session s WHERE title = 'Copied'").fetch_one(&pool);
+    let as_told = copied().await.unwrap();
     migrate(&pool).await.unwrap();
+    assert_eq!(copied().await.unwrap(), as_told, "only the mark of a copied one is new");
+    let sent: Vec<String> =
+        sqlx::query_scalar("SELECT s.title FROM platform.outbox_event e JOIN bookings.session s ON s.id = e.subject_id WHERE e.type LIKE 'session.%'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(sent, ["Winter"], "nothing about a copied one is sent out");
     // Its own system says when a copied one is, and a class that is called off is not planned any more.
     let is = [("Called off", "2030-01-15 23:00", 1), ("Copied", "2030-01-15 21:00", 1), ("New York", "2030-01-15 18:00", 1), ("Winter", "2030-01-15 18:00", 2)];
     assert_eq!(hours(&t).await, is.map(|(name, at, version)| (name.to_string(), at.to_string(), version)));
@@ -238,6 +247,80 @@ async fn the_first_start_puts_right_what_the_releases_before_planned(pool: PgPoo
         (told["moved"].as_i64(), told["items"][0]["name"].as_str(), told["items"][0]["at_local"].as_str()),
         (Some(1), Some("Winter"), Some("2030-01-15T18:00"))
     );
+}
+
+/// Another system runs all of the first club.
+async fn run_there(t: &Town) {
+    for area in ["classes", "memberships", "payments"] {
+        t.sql(&format!("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), '{}', '{area}', 'there')", t.club)).await.unwrap();
+    }
+}
+
+/// With what the database refuses this, or nothing. The transaction goes on after it.
+async fn refusal(tx: &mut PgConnection, sql: &str) -> Option<String> {
+    let mut one = tx.begin().await.unwrap();
+    let r = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string())).execute(&mut *one).await;
+    one.rollback().await.unwrap();
+    r.err().map(|e| e.as_database_error().unwrap().code().unwrap().to_string())
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn only_classes_are_let_through_where_another_system_runs_the_club(pool: PgPool) {
+    let t = Town::new(pool.clone()).await;
+    t.add(&at(9, "18:00"), json!({})).await;
+    t.members(1).await;
+    run_there(&t).await;
+    let class = "UPDATE bookings.session SET starts_at = starts_at - interval '1 hour', ends_at = ends_at - interval '1 hour'";
+    let others = [
+        ("INSERT INTO bookings.session SELECT (jsonb_populate_record(s, jsonb_build_object('id', gen_random_uuid()))).* FROM bookings.session s", "HB012"),
+        ("INSERT INTO bookings.booking (id, session_id) SELECT gen_random_uuid(), id FROM bookings.session", "HB012"),
+        ("UPDATE memberships.membership SET version = version", "HB012"),
+        ("UPDATE memberships.membership_person SET starts_on = starts_on", "HB012"),
+        ("INSERT INTO billing.opening_balance (id, account_id) SELECT gen_random_uuid(), id FROM billing.account", "HB012"),
+        ("INSERT INTO billing.payment (id, club_id, account_id, how) SELECT gen_random_uuid(), club_id, id, 'card' FROM billing.account", "HB014"),
+    ];
+    let mut tx = pool.begin().await.unwrap();
+    assert_eq!(refusal(&mut tx, class).await.as_deref(), Some("HB012"));
+    sqlx::query("SELECT set_config('harbor.puts_right', 'on', true)").execute(&mut *tx).await.unwrap();
+    assert_eq!(refusal(&mut tx, class).await, None);
+    for (sql, code) in others {
+        assert_eq!(refusal(&mut tx, sql).await.as_deref(), Some(code), "{sql}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn once_the_work_is_done_another_systems_classes_are_guarded_again(pool: PgPool) {
+    let t = Town::new(pool.clone()).await;
+    migrate(&pool).await.unwrap();
+    let blocked = t.add(&at(9, "18:00"), json!({ "space_id": t.room })).await;
+    let busy = t.add(&at(10, "18:00"), json!({})).await;
+    t.add(&at(11, "18:00"), json!({})).await;
+    by_older_rules(&t).await;
+    let closed = format!(
+        "SELECT set_config('harbor.clock', (SELECT max(release) FROM platform.zone_known), false);
+         INSERT INTO bookings.space_hold (id, space_id, kind, title, starts_at, ends_at) SELECT gen_random_uuid(), space_id, 'upkeep', 'New floor', ends_at, ends_at + interval '1 hour' FROM bookings.session WHERE id = '{}';
+         SELECT set_config('harbor.clock', '', false);",
+        id(&blocked)
+    );
+    t.sql(&closed).await.unwrap();
+    run_there(&t).await;
+    t.sql("SELECT platform.list_clocks((SELECT max(release) FROM platform.zone_known))").await.unwrap();
+    // Somebody is at the second one, so it is passed over.
+    let mut desk = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM bookings.session WHERE id = $1::uuid FOR UPDATE").bind(id(&busy)).execute(&mut *desk).await.unwrap();
+
+    let mut tx = pool.begin().await.unwrap();
+    let both: (i32, i32) = sqlx::query_as("SELECT picked, done FROM platform.mend_clocks(10)").fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(both, (3, 2));
+    let states: Vec<String> = sqlx::query_scalar("SELECT state FROM platform.clock_mended ORDER BY was_at").fetch_all(&mut *tx).await.unwrap();
+    assert_eq!(states, ["stays", "due", "moved"]);
+    let still: Option<String> = sqlx::query_scalar("SELECT nullif(current_setting('harbor.puts_right', true), '')").fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(still, None);
+    let class = format!("UPDATE bookings.session SET capacity = 9 WHERE id = '{}'", id(&blocked));
+    assert_eq!(refusal(&mut tx, &class).await.as_deref(), Some("HB012"));
+    tx.commit().await.unwrap();
+    desk.rollback().await.unwrap();
+    assert!(t.sql(&class).await.unwrap_err().contains("still runs classes"));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
