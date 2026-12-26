@@ -81,7 +81,7 @@ Anything that differs between clubs sits behind a Rust trait with a fake version
 | A club that is open | The same, with a standby copy of the database in another zone |
 | Letting anyone look around | [A public demo](../demo.md), with a database for each visitor that is thrown away |
 
-Settings are the parameters of the stack. Database changes are written so that the previous release still runs against them, so an update never needs a pause and can be taken back.
+Settings are the parameters of the stack. Database changes are written so that the previous release still runs against them, so an update never needs a pause and can be taken back. What the program may do in the database stands in `crates/harbor-server/src/grants.sql`. Each change gives the rights to what it makes in the same transaction, and a right is taken away only after the last change.
 
 ## Targets
 
