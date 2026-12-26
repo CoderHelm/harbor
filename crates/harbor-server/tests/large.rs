@@ -159,6 +159,9 @@ async fn questions(pool: &PgPool) -> Vec<String> {
         }
         all.push(format!("/v1/views?list={list}"));
     }
+    let clubs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.club").fetch_all(pool).await.unwrap();
+    let closed = serde_json::json!({ "on": "2099-12-24", "closed": true });
+    all.push(format!("/v1/bulk/club-hours.day {}", serde_json::json!({ "select": { "ids": clubs }, "set": closed, "dry_run": true })));
     all.push("/v1/jobs".into());
     for ask in [
         "staff?".into(),

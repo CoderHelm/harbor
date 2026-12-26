@@ -390,10 +390,10 @@ function bulk(action: string, said: Record<string, unknown>, may: Set<string> | 
   if (pick.sort) q.set("sort", pick.sort);
   for (const w of pick.where ?? []) q.append("where", w);
   const rows = pick.ids ? pick.ids.map((id) => name === "club-hours" ? hours.find((r) => r.id === id)! : list.row(Number(id.split(/p(?:lan-)?/)[1]))) : Array.from(fits(name, q, may), list.row).filter((r) => !pick.except?.includes(r.id));
-  if (!said.dry_run) return ok({ job_id: "j3" }, 202);
+  if (!said.dry_run) return said.mark ? ok({ job_id: "j3" }, 202) : { status: 422, body: { type: "invalid", detail: "Look first, with dry_run, and send the mark of that answer." } };
   if (name === "club-hours") {
     const set = said.set as { on?: string; closed?: boolean; opens?: string; closes?: string }, can = rows.filter((r) => r.set), none = rows.length - can.length, all = said.show === "missing" ? rows.filter((r) => !r.set) : can;
-    return ok({ count: rows.length, can: can.length, cannot: none ? [{ key: "missing", why: "No hours yet", count: none }] : [], effect: [{ name: "Clubs", value: String(can.length) }], rows: all.slice(0, Number(said.limit ?? 5)).map((r) => ({ id: r.id, name: r.name, detail: null, was: (r.today as { opens: string; closes: string }[]).map((x) => `${x.opens} to ${x.closes}`).join(", ") || "Closed", value: set.closed ? "Closed" : `${set.opens} to ${set.closes}`, note: r.next_on === set.on ? "Differs that day already, and is replaced" : null })) });
+    return ok({ count: rows.length, can: can.length, mark: "mark-1", cannot: none ? [{ key: "missing", why: "No hours yet", count: none }] : [], effect: [{ name: "Clubs", value: String(can.length) }], rows: all.slice(0, Number(said.limit ?? 5)).map((r) => ({ id: r.id, name: r.name, detail: null, was: (r.today as { opens: string; closes: string }[]).map((x) => `${x.opens} to ${x.closes}`).join(", ") || "Closed", value: set.closed ? "Closed" : `${set.opens} to ${set.closes}`, note: r.next_on === set.on ? "Differs that day already, and is replaced" : null })) });
   }
   const show = String(said.show ?? "can"), limit = Number(said.limit ?? 5), coins = (n: number, currency: string) => new Intl.NumberFormat("en-US", { style: "currency", currency }).format(n / 100);
   const total = (its: Row[], of_: (r: Row) => number) => { const by = new Map<string, number>(); for (const r of its) by.set(String(r.currency), (by.get(String(r.currency)) ?? 0) + of_(r)); return [...by].map(([currency, n]) => coins(n, currency)).join(", "); };
@@ -411,14 +411,14 @@ function bulk(action: string, said: Record<string, unknown>, may: Set<string> | 
     const else_ = (r: Row) => (r.changes_on && String(r.changes_on) <= from ? Number(r.next_minor) : Number(r.amount_minor)), pay = (r: Row) => Number(r.members) - Number(r.fixed);
     const more = (r: Row) => Math.round(((then(r) - else_(r)) * pay(r)) / (r.every === "yearly" ? 12 : 1)), fixed = can.reduce((n, r) => n + Number(r.fixed), 0);
     return ok({
-      count: rows.length, can: can.length, cannot,
+      count: rows.length, can: can.length, mark: "mark-1", cannot,
       effect: [{ name: "Members who pay it", value: can.reduce((n, r) => n + pay(r), 0).toLocaleString("en-US") }, ...(fixed ? [{ name: "Keep their price, by agreement", value: fixed.toLocaleString("en-US") }] : []), { name: "More a month", value: total(can, more) }, { name: "Notice", value: "30 days before, by email" }],
       rows: shown.map((r) => ({ id: r.id, name: r.name, detail: r.where, was: coins(Number(r.amount_minor), String(r.currency)), value: coins(then(r), String(r.currency)), note: r.changes_on ? `Replaces ${coins(Number(r.next_minor), String(r.currency))}, planned for Feb 1, 2027` : null })),
     });
   }
   const texts = can.filter((r) => !r.email).length, goes = { name: "Goes out", value: texts ? `${(can.length - texts).toLocaleString("en-US")} now by email, ${texts.toLocaleString("en-US")} by text message from 8 AM to 8 PM at their club` : "Now, by email" };
   return ok({
-    count: rows.length, can: can.length, cannot, effect: action === "unpaid.remind" ? [{ name: "They owe", value: total(can, (r) => Number(r.owes_minor)) }, goes] : [goes],
+    count: rows.length, can: can.length, mark: "mark-1", cannot, effect: action === "unpaid.remind" ? [{ name: "They owe", value: total(can, (r) => Number(r.owes_minor)) }, goes] : [goes],
     rows: shown.map((r) => ({ id: r.id, name: r.name, detail: r.club, was: null, value: r.owes_minor ? coins(Number(r.owes_minor), String(r.currency)) : null, note: null })),
   });
 }
@@ -446,9 +446,9 @@ export function answer(method: string, address: string, body: string | null, rol
     return ok({ job_id: its.dry_run ? null : "j3", rows: { count: fits(String(its.list), asks, may).length, exact: true }, clubs_left_out: 0 }, its.dry_run ? 200 : 202);
   }
   if (path === "jobs") return ok(desk ? [] : [
-    { id: "j1", kind: "export", name: "Members", state: "running", done: 412_000, total: 998_000, problem: null, clubs_left_out: 0, created_at: `${NOW}T22:50:00Z`, finished_at: null, file: null, fetched: false },
-    { id: "j2", kind: "export", name: "Unpaid", state: "done", done: 118_204, total: 118_204, problem: null, clubs_left_out: 3, created_at: `${NOW}T20:50:00Z`, finished_at: `${NOW}T20:52:00Z`, file: "/v1/jobs/j2/file", fetched: false },
-    { id: "j3", kind: "export", name: "Staff", state: "failed", done: 0, total: 6_000, problem: "Your role no longer lets you export this list.", clubs_left_out: 0, created_at: `${NOW}T19:50:00Z`, finished_at: `${NOW}T19:50:04Z`, file: null, fetched: false },
+    { id: "j1", kind: "export", name: "Members", state: "running", done: 412_000, total: 998_000, problem: null, failed: 0, clubs_left_out: 0, created_at: `${NOW}T22:50:00Z`, finished_at: null, file: null, fetched: false },
+    { id: "j2", kind: "export", name: "Unpaid", state: "done", done: 118_204, total: 118_204, problem: null, failed: 0, clubs_left_out: 3, created_at: `${NOW}T20:50:00Z`, finished_at: `${NOW}T20:52:00Z`, file: "/v1/jobs/j2/file", fetched: false },
+    { id: "j3", kind: "export", name: "Staff", state: "failed", done: 0, total: 6_000, problem: "Your role no longer lets you export this list.", failed: 0, clubs_left_out: 0, created_at: `${NOW}T19:50:00Z`, finished_at: `${NOW}T19:50:04Z`, file: null, fetched: false },
   ]);
   if (path === "content/reviews") return ok(desk ? [] : Array.from({ length: 6 }, (_, n) => ({ id: `w${n}`, kind: "price", title: `Price ${n}`, draft: { changes: [] } })));
   if (path === "content/kinds") return ok(kinds);

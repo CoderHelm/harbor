@@ -35,7 +35,7 @@ fn shaped(kinds: &Kinds, kind: &str, values: &Values) -> Result<Values> {
 
 /// Puts a draft of these values in place. The caller has checked that there is none.
 #[allow(clippy::too_many_arguments)]
-async fn insert(
+pub(super) async fn insert(
     tx: &mut PgConnection,
     item: Uuid,
     title: &str,

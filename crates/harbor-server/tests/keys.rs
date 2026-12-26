@@ -126,6 +126,8 @@ const FREE: &[&str] = &[
     "POST /v1/cover/{id}/take",
     "POST /v1/cover/{id}/withdraw",
     "POST /v1/exports",
+    // The mark of a look is used once, so a repeat does nothing.
+    "POST /v1/bulk/{action}",
     "DELETE /v1/jobs/{id}",
     "POST /v1/list-exports",
     "POST /v1/views",

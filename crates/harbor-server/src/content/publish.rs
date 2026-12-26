@@ -14,12 +14,20 @@ use super::check::{first_day, look, pass};
 use super::{Going, ItemAnswer, Stored, by_code, covers, hold, item, reach, said, who};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::bulk::actions::Part;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::lock_key;
 use crate::error::{Error, Problem, Result};
 
-/// Publishes these drafts as one. The caller holds them, and has checked nothing yet.
-pub(super) async fn go(tx: &mut PgConnection, caller: &Caller, set: &[Stored], asked: Option<NaiveDate>, release: Option<Uuid>) -> Result<NaiveDate> {
+/// Publishes these drafts as one. The caller holds them, and has checked nothing yet. `part` is the work on many rows it belongs to.
+pub(super) async fn go(
+    tx: &mut PgConnection,
+    caller: &Caller,
+    set: &[Stored],
+    asked: Option<NaiveDate>,
+    release: Option<Uuid>,
+    part: Option<Part>,
+) -> Result<NaiveDate> {
     let on = first_day(tx, set, asked).await?;
     let kinds = by_code(tx).await?;
     pass(&look(tx, caller, &kinds, set, on).await?)?;
@@ -56,7 +64,7 @@ pub(super) async fn go(tx: &mut PgConnection, caller: &Caller, set: &[Stored], a
         .await?;
         sqlx::query("DELETE FROM catalog.draft WHERE item_id = $1").bind(d.item_id).execute(&mut *tx).await?;
         let what = if d.retires { "content.taken_away" } else { "content.published" };
-        let more = json!({ "number": number, "starts_on": on, "part_of": release, "count": release.map(|_| set.len()) });
+        let more = json!({ "number": number, "starts_on": on, "part_of": part.map(|p| p.of).or(release), "count": part.map(|p| p.count).or(release.map(|_| set.len() as i64)) });
         audit(tx, &actor, what, ("content", d.item_id), None, None, Some(said(&d.kind, &d.title, &d.body, more))).await?;
         event(
             tx,
@@ -149,7 +157,7 @@ pub async fn publish_item(State(app): State<App>, caller: Caller, Path(id): Path
         let name: String = sqlx::query_scalar("SELECT name FROM catalog.release WHERE id = $1").bind(release).fetch_one(&mut **tx).await?;
         return Err(Error::conflict(format!("This goes out with the release {name}. Publish that, or take this out of it first.")));
     }
-    go(tx, &caller, &[draft], body.starts_on, None).await?;
+    go(tx, &caller, &[draft], body.starts_on, None, None).await?;
     let made = item(tx, &caller, id).await?;
     let answer = Answer::unversioned(StatusCode::OK, &made)?;
     change.finish(&app, answer).await

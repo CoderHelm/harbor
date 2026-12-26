@@ -286,7 +286,24 @@ The answer is `202` with a `job_id`. Read `/v1/jobs/{job_id}` until its `state` 
 - A file about people needs a sign in within the last ten minutes, once to ask for it and once to open it. Without one the answer is `403` with the type `prove_again`. `content`, `prices` and `club-hours` need none.
 - `/v1/jobs/{job_id}/link` gives an address that a browser can download the file from. It is good for one minute.
 
-Views, exports and jobs belong to a person who signed in. An API key is answered with `403`.
+## Do one thing to many rows
+
+`GET /v1/bulk` names what you may do. `club-hours.day` gives clubs other hours on one day. First look, and nothing changes:
+
+```http
+POST /v1/bulk/club-hours.day
+{ "select": { "ids": ["0190a000-0000-7000-8000-000000000001"] }, "set": { "on": "2030-12-24", "closed": true, "why": "Christmas Eve" }, "dry_run": true }
+```
+
+The answer says how many rows were chosen (`count`), for how many it can be done (`can`), and why the others are left out (`cannot`). `rows` shows the first ones as they are and as they will be. Send `show` with the `key` of a reason to see the rows it holds for.
+
+Then send the same without `dry_run`, with the `mark` of that answer. Harbor does exactly what it showed. If anything has changed since, the answer is `409` with `look_again`, and nothing was done. A mark lasts an hour and works once.
+
+Up to 100 rows are done before the answer. More go on as a job in parts of 100, and 10,000 is the most. `/v1/jobs/{id}/problems` lists the rows that could not be done, and why.
+
+For `club-hours.day`, `set` has `on`, and either `closed` or both `opens` and `closes`. `why` is what members read. You need `content.write` and `content.publish` at each club.
+
+Views, exports, jobs and work on many rows belong to a person who signed in. An API key is answered with `403`.
 
 | List | Columns |
 | --- | --- |

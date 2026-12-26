@@ -10,6 +10,7 @@ mod draft;
 pub(crate) mod find;
 mod history;
 mod image;
+pub mod one_day;
 mod photos;
 mod preview;
 pub(crate) mod prices;
