@@ -3850,6 +3850,15 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "waits_long",
+            "in": "query",
+            "description": "Only the ones that the provider did not try and that nobody has looked at for a week.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -5618,16 +5627,6 @@
             }
           },
           {
-            "name": "about",
-            "in": "query",
-            "description": "Those with a price that is asked about, by the `about_id` of the question.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
             "name": "line",
             "in": "query",
             "description": "Words on a line, as in `by_line`.",
@@ -5686,197 +5685,6 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "staff": []
-          },
-          {
-            "secret_key": []
-          }
-        ]
-      }
-    },
-    "/v1/billing/runs/{id}/items/{item}/confirm": {
-      "post": {
-        "tags": [
-          "Billing"
-        ],
-        "summary": "Say that an amount far above the usual one is right. The run then goes on and bills this payer, and Harbor does not ask about the same\nprice again. A higher one is asked about anew. Only a person who signed in within the last ten minutes can do this.",
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
-        "operationId": "confirmBillingRunItem",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "item",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConfirmAmount"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Done",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AmountConfirmed"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Nobody is signed in, or the key or token is not known",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Signed in, but not allowed to do this",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "There is none, or none that you may see",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "It does not fit with how things are now",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "staff": []
-          },
-          {
-            "secret_key": []
-          }
-        ]
-      }
-    },
-    "/v1/billing/runs/{id}/prices": {
-      "post": {
-        "tags": [
-          "Billing"
-        ],
-        "summary": "Say whether a price of a plan or of an extra that is far above what it cost before is right. One answer holds for everybody who pays exactly\nthis price at the club. After a yes the run goes on and bills them. Only a person who signed in within the last ten minutes can do this.",
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
-        "operationId": "answerBillingRunPrice",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AnswerPrice"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Done",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BillingRun"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Nobody is signed in, or the key or token is not known",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Signed in, but not allowed to do this",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "There is none, or none that you may see",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8662,13 +8470,13 @@
         ]
       }
     },
-    "/v1/clubs/{id}/billing/by-itself": {
+    "/v1/clubs/{id}/billing/works-again": {
       "get": {
         "tags": [
           "Billing"
         ],
-        "summary": "Whether Harbor bills this club by itself, and when it does so next.",
-        "operationId": "readBillingByItself",
+        "summary": "List the billing runs that stand still only because the payment provider refused this club's key, at every club with the same key\nwhere you may bill. A run that somebody paused, or that met other trouble too, is not among them.",
+        "operationId": "listRunsToGoOn",
         "parameters": [
           {
             "name": "id",
@@ -8686,7 +8494,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BillingByItself"
+                  "$ref": "#/components/schemas/PausedRuns"
                 }
               }
             }
@@ -8703,123 +8511,6 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "There is none, or none that you may see",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "staff": []
-          },
-          {
-            "secret_key": []
-          }
-        ]
-      },
-      "put": {
-        "tags": [
-          "Billing"
-        ],
-        "summary": "Decide whether Harbor bills this club every month by itself, on which day, and when it has to ask. Needs a person who signed in\nwithin the last ten minutes, and `If-Match` with the version you read, which is 0 before anybody has decided.",
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
-        "operationId": "decideBillingByItself",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "If-Match",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DecideByItself"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Done",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BillingByItself"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Nobody is signed in, or the key or token is not known",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Signed in, but not allowed to do this",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "It does not fit with how things are now",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "412": {
-            "description": "Somebody changed it since you read it. Read it again",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8842,9 +8533,9 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Pause the billing that starts by itself, or let it go on. While it is paused Harbor starts no run for this club. A run that has\nstarted is paused on its own.",
+        "summary": "Says that the payment provider accepts the club again, so that Harbor charges as before. The billing runs that are named go on in\nthe same step, each payer is charged once, and every other run waits. Only a person who signed in just now can say it.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
-        "operationId": "pauseBillingByItself",
+        "operationId": "chargeAgain",
         "parameters": [
           {
             "name": "id",
@@ -8860,7 +8551,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ByItselfAction"
+                "$ref": "#/components/schemas/WorksAgain"
               }
             }
           },
@@ -8872,7 +8563,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BillingByItself"
+                  "$ref": "#/components/schemas/BillingSettings"
                 }
               }
             }
@@ -8899,16 +8590,6 @@
           },
           "409": {
             "description": "It does not fit with how things are now",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26352,7 +26033,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": "Undo a change that has not taken effect yet, one made today, or a price or extra that is on no bill yet. Needs `If-Match` with the membership's version. Only a person can change who pays.",
+        "summary": "Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can change who pays.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "undoMembershipChange",
         "parameters": [
@@ -49772,52 +49453,6 @@
           }
         }
       },
-      "AmountConfirmed": {
-        "type": "object",
-        "required": [
-          "id",
-          "confirmed_at"
-        ],
-        "properties": {
-          "confirmed_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "confirmed_by": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      },
-      "AnswerPrice": {
-        "type": "object",
-        "required": [
-          "about_id",
-          "price_minor",
-          "is_right"
-        ],
-        "properties": {
-          "about_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The `about_id` of the question."
-          },
-          "is_right": {
-            "type": "boolean",
-            "description": "False when the price is wrong. Its members are then billed once it is corrected."
-          },
-          "price_minor": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
       "AnswerRow": {
         "type": "object",
         "required": [
@@ -51027,100 +50662,6 @@
           }
         }
       },
-      "BillingByItself": {
-        "type": "object",
-        "description": "What a club decided about the run that starts by itself, and what comes next.",
-        "required": [
-          "club_id",
-          "day",
-          "hour",
-          "limit_percent",
-          "month",
-          "next_at",
-          "version"
-        ],
-        "properties": {
-          "bills": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "None until somebody has decided."
-          },
-          "club_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "day": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The day of the month, on the club's own clock."
-          },
-          "decided_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
-          "decided_by": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "hour": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The hour of that day, from 0 to 23."
-          },
-          "limit_percent": {
-            "type": "integer",
-            "format": "int32",
-            "description": "So far above last month, in percent, a run waits for a person."
-          },
-          "month": {
-            "type": "string",
-            "format": "date",
-            "description": "The first day of the month that is billed next, and when. It says what would come when nobody has decided."
-          },
-          "next_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "not_yet": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why Harbor starts no run here: `other_system` when another system charges the members, or `first_run` when the first run\nsince the club moved is still to be made by a person."
-          },
-          "paused_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
-          "paused_by": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "paused_why": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why, when Harbor paused it."
-          },
-          "version": {
-            "type": "integer",
-            "format": "int32"
-          }
-        }
-      },
       "BillingOverview": {
         "allOf": [
           {
@@ -51132,15 +50673,10 @@
               "currency",
               "next_month",
               "has_provider",
-              "by_itself",
               "left_out",
               "runs"
             ],
             "properties": {
-              "by_itself": {
-                "$ref": "#/components/schemas/BillingByItself",
-                "description": "What the club decided about the run that starts by itself."
-              },
               "currency": {
                 "type": "string"
               },
@@ -51265,7 +50801,7 @@
               "odd",
               "by_line",
               "corrections",
-              "prices"
+              "refused"
             ],
             "properties": {
               "by_change": {
@@ -51295,6 +50831,13 @@
                   "$ref": "#/components/schemas/Tally"
                 }
               },
+              "cannot_charge": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why it cannot be started or go on as things are, such as a payment provider that refuses the club. To let a paused run go on\nis to say that the provider accepts the club again."
+              },
               "corrections": {
                 "$ref": "#/components/schemas/RunCorrections"
               },
@@ -51313,12 +50856,9 @@
                 "format": "int64",
                 "description": "What the same payers owed last month, without tax."
               },
-              "prices": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/PriceQuestion"
-                },
-                "description": "Prices of a plan or an extra far above what it cost before. `answerBillingRunPrice` answers one for everybody who pays it."
+              "refused": {
+                "type": "boolean",
+                "description": "Whether it only stands still because the provider refused the club. `chargeAgain` lets such runs go on together."
               },
               "tax_minor": {
                 "type": "integer",
@@ -51613,18 +51153,6 @@
           },
           "starts_local": {
             "type": "string"
-          }
-        }
-      },
-      "ByItselfAction": {
-        "type": "object",
-        "required": [
-          "action"
-        ],
-        "properties": {
-          "action": {
-            "type": "string",
-            "description": "`pause` or `go_on`. Only a person who signed in within the last ten minutes lets it go on."
           }
         }
       },
@@ -52865,7 +52393,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "What the club has not set up yet: `provider`, `address`, or `by_itself` when nobody has decided whether Harbor bills it by itself."
+                "description": "What the club has not set up yet: `provider` or `address`."
               },
               "run": {
                 "oneOf": [
@@ -52938,9 +52466,9 @@
           "look",
           "decide",
           "unmatched",
-          "stopped",
           "late",
           "answer_soon",
+          "waits_long",
           "to_deposit",
           "to_deposit_minor",
           "missing",
@@ -52993,7 +52521,7 @@
             "items": {
               "type": "string"
             },
-            "description": "What the club has not set up yet: `provider`, `address`, or `by_itself` when nobody has decided whether Harbor bills it by itself."
+            "description": "What the club has not set up yet: `provider` or `address`."
           },
           "name": {
             "type": "string"
@@ -53013,11 +52541,6 @@
                 "type": "null"
               }
             ]
-          },
-          "stopped": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Billing runs that Harbor did not start or that paused by themselves, until a person decides."
           },
           "to_deposit": {
             "type": "integer",
@@ -53041,7 +52564,12 @@
           "waits": {
             "type": "integer",
             "format": "int64",
-            "description": "Everything that waits for somebody: the next eight numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days."
+            "description": "Everything that waits for somebody: the next seven numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days."
+          },
+          "waits_long": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payers whose payment the provider did not try, and whom nobody has looked at for a week."
           },
           "write_offs": {
             "type": "integer",
@@ -53758,30 +53286,10 @@
           "payers"
         ],
         "properties": {
-          "bills_by_itself": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Whether Harbor bills the club by itself from its second run on. The first one is started by a person. Left out, nothing is\ndecided. It counts when the whole club moved, and takes `settings.manage`."
-          },
           "payers": {
             "type": "integer",
             "format": "int64",
             "description": "How many payers are on the list you worked through. Harbor refuses when its list has another number."
-          }
-        }
-      },
-      "ConfirmAmount": {
-        "type": "object",
-        "required": [
-          "total_minor"
-        ],
-        "properties": {
-          "total_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The amount with tax that you saw, so nobody confirms another one."
           }
         }
       },
@@ -56461,7 +55969,7 @@
         "properties": {
           "action": {
             "type": "string",
-            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again."
+            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again. For one that is `refused`, `again` to charge\nit now, or `ask_for_card` when another way to pay is needed. Then the bill is a debt from today."
           },
           "provider_says_final": {
             "type": "boolean",
@@ -56470,43 +55978,6 @@
           "reason": {
             "type": "string",
             "description": "For `allow` after the payer had taken the permission back: how and when they agreed again."
-          }
-        }
-      },
-      "DecideByItself": {
-        "type": "object",
-        "description": "Only the fields you send are changed.",
-        "properties": {
-          "bills": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Whether Harbor bills this club every month and charges what is stored, without anybody starting it."
-          },
-          "day": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "From 1 to 28."
-          },
-          "hour": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "From 0 to 23."
-          },
-          "limit_percent": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "From 1 to 1000."
           }
         }
       },
@@ -58488,6 +57959,7 @@
           "to_answer",
           "happened_at",
           "held",
+          "waits_long",
           "to_say"
         ],
         "properties": {
@@ -58516,7 +57988,7 @@
           },
           "code": {
             "type": "string",
-            "description": "The provider's own code, or the same as `cause` without `billing.read` at the club."
+            "description": "The provider's own code, or the same as `cause` without `billing.read` at the club. For `refused`, it is `kind_off` when\nthe club's account does not take this kind of payment or card, and `refused` otherwise."
           },
           "collects_until": {
             "type": [
@@ -58539,7 +58011,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`declined`, `returned`, `inquiry`, `fraud_report`, `incoming`, `dispute`, or `news` for something the provider said that Harbor could not act on."
+            "description": "`declined`, `returned`, `inquiry`, `fraud_report`, `incoming`, `dispute`, `news` for something the provider said that Harbor could not act on,\nor `refused` when the provider did not even ask the bank."
           },
           "method": {
             "type": [
@@ -58576,6 +58048,13 @@
             ],
             "format": "uuid"
           },
+          "said": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `refused`: what the provider said, with `billing.read` at the club."
+          },
           "to_answer": {
             "type": "boolean",
             "description": "Whether the bank waits for an answer. Without `answer_by`, the provider has not said until when."
@@ -58583,6 +58062,10 @@
           "to_say": {
             "type": "string",
             "description": "What the payer can be told."
+          },
+          "waits_long": {
+            "type": "boolean",
+            "description": "Whether the provider did not try it, and nobody has looked at it for a week."
           }
         }
       },
@@ -61906,16 +61389,6 @@
             "description": "Counted from the last of these: the day of the paper, the end of its validity, the end of their last\nmembership, and their 18th birthday."
           }
         }
-      },
-      "Kind": {
-        "type": "string",
-        "description": "What an amount that is asked about is for.",
-        "enum": [
-          "plan",
-          "extra",
-          "fee",
-          "corrected"
-        ]
       },
       "KindChoice": {
         "type": "object",
@@ -71276,6 +70749,79 @@
           }
         }
       },
+      "PausedRun": {
+        "type": "object",
+        "description": "A run that stands still only because the provider refused its club.",
+        "required": [
+          "run_id",
+          "club_id",
+          "club",
+          "month",
+          "payers",
+          "sums"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "month": {
+            "type": "string",
+            "format": "date"
+          },
+          "payers": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Who is still to be billed or charged."
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sums": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Sum"
+            }
+          }
+        }
+      },
+      "PausedRuns": {
+        "type": "object",
+        "description": "What goes on when the provider accepts the club's key again, as far as you may bill there.",
+        "required": [
+          "runs",
+          "clubs",
+          "payers",
+          "sums"
+        ],
+        "properties": {
+          "clubs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "payers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PausedRun"
+            }
+          },
+          "sums": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Sum"
+            },
+            "description": "One sum for each currency."
+          }
+        }
+      },
       "PayLinkMade": {
         "type": "object",
         "required": [
@@ -72917,74 +72463,6 @@
           }
         }
       },
-      "PriceQuestion": {
-        "type": "object",
-        "description": "The price of a plan or of an extra that is far above what it cost before. One answer holds for everybody who pays it.",
-        "required": [
-          "kind",
-          "about_id",
-          "name",
-          "price_minor",
-          "members"
-        ],
-        "properties": {
-          "about_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The plan, or the extra by its name and how often it is paid."
-          },
-          "changed_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
-          "changed_by": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "first_day": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "members": {
-            "type": "integer",
-            "format": "int64",
-            "description": "How many memberships of this run have it."
-          },
-          "name": {
-            "type": "string"
-          },
-          "price_minor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "was_minor": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "What it cost before."
-          },
-          "wrong_by": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Who said that it is wrong. Its members are billed once it is corrected."
-          }
-        }
-      },
       "PriceReason": {
         "type": "object",
         "required": [
@@ -73513,6 +72991,17 @@
           },
           "provider": {
             "type": "string"
+          },
+          "refused": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RefusedConnection",
+                "description": "Set while the provider refuses the club, so that nobody is charged through it. `chargeAgain` ends it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "settings": {
             "type": "object",
@@ -74417,89 +73906,6 @@
           }
         }
       },
-      "RaisedPrice": {
-        "type": "object",
-        "description": "The price of a plan or of an extra that is far above what it cost before, or above what this person paid.",
-        "required": [
-          "kind",
-          "membership_id",
-          "about_id",
-          "own_id",
-          "name",
-          "price_minor",
-          "for_all"
-        ],
-        "properties": {
-          "about_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The plan, or the extra by its name and how often it is paid."
-          },
-          "changed_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
-          "changed_by": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Who changed it. None when it is from the day they joined."
-          },
-          "for_all": {
-            "type": "boolean",
-            "description": "One answer holds for everybody who pays this price."
-          },
-          "from": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date",
-            "description": "The first day of the price."
-          },
-          "kind": {
-            "$ref": "#/components/schemas/Kind"
-          },
-          "membership_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "For a fee of somebody without one, the person."
-          },
-          "name": {
-            "type": "string"
-          },
-          "own_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The membership, the extra of this one membership, or the person with the fee."
-          },
-          "price_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The price for a whole period."
-          },
-          "usual_minor": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "What it cost others before."
-          },
-          "was_minor": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "What they were last billed at."
-          }
-        }
-      },
       "Rate": {
         "type": "object",
         "required": [
@@ -75230,6 +74636,37 @@
               "type": "string"
             },
             "description": "Some of the values that are wrong, when the rows differ."
+          }
+        }
+      },
+      "RefusedConnection": {
+        "type": "object",
+        "description": "An account that the provider refuses, for whoever sees the settings.",
+        "required": [
+          "since",
+          "text",
+          "said",
+          "other_clubs"
+        ],
+        "properties": {
+          "other_clubs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Other clubs that use the same key and wait as well, as far as you may see them."
+          },
+          "said": {
+            "type": "string",
+            "description": "The provider's own words."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "text": {
+            "type": "string",
+            "description": "What it means for the club."
           }
         }
       },
@@ -77675,8 +77112,7 @@
           "how",
           "lines",
           "changes",
-          "odd",
-          "raised"
+          "odd"
         ],
         "properties": {
           "account_id": {
@@ -77688,20 +77124,6 @@
             "items": {
               "$ref": "#/components/schemas/BillChange"
             }
-          },
-          "confirmed_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
-          "confirmed_by": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Who said that the amount is right, when it was far above the usual one."
           },
           "credit_minor": {
             "type": "integer",
@@ -77789,13 +77211,6 @@
           "previous_minor": {
             "type": "integer",
             "format": "int64"
-          },
-          "raised": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RaisedPrice"
-            },
-            "description": "Prices that are far above what they were or what the plan costs."
           },
           "state": {
             "type": "string"
@@ -77903,7 +77318,6 @@
           "payers",
           "needs_approval",
           "first_only",
-          "by_itself",
           "created_at",
           "version"
         ],
@@ -77913,10 +77327,6 @@
               "string",
               "null"
             ]
-          },
-          "by_itself": {
-            "type": "boolean",
-            "description": "Harbor made it, and starts it at `due_at` when nothing speaks against it."
           },
           "club": {
             "type": "string"
@@ -77932,33 +77342,12 @@
           "currency": {
             "type": "string"
           },
-          "decided_by": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Who decided that Harbor bills this club by itself, when Harbor started it."
-          },
-          "due_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
           "failure": {
             "type": [
               "string",
               "null"
             ],
             "description": "What went wrong. While it is `running`, Harbor tries again by itself."
-          },
-          "far_below": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Harbor started it, and it came to far less than last month."
           },
           "finished_at": {
             "type": [
@@ -78010,14 +77399,6 @@
             ],
             "format": "date-time"
           },
-          "rest_of": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "The run whose payers it bills, because they were set aside then."
-          },
           "started_at": {
             "type": [
               "string",
@@ -78034,13 +77415,6 @@
           "state": {
             "type": "string",
             "description": "`previewing`, `ready`, `running`, `paused`, `done`, `dropped` or `failed`."
-          },
-          "stopped": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why Harbor did not start it at its hour, a line for each reason. A person decides."
           },
           "total_minor": {
             "type": "integer",
@@ -83670,8 +83044,8 @@
           "look",
           "decide",
           "answer_soon",
-          "unmatched",
-          "stopped"
+          "waits_long",
+          "unmatched"
         ],
         "properties": {
           "answer_soon": {
@@ -83703,11 +83077,6 @@
             "format": "int64",
             "description": "Debts whose steps have come to one that needs a person. After a change of the rules it takes some minutes until this is true again."
           },
-          "stopped": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Billing runs that Harbor did not start or that paused by themselves, until a person decides."
-          },
           "unanswered": {
             "type": "integer",
             "format": "int64",
@@ -83717,6 +83086,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Payout lines and deposits that do not match."
+          },
+          "waits_long": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payers whose payment the provider did not try, and whom nobody has looked at for a week."
           },
           "write_offs": {
             "type": "integer",
@@ -84515,6 +83889,19 @@
           "version": {
             "type": "string",
             "description": "Sent back to say that the payer agreed to these words and no others."
+          }
+        }
+      },
+      "WorksAgain": {
+        "type": "object",
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The paused billing runs that go on at once, of those that `listRunsToGoOn` names. The others wait until somebody lets them."
           }
         }
       }

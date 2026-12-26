@@ -1281,6 +1281,37 @@ async fn members_are_told_the_billing_day_and_not_charged_before_it(pool: PgPool
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_provider_that_refuses_the_club_stops_the_run_until_a_person_says_it_works_again(pool: PgPool) {
+    let w = world(app(pool), &["good"; 3]).await;
+    on_and_due(&w).await;
+    let refuse = "INSERT INTO billing.provider_refusal (id, provider_account_id, said) SELECT gen_random_uuid(), id, 'Invalid API Key' FROM billing.provider_account WHERE state = 'on'";
+    let again = async |runs: &[&Value]| {
+        let r = send(&w.desk, "POST", &format!("/v1/clubs/{}/billing/works-again", w.club), json!({ "runs": runs }), None).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    };
+    sql(&w, refuse).await;
+    work(&w).await;
+    let run = run_of(&w).await;
+    assert_eq!((run["state"].as_str(), run["cannot_charge"].is_string()), (Some("ready"), true), "{run}");
+    assert_eq!(run["stopped"], run["cannot_charge"], "{run}");
+    nobody_billed(&w).await;
+
+    // It is refused again while the run is billing. Only what stopped it is said, and once.
+    again(&[]).await;
+    sql(&w, "UPDATE billing.run SET stopped = NULL, told_at = NULL, state = 'paused', refused = true, failure = 'Refused', started_at = now(), started_by = '{\"kind\": \"harbor\", \"name\": \"Harbor\"}'").await;
+    sql(&w, refuse).await;
+    work(&w).await;
+    assert_eq!(w.number("SELECT count(*) FROM billing.run WHERE club_id = $1 AND refused AND state = 'paused' AND told_at IS NULL").await, 1);
+    assert_eq!(w.get(&format!("/v1/billing?club_id={}", w.club)).await["stopped"], json!(1));
+    nobody_billed(&w).await;
+    again(&[&run["id"]]).await;
+    work(&w).await;
+    all_once(&w).await;
+    let run = run_of(&w).await;
+    assert_eq!((&run["started_by"], &run["refused"]), (&json!("Harbor"), &json!(false)), "{run}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_tax_rate_with_a_digit_too_many_stops_the_run(pool: PgPool) {
     let w = world(app(pool), &["good"; 3]).await;
     w.set(json!({ "tax_category": { "code": "sales", "name": "Sales tax" } })).await;

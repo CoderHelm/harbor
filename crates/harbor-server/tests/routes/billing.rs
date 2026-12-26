@@ -82,6 +82,8 @@ pub fn routes() -> Vec<Route> {
         ("decideBillingByItself", person(Bills(Named)), json!({ "bills": true })),
         ("pauseBillingByItself", Bills(Named), json!({ "action": "pause" })),
         ("changeBillingSettings", person(May("settings.manage", Named)), none()),
+        ("listRunsToGoOn", Bills(Named), none()),
+        ("chargeAgain", person(Bills(Named)), none()),
         // Its other parts are open to a key as well.
         ("setBillingPart", person(May("settings.manage", Named)), json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } })),
     ]

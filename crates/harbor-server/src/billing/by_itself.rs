@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use super::owed::month_of;
 use super::payments::{may_charge, paid_there};
+use super::refusals;
 use super::runs::{self, NewItem, NewMonth, NewPayers, Planned};
 use super::settings::{self, Club};
 use super::slips::{NOTE, SLIPS};
@@ -427,7 +428,7 @@ pub async fn look(app: &App) -> Result<()> {
         "WITH found AS (
            SELECT r.id, c.name, o.n FROM billing.run r JOIN platform.club c ON c.id = r.club_id
            CROSS JOIN LATERAL (SELECT count(*) AS n FROM billing.run_item i WHERE i.run_id = r.id AND (i.tries > 0 AND (i.state = 'held' OR i.held_back) OR i.state = 'held' AND i.odd && {SLIPS})) o
-           WHERE r.by_itself AND r.told_at IS NULL AND (r.state = 'paused' AND r.failure IS NOT NULL OR r.state = 'done' AND r.rest_of IS NULL AND r.finished_at > now() - interval '2 days' AND o.n > 0))
+           WHERE r.by_itself AND r.told_at IS NULL AND (r.state = 'paused' AND r.failure IS NOT NULL AND NOT r.refused OR r.state = 'done' AND r.rest_of IS NULL AND r.finished_at > now() - interval '2 days' AND o.n > 0))
          UPDATE billing.run r SET told_at = now() FROM found f WHERE r.id = f.id AND r.told_at IS NULL RETURNING r.id, f.name, r.period_start, r.state, f.n"
     );
     let told: Vec<(Uuid, String, NaiveDate, String, i64)> = sqlx::query_as(crate::db::fixed(sql)).fetch_all(&app.pool).await?;
@@ -713,7 +714,9 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
     if sums.unexplained > 0 {
         why.push(format!("For {} no reason explains the difference to last month.", many(sums.unexplained, "payer")));
     }
-    if sums.no_provider > 0 {
+    if let Some(no) = refusals::no_way(app, tx, run.id).await? {
+        why.push(no);
+    } else if sums.no_provider > 0 {
         why.push(format!("{} pay by card or bank account, and no payment provider is switched on.", many(sums.no_provider, "payer")));
     }
     let far = if run.rest_of.is_none() { sums.far(plan.limit_percent) } else { 0 };

@@ -1112,48 +1112,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/billing/runs/{id}/items/{item}/confirm": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Say that an amount far above the usual one is right. The run then goes on and bills this payer, and Harbor does not ask about the same
-         *     price again. A higher one is asked about anew. Only a person who signed in within the last ten minutes can do this.
-         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
-         */
-        post: operations["confirmBillingRunItem"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/runs/{id}/prices": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Say whether a price of a plan or of an extra that is far above what it cost before is right. One answer holds for everybody who pays exactly
-         *     this price at the club. After a yes the run goes on and bills them. Only a person who signed in within the last ten minutes can do this.
-         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
-         */
-        post: operations["answerBillingRunPrice"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/billing/setups/{id}": {
         parameters: {
             query?: never;
@@ -1625,27 +1583,25 @@ export interface paths {
         patch: operations["changeBillingSettings"];
         trace?: never;
     };
-    "/v1/clubs/{id}/billing/by-itself": {
+    "/v1/clubs/{id}/billing/works-again": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Whether Harbor bills this club by itself, and when it does so next. */
-        get: operations["readBillingByItself"];
         /**
-         * Decide whether Harbor bills this club every month by itself, on which day, and when it has to ask. Needs a person who signed in
-         *     within the last ten minutes, and `If-Match` with the version you read, which is 0 before anybody has decided.
+         * List the billing runs that stand still only because the payment provider refused this club's key, at every club with the same key
+         *     where you may bill. A run that somebody paused, or that met other trouble too, is not among them.
+         */
+        get: operations["listRunsToGoOn"];
+        put?: never;
+        /**
+         * Says that the payment provider accepts the club again, so that Harbor charges as before. The billing runs that are named go on in
+         *     the same step, each payer is charged once, and every other run waits. Only a person who signed in just now can say it.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
-        put: operations["decideBillingByItself"];
-        /**
-         * Pause the billing that starts by itself, or let it go on. While it is paused Harbor starts no run for this club. A run that has
-         *     started is paused on its own.
-         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
-         */
-        post: operations["pauseBillingByItself"];
+        post: operations["chargeAgain"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4782,7 +4738,7 @@ export interface paths {
         get: operations["previewUndo"];
         put?: never;
         /**
-         * Undo a change that has not taken effect yet, one made today, or a price or extra that is on no bill yet. Needs `If-Match` with the membership's version. Only a person can change who pays.
+         * Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can change who pays.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["undoMembershipChange"];
@@ -9244,24 +9200,6 @@ export interface components {
         AllHours: {
             hours: components["schemas"]["Hours"][];
         };
-        AmountConfirmed: {
-            /** Format: date-time */
-            confirmed_at: string;
-            confirmed_by?: string | null;
-            /** Format: uuid */
-            id: string;
-        };
-        AnswerPrice: {
-            /**
-             * Format: uuid
-             * @description The `about_id` of the question.
-             */
-            about_id: string;
-            /** @description False when the price is wrong. Its members are then billed once it is corrected. */
-            is_right: boolean;
-            /** Format: int64 */
-            price_minor: number;
-        };
         AnswerRow: {
             label: string;
             type: string;
@@ -9688,53 +9626,7 @@ export interface components {
             /** @description `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`. */
             way_to_pay: string;
         };
-        /** @description What a club decided about the run that starts by itself, and what comes next. */
-        BillingByItself: {
-            /** @description None until somebody has decided. */
-            bills?: boolean | null;
-            /** Format: uuid */
-            club_id: string;
-            /**
-             * Format: int32
-             * @description The day of the month, on the club's own clock.
-             */
-            day: number;
-            /** Format: date-time */
-            decided_at?: string | null;
-            decided_by?: string | null;
-            /**
-             * Format: int32
-             * @description The hour of that day, from 0 to 23.
-             */
-            hour: number;
-            /**
-             * Format: int32
-             * @description So far above last month, in percent, a run waits for a person.
-             */
-            limit_percent: number;
-            /**
-             * Format: date
-             * @description The first day of the month that is billed next, and when. It says what would come when nobody has decided.
-             */
-            month: string;
-            /** Format: date-time */
-            next_at: string;
-            /**
-             * @description Why Harbor starts no run here: `other_system` when another system charges the members, or `first_run` when the first run
-             *     since the club moved is still to be made by a person.
-             */
-            not_yet?: string | null;
-            /** Format: date-time */
-            paused_at?: string | null;
-            paused_by?: string | null;
-            /** @description Why, when Harbor paused it. */
-            paused_why?: string | null;
-            /** Format: int32 */
-            version: number;
-        };
         BillingOverview: components["schemas"]["Waits"] & {
-            /** @description What the club decided about the run that starts by itself. */
-            by_itself: components["schemas"]["BillingByItself"];
             currency: string;
             has_provider: boolean;
             /** @description Whoever a run left out because something went wrong, until they are billed or owe nothing for these days. */
@@ -9772,6 +9664,11 @@ export interface components {
             /** @description By the words on the lines, without tax. All corrections are together under `Corrections`. */
             by_line: components["schemas"]["Tally"][];
             by_state: components["schemas"]["Tally"][];
+            /**
+             * @description Why it cannot be started or go on as things are, such as a payment provider that refuses the club. To let a paused run go on
+             *     is to say that the provider accepts the club again.
+             */
+            cannot_charge?: string | null;
             corrections: components["schemas"]["RunCorrections"];
             /** Format: int64 */
             net_minor: number;
@@ -9781,8 +9678,8 @@ export interface components {
              * @description What the same payers owed last month, without tax.
              */
             previous_minor: number;
-            /** @description Prices of a plan or an extra far above what it cost before. `answerBillingRunPrice` answers one for everybody who pays it. */
-            prices: components["schemas"]["PriceQuestion"][];
+            /** @description Whether it only stands still because the provider refused the club. `chargeAgain` lets such runs go on together. */
+            refused: boolean;
             /** Format: int64 */
             tax_minor: number;
         };
@@ -9892,10 +9789,6 @@ export interface components {
             /** Format: int32 */
             minutes: number;
             starts_local: string;
-        };
-        ByItselfAction: {
-            /** @description `pause` or `go_on`. Only a person who signed in within the last ten minutes lets it go on. */
-            action: string;
         };
         CallOffMessageText: {
             /** Format: uuid */
@@ -10329,7 +10222,7 @@ export interface components {
             late: number;
             /** @description Whoever a run left out because something went wrong, until they are billed or owe nothing for these days. */
             left_out: components["schemas"]["LeftOutOfRun"][];
-            /** @description What the club has not set up yet: `provider`, `address`, or `by_itself` when nobody has decided whether Harbor bills it by itself. */
+            /** @description What the club has not set up yet: `provider` or `address`. */
             missing: string[];
             run?: components["schemas"]["RunRow"] | null;
             /**
@@ -10373,7 +10266,7 @@ export interface components {
              * @description Payments somebody should look at.
              */
             look: number;
-            /** @description What the club has not set up yet: `provider`, `address`, or `by_itself` when nobody has decided whether Harbor bills it by itself. */
+            /** @description What the club has not set up yet: `provider` or `address`. */
             missing: string[];
             name: string;
             /**
@@ -10382,11 +10275,6 @@ export interface components {
              */
             needs_person: number;
             run?: components["schemas"]["RunRow"] | null;
-            /**
-             * Format: int64
-             * @description Billing runs that Harbor did not start or that paused by themselves, until a person decides.
-             */
-            stopped: number;
             /**
              * Format: int64
              * @description Cash, checks and wires that are in no deposit, and what they come to.
@@ -10406,9 +10294,14 @@ export interface components {
             unmatched: number;
             /**
              * Format: int64
-             * @description Everything that waits for somebody: the next eight numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days.
+             * @description Everything that waits for somebody: the next seven numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days.
              */
             waits: number;
+            /**
+             * Format: int64
+             * @description Payers whose payment the provider did not try, and whom nobody has looked at for a week.
+             */
+            waits_long: number;
             /** Format: int64 */
             write_offs: number;
         };
@@ -10662,22 +10555,10 @@ export interface components {
         };
         Confirm: {
             /**
-             * @description Whether Harbor bills the club by itself from its second run on. The first one is started by a person. Left out, nothing is
-             *     decided. It counts when the whole club moved, and takes `settings.manage`.
-             */
-            bills_by_itself?: boolean | null;
-            /**
              * Format: int64
              * @description How many payers are on the list you worked through. Harbor refuses when its list has another number.
              */
             payers: number;
-        };
-        ConfirmAmount: {
-            /**
-             * Format: int64
-             * @description The amount with tax that you saw, so nobody confirms another one.
-             */
-            total_minor: number;
         };
         ConnectionTest: {
             /** @description `works`, `refused` or `unknown`. None while the provider has not answered. */
@@ -11535,33 +11416,14 @@ export interface components {
         Decide: {
             /**
              * @description `allow` to charge this way to pay again. For a payment the provider could not collect at first,
-             *     `collected` when it did after all, or `not_collected` when it will not try again.
+             *     `collected` when it did after all, or `not_collected` when it will not try again. For one that is `refused`, `again` to charge
+             *     it now, or `ask_for_card` when another way to pay is needed. Then the bill is a debt from today.
              */
             action: string;
             /** @description For `not_collected` within ten days: the provider said that it will not try again. */
             provider_says_final?: boolean;
             /** @description For `allow` after the payer had taken the permission back: how and when they agreed again. */
             reason: string;
-        };
-        /** @description Only the fields you send are changed. */
-        DecideByItself: {
-            /** @description Whether Harbor bills this club every month and charges what is stored, without anybody starting it. */
-            bills?: boolean | null;
-            /**
-             * Format: int32
-             * @description From 1 to 28.
-             */
-            day?: number | null;
-            /**
-             * Format: int32
-             * @description From 0 to 23.
-             */
-            hour?: number | null;
-            /**
-             * Format: int32
-             * @description From 1 to 1000.
-             */
-            limit_percent?: number | null;
         };
         /** @description What the files do not say. */
         Defaults: {
@@ -12298,7 +12160,10 @@ export interface components {
             cause: string;
             /** Format: uuid */
             club_id: string;
-            /** @description The provider's own code, or the same as `cause` without `billing.read` at the club. */
+            /**
+             * @description The provider's own code, or the same as `cause` without `billing.read` at the club. For `refused`, it is `kind_off` when
+             *     the club's account does not take this kind of payment or card, and `refused` otherwise.
+             */
             code: string;
             /**
              * Format: date-time
@@ -12310,7 +12175,10 @@ export interface components {
             happened_at: string;
             /** @description Whether charging by itself is held back until somebody decides. */
             held: boolean;
-            /** @description `declined`, `returned`, `inquiry`, `fraud_report`, `incoming`, `dispute`, or `news` for something the provider said that Harbor could not act on. */
+            /**
+             * @description `declined`, `returned`, `inquiry`, `fraud_report`, `incoming`, `dispute`, `news` for something the provider said that Harbor could not act on,
+             *     or `refused` when the provider did not even ask the bank.
+             */
             kind: string;
             method?: string | null;
             /**
@@ -12325,10 +12193,14 @@ export interface components {
             payment_id: string;
             /** Format: uuid */
             person_id?: string | null;
+            /** @description For `refused`: what the provider said, with `billing.read` at the club. */
+            said?: string | null;
             /** @description Whether the bank waits for an answer. Without `answer_by`, the provider has not said until when. */
             to_answer: boolean;
             /** @description What the payer can be told. */
             to_say: string;
+            /** @description Whether the provider did not try it, and nobody has looked at it for a week. */
+            waits_long: boolean;
         };
         Family: {
             blocks: components["schemas"]["Block"][];
@@ -13429,11 +13301,6 @@ export interface components {
              */
             years: number;
         };
-        /**
-         * @description What an amount that is asked about is for.
-         * @enum {string}
-         */
-        Kind: "plan" | "extra" | "fee" | "corrected";
         KindChoice: {
             /** Format: int32 */
             ahead?: number | null;
@@ -16634,6 +16501,32 @@ export interface components {
             made: string[];
             pattern?: components["schemas"]["Pattern"] | null;
         };
+        /** @description A run that stands still only because the provider refused its club. */
+        PausedRun: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date */
+            month: string;
+            /**
+             * Format: int64
+             * @description Who is still to be billed or charged.
+             */
+            payers: number;
+            /** Format: uuid */
+            run_id: string;
+            sums: components["schemas"]["Sum"][];
+        };
+        /** @description What goes on when the provider accepts the club's key again, as far as you may bill there. */
+        PausedRuns: {
+            /** Format: int64 */
+            clubs: number;
+            /** Format: int64 */
+            payers: number;
+            runs: components["schemas"]["PausedRun"][];
+            /** @description One sum for each currency. */
+            sums: components["schemas"]["Sum"][];
+        };
         PayLinkMade: {
             /**
              * Format: int64
@@ -17172,35 +17065,6 @@ export interface components {
             language: string;
             text?: components["schemas"]["MessageText"] | null;
         };
-        /** @description The price of a plan or of an extra that is far above what it cost before. One answer holds for everybody who pays it. */
-        PriceQuestion: {
-            /**
-             * Format: uuid
-             * @description The plan, or the extra by its name and how often it is paid.
-             */
-            about_id: string;
-            /** Format: date-time */
-            changed_at?: string | null;
-            changed_by?: string | null;
-            /** Format: date */
-            first_day?: string | null;
-            kind: string;
-            /**
-             * Format: int64
-             * @description How many memberships of this run have it.
-             */
-            members: number;
-            name: string;
-            /** Format: int64 */
-            price_minor: number;
-            /**
-             * Format: int64
-             * @description What it cost before.
-             */
-            was_minor?: number | null;
-            /** @description Who said that it is wrong. Its members are billed once it is corrected. */
-            wrong_by?: string | null;
-        };
         PriceReason: {
             code: string;
             /** @description A membership at no cost, which someone has to approve. */
@@ -17380,6 +17244,7 @@ export interface components {
             looked_at?: string | null;
             name?: string | null;
             provider: string;
+            refused?: components["schemas"]["RefusedConnection"] | null;
             settings: {
                 [key: string]: string;
             };
@@ -17685,52 +17550,6 @@ export interface components {
             /** @description Worth a look before saving. None of these stop it. */
             warnings: string[];
         };
-        /** @description The price of a plan or of an extra that is far above what it cost before, or above what this person paid. */
-        RaisedPrice: {
-            /**
-             * Format: uuid
-             * @description The plan, or the extra by its name and how often it is paid.
-             */
-            about_id: string;
-            /** Format: date-time */
-            changed_at?: string | null;
-            /** @description Who changed it. None when it is from the day they joined. */
-            changed_by?: string | null;
-            /** @description One answer holds for everybody who pays this price. */
-            for_all: boolean;
-            /**
-             * Format: date
-             * @description The first day of the price.
-             */
-            from?: string | null;
-            kind: components["schemas"]["Kind"];
-            /**
-             * Format: uuid
-             * @description For a fee of somebody without one, the person.
-             */
-            membership_id: string;
-            name: string;
-            /**
-             * Format: uuid
-             * @description The membership, the extra of this one membership, or the person with the fee.
-             */
-            own_id: string;
-            /**
-             * Format: int64
-             * @description The price for a whole period.
-             */
-            price_minor: number;
-            /**
-             * Format: int64
-             * @description What it cost others before.
-             */
-            usual_minor?: number | null;
-            /**
-             * Format: int64
-             * @description What they were last billed at.
-             */
-            was_minor?: number | null;
-        };
         Rate: {
             activity?: string | null;
             /** Format: uuid */
@@ -17969,6 +17788,17 @@ export interface components {
             rows: number;
             /** @description Some of the values that are wrong, when the rows differ. */
             values: string[];
+        };
+        /** @description An account that the provider refuses, for whoever sees the settings. */
+        RefusedConnection: {
+            /** @description Other clubs that use the same key and wait as well, as far as you may see them. */
+            other_clubs: string[];
+            /** @description The provider's own words. */
+            said: string;
+            /** Format: date-time */
+            since: string;
+            /** @description What it means for the club. */
+            text: string;
         };
         Region: {
             /**
@@ -18952,10 +18782,6 @@ export interface components {
             /** Format: uuid */
             account_id: string;
             changes: components["schemas"]["BillChange"][];
-            /** Format: date-time */
-            confirmed_at?: string | null;
-            /** @description Who said that the amount is right, when it was far above the usual one. */
-            confirmed_by?: string | null;
             /**
              * Format: int64
              * @description What goes back as account credit, because corrections come to more than the bill.
@@ -18983,8 +18809,6 @@ export interface components {
             person_id?: string | null;
             /** Format: int64 */
             previous_minor: number;
-            /** @description Prices that are far above what they were or what the plan costs. */
-            raised: components["schemas"]["RaisedPrice"][];
             state: string;
             /** Format: int64 */
             tax_minor: number;
@@ -19024,22 +18848,14 @@ export interface components {
         };
         RunRow: {
             approved_by?: string | null;
-            /** @description Harbor made it, and starts it at `due_at` when nothing speaks against it. */
-            by_itself: boolean;
             club: string;
             /** Format: uuid */
             club_id: string;
             /** Format: date-time */
             created_at: string;
             currency: string;
-            /** @description Who decided that Harbor bills this club by itself, when Harbor started it. */
-            decided_by?: string | null;
-            /** Format: date-time */
-            due_at?: string | null;
             /** @description What went wrong. While it is `running`, Harbor tries again by itself. */
             failure?: string | null;
-            /** @description Harbor started it, and it came to far less than last month. */
-            far_below?: string | null;
             /** Format: date-time */
             finished_at?: string | null;
             /** @description It is billing the first group, and pauses after them. */
@@ -19063,18 +18879,11 @@ export interface components {
             period_start: string;
             /** Format: date-time */
             previewed_at?: string | null;
-            /**
-             * Format: uuid
-             * @description The run whose payers it bills, because they were set aside then.
-             */
-            rest_of?: string | null;
             /** Format: date-time */
             started_at?: string | null;
             started_by?: string | null;
             /** @description `previewing`, `ready`, `running`, `paused`, `done`, `dropped` or `failed`. */
             state: string;
-            /** @description Why Harbor did not start it at its hour, a line for each reason. A person decides. */
-            stopped?: string | null;
             /** Format: int64 */
             total_minor: number;
             /** Format: int32 */
@@ -20958,11 +20767,6 @@ export interface components {
             needs_person: number;
             /**
              * Format: int64
-             * @description Billing runs that Harbor did not start or that paused by themselves, until a person decides.
-             */
-            stopped: number;
-            /**
-             * Format: int64
              * @description Payments and refunds the provider has not answered for.
              */
             unanswered: number;
@@ -20971,6 +20775,11 @@ export interface components {
              * @description Payout lines and deposits that do not match.
              */
             unmatched: number;
+            /**
+             * Format: int64
+             * @description Payers whose payment the provider did not try, and whom nobody has looked at for a week.
+             */
+            waits_long: number;
             /** Format: int64 */
             write_offs: number;
         };
@@ -21216,6 +21025,10 @@ export interface components {
             text: string;
             /** @description Sent back to say that the payer agreed to these words and no others. */
             version: string;
+        };
+        WorksAgain: {
+            /** @description The paused billing runs that go on at once, of those that `listRunsToGoOn` names. The others wait until somebody lets them. */
+            runs?: string[];
         };
     };
     responses: never;
@@ -23735,6 +23548,8 @@ export interface operations {
                 payment_id?: string;
                 /** @description Only the ones that wait for a person. */
                 held?: boolean;
+                /** @description Only the ones that the provider did not try and that nobody has looked at for a week. */
+                waits_long?: boolean;
             };
             header?: never;
             path?: never;
@@ -24870,8 +24685,6 @@ export interface operations {
                 change?: string;
                 /** @description Something odd, as in `odd`. `any` for all of them. */
                 odd?: string;
-                /** @description Those with a price that is asked about, by the `about_id` of the question. */
-                about?: string;
                 /** @description Words on a line, as in `by_line`. */
                 line?: string;
                 search?: string;
@@ -24906,131 +24719,6 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    confirmBillingRunItem: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                item: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConfirmAmount"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AmountConfirmed"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description It does not fit with how things are now */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    answerBillingRunPrice: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AnswerPrice"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BillingRun"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description It does not fit with how things are now */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26844,7 +26532,7 @@ export interface operations {
             };
         };
     };
-    readBillingByItself: {
+    listRunsToGoOn: {
         parameters: {
             query?: never;
             header?: never;
@@ -26861,7 +26549,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BillingByItself"];
+                    "application/json": components["schemas"]["PausedRuns"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -26882,91 +26570,9 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
         };
     };
-    decideBillingByItself: {
-        parameters: {
-            query?: never;
-            header: {
-                "If-Match": string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DecideByItself"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BillingByItself"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description It does not fit with how things are now */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Somebody changed it since you read it. Read it again */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    pauseBillingByItself: {
+    chargeAgain: {
         parameters: {
             query?: never;
             header?: never;
@@ -26977,7 +26583,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ByItselfAction"];
+                "application/json": components["schemas"]["WorksAgain"];
             };
         };
         responses: {
@@ -26987,7 +26593,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BillingByItself"];
+                    "application/json": components["schemas"]["BillingSettings"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -27010,15 +26616,6 @@ export interface operations {
             };
             /** @description It does not fit with how things are now */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
                 headers: {
                     [name: string]: unknown;
                 };

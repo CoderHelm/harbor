@@ -737,7 +737,7 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .execute(&mut **tx)
         .await?;
     }
-    let run = runs::one(tx, id).await?;
+    let run = runs::one(&app, tx, id).await?;
     let answer = Answer::new(StatusCode::OK, run.row.version, &run)?;
     let answer = change.finish(&app, answer).await?;
     if goes_on {

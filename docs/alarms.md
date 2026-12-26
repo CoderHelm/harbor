@@ -124,6 +124,7 @@ Harbor looks for work that should be done once an hour and writes down what is n
 | `billing_stopped` | A monthly run did not start by itself, or paused, or another one stands in its way, or it has not moved for two hours. The line names the club and the month | Open the run under **Billing**. It says why. Put right what it names or start it yourself. If it stands still without a reason, look at the log of `worker` |
 | `billing_waits` | A monthly run waits for approval, asks whether a price far above the usual is right, or left out some payers | Open **Billing**. Approve the run, answer the question, or look at the payers under **Needs attention** |
 | `billing_below` | A monthly run came to far less than the month before | Open the run under **Billing**. It names the reasons. See whether anybody is missing |
+| `charging_refused` | The payment provider does not accept the key of so many clubs, and nobody there is charged | Put the key right, test it in **Billing setup**, **Payment provider**, and say there that it works again |
 | `memberships_late` | Memberships whose day has come were not changed | Search the log of `worker` for `could not be brought up to date` |
 | `zone_rules` | The program and its database do not agree on the clock of a club | [The clock of a club is not certain](updating.md#time-zones) |
 | `events_late` | Your other software has not heard of changes for two hours | Look at the log of `worker` |

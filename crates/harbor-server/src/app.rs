@@ -728,6 +728,7 @@ fn ledger_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::by_itself::read, billing::by_itself::set, billing::by_itself::act))
         .routes(routes!(billing::slips::confirm))
         .routes(routes!(billing::slips::answer))
+        .routes(routes!(billing::refusals::to_go_on, billing::refusals::works_again))
         .routes(routes!(billing::terminals::list, billing::terminals::add))
         .routes(routes!(billing::terminals::remove))
         .routes(routes!(billing::terminals::pay))
