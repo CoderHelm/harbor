@@ -390,7 +390,7 @@ pub(super) async fn heard(tx: &mut PgConnection, payment: Uuid, said: &Said) -> 
             Ok(())
         }
         // The provider refused to make a page. Asked for twice, the first answer may have given one.
-        Said::Refused { why } => {
+        Said::Refused { why, .. } => {
             let page: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.method_link WHERE payment_id = $1 AND page_ref IS NOT NULL)")
                 .bind(payment)
                 .fetch_one(&mut *tx)
