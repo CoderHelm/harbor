@@ -326,7 +326,7 @@ async fn refused_beside_a_closed_page(w: &World, cash: &Value) {
 async fn shown_as_paid_twice(w: &World, page: Uuid) {
     let told = w.get(&format!("/v1/payments/{page}")).await;
     assert_eq!((told["state"].as_str(), told["twice_minor"].as_i64()), (Some("paid"), Some(PRICE)));
-    assert!(told["look"].as_str().unwrap().contains("paid twice"));
+    assert!(told["look"].as_str().unwrap().starts_with("Paid twice: 129.00 USD is still on this account."));
     assert_eq!((w.owes(0).await, w.credit(0).await.abs()), (0, PRICE));
     assert_eq!(w.number("SELECT count(*) FROM platform.audit_log WHERE action = 'payment.taken_beside' AND after ->> 'club_id' = $1::text").await, 1);
     w.sound().await;
