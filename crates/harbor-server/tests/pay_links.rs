@@ -993,10 +993,29 @@ async fn a_page_paid_after_other_money_came_is_shown_although_more_is_owed(pool:
 async fn page_open_at(app: &App, name: &str) -> (World, String, Uuid) {
     let w = club(app.clone(), name, &["declined", ""]).await;
     w.billed().await;
-    let secret = link(&w).await;
-    assert_eq!(on_page(&w, "open", &secret).await["state"], "ready");
-    let (page, ..) = w.last(0).await;
+    let (secret, page) = opened(&w).await;
     (w, secret, page)
+}
+
+async fn opened(w: &World) -> (String, Uuid) {
+    let secret = link(w).await;
+    assert_eq!(on_page(w, "open", &secret).await["state"], "ready");
+    (secret, w.last(0).await.0)
+}
+
+/// Files from the old system of one of these clubs.
+async fn bring(w: &World, name: &str, files: &[(&str, String)]) {
+    let files: Vec<(&str, &str)> = files.iter().map(|(file, text)| (*file, text.as_str())).collect();
+    let done = harbor::imports::run_folder(&w.app, &common::folder(&files), name, false, &common::actor()).await.unwrap();
+    assert_eq!(done.state, "done", "{:?}", done.failure);
+}
+
+/// An invoice from before over 40.00: what is open of it, which is their balance as well, and when it is due.
+async fn old_invoice(w: &World, name: &str, open: &str, due: chrono::NaiveDate) {
+    let first = harbor::billing::settings::today("America/New_York") - chrono::Days::new(40);
+    let balance = format!("id,person_id,club_id,amount,currency,as_of\nB1,P{name}0,C{name},{open},USD,{first}\n");
+    let invoice = format!("id,payer_person_id,club_id,number,issued_on,due_on,amount,open,currency\nI1,P{name}0,C{name},2041,{first},{due},40.00,{open},USD\n");
+    bring(w, name, &[("balances", balance), ("invoices", invoice)]).await;
 }
 
 /// Since when a page is being closed, and since when the provider says that it is.
@@ -1040,10 +1059,21 @@ async fn whatever_leaves_less_to_pay_closes_the_page(pool: PgPool) {
         ("a write off", "settled"),
         ("in parts", "closing"),
         ("a balance that was brought over", "closing"),
+        ("an old invoice with less open", "closing"),
+        ("an old invoice that is due later", "settled"),
         ("one person", "settled"),
     ];
     for (n, (way, says)) in ways.into_iter().enumerate() {
-        let (w, secret, page) = page_open_at(&app, &format!("s{n}x")).await;
+        let name = format!("s{n}x");
+        let (w, mut secret, mut page) = page_open_at(&app, &name).await;
+        if way.starts_with("an old invoice") {
+            // It is on the page that is open now.
+            w.done("POST", &format!("/v1/invoices/{}/credit", the_bill(&w).await), json!({ "reason": "Not this month" })).await;
+            pay_links::follow(&common::program(&w.app).await).await.unwrap();
+            minutes_later(&w, 31).await;
+            old_invoice(&w, &name, "40.00", today).await;
+            (secret, page) = opened(&w).await;
+        }
         let (payer, bill) = (w.accounts[0], the_bill(&w).await);
         match way {
             "all of the bill" => drop(w.done("POST", &format!("/v1/invoices/{bill}/credit"), json!({ "reason": "Closed for the month" })).await),
@@ -1072,10 +1102,11 @@ async fn whatever_leaves_less_to_pay_closes_the_page(pool: PgPool) {
                 w.done("POST", &format!("/v1/invoices/{bill}/installments"), parts).await;
             }
             "a balance that was brought over" => {
-                let row = format!("id,person_id,club_id,amount,currency,as_of\nB1,Ps{n}x0,Cs{n}x,-20.00,USD,{today}\n");
-                let done = harbor::imports::run_folder(&app, &common::folder(&[("balances", &row)]), &format!("s{n}x"), false, &common::actor()).await.unwrap();
-                assert_eq!(done.state, "done", "{:?}", done.failure);
+                let row = format!("id,person_id,club_id,amount,currency,as_of\nB1,P{name}0,C{name},-20.00,USD,{today}\n");
+                bring(&w, &name, &[("balances", row)]).await;
             }
+            "an old invoice with less open" => old_invoice(&w, &name, "15.00", today).await,
+            "an old invoice that is due later" => old_invoice(&w, &name, "40.00", today + chrono::Days::new(20)).await,
             _ => {
                 // The other record of the same person has paid ahead.
                 let ahead = json!({ "account_id": w.accounts[1], "amount_minor": 3 * PRICE, "how": "cash", "more_than_owed": true });
