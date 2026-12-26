@@ -105,7 +105,8 @@ pub(crate) async fn put_right(pool: &PgPool, deadline: Option<Instant>) -> anyho
     if listed > 0 {
         tracing::info!(listed, "planned by other rules of a time zone, and moved to their hour now");
     }
-    while listed > 0 {
+    let mut more = listed > 0;
+    while more {
         if deadline.is_some_and(|d| Instant::now() > d) {
             return Ok(false);
         }
@@ -126,9 +127,7 @@ pub(crate) async fn put_right(pool: &PgPool, deadline: Option<Instant>) -> anyho
         portion = if began.elapsed() < QUICK { (portion * 2).min(AT_ONCE) } else { (portion / 4).max(1) };
         idle = if done == 0 { idle + 1 } else { 0 };
         // Somebody holds what is left. The regular work comes back to it.
-        if picked == 0 || idle == TURNS {
-            break;
-        }
+        more = picked > 0 && idle < TURNS;
     }
     // One line for each club, when nothing of it is left.
     sqlx::query(
@@ -215,8 +214,7 @@ pub async fn mended(State(app): State<App>, caller: Caller) -> Result<Json<Clock
     crate::updates::staff_only(&caller)?;
     let clubs = caller.clubs("settings.manage")?;
     // One that somebody moved, called off or let begin since is no longer in the way.
-    let rows = format!(
-        "WITH r AS (SELECT m.id, m.club_id, c.name AS club, m.kind, m.record_id,
+    let rows = "WITH r AS (SELECT m.id, m.club_id, c.name AS club, m.kind, m.record_id,
           coalesce((SELECT i.name FROM bookings.instructor_away w JOIN bookings.instructor i ON i.id = w.instructor_id WHERE m.kind = 'away' AND w.id = m.record_id), m.name) AS name,
           to_char(m.at_local, 'YYYY-MM-DD\"T\"HH24:MI') AS at_local, to_char(platform.local(m.was_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS without_local,
           m.state = 'stays' AS stays, m.made_at, m.was_at, m.coach_id, m.other_id,
@@ -227,8 +225,7 @@ pub async fn mended(State(app): State<App>, caller: Caller) -> Result<Json<Clock
           AND (m.state = 'moved' OR (m.was_at > now() AND CASE m.kind
             WHEN 'session' THEN EXISTS (SELECT 1 FROM bookings.session s WHERE s.id = m.record_id AND s.starts_at = m.was_at AND s.state <> 'cancelled')
             WHEN 'hold' THEN EXISTS (SELECT 1 FROM bookings.space_hold h WHERE h.id = m.record_id AND h.starts_at = m.was_at AND h.removed_at IS NULL)
-            ELSE true END)))"
-    );
+            ELSE true END)))";
     let mut tx = one_moment(&app.pool).await?;
     let (moved, stay) = sqlx::query_as(fixed(format!("{rows} SELECT count(*) FILTER (WHERE NOT stays), count(*) FILTER (WHERE stays) FROM r")))
         .bind(&clubs)
