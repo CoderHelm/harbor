@@ -29,7 +29,7 @@ The times suit a club that opens at 7:00. Move every line together if yours open
 | 06:15 | 15 min | **See that Harbor and the files agree.** Every row is accounted for and the money is the same on both sides. *Harbor ticks this one.* | | |
 | 06:30 | 5 min | **Switch the club.** One press. If it is stopped in the middle, nothing has changed and it can be pressed again. *Harbor ticks this one.* | | |
 | 06:35 | 5 min | **Look up three members at the desk.** One alone, one family, one who is frozen. | | |
-| 06:40 | 5 min | **Let one member in.** With the card they already have, on whatever opens your doors. | | |
+| 06:40 | 5 min | **Let one member in.** With the card they already have, at the front desk in Harbor and at your doors. | | |
 | 06:45 | 5 min | **Change one phone number.** And find the change on the member's page. | | |
 | 06:50 | 10 min | **Compare what three members owe.** The same as in your current system this morning. | | |
 | 07:00 | 5 min | **Open the doors.** The person who runs the move says so out loud. Until then your current system is still in charge. | | |

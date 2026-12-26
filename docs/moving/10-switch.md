@@ -20,7 +20,7 @@ Switch the club to Harbor with one press. You can [go back](going-back.md) until
 
 ![Before the switch: which readiness checks are still open, and what Harbor saw for each](../images/move-switch-light.webp)
 
-What opens your doors today has to go on working, because Harbor does not open them. [Find that out](questions.md#doors) before you choose a date.
+From here on your staff [let people in at the front desk](../desk/let-somebody-in.md) in Harbor. A door that opens by itself is a question of its own. [Settle it](questions.md#doors) before you choose a date.
 
 ## Stop the old billing, then let Harbor charge
 

@@ -9,7 +9,7 @@ export type Shows = { part?: (page: Page) => Locator; high?: number; /** How tal
 const cut = (shown: Element, high: number) => {
   const top = shown.getBoundingClientRect().top + scrollY;
   const ends = [...shown.querySelectorAll(":is(tr, li, dl > div, fieldset)")].map((e) => Math.ceil(e.getBoundingClientRect().bottom + scrollY - top)).filter((y) => y > high / 2 && y <= high);
-  return { top: Math.round(top), high: (ends.length ? Math.max(...ends) : high) + 16 };
+  return { top: Math.round(top), high: (ends.length ? Math.max(...ends) : high) + 8 };
 };
 
 /** Hides what lies over the page, or shows it again. The page allows no style element of a test. */

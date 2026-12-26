@@ -123,8 +123,7 @@ fn only_its_own(bucket: &str, kept: &str, team: uuid::Uuid) -> Value {
         "directory/public" | "reading/public" => format!("arn:aws:s3:::{bucket}/{kind}/{team}.json"),
         _ => format!("arn:aws:s3:::{bucket}/{kind}/{team}/*"),
     };
-    // The directory and the reader write these, and nobody else may answer for them. Each place stands here
-    // once, because AWS takes no policy of more than 2,048 characters.
+    // The directory and the reader write these, and nobody else may answer for them.
     let (answers, its): (Vec<&str>, Vec<&str>) = TEAM_KINDS
         .iter()
         .copied()
@@ -768,6 +767,15 @@ mod tests {
         ] });
         assert_eq!(keys(&event).unwrap(), ["jobs/1.json"]);
         assert!(keys(&json!({ "source": "aws.scheduler" })).unwrap().is_empty());
+    }
+
+    /// Kinds of one length share a place in the policy. A name as long as an id could fit where the id of another team stands.
+    #[test]
+    fn the_name_of_a_kind_is_shorter_than_the_id_of_a_team() {
+        let id = uuid::Uuid::nil().to_string().len();
+        for kind in TEAM_KINDS {
+            assert!(kind.len() < id, "{kind}");
+        }
     }
 
     #[test]

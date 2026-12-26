@@ -95,6 +95,20 @@ test("on a server with many teams a function reaches a team's files only by beco
   assert.deepEqual(door.Properties.PolicyDocument.Statement.map((s) => [s.Action, s.Resource]), [["sts:AssumeRole", { "Fn::GetAtt": ["TeamFilesRole", "Arn"] }]]);
 });
 
+// The policy put on for one team lets kinds of one length share a place, so the role itself has to name each kind.
+test("the role for a team's files names every kind of file in full, and nothing else", () => {
+  const list = readFileSync(new URL("../../crates/harbor-server/src/files.rs", import.meta.url), "utf8").match(/const TEAM_KINDS[^=]*= &\[([^\]]*)\]/)[1];
+  const kinds = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(kinds.length > 15);
+  const [read, write, kept, ...more] = t.Resources.TeamFilesRole.Properties.Policies[0].PolicyDocument.Statement;
+  assert.deepEqual([t.Resources.TeamFilesRole.Properties.Policies.length, more], [1, []]);
+  const places = (s) => [s.Resource].flat().map((r) => r["Fn::Sub"][0]).toSorted();
+  const every = (names) => names.map((k) => `arn:\${AWS::Partition}:s3:::harbor-\${Stage}-files-\${Own}/${k}/*`).toSorted();
+  assert.deepEqual(places(read), every(kinds));
+  assert.deepEqual(places(write), every(kinds.filter((k) => !/answers|public|incoming/.test(k))));
+  assert.deepEqual(places(kept), ["arn:${AWS::Partition}:s3:::harbor-${Stage}-kept-${Own}/kept/*"]);
+});
+
 test("what CloudFront keeps is kept for each address apart", () => {
   const many = where(t.Resources.Edge.Properties.DistributionConfig, "HoldsMany", "MakesDatabases", "HasHostname");
   assert.equal(many.DefaultCacheBehavior.CachePolicyId, "4135ea2d-6df8-44a3-9df3-4b5a84be39ad");
