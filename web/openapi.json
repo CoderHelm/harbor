@@ -36938,7 +36938,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Write out everything Harbor holds about one person, with their signed papers and files. It is ready some seconds\nlater, at the export it answers with.",
+        "summary": "Write out everything Harbor holds about one person, with their signed papers and files. Nothing about anybody else\nis in it. It is ready some seconds later, at the export it answers with.",
         "operationId": "exportPerson",
         "parameters": [
           {
@@ -36951,6 +36951,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CopyFor"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "description": "Accepted, and still to be done",
@@ -37010,23 +37026,7 @@
           {
             "secret_key": []
           }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/CopyFor"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/v1/people/{id}/export/texts": {
@@ -39976,7 +39976,7 @@
         "tags": [
           "Privacy"
         ],
-        "summary": "Requests about personal data. The one that is due first comes first.",
+        "summary": "Requests about personal data, 100 at a time. The one that is due first comes first.",
         "operationId": "listPrivacyRequests",
         "parameters": [
           {
@@ -39991,6 +39991,7 @@
           {
             "name": "search",
             "in": "query",
+            "description": "Part of the name of the person, or of whoever wrote.",
             "required": false,
             "schema": {
               "type": "string"
@@ -39999,6 +40000,7 @@
           {
             "name": "kind",
             "in": "query",
+            "description": "One kind only.",
             "required": false,
             "schema": {
               "type": "string"
@@ -40007,9 +40009,12 @@
           {
             "name": "skip",
             "in": "query",
+            "description": "How many to pass over. A page has 100.",
             "required": false,
             "schema": {
-              "type": "integer"
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
             }
           }
         ],
@@ -73803,6 +73808,13 @@
             "format": "uuid",
             "description": "The signed copy, once it is signed."
           },
+          "health_words": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to agree to before an answer about health is kept. Empty when nothing about health is asked."
+          },
           "newer_since": {
             "type": [
               "string",
@@ -73839,13 +73851,6 @@
           },
           "title": {
             "type": "string"
-          },
-          "health_words": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "What to agree to before an answer about health is kept. Empty when nothing about health is asked."
           }
         }
       },
@@ -75187,7 +75192,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When something last went, and how much."
+            "description": "When something last went, and how much on that day."
           },
           "last_went": {
             "type": [
@@ -83865,6 +83870,10 @@
             },
             "description": "The signature as it was drawn: lines of points from 0 to 1. Empty when they typed it."
           },
+          "health_agreed": {
+            "type": "boolean",
+            "description": "They agree that the club keeps the answers about health. Needed as soon as one of those is answered."
+          },
           "may_sign": {
             "type": "boolean",
             "description": "Signing for a child, they said that they are its parent or guardian."
@@ -83884,10 +83893,6 @@
           "text_sha256": {
             "type": "string",
             "description": "From the paper that was read."
-          },
-          "health_agreed": {
-            "type": "boolean",
-            "description": "They agree that the club keeps the answers about health. Needed as soon as one of those is answered."
           }
         }
       },

@@ -6823,8 +6823,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Write out everything Harbor holds about one person, with their signed papers and files. It is ready some seconds
-         *     later, at the export it answers with.
+         * Write out everything Harbor holds about one person, with their signed papers and files. Nothing about anybody else
+         *     is in it. It is ready some seconds later, at the export it answers with.
          */
         post: operations["exportPerson"];
         delete?: never;
@@ -7357,7 +7357,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Requests about personal data. The one that is due first comes first. */
+        /** Requests about personal data, 100 at a time. The one that is due first comes first. */
         get: operations["listPrivacyRequests"];
         put?: never;
         /** Write down a request that came by email, by letter, by phone or at the desk. */
@@ -17105,6 +17105,8 @@ export interface components {
              * @description The signed copy, once it is signed.
              */
             document_id?: string | null;
+            /** @description What to agree to before an answer about health is kept. Empty when nothing about health is asked. */
+            health_words?: string | null;
             /**
              * Format: date
              * @description Since this day the club uses a newer text for whoever is asked now. This page keeps the one it was made for.
@@ -17122,8 +17124,6 @@ export interface components {
             /** @description Send it back with the signature, to prove this is the text that was read. */
             text_sha256: string;
             title: string;
-            /** @description What to agree to before an answer about health is kept. Empty when nothing about health is asked. */
-            health_words?: string | null;
         };
         Papers: {
             attachments: components["schemas"]["Attachment"][];
@@ -17569,7 +17569,7 @@ export interface components {
             kind: string;
             /**
              * Format: date-time
-             * @description When something last went, and how much.
+             * @description When something last went, and how much on that day.
              */
             last_ran_at?: string | null;
             /** Format: int64 */
@@ -20548,6 +20548,8 @@ export interface components {
             answers?: Record<string, never>;
             /** @description The signature as it was drawn: lines of points from 0 to 1. Empty when they typed it. */
             drawn?: number[][][] | null;
+            /** @description They agree that the club keeps the answers about health. Needed as soon as one of those is answered. */
+            health_agreed?: boolean;
             /** @description Signing for a child, they said that they are its parent or guardian. */
             may_sign?: boolean;
             /** @description The signer's name, as they write it. */
@@ -20558,8 +20560,6 @@ export interface components {
             template_version_id: string;
             /** @description From the paper that was read. */
             text_sha256: string;
-            /** @description They agree that the club keeps the answers about health. Needed as soon as one of those is answered. */
-            health_agreed?: boolean;
         };
         /** @description When a sign-in was last used and where, for the member to look at. */
         SignedIn: {
@@ -48128,8 +48128,11 @@ export interface operations {
             query?: {
                 /** @description `open` or `closed`. Leave out for `open`. */
                 state?: string;
+                /** @description Part of the name of the person, or of whoever wrote. */
                 search?: string;
+                /** @description One kind only. */
                 kind?: string;
+                /** @description How many to pass over. A page has 100. */
                 skip?: number;
             };
             header?: never;
