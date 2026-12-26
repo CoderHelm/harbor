@@ -898,6 +898,7 @@ export interface paths {
         /**
          * Say that an amount far above the usual one is right. The run then goes on and bills this payer, and Harbor does not ask about the same
          *     price again. A higher one is asked about anew. Only a person who signed in within the last ten minutes can do this.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["confirmBillingRunItem"];
         delete?: never;
@@ -916,8 +917,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Say whether a price of a plan that is far above what it cost before is right. One answer holds for everybody who pays exactly
+         * Say whether a price of a plan or of an extra that is far above what it cost before is right. One answer holds for everybody who pays exactly
          *     this price at the club. After a yes the run goes on and bills them. Only a person who signed in within the last ten minutes can do this.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["answerBillingRunPrice"];
         delete?: never;
@@ -3272,7 +3274,7 @@ export interface paths {
         get: operations["previewUndo"];
         put?: never;
         /**
-         * Undo a change that has not taken effect yet, one made today, or a price that is on no bill yet. Needs `If-Match` with the membership's version. Only a person can change who pays.
+         * Undo a change that has not taken effect yet, one made today, or a price or extra that is on no bill yet. Needs `If-Match` with the membership's version. Only a person can change who pays.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["undoMembershipChange"];
@@ -6490,10 +6492,13 @@ export interface components {
             id: string;
         };
         AnswerPrice: {
+            /**
+             * Format: uuid
+             * @description The `about_id` of the question.
+             */
+            about_id: string;
             /** @description False when the price is wrong. Its members are then billed once it is corrected. */
             is_right: boolean;
-            /** Format: uuid */
-            plan_id: string;
             /** Format: int64 */
             price_minor: number;
         };
@@ -6896,7 +6901,7 @@ export interface components {
              * @description What the same payers owed last month, without tax.
              */
             previous_minor: number;
-            /** @description Prices of a plan far above what it cost before. `answerBillingRunPrice` answers one for everybody who pays it. */
+            /** @description Prices of a plan or an extra far above what it cost before. `answerBillingRunPrice` answers one for everybody who pays it. */
             prices: components["schemas"]["PriceQuestion"][];
             /** Format: int64 */
             tax_minor: number;
@@ -12334,8 +12339,13 @@ export interface components {
             /** @description Whether the pretend bank says yes. */
             paid: boolean;
         };
-        /** @description A price of a plan that is far above what it cost before. One answer holds for everybody who pays it. */
+        /** @description The price of a plan or of an extra that is far above what it cost before. One answer holds for everybody who pays it. */
         PriceQuestion: {
+            /**
+             * Format: uuid
+             * @description The plan, or the extra by its name and how often it is paid.
+             */
+            about_id: string;
             /** Format: date-time */
             changed_at?: string | null;
             changed_by?: string | null;
@@ -12346,9 +12356,7 @@ export interface components {
              * @description How many memberships of this run have it.
              */
             members: number;
-            plan: string;
-            /** Format: uuid */
-            plan_id: string;
+            name: string;
             /** Format: int64 */
             price_minor: number;
             /**
@@ -12735,12 +12743,19 @@ export interface components {
             /** @description Worth a look before saving. None of these stop it. */
             warnings: string[];
         };
-        /** @description A price far above what the plan cost before, or above what this person paid. */
+        /** @description The price of a plan or of an extra that is far above what it cost before, or above what this person paid. */
         RaisedPrice: {
+            /**
+             * Format: uuid
+             * @description The plan, or the extra by its name and how often it is paid.
+             */
+            about_id: string;
             /** Format: date-time */
             changed_at?: string | null;
             /** @description Who changed it. None when it is from the day they joined. */
             changed_by?: string | null;
+            /** @description One answer holds for everybody who pays this price. */
+            for_all: boolean;
             /**
              * Format: date
              * @description The first day of the price.
@@ -12748,14 +12763,12 @@ export interface components {
             from?: string | null;
             /** Format: uuid */
             membership_id: string;
-            plan: string;
-            /** Format: uuid */
-            plan_id: string;
+            name: string;
             /**
-             * Format: int64
-             * @description What the plan cost others before.
+             * Format: uuid
+             * @description The membership, or the extra of this one membership.
              */
-            plan_minor?: number | null;
+            own_id: string;
             /**
              * Format: int64
              * @description The price for a whole period.
@@ -12763,11 +12776,14 @@ export interface components {
             price_minor: number;
             /**
              * Format: int64
+             * @description What it cost others before.
+             */
+            usual_minor?: number | null;
+            /**
+             * Format: int64
              * @description What they were last billed at.
              */
             was_minor?: number | null;
-            /** @description It is the price of the plan, so one answer holds for everybody who pays it. */
-            whole_plan: boolean;
         };
         Rate: {
             activity?: string | null;
@@ -17211,6 +17227,8 @@ export interface operations {
                 change?: string;
                 /** @description Something odd, as in `odd`. `any` for all of them. */
                 odd?: string;
+                /** @description Those with a price that is asked about, by the `about_id` of the question. */
+                about?: string;
                 /** @description Words on a line, as in `by_line`. */
                 line?: string;
                 search?: string;

@@ -1090,7 +1090,8 @@ async fn undo(w: &World, n: usize) -> common::Reply {
     let sql = "SELECT c.id, m.version FROM memberships.membership_change c JOIN memberships.membership m ON m.id = c.membership_id
                WHERE m.id = $1 AND c.kind IN ('price', 'add_addon') AND c.state <> 'undone' ORDER BY c.number DESC LIMIT 1";
     let (id, version): (Uuid, i32) = sqlx::query_as(sql).bind(membership(w, n).await).fetch_one(&w.pool).await.unwrap();
-    send(&w.desk, "POST", &format!("/v1/membership-changes/{id}/undo"), json!({}), Some(version.into())).await
+    let desk = with_person(&w.app, harbor::auth::PERMISSIONS).await;
+    send(&desk, "POST", &format!("/v1/membership-changes/{id}/undo"), json!({}), Some(version.into())).await
 }
 
 async fn list_price(w: &World, plan: Uuid, minor: i64) {
