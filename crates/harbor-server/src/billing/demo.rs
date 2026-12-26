@@ -1,6 +1,10 @@
 //! Tidewater's money: this month billed and charged, the next one waiting to be looked at,
 //! some people who owe, a company that pays for its staff, and a payout that does not quite match.
-//! Everything goes the way real billing goes. Only a few days are moved back afterwards.
+//! Everything goes the way real billing goes. The copies of the public demo have half a year of it, see [`past`]. Anywhere
+//! else only this month is billed, and the days of a few debts are moved back afterwards.
+
+pub mod past;
+mod story;
 
 use chrono::{Days, Months, NaiveDate};
 use serde_json::{Value, json};
@@ -26,6 +30,9 @@ const BY_NAME: &str = "(SELECT lower(p.last_name || ' ' || p.first_name) COLLATE
 
 /// Fills in what is missing. Clubs that have billed anything are left alone.
 pub async fn fill(app: &App) -> Result<()> {
+    if past::Made::here(&mut *app.pool.acquire().await?).await?.is_some() {
+        return Box::pin(story::tell(app)).await;
+    }
     let clubs: Vec<Uuid> = sqlx::query_scalar(
         "SELECT c.id FROM platform.club c WHERE c.name LIKE 'Tidewater%' AND NOT EXISTS (SELECT 1 FROM billing.run WHERE club_id = c.id)
          ORDER BY (SELECT count(*) FROM billing.account WHERE club_id = c.id) DESC, c.name",
@@ -54,7 +61,7 @@ pub async fn fill(app: &App) -> Result<()> {
                 .execute(&mut *tx)
                 .await?;
             behave(&mut tx, id).await?;
-            company(&mut tx, &club).await?;
+            company(&mut tx, &club, this).await?;
         }
         tx.commit().await?;
         if n == 0 {
@@ -162,7 +169,7 @@ async fn behave(tx: &mut PgConnection, club: Uuid) -> Result<()> {
 }
 
 /// A company that pays a fixed amount toward what a few of its people pay, and what the bills of all companies say.
-async fn company(tx: &mut PgConnection, club: &Club) -> Result<()> {
+async fn company(tx: &mut PgConnection, club: &Club, from: NaiveDate) -> Result<()> {
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO people.company (id, name, contact_name, contact_email) VALUES ($1, 'Lantern and Sons', 'Oona Fell', 'office@lantern.example.com')",
@@ -191,7 +198,7 @@ async fn company(tx: &mut PgConnection, club: &Club) -> Result<()> {
             .bind(Uuid::now_v7())
             .bind(membership)
             .bind(account)
-            .bind(month_of(club.today).0)
+            .bind(from)
             .execute(&mut *tx)
             .await?;
     }
