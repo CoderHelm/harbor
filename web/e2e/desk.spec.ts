@@ -730,6 +730,42 @@ async function refused(reason: string, most: number) {
   return [...out].map(([id, name]) => ({ id, name }));
 }
 
+test("a member pays the member's price, and a price for one membership is set", async () => {
+  await openDesk();
+  const basket = page.getByRole("region", { name: "Basket" });
+  await digits("0850001000016");
+  await expect(basket.getByRole("button", { name: "Take $2.50" })).toBeVisible();
+  // The basket was begun before anybody stood there. It gets their price once they do.
+  await field().fill(nameOf(member));
+  await page.getByRole("option", { name: new RegExp(nameOf(member)) }).first().click();
+  await expect(personAt(nameOf(member))).toBeVisible();
+  await expect(basket.getByText("Member price, usually $2.50")).toBeVisible();
+  await axe();
+  await pictures("desk-member-price");
+  await basket.getByRole("button", { name: "Take $2.00" }).click();
+  const paying = page.getByRole("dialog");
+  await paying.getByRole("radio", { name: "Cash" }).check();
+  await paying.getByRole("button", { name: "Take $2.00" }).click();
+  await expect(basket).toHaveCount(0);
+  await page.goto("/sales");
+  await rows().first().click();
+  await expect(page.getByRole("complementary").getByText("Member price, usually $2.50")).toBeVisible();
+
+  await page.goto("/stock");
+  await rows().filter({ hasText: "Water, half litre" }).first().click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit Water, half litre" });
+  await dialog.getByRole("button", { name: "A price for one membership" }).click();
+  await dialog.getByRole("button", { name: /^Membership/ }).click();
+  await page.getByRole("option").first().click();
+  await dialog.getByLabel("Price", { exact: true }).last().fill("1.50");
+  await axe();
+  await pictures("stock-member-price");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("complementary").getByText(/^\$1\.50 with /)).toBeVisible();
+});
+
 test("a whole morning at the desk, from the first scan to a line of ten", async () => {
   test.setTimeout(240_000);
   await openDesk();
