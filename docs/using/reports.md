@@ -42,7 +42,7 @@ Rooms and coaches are read class by class. With many clubs that covers fewer wee
 
 ## Coaches' hours
 
-Whoever changes the schedule sees this report too. It counts classes, courses and appointments that were held and are over, with cover and pay. The pay is the one in **Calendar**, **Coaches**, **Hours and pay**, at the rate of each day. Classes without a rate are counted beside it and are not in the pay.
+Whoever changes the schedule sees this report too. It counts classes, courses and appointments that were held and are over, with cover and pay. The pay is the one in **Calendar**, **Coaches**, **Hours and pay**, at the rate of each day. Classes a coach was away for are left out. Classes without a rate are counted beside it and are not in the pay.
 
 ## When a report is still being added up
 

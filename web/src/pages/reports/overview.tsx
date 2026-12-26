@@ -37,12 +37,12 @@ const BALANCES = "/?view=balances";
 
 /** What is owed at each club, and what waits for somebody. */
 function Standing({ views, bills }: { views?: ReactNode; bills: boolean }) {
-  const { all, param, kind, id } = useScope();
+  const { all, clubs, param, kind, id } = useScope();
   return (
     <Page title="Overview" views={views} fill={kind !== "club"}>
       <div className={kind === "club" ? "balances" : "balances whole-text"}>
         <div className="report-top"><WhoCharges /><SetUpToday /><Attention club={kind === "club" ? id : ""} /></div>
-        {bills && <Balances clubs={all} scope={param} />}
+        {bills && <Balances all={all} clubs={clubs} scope={param} />}
       </div>
     </Page>
   );
@@ -203,11 +203,11 @@ function Clubs({ clubs, old, error, again, numbers, by, onBy, odd, open, onOpen,
       ...(at ? { small: (c: Club) => <>{isOdd(n.code, c.id) && <em className="unusual">Unusual</em>}{n.name} <b>{count(figure(c, n.code)?.value ?? 0)}</b></> } : {}),
       cell: (c) => {
         const f = figure(c, n.code);
-        return f && <>
+        return f && <span className="of-day">
           {isOdd(n.code, c.id) && <em className="unusual">Unusual</em>}
           <button type="button" className="number" onClick={() => onOpen(c.id, n.code)} aria-label={`${n.name} ${count(f.value)} at ${c.name}`}>{count(f.value)}</button>
           <span className={change(f[by]) === undefined ? "by quiet" : "by"} title={change(f[by]) === undefined ? whyNot(f[by]) : against[by]}>{change(f[by]) ?? whyNotShort(f[by])}</span>
-        </>;
+        </span>;
       },
     })),
     ...(numbers.some((n) => n.code === "attendance") ? [

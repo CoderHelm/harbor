@@ -21,11 +21,12 @@ const members: Col<Club>[] = [
 ];
 const billed: Col<Club>[] = [{ key: "monthly", name: "Memberships a month", width: 190, right: true, cell: (c) => whole(c.monthly_minor, c.currency) }];
 
+type Paid = Pick<Schemas["Club"], "currency">[];
 const columns = [...waits, ...members, ...billed];
 
 /** What is owed, who is a member and what the memberships come to at each club of `scope`, or at every club. Those with the most to do come first. */
-export function Balances({ clubs, scope }: { clubs: Pick<Schemas["Club"], "currency">[]; scope?: string }) {
-  const its = useMemo(() => { const first = whichFirst(clubs); return columns.map((c) => (c.key === "overdue" ? { ...c, first } : c)); }, [clubs]);
+export function Balances({ all, clubs, scope }: { all: Paid; /** Those of `scope`. */ clubs: Paid; scope?: string }) {
+  const its = useMemo(() => { const first = whichFirst(all, clubs); return columns.map((c) => (c.key === "overdue" ? { ...c, first } : c)); }, [all, clubs]);
   return (
     <>
       <ListPart<Club> list="clubs" scope={scope} title="Clubs" noun={["club", "clubs"]} hint={scope?.startsWith("club:") ? undefined : "Name of a club"} first={{ name: "Club", width: 300, sort: "name", cell: (c) => c.name }} columns={its} always={open} sort="-overdue" to={(c) => `/?club=${c.id}&view=balances`} />

@@ -397,6 +397,7 @@ test("every line of the overview leads to the list with its filter on, and to as
 });
 
 test("the overview says what is overdue at each club, and each row opens that club", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await world(page, { role: "administrator" });
   await page.goto("/?view=balances");
   const table = page.getByRole("grid", { name: "Clubs" });
@@ -447,7 +448,7 @@ test("an overdue invoice says for how long, and the foot what is not paid", asyn
 
 test("nothing in a column is cut, and every table ends at its right edge", async ({ page }) => {
   await world(page, { role: "administrator" });
-  for (const path of ["/?view=balances", "/members", "/owed", "/invoices?view=overdue", "/companies", "/settings/clubs", "/settings/roles", "/coaches/pay", "/billing"]) for (const width of [1440, 2560]) {
+  for (const path of ["/", "/?view=balances", "/members", "/owed", "/invoices?view=overdue", "/companies", "/settings/clubs", "/settings/roles", "/coaches/pay", "/billing"]) for (const width of [1440, 2560]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(path);
     await expect(page.locator(".row:not(.wait)").nth(5)).toBeVisible();
