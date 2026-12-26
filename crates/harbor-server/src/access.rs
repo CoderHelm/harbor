@@ -204,6 +204,23 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
     Ok(out)
 }
 
+/// The plans by which somebody is a member here today, so they pay a member's price. Not while a membership is frozen, and a plan of
+/// another club counts where it opens the door.
+pub async fn member_of(db: &mut PgConnection, person: Uuid, club: &Club) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT m.plan_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN people.person p ON p.id = mp.person_id
+         WHERE mp.person_id = $1 AND p.status <> 'closed' AND m.state = 'active' AND greatest(m.starts_on, mp.starts_on) <= $3 AND coalesce(least(m.ends_on, mp.ends_on), $3) >= $3
+           AND (m.club_id = $2 OR EXISTS (SELECT 1 FROM access.plan_access a WHERE a.plan_id = m.plan_id AND a.every_club))
+           AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND f.starts_on <= $3 AND coalesce(f.ends_on, $3) >= $3)
+         ORDER BY m.plan_id",
+    )
+    .bind(person)
+    .bind(club.id)
+    .bind(club.today())
+    .fetch_all(db)
+    .await?)
+}
+
 /// Whether the program and the database disagree about the clock of this club.
 async fn clock_unsure(db: &mut PgConnection, club: Uuid) -> Result<bool> {
     match zones::certain(db, club).await {

@@ -34,15 +34,40 @@ pub struct Shelf {
     pub on_hand: i32,
     pub low_at: Option<i32>,
     pub version: i32,
+    /// What members pay for it here, when that is less than the price.
+    #[sqlx(json)]
+    pub rates: Vec<ItemRate>,
     /// How many were sold at this club in the last 30 days. Only in the list of what a club sells.
     #[sqlx(default)]
     #[serde(default)]
     #[schema(required = true)]
     pub sold_lately: i64,
 }
+
+impl Shelf {
+    /// What somebody pays who is a member by these plans: the lowest of what they may have, and never more than the usual price.
+    pub fn price_for(&self, member_of: &[Uuid]) -> i64 {
+        let theirs = |r: &&ItemRate| r.plan_id.map_or(!member_of.is_empty(), |p| member_of.contains(&p));
+        self.rates.iter().filter(theirs).map(|r| r.price_minor).fold(self.price_minor, i64::min)
+    }
+}
+
+/// A price for members. It goes by the person the sale is for, not by who pays.
+#[derive(Serialize, Deserialize, Clone, PartialEq, ToSchema)]
+pub struct ItemRate {
+    /// Empty for every member.
+    pub plan_id: Option<Uuid>,
+    #[serde(default)]
+    #[schema(read_only)]
+    pub plan: Option<String>,
+    pub price_minor: i64,
+}
+
 pub(crate) const SHELF: &str =
     "SELECT i.id, c.club_id, i.name, i.category, ARRAY(SELECT barcode FROM desk.item_barcode WHERE item_id = i.id ORDER BY barcode) AS barcodes,
-    c.price_minor, c.currency::text AS currency, c.tax_rate, i.counted, c.on_hand, c.low_at, c.version
+    c.price_minor, c.currency::text AS currency, c.tax_rate, i.counted, c.on_hand, c.low_at, c.version,
+    coalesce((SELECT jsonb_agg(jsonb_build_object('plan_id', r.plan_id, 'plan', p.name, 'price_minor', r.price_minor) ORDER BY p.name NULLS FIRST, r.id)
+      FROM desk.item_rate r LEFT JOIN catalog.plan p ON p.id = r.plan_id WHERE r.item_id = i.id AND r.club_id = c.club_id), '[]') AS rates
   FROM desk.item i JOIN desk.item_club c ON c.item_id = i.id";
 
 pub async fn shelf(db: &mut PgConnection, item: Uuid, club: Uuid) -> Result<Shelf> {
@@ -143,6 +168,8 @@ pub struct ItemTerms {
     pub low_at: Option<i32>,
     /// How many are on the shelf now. Only for a new item.
     pub on_hand: Option<i32>,
+    /// What members pay here instead. Left out, it stays as it is, and an empty list ends it.
+    pub rates: Option<Vec<ItemRate>>,
 }
 
 fn check(terms: &ItemTerms) -> Result<(String, Option<String>, Vec<String>)> {
@@ -161,6 +188,16 @@ fn check(terms: &ItemTerms) -> Result<(String, Option<String>, Vec<String>)> {
     }
     if terms.on_hand.is_some_and(|n| n < 0) {
         return Err(Error::invalid("on_hand", "This cannot be below zero."));
+    }
+    let rates = terms.rates.as_deref().unwrap_or_default();
+    if rates.len() > 100 {
+        return Err(Error::invalid("rates", "Use at most 100 prices for members."));
+    }
+    if rates.iter().any(|r| r.price_minor < 0 || r.price_minor >= terms.price_minor) {
+        return Err(Error::invalid("rates", "A price for members has to be lower than the usual one."));
+    }
+    if rates.iter().enumerate().any(|(n, r)| rates[..n].iter().any(|o| o.plan_id == r.plan_id)) {
+        return Err(Error::invalid("rates", "Give each plan one price."));
     }
     let mut barcodes: Vec<String> = terms.barcodes.iter().map(|b| b.trim().to_string()).filter(|b| !b.is_empty()).collect();
     barcodes.sort();
@@ -182,6 +219,21 @@ async fn set_barcodes(tx: &mut PgConnection, item: Uuid, barcodes: &[String]) ->
         if other.0 != item {
             return Err(Error::invalid("barcodes", format!("Another item has the barcode {b}.")));
         }
+    }
+    Ok(())
+}
+
+async fn set_rates(tx: &mut PgConnection, item: Uuid, club: Uuid, rates: &[ItemRate]) -> Result<()> {
+    sqlx::query("DELETE FROM desk.item_rate WHERE item_id = $1 AND club_id = $2").bind(item).bind(club).execute(&mut *tx).await?;
+    for r in rates {
+        sqlx::query("INSERT INTO desk.item_rate (item_id, club_id, plan_id, price_minor) VALUES ($1, $2, $3, $4)")
+            .bind(item)
+            .bind(club)
+            .bind(r.plan_id)
+            .bind(r.price_minor)
+            .execute(&mut *tx)
+            .await
+            .map_err(refused("item_rate_plan_id_fkey", "Choose a membership from the list."))?;
     }
     Ok(())
 }
@@ -208,6 +260,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, bod
         .await?;
     set_barcodes(tx, id, &barcodes).await?;
     put_on_shelf(tx, id, &club, &body).await?;
+    set_rates(tx, id, club.id, body.rates.as_deref().unwrap_or_default()).await?;
     if let Some(n) = body.on_hand.filter(|n| *n > 0 && body.counted) {
         move_stock(tx, (id, club.id), "delivery", n, Some("First count"), (None, None), &actor).await?;
     }
@@ -274,10 +327,23 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .await?;
     set_barcodes(tx, id, &barcodes).await?;
     put_on_shelf(tx, id, &club, &body).await?;
+    match &body.rates {
+        Some(rates) => set_rates(tx, id, club.id, rates).await?,
+        // The ones that stay have to be lower than the price of now.
+        None if before.rates.iter().any(|r| r.price_minor >= body.price_minor) => {
+            return Err(Error::invalid("price_minor", "Members would no longer pay less. Change what they pay as well."));
+        }
+        None => {}
+    }
     let after = shelf(tx, id, club.id).await?;
     let actor = caller.actor();
-    let (action, price) =
-        if before.price_minor == after.price_minor { ("item.edited", json!({})) } else { ("item.price_set", json!({ "amount_minor": after.price_minor })) };
+    let (action, price) = if before.price_minor != after.price_minor {
+        ("item.price_set", json!({ "amount_minor": after.price_minor }))
+    } else if before.rates != after.rates {
+        ("item.member_price_set", json!({}))
+    } else {
+        ("item.edited", json!({}))
+    };
     audit(tx, &actor, action, ("item", id), None, Some(serde_json::to_value(&before)?), Some(and(&after, price)?)).await?;
     event(tx, &actor, "item.changed", ("item", id), after.version, json!({ "club_id": club.id })).await?;
     change.finish(&app, Answer::new(StatusCode::OK, after.version, &after)?).await
@@ -409,7 +475,7 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
         if before.on_hand < body.quantity {
             return Err(Error::invalid("quantity", format!("There are {} here.", before.on_hand)));
         }
-        // The other club may never have sold it. It starts there at the same price, in the same currency.
+        // The other club may never have sold it. It starts there at the same prices, in the same currency.
         let known: Option<(Uuid,)> =
             sqlx::query_as("SELECT item_id FROM desk.item_club WHERE item_id = $1 AND club_id = $2").bind(id).bind(to.id).fetch_optional(&mut **tx).await?;
         if known.is_none() {
@@ -426,6 +492,7 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
                 .execute(&mut **tx)
                 .await
                 .map_err(refused("item_club_pkey", "The other club just added this item. Try again."))?;
+            set_rates(tx, id, to.id, &before.rates).await?;
         }
         move_stock(tx, (id, to.id), "transfer", body.quantity, why, (None, transfer), &actor).await?;
     }

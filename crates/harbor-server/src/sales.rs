@@ -13,7 +13,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::access::{AtClub, Club, at_desk, blocked};
+use crate::access::{AtClub, Club, at_desk, blocked, member_of};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ledger::{Post, post};
@@ -122,7 +122,7 @@ pub async fn choose_methods(State(app): State<App>, caller: Caller, headers: Hea
 pub struct CartLine {
     pub item_id: Uuid,
     pub quantity: i32,
-    /// The price the clerk saw. The sale is refused if it has changed since.
+    /// The price the clerk saw, which is the member's own for a member who has one. The sale is refused if it has changed since.
     pub unit_minor: i64,
     /// Taken off the whole line.
     #[serde(default)]
@@ -157,6 +157,8 @@ pub struct SaleLine {
     pub name: String,
     pub quantity: i32,
     pub unit_minor: i64,
+    /// The usual price, when a member paid less.
+    pub list_minor: Option<i64>,
     pub off_minor: i64,
     pub off_reason: Option<String>,
     pub tax_minor: i64,
@@ -217,7 +219,7 @@ async fn read_sale(db: &mut PgConnection, id: Uuid) -> Result<Sale> {
     let head: Option<SaleHead> = sqlx::query_as(crate::db::fixed(format!("{HEAD} WHERE s.id = $1"))).bind(id).fetch_optional(&mut *db).await?;
     let head = head.ok_or_else(|| Error::not_found("sale"))?;
     let lines = sqlx::query_as(
-        "SELECT l.id, l.item_id, l.name, l.quantity, l.unit_minor, l.off_minor, l.off_reason, l.tax_minor,
+        "SELECT l.id, l.item_id, l.name, l.quantity, l.unit_minor, l.list_minor, l.off_minor, l.off_reason, l.tax_minor,
            coalesce((SELECT sum(quantity) FROM desk.sale_line WHERE returns_line_id = l.id), 0)::bigint AS returned
          FROM desk.sale_line l WHERE l.sale_id = $1 ORDER BY l.id",
     )
@@ -420,6 +422,10 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
     {
         return Err(Error::conflict(format!("Blocked from buying. {why}")));
     }
+    let member_of = match body.person_id {
+        Some(person) => member_of(tx, person, &club).await?,
+        None => vec![],
+    };
     let mut lines = Vec::new();
     let (mut net, mut tax) = (0i64, 0i64);
     for l in &body.lines {
@@ -427,8 +433,9 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
         if !(1..=10_000).contains(&l.quantity) {
             return Err(Error::invalid("quantity", "Sell between 1 and 10,000."));
         }
-        if item.price_minor != l.unit_minor {
-            let now = harbor_core::money::format(item.price_minor, &item.currency);
+        let price = item.price_for(&member_of);
+        if price != l.unit_minor {
+            let now = harbor_core::money::format(price, &item.currency);
             return Err(Error::conflict(format!("{} now costs {now} {}. Check the cart and try again.", item.name, item.currency)));
         }
         let full = l.unit_minor * i64::from(l.quantity);
@@ -448,7 +455,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
         NewSaleRow { id: Uuid::now_v7(), club: &club, point: body.point_id, kind: "sale", returns: None, person: body.person_id, net, tax, reason: None };
     insert_sale(tx, &sale, &actor).await?;
     for (l, item, why, line_tax) in &lines {
-        sqlx::query("INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, off_minor, off_reason, tax_minor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
+        sqlx::query("INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, off_minor, off_reason, tax_minor, list_minor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)")
             .bind(Uuid::now_v7())
             .bind(sale.id)
             .bind(l.item_id)
@@ -458,6 +465,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
             .bind(l.off_minor)
             .bind(why)
             .bind(line_tax)
+            .bind(Some(item.price_minor).filter(|usual| *usual > l.unit_minor))
             .execute(&mut **tx)
             .await?;
         if item.counted {
