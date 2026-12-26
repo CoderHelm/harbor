@@ -41,6 +41,7 @@ pub const PERMISSIONS: &[&str] = &[
     "billing.write",
     "billing.refund",
     "schedule.own",
+    "schedule.away",
     "schedule.read",
     "schedule.write",
     "bookings.write",
@@ -52,8 +53,8 @@ pub const PERMISSIONS: &[&str] = &[
     "messages.send",
     "webhooks.manage",
 ];
-/// What no key can be given: it lets somebody do only what a person has to answer for, or see a day of their own.
-pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.sell", "memberships.write", "memberships.except", "billing.refund", "schedule.own"];
+/// What no key can be given: it lets somebody do only what a person has to answer for, or is about their own classes.
+pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.sell", "memberships.write", "memberships.except", "billing.refund", "schedule.own", "schedule.away"];
 /// What a program should have only when it needs it: it reaches far, reads what is private, or lets somebody in.
 pub const SENSITIVE: &[&str] = &[
     "people.write",

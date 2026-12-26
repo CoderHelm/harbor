@@ -316,7 +316,7 @@ fn what_a_key_can_do_with_money_is_named() {
     // if none of the others can be given to a key.
     let by_another =
         |route: &routes::Route, p: &str| matches!(inside(&route.1), Any(list) if list.iter().any(|q| *q != p && !auth::NEVER_FOR_A_KEY.contains(q)));
-    for p in auth::PERMISSIONS.iter().filter(|p| !["schedule.own", "memberships.except"].contains(*p)) {
+    for p in auth::PERMISSIONS.iter().filter(|p| !["schedule.own", "schedule.away", "memberships.except"].contains(*p)) {
         let with: Vec<_> = table.iter().filter(|r| asks(r, p) && !by_another(r, p)).collect();
         let empty = !with.is_empty() && with.iter().all(|r| for_people(r));
         assert_eq!(empty, auth::NEVER_FOR_A_KEY.contains(p), "{p} in NEVER_FOR_A_KEY");

@@ -75,7 +75,7 @@ pub async fn permissions(caller: Caller) -> Result<Json<Vec<KeyPermission>>> {
 pub struct NewKey {
     /// What it is for.
     pub name: String,
-    /// Not `memberships.sell`, `memberships.write`, `memberships.except`, `billing.refund` or `schedule.own`, which are for people.
+    /// Not `memberships.sell`, `memberships.write`, `memberships.except`, `billing.refund`, `schedule.own` or `schedule.away`, which are for people.
     pub permissions: Vec<String>,
     /// Left out for every club.
     pub clubs: Option<Vec<Uuid>>,

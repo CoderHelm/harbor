@@ -27,6 +27,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `content.write` | Writing drafts and adding images. What every club shows takes it at every club |
 | `content.publish` | Approving, publishing and calling off, at every club the record is for |
 | `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
+| `schedule.away` | For a coach: saying that they are away, and asking others to take their classes |
 | `desk.use` | Checking people in, selling, counting the stock and the drawer they opened themselves. A key reads, counts the stock, writes down deliveries and makes guest passes |
 | `access.manage` | Entry rules, cards, desks, doors and machines, what a desk sells and how it can be paid. A key reads them and adds a door |
 | `documents.read`, `documents.write` | Reading signed copies and letters, and changing templates and what must be signed |
@@ -62,7 +63,7 @@ Changing the payer of a membership takes a sign in from the last ten minutes, no
 
 Where Harbor charges an account by itself, a bill is as good as a charge. So a key makes one only for an account that is billed by invoice, also for a gift card. It makes no gift card for an account with credit, since the credit would pay for it, brings no promise to pay forward on an account that is charged automatically, and agrees to no bank debit. Each is refused with `403`.
 
-With `billing.write` a key sends bills to accounts that are billed by invoice, works out runs and records cash, checks and wires. `memberships.write`, `billing.refund` and `schedule.own` are given to no key, because nothing they open is for one. A key that can change something has a last day, at most one year away. What a key does is in the audit log with its name and `made_by`, the person who made it.
+With `billing.write` a key sends bills to accounts that are billed by invoice, works out runs and records cash, checks and wires. `memberships.write`, `billing.refund`, `schedule.own` and `schedule.away` are given to no key, because nothing they open is for one. A key that can change something has a last day, at most one year away. What a key does is in the audit log with its name and `made_by`, the person who made it.
 
 At the desk a key reads, counts the stock and writes down deliveries. Selling, taking money, giving it back, the drawer, prices, and who comes in take a person.
 
@@ -136,11 +137,13 @@ A reader that keeps its own copy of members needs `person.merged`.
 | --- | --- |
 | `session.created`, `session.published`, `session.changed`, `session.cancelled` | A session is planned, opened, moved or called off |
 | `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled` | Somebody has a place, waits, moves up, or gives it back. A session that is called off writes one `booking.cancelled` for each person |
+| `session.covered` | A session was given to somebody else. With `instructor_id`, and `instead_of` for whoever could not teach it. `took_it` says that the coach took it by themselves. Those settled at once share `part_of` |
 | `booking.session_changed` | The time, room or instructor changed for somebody booked. One for each person, with what changed |
 | `booking.attended`, `booking.missed` | Somebody came or did not |
 | `booking.fee_waived` | The fee for a late cancel or a no show was let go. With `credit_note_id` when it was billed already |
 | `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` | The same for a program |
-| `cover.asked`, `cover.taken`, `cover.withdrawn` | A session is offered to those who can take it, and who took it |
+| `cover.asked`, `cover.taken`, `cover.withdrawn` | A session is offered to those who can take it, and who took it. With `offered_to` in the first and `instructor_id` in the second |
+| Any of these with `"tell": false` | Whoever did it chose to tell nobody. It happened all the same, but do not send a message about it |
 | `instructor.qualification_expiring` | A qualification runs out soon. Written once |
 | `rental.asked`, `rental.answered` | Somebody asks for a room, and gets an answer |
 

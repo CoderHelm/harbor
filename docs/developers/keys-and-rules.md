@@ -74,7 +74,7 @@ Where it depends on the account, the answer is `403` too, and says why:
 - **A promise to pay.** On an account that is charged automatically, a key can give more time and not less.
 - **A way to pay.** A key can start storing a card. For a bank account, send the payer a link, so that they agree to it themselves.
 
-What `memberships.sell`, `memberships.write`, `memberships.except` and `billing.refund` are for takes a person, so no key can be given them. Neither can `schedule.own`, which shows a coach their own classes.
+What `memberships.sell`, `memberships.write`, `memberships.except` and `billing.refund` are for takes a person, so no key can be given them. Neither can `schedule.own` and `schedule.away`, with which a coach sees their own classes and says when they are away. With `schedule.write` a key can write down that a coach is away and settle the classes, but it never reads why.
 
 ## At the front desk
 
