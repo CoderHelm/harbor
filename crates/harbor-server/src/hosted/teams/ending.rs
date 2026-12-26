@@ -12,7 +12,7 @@ use super::{ROW, Teams, person};
 use crate::change::audit;
 use crate::directory::{self, Question};
 use crate::error::{Error, Result};
-use crate::files::{Files, TEAM_KINDS};
+use crate::files::{Files, KEPT, TEAM_KINDS};
 use crate::mail::{self, Mail};
 use crate::{db, demo};
 
@@ -224,9 +224,11 @@ impl Teams {
 
         // Its files, with the rights of the team, which reach no other.
         let (main, own) = (&self.parts.main.files, (self.parts.files_of)(id).await?);
-        for kind in TEAM_KINDS {
+        for kind in TEAM_KINDS.iter().filter(|k| **k != KEPT) {
             clear(main, &own, &format!("{kind}/{id}")).await?;
         }
+        // Signed papers too, also those whose day has not come: whose they were is gone.
+        main.let_all_go(id).await?;
         own.remove(&format!("directory/public/{id}.json")).await?;
         for kind in ["data", "pictures"] {
             clear(main, main, &format!("copies/{kind}/{id}")).await?;
