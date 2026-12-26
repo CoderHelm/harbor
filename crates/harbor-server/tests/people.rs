@@ -270,6 +270,27 @@ async fn two_records_become_one_and_nothing_is_lost(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn what_staff_said_and_a_block_survive_when_two_records_become_one(pool: PgPool) {
+    let c = open(pool).await;
+    sqlx::query("UPDATE people.person SET birth_date = NULL").execute(&c.pool).await.unwrap();
+    let say = async |id: &str, adult: bool| ok(&c, "PUT", &format!("/v1/people/{id}/adult"), None, json!({ "adult": adult, "how": "Saw a card" })).await;
+    // Ada: only the other record says something. Ben: both do, and the one that is kept counts.
+    say(CAM, false).await;
+    say(BEN, true).await;
+    say(DOT, false).await;
+    ok(&c, "POST", &format!("/v1/people/{CAM}/blocks"), None, json!({ "scope": ["sign_in"], "reason": "Asked us to" })).await;
+    for (keep, gone, adult) in [(ADA, CAM, false), (BEN, DOT, true)] {
+        let both = c.desk.get(&format!("/v1/people/{keep}/merge/{gone}")).await.body;
+        let body = json!({ "other_id": gone, "other_version": both["other"]["version"], "reason": "The same person" });
+        ok(&c, "POST", &format!("/v1/people/{keep}/merge"), v(&both["keep"]), body).await;
+        let kept = c.desk.get(&format!("/v1/people/{keep}")).await.body;
+        assert_eq!((&kept["adult_said"], &kept["adult"]), (&json!(adult), &json!(adult)), "{kept}");
+    }
+    let out = |id: &str| sqlx::query_scalar::<_, bool>("SELECT people.kept_out($1::uuid)").bind(id.to_string()).fetch_one(&c.pool);
+    assert_eq!((out(ADA).await.unwrap(), out(BEN).await.unwrap()), (true, false));
+}
+
+#[sqlx::test]
 async fn one_membership_on_both_records_has_to_be_settled_first(pool: PgPool) {
     let c = open(pool).await;
     c.join(FAMILY, ADA, &[BEN], 0).await;
