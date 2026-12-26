@@ -92,7 +92,7 @@ const NOTES: &[&str] = &[
 
 /// The day the invented data is for: the day at the club where it begins last, so nothing lies ahead of the day anywhere.
 pub fn day_at(now: DateTime<Utc>) -> NaiveDate {
-    CLUBS.iter().map(|(_, zone)| today_in(zone, now)).min().unwrap_or(now.date_naive())
+    CLUBS.iter().map(|(_, zone)| today_in(zone, now)).min().unwrap_or_else(|| today_in("UTC", now))
 }
 
 /// Puts all of Tidewater into this database.
