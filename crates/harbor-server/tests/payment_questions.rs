@@ -1419,7 +1419,7 @@ async fn a_charge_that_is_stopped_on_its_way_stays_open(pool: PgPool) {
     let (payment, key) = b.charge().await;
     let question_file = b.files().get(&key).await.unwrap().unwrap();
     let (wait, asking) = b.while_it_asks(&key).await;
-    sqlx::query("UPDATE billing.payment_method SET ended_at = now()").execute(&b.w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payment_method SET ended_at = now(), is_default = false").execute(&b.w.pool).await.unwrap();
     let asked = question(&b, "charge").await;
     let never = Heard { ask: Ask { what: asked.what.once_more(), ..asked }, said: Answer::Charge(Outcome::Never) };
     heard(&crate::common::program(&b.w.app).await, &never).await.unwrap();
