@@ -304,6 +304,7 @@ const LIST: List = List {
     from: waits!("{sample}"),
     mine: known!("{}"),
     at: known!("{}"),
+    many: None,
     search: "r.words LIKE {}",
     short: "r.last_name LIKE {} OR r.first_name LIKE {}",
     fields: &[

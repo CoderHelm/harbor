@@ -11,11 +11,11 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::App;
-use crate::auth::Caller;
+use crate::auth::{self, Caller};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::directory::{self, Question};
 use crate::error::{Error, Problem, Result};
-use crate::signin;
+use crate::{regions, signin};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct GroupRule {
@@ -28,6 +28,8 @@ pub struct GroupRule {
     pub role: String,
     /// Null is every club.
     pub clubs: Option<Vec<Uuid>>,
+    /// The region it is over. `clubs` is empty then.
+    pub region_id: Option<Uuid>,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -73,8 +75,10 @@ const ROW: &str = "SELECT p.id, p.kind, p.name, p.issuer, p.client_id, p.address
 
 async fn whole(db: &mut PgConnection, row: ProviderRow) -> Result<Provider> {
     let groups = sqlx::query_as(
-        "SELECT g.id, g.group_value, g.label, g.role_id, r.name AS role, g.clubs FROM platform.group_rule g JOIN platform.role r ON r.id = g.role_id
-         WHERE g.provider_id = $1 ORDER BY lower(COALESCE(NULLIF(g.label, ''), g.group_value)), r.name",
+        "SELECT g.id, g.group_value, g.label, g.role_id, r.name AS role, g.clubs, g.region_id FROM (
+           SELECT id, provider_id, group_value, label, role_id, clubs, NULL::uuid AS region_id FROM platform.group_rule
+           UNION ALL SELECT id, provider_id, group_value, label, role_id, '{}', region_id FROM platform.group_over) g JOIN platform.role r ON r.id = g.role_id
+         WHERE g.provider_id = $1 ORDER BY lower(COALESCE(NULLIF(g.label, ''), g.group_value)), r.name, g.region_id NULLS FIRST",
     )
     .bind(row.id)
     .fetch_all(db)
@@ -318,6 +322,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         Begin::New(c) => c,
         Begin::Repeat(a) => return Ok(a),
     };
+    auth::knows_regions(&mut c.tx).await?;
     sqlx::query("SELECT 1 FROM platform.sign_in_provider WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *c.tx).await?;
     let was = one(&mut c.tx, id).await?.row;
     if was.version != expected {
@@ -394,7 +399,7 @@ async fn way_left(app: &App, db: &mut PgConnection, without: Uuid) -> Result<()>
         return Ok(());
     }
     // Two providers switched off at once must not each count on the other.
-    crate::auth::hold_administrators(db).await?;
+    auth::hold_administrators(db).await?;
     let (left,): (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM platform.administrator a JOIN platform.staff_identity i ON i.staff_user_id = a.id
            LEFT JOIN platform.sign_in_provider p ON p.id = i.provider_id WHERE (i.provider_id IS NULL AND $2) OR (p.on_at IS NOT NULL AND p.id <> $1))",
@@ -489,8 +494,11 @@ pub struct NewGroupRule {
     #[serde(default)]
     pub label: String,
     pub role_id: Uuid,
-    /// Left out for every club.
+    /// Left out for every club. An empty list with a region.
     pub clubs: Option<Vec<Uuid>>,
+    /// The region the role is over, in place of clubs.
+    #[serde(default)]
+    pub region_id: Option<Uuid>,
 }
 
 /// Give everyone in a directory group a role.
@@ -508,21 +516,37 @@ pub async fn add_group(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     if was.row.kind == "google" {
         return Err(Error::conflict("Google does not send groups. Give roles to people one by one under Staff."));
     }
-    let role = crate::staff::may_hand_out(&mut c.tx, &caller, body.role_id, body.clubs.as_deref()).await?;
-    sqlx::query("INSERT INTO platform.group_rule (provider_id, group_value, label, role_id, clubs) VALUES ($1, $2, $3, $4, $5)")
-        .bind(id)
-        .bind(&group)
-        .bind(body.label.trim())
-        .bind(body.role_id)
-        .bind(&body.clubs)
-        .execute(&mut *c.tx)
-        .await
-        .map_err(|e| match e.as_database_error() {
-            Some(d) if d.is_unique_violation() => Error::conflict("That group already gives this role."),
-            Some(d) if d.is_check_violation() => Error::invalid("clubs", "Choose at least one club, or every club."),
-            _ => e.into(),
-        })?;
-    let after = json!({ "group": group, "label": body.label.trim(), "role": role, "clubs": body.clubs });
+    auth::hold_regions(&mut c.tx, false).await?;
+    auth::knows_regions(&mut c.tx).await?;
+    let over = match body.region_id {
+        Some(_) if body.clubs.as_ref().is_none_or(|c| !c.is_empty()) => {
+            return Err(Error::invalid("clubs", "A role over a region takes an empty list of clubs."));
+        }
+        Some(region) => Some(regions::clubs(&mut c.tx, region, "region_id").await?),
+        None => None,
+    };
+    let role = crate::staff::may_hand_out(&mut c.tx, &caller, body.role_id, over.as_deref().or(body.clubs.as_deref())).await?;
+    let insert = match body.region_id {
+        Some(region) => sqlx::query("INSERT INTO platform.group_over (provider_id, group_value, label, role_id, region_id) VALUES ($1, $2, $3, $4, $5)")
+            .bind(id)
+            .bind(&group)
+            .bind(body.label.trim())
+            .bind(body.role_id)
+            .bind(region),
+        None => sqlx::query("INSERT INTO platform.group_rule (provider_id, group_value, label, role_id, clubs) VALUES ($1, $2, $3, $4, $5)")
+            .bind(id)
+            .bind(&group)
+            .bind(body.label.trim())
+            .bind(body.role_id)
+            .bind(&body.clubs),
+    };
+    insert.execute(&mut *c.tx).await.map_err(|e| match e.as_database_error() {
+        Some(d) if d.is_unique_violation() => Error::conflict("That group already gives this role."),
+        Some(d) if d.is_check_violation() => Error::invalid("clubs", "Choose at least one club, or every club."),
+        _ => e.into(),
+    })?;
+    let after =
+        json!({ "group": group, "label": body.label.trim(), "role": role, "clubs": body.clubs, "region": regions::name(&mut c.tx, body.region_id).await? });
     audit(&mut c.tx, &caller.actor(), "group_rule.added", ("sign_in_provider", id), None, None, Some(after)).await?;
     event(&mut c.tx, &caller.actor(), "sign_in.group_rule_added", ("sign_in_provider", id), was.row.version, json!({ "role_id": body.role_id })).await?;
     let now = one(&mut c.tx, id).await?;
@@ -540,21 +564,28 @@ pub async fn remove_group(State(app): State<App>, caller: Caller, Path((id, rule
         Begin::New(c) => c,
         Begin::Repeat(a) => return Ok(a),
     };
-    let was: Option<(String, Uuid, Option<Vec<Uuid>>)> =
-        sqlx::query_as("DELETE FROM platform.group_rule WHERE id = $1 AND provider_id = $2 RETURNING group_value, role_id, clubs")
-            .bind(rule)
-            .bind(id)
-            .fetch_optional(&mut *c.tx)
-            .await?;
-    let (group, role_id, clubs) = was.ok_or_else(|| Error::not_found("group rule"))?;
+    auth::hold_regions(&mut c.tx, false).await?;
+    auth::knows_regions(&mut c.tx).await?;
+    let was: Option<(String, Uuid, Option<Vec<Uuid>>, Option<Uuid>)> = sqlx::query_as(
+        "WITH named AS (DELETE FROM platform.group_rule WHERE id = $1 AND provider_id = $2 RETURNING group_value, role_id, clubs),
+           over AS (DELETE FROM platform.group_over WHERE id = $1 AND provider_id = $2 RETURNING group_value, role_id, region_id)
+         SELECT group_value, role_id, clubs, NULL::uuid FROM named UNION ALL SELECT group_value, role_id, platform.region_clubs(region_id), region_id FROM over",
+    )
+    .bind(rule)
+    .bind(id)
+    .fetch_optional(&mut *c.tx)
+    .await?;
+    let (group, role_id, clubs, region) = was.ok_or_else(|| Error::not_found("group rule"))?;
     let role = crate::staff::may_hand_out(&mut c.tx, &caller, role_id, clubs.as_deref()).await?;
+    let clubs = if region.is_some() { Some(vec![]) } else { clubs };
+    let region = regions::name(&mut c.tx, region).await?;
     audit(
         &mut c.tx,
         &caller.actor(),
         "group_rule.removed",
         ("sign_in_provider", id),
         None,
-        Some(json!({ "group": group, "role": role, "clubs": clubs })),
+        Some(json!({ "group": group, "role": role, "clubs": clubs, "region": region })),
         None,
     )
     .await?;

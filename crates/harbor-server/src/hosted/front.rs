@@ -97,7 +97,7 @@ pub(super) fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
 fn is_off(method: &Method, path: &str) -> bool {
     let area = path.strip_prefix("/v1/").and_then(|p| p.split('/').next()).unwrap_or_default();
     !method.is_safe()
-        && (matches!(area, "staff" | "roles" | "keys" | "sign-in" | "email-changes" | "help" | "updates")
+        && (matches!(area, "staff" | "roles" | "regions" | "keys" | "sign-in" | "email-changes" | "help" | "updates")
             || matches!(area, "message-adapters" | "message-setup" | "message-rules" | "document-keeping" | "document-rules")
             || area == "people" && (path.contains("/hold") || path.contains("/papers/forget"))
             // Signing out stays, and so does ending one of your own sessions.

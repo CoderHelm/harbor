@@ -42,6 +42,7 @@ const INVOICES: List = List {
     mine: "r.club_id = ANY({})",
     at: "r.club_id = ANY({})",
     // By who pays, or by the end of the number, which every club counts for itself.
+    many: None,
     search: "r.id IN (
         SELECT i.id FROM people.listed p JOIN billing.account a ON a.person_id = p.id JOIN billing.invoice i ON i.account_id = a.id WHERE p.words LIKE {}
         UNION ALL SELECT i.id FROM people.company c JOIN billing.account a ON a.company_id = c.id JOIN billing.invoice i ON i.account_id = a.id WHERE lower(c.name) LIKE {}

@@ -32,8 +32,9 @@ use crate::{
     access, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, seal, signing, stock, stock_find, texts, webhooks,
 };
 use crate::{
-    adults, asks, billing, blocks, change, club_find, companies, company_find, content, events, export, family, imports, keys, mapping, memberships, merge,
-    moving_payments, overview, people, people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, unconfirmed, updates, watch, web,
+    adults, asks, billing, blocks, change, club_find, club_sets, companies, company_find, content, events, export, family, imports, keys, mapping, memberships,
+    merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, staff, staff_find, unconfirmed,
+    updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -483,6 +484,12 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(reports::report_staying))
         .routes(routes!(reports::report_coaches))
         .routes(routes!(reports::report_rows))
+        .routes(routes!(regions::list, regions::add))
+        .routes(routes!(regions::update, regions::remove))
+        .routes(routes!(regions::look))
+        .routes(routes!(regions::find))
+        .routes(routes!(club_sets::list, club_sets::add))
+        .routes(routes!(club_sets::update, club_sets::remove))
         .routes(routes!(help::read, help::let_in, help::end))
 }
 
@@ -880,7 +887,7 @@ fn message_routes() -> OpenApiRouter<App> {
         .routes(routes!(messages::adapters, messages::add_adapter))
         .routes(routes!(messages::change_adapter))
         .routes(routes!(messages::approve_links))
-        .routes(routes!(messages::setup::word))
+        .routes(routes!(messages::setup::word).layer(DefaultBodyLimit::max(messages::setup::MAX_WORD)))
         .routes(routes!(messages::setup::read_check, messages::setup::check))
         .routes(routes!(messages::setup::read, messages::setup::save))
         .routes(routes!(messages::setup::read_rule, messages::setup::save_rule))

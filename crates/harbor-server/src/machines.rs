@@ -305,7 +305,11 @@ pub async fn check(State(app): State<App>, at: AtMachine, Json(body): Json<Machi
     // The reader of a door sends a number whole or not at all, so a number that is somebody's card is that card.
     let found = match who(&mut db, &body.text, at.club.id, now).await? {
         Some(found) => found,
-        None => read(&mut db, &body.text, at.club.id, now, false).await?,
+        None => {
+            // Only a club that said how long its cards are can know that one was cut short.
+            let sure = rule(&mut db, at.club.id).await?.card_lengths.is_empty();
+            read(&mut db, &body.text, at.club.id, now, sure).await?
+        }
     };
     let mut answer = match found {
         Found::Person(person, _) => MachineAnswer { person_id: Some(person), decision: may_enter(&mut db, person, at.club.id, now).await? },

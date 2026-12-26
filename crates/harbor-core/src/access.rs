@@ -201,7 +201,10 @@ pub fn cut_short() -> EntryDecision {
 /// Whether this can only be a part of a code of Harbor, or of a card of a club that said how long its cards are.
 pub fn is_part(text: &str, card_lengths: &[i32]) -> bool {
     let after = |p: &str| text.get(..p.len()).filter(|t| t.eq_ignore_ascii_case(p)).map(|_| &text[p.len()..]);
-    let of_guest = |rest: &str| rest.len() < 36 && rest.contains('-') && rest.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    // The lines of a guest's code always stand at the same places. A club may have lines in its own numbers elsewhere.
+    let of_guest = |rest: &str| {
+        (9..36).contains(&rest.len()) && rest.bytes().enumerate().all(|(n, b)| if [8, 13, 18, 23].contains(&n) { b == b'-' } else { b.is_ascii_hexdigit() })
+    };
     let letters = text.chars().count() as i32;
     after(CODE).is_some() || after("GP").is_some_and(of_guest) || (!card_lengths.contains(&letters) && card_lengths.iter().any(|l| *l > letters))
 }
@@ -462,7 +465,7 @@ mod tests {
         for part in ["HB1AGRKP5", "hb1", "GP019b1c30-77aa-7"] {
             assert!(is_part(part, &[]), "{part}");
         }
-        for whole in ["10048213", "TW1000007", "GP-14", "GP2000"] {
+        for whole in ["10048213", "TW1000007", "GP-14", "GP14-0012-7", "GP2000"] {
             assert!(!is_part(whole, &[]), "without a length nobody can tell: {whole}");
         }
         assert!(is_part("10048", &[8]) && is_part("100482", &[5, 8]));

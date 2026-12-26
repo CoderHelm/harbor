@@ -531,7 +531,7 @@ async fn staff(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     }
     if e.subject_type == "staff_user" {
         let roles: Option<String> = sqlx::query_scalar(
-            "SELECT string_agg(r.name, ', ' ORDER BY r.name) FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1",
+            "SELECT string_agg(DISTINCT r.name, ', ' ORDER BY r.name) FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id WHERE h.staff_user_id = $1",
         )
         .bind(e.subject_id)
         .fetch_one(&mut *db)

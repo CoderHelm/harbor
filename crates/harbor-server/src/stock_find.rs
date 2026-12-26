@@ -18,6 +18,7 @@ const STOCK: List = List {
     from: "desk.item_club r JOIN desk.item i ON i.id = r.item_id AND i.retired_at IS NULL",
     mine: "r.club_id = ANY({})",
     at: "r.club_id = ANY({})",
+    many: None,
     search: "(lower(i.name || ' ' || coalesce(i.category, '')) LIKE {} OR EXISTS (SELECT 1 FROM desk.item_barcode b WHERE b.item_id = i.id AND lower(b.barcode) LIKE {}))",
     short: "",
     fields: &[

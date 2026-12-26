@@ -201,6 +201,7 @@ const RIGHTS: List = List {
     from: open!("{sample}"),
     mine: both!("{}"),
     at: both!("{}"),
+    many: None,
     search: "r.words LIKE {}",
     short: "r.last_name LIKE {} OR r.first_name LIKE {} OR r.person_last LIKE {} OR r.person_first LIKE {}",
     fields: &[
