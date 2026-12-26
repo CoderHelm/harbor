@@ -3380,11 +3380,7 @@ pub(crate) async fn within_bill(tx: &mut PgConnection, payer: &Payer, bill: Uuid
 }
 
 /// Closes the page a payer may have open, so that they do not pay there as well.
-pub(crate) async fn close_page(app: &App, caller: &Caller, account: Uuid) -> Result<()> {
-    close_page_with(app, caller, account, "billing.write").await
-}
-
-async fn close_page_with(app: &App, caller: &Caller, account: Uuid, right: &str) -> Result<()> {
+async fn close_page(app: &App, caller: &Caller, account: Uuid, right: &str) -> Result<()> {
     let payer = invoices::payer(&mut *app.pool.acquire().await?, account).await?;
     caller.need_of(right, payer.club_id, "account")?;
     pay_links::close(app, account).await
@@ -3608,7 +3604,7 @@ pub(crate) async fn take_with(app: App, caller: Caller, headers: HeaderMap, body
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
     }
     let beside = if body.how == "stored" {
-        close_page_with(&app, &caller, body.account_id, right).await?;
+        close_page(&app, &caller, body.account_id, right).await?;
         None
     } else {
         Some(before_other_money(&app, &caller, body.account_id, body.even_if_open, body.open_reason.as_deref()).await?)
