@@ -129,12 +129,21 @@ A run that stopped is looked at again every hour, and starts once the reason is 
 
 A new price of a plan is one question for everybody who pays it: "Gold went from $49.00 to $490.00 at 38 members. Is that right?" It names the first day and who typed the price. An extra has no list price, so the same name paid as often counts as the same extra: its price is held against what others and this member were last billed for it. One that nobody was billed for yet is held against what the others with it pay and against the price of the member's plan: more than five months of it when the extra is paid monthly or once, more than twelve when it is paid yearly. For a member whose plan costs nothing it is always asked about. It is asked about in the same way, once for everybody who pays it.
 
+Harbor asks about these amounts and no others. A price that is wrong by less, or a new extra under a new name that costs less than the limits, is billed. The same questions cover what else can reach a bill:
+
+- **Days that were billed already.** When they cost more now, their new price is held against the same limits. All that is billed later for one membership is asked about when it comes to more than five months of its price, or more than a year of a yearly one.
+- **Late cancels and no shows.** A fee of more than five times the usual one is asked about once for everybody who gets it, and the very first ones when they are more than a month of the plan in the middle. After a no, a person lets the fee go.
+- **Leaving early and freezes.** They are held when they are typed. Leaving early costs at most what is left of the commitment, and a month of a freeze at most a month of the membership. A person with `memberships.except` can go above it with a reason. An API key cannot. One that is above it all the same, such as one from before this limit, is asked about once for each amount, and so is any fee for a freeze on a plan that costs nothing. After a no it is undone, as long as it is on no bill, and entered again for the same days.
+- **Tax.** The whole run stops when tax adds over 5 percent more to the bills than last month, or over 30 percent where there is no last month.
+
+A part that a company or somebody else pays is always a part of a price, and the database refuses parts that come to more.
+
 A price of one member is asked about at that member, with the amount and what it was last month. The questions come when the run is worked out three days before, on the billing page and in the run.
 
 A person with `billing.write` who signed in within the last ten minutes answers, and the answer stands in **Activity**.
 
 - **Yes:** the same run goes on and bills them. The answer holds for that price from then on, and a new price is asked about again.
-- **No:** nobody is billed at that price. They stay listed until the price is corrected, one member at a time, and Harbor bills them the next day. The question leads to the list of them. A price or an extra that is on no bill yet can be undone on the page of the member, also after its first day. When it is only changed from a later day on, the days before are asked about at the member.
+- **No:** nobody is billed at that price. They stay listed until the price is corrected, one member at a time, and Harbor bills them the next day. The question leads to the list of them. A price or an extra that is on no bill yet can be undone on the page of the member, also after its first day and in a month that was billed before it was typed. When it is only changed from a later day on, the days before are asked about at the member.
 
 A key cannot answer. A yes to a price is no yes to the total of the month, which has its own limit.
 

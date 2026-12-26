@@ -38,7 +38,7 @@ pub(super) fn booking(once_key: &str) -> Option<Uuid> {
 #[derive(Clone, Debug, FromRow)]
 pub(super) struct Fee {
     pub booking_id: Uuid,
-    person_id: Uuid,
+    pub person_id: Uuid,
     person: String,
     what: String,
     on: NaiveDate,

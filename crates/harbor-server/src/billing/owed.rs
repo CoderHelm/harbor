@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{Datelike, Days, Months, NaiveDate};
-use harbor_core::membership::{Billed, Cadence, Item, Line, due, once, unbilled};
+use harbor_core::membership::{Billed, Cadence, Item, Life, Line, due, once, unbilled};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
@@ -51,6 +51,8 @@ pub struct Owed {
     pub gap: bool,
     /// Another club has not billed its days before these yet.
     waits: bool,
+    /// For what leaving early costs, what was left of the commitment.
+    pub(super) left: Option<i64>,
     /// How often the plan itself is paid.
     pub(super) plan_cadence: Cadence,
     /// Each price it had by the last of these days, with the day it began.
@@ -269,6 +271,7 @@ fn blank(k: &Known, names: &HashMap<Uuid, String>, what: For, cadence: Cadence, 
         plans: life.terms.iter().map(|t| (t.plan_id, t.plan.clone())).collect(),
         gap: false,
         waits: false,
+        left: None,
         plan_cadence: term.cadence,
         prices: life.prices.iter().filter(|p| p.from <= to).map(|p| (p.from, p.amount_minor)).collect(),
         for_a_while: life.extras.iter().map(|p| (p.from, p.to)).collect(),
@@ -346,9 +349,17 @@ fn of(
     for l in once(life, from, last) {
         let Item::Once { change_id, .. } = l.item else { continue };
         if l.club_id == club && l.amount_minor != 0 && !done.contains(&once_key(change_id)) {
-            out.push(Owed { lines: vec![l.clone()], ..blank(k, names, For::Once(change_id), Cadence::Once, l.from, l.to) });
+            out.push(Owed { lines: vec![l.clone()], left: Some(left_of(life)), ..blank(k, names, For::Once(change_id), Cadence::Once, l.from, l.to) });
         }
     }
+}
+
+/// What the days after the last one until the end of the commitment would have cost.
+fn left_of(life: &Life) -> i64 {
+    let (Some(last), Some(end)) = (life.ends_on, life.commitment()) else { return 0 };
+    let Some(next) = last.succ_opt().filter(|n| *n <= end) else { return 0 };
+    let stays = Life { ends_on: None, ..life.clone() };
+    due(&stays, next, end, 1).iter().map(|l| l.amount_minor).sum()
 }
 
 /// Says that Harbor bills a membership for these days. The database refuses a day it has already.

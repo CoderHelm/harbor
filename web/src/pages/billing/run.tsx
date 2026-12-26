@@ -309,7 +309,7 @@ function Confirm({ item: i, run: r }: { item: Item; run: Run }) {
     <div className="part">
       <h3>Is this amount right?</h3>
       <Facts rows={[["This month with tax", money(i.total_minor, i.currency)], ["Last month before tax", money(i.previous_minor, i.currency)]]} />
-      {i.raised.map((p) => <Facts key={p.own_id} rows={[[p.name, money(p.price_minor, i.currency)], ["Price before", p.was_minor !== null && p.was_minor !== undefined && money(p.was_minor, i.currency)], ["Usual price", p.usual_minor !== null && p.usual_minor !== undefined && money(p.usual_minor, i.currency)], ["Changed by", p.changed_by && `${p.changed_by}${p.changed_at && zone ? `, ${momentIn(p.changed_at, zone)}` : ""}`]]} />)}
+      {i.raised.map((p) => <Facts key={p.own_id} rows={[[p.kind === "corrected" ? `Billed later for days before, ${p.name}` : p.name, money(p.price_minor, i.currency)], ["Price before", p.was_minor !== null && p.was_minor !== undefined && money(p.was_minor, i.currency)], ["Usual price", p.usual_minor !== null && p.usual_minor !== undefined && money(p.usual_minor, i.currency)], ["Changed by", p.changed_by && `${p.changed_by}${p.changed_at && zone ? `, ${momentIn(p.changed_at, zone)}` : ""}`]]} />)}
       {can("billing.write") && <p><Button kind="main" busy={yes.isPending} onClick={() => { if (!yes.isPending) yes.mutate(); }}>Confirm {money(i.total_minor, i.currency)}</Button></p>}
       <p className="quiet">If it is wrong, change the price on the membership.</p>
       <Wrong error={yes.error} />

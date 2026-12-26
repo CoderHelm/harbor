@@ -9755,6 +9755,11 @@ export interface components {
             export_code?: string | null;
             name: string;
         };
+        /**
+         * @description What an amount that is asked about is for.
+         * @enum {string}
+         */
+        Kind: "plan" | "extra" | "fee" | "corrected";
         KindCount: {
             /** Format: int64 */
             count: number;
@@ -12351,6 +12356,7 @@ export interface components {
             changed_by?: string | null;
             /** Format: date */
             first_day?: string | null;
+            kind: string;
             /**
              * Format: int64
              * @description How many memberships of this run have it.
@@ -12761,12 +12767,16 @@ export interface components {
              * @description The first day of the price.
              */
             from?: string | null;
-            /** Format: uuid */
+            kind: components["schemas"]["Kind"];
+            /**
+             * Format: uuid
+             * @description For a fee of somebody without one, the person.
+             */
             membership_id: string;
             name: string;
             /**
              * Format: uuid
-             * @description The membership, or the extra of this one membership.
+             * @description The membership, the extra of this one membership, or the person with the fee.
              */
             own_id: string;
             /**

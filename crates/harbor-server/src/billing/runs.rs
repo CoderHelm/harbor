@@ -98,6 +98,17 @@ impl Due {
     fn of(&self, membership: Uuid, part: Part) -> i64 {
         self.lines.iter().filter(|(p, l)| *p == part && l.membership_id == Some(membership)).map(|l| l.1.amount_minor).sum()
     }
+    /// Whether this bill asks anything for what a price is about.
+    fn asks(&self, r: &RaisedPrice) -> bool {
+        let of = |part| self.of(r.membership_id, part) > 0;
+        let now = match r.kind {
+            slips::Kind::Plan => of(Part::Plan) || of(Part::Once),
+            slips::Kind::Extra => of(Part::Extra),
+            slips::Kind::Fee => of(Part::Plan) || of(Part::Once),
+            slips::Kind::Corrected => false,
+        };
+        now || self.fixes.iter().any(|f| f.membership_id == r.membership_id && f.given.is_none() && f.total() > 0)
+    }
     fn fees(&self) -> i64 {
         self.lines.iter().filter(|(p, _)| *p == Part::Fee).map(|l| l.1.amount_minor).sum()
     }
@@ -525,10 +536,10 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
         due.entry(ways.of(f.membership_id, f.account_id)).or_default().add(f);
     }
     let noted = if compare { Vec::new() } else { fees::open(db, club.id, Which::default()).await? };
+    let raised = if compare { slips::Found::default() } else { slips::raised(db, club, &now, &corrections.dearer, &noted, month_of(month).1).await? };
     for (account, f) in fees::with_payers(db, club, noted).await? {
         due.entry(ways.usual(account)).or_default().lines.push((Part::Fee, f.line(club)));
     }
-    let raised = if compare { slips::Found::default() } else { slips::raised(db, club, &now, month_of(month).1).await? };
     let unclear: HashSet<Uuid> = corrections.unsettled.iter().map(|u| u.membership_id).collect();
     let mut was = dues(&before, &paid_before, &books, &ways, club);
     if !compare {
@@ -613,7 +624,8 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
             .memberships
             .iter()
             .flat_map(|m| raised.open.get(m).into_iter().flatten())
-            .filter(|r| d.of(r.membership_id, if r.own_id == r.membership_id { Part::Plan } else { Part::Extra }) > 0)
+            .filter(|r| d.asks(r))
+            .chain(d.lines.iter().filter_map(|(_, l)| raised.fees.get(&fees::booking(l.once_key.as_deref()?)?)))
             .cloned()
             .collect();
         let odd = [

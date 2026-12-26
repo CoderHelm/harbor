@@ -32412,6 +32412,16 @@
           }
         }
       },
+      "Kind": {
+        "type": "string",
+        "description": "What an amount that is asked about is for.",
+        "enum": [
+          "plan",
+          "extra",
+          "fee",
+          "corrected"
+        ]
+      },
       "KindCount": {
         "type": "object",
         "required": [
@@ -40033,6 +40043,7 @@
         "type": "object",
         "description": "The price of a plan or of an extra that is far above what it cost before. One answer holds for everybody who pays it.",
         "required": [
+          "kind",
           "about_id",
           "name",
           "price_minor",
@@ -40063,6 +40074,9 @@
               "null"
             ],
             "format": "date"
+          },
+          "kind": {
+            "type": "string"
           },
           "members": {
             "type": "integer",
@@ -41256,6 +41270,7 @@
         "type": "object",
         "description": "The price of a plan or of an extra that is far above what it cost before, or above what this person paid.",
         "required": [
+          "kind",
           "membership_id",
           "about_id",
           "own_id",
@@ -41295,9 +41310,13 @@
             "format": "date",
             "description": "The first day of the price."
           },
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
+          },
           "membership_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "For a fee of somebody without one, the person."
           },
           "name": {
             "type": "string"
@@ -41305,7 +41324,7 @@
           "own_id": {
             "type": "string",
             "format": "uuid",
-            "description": "The membership, or the extra of this one membership."
+            "description": "The membership, the extra of this one membership, or the person with the fee."
           },
           "price_minor": {
             "type": "integer",

@@ -1,9 +1,11 @@
 //! Changes to a membership: worked out against its terms, shown before they are saved, and undone before they happen.
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{Duration, Months, NaiveDate};
+use chrono::{Datelike, Duration, Months, NaiveDate};
 use harbor_core::membership::{Built, Cadence, Change, Life, State as Standing, Term, What, build, due};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -152,6 +154,8 @@ pub(super) struct Worked {
     pub on: NaiveDate,
     pub what: What,
     pub says: Vec<Says>,
+    /// Said of a fee that is higher than what it can be for.
+    pub too_much: Option<String>,
 }
 
 pub(super) fn reason(text: &str) -> Result<String> {
@@ -300,10 +304,19 @@ pub(super) fn earliest_end(life: &Life, today: NaiveDate) -> NaiveDate {
     life.ends_on.map_or(first, |e| e.min(first))
 }
 
-pub(super) fn buy_out_price(life: &Life, last_day: NaiveDate, terms: &Terms) -> i64 {
+/// What the days from a last day until the end of the commitment would cost.
+fn left_of(life: &Life, last_day: NaiveDate) -> i64 {
     let Some(end) = life.commitment().filter(|c| *c > last_day) else { return 0 };
-    let left: i64 = due(life, last_day + Duration::days(1), end, 1).iter().map(|l| l.amount_minor).sum();
-    (left * terms.buy_out_percent).div_euclid(100)
+    due(life, last_day + Duration::days(1), end, 1).iter().map(|l| l.amount_minor).sum()
+}
+
+pub(super) fn buy_out_price(life: &Life, last_day: NaiveDate, terms: &Terms) -> i64 {
+    (left_of(life, last_day) * terms.buy_out_percent).div_euclid(100)
+}
+
+/// The first day of the month before.
+fn month_before(day: NaiveDate) -> NaiveDate {
+    day.with_day(1).unwrap_or(day) - Months::new(1)
 }
 
 /// Works a request out against the terms, into a change that has everything decided.
@@ -317,7 +330,9 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
     let currency = &term.currency;
     let mut says = Vec::new();
     let mut says_if = |ok: bool, text: String| says.push(Says { ok, text });
-    let mut backdate = 0;
+    let (mut backdate, mut too_much) = (0, None);
+    // One that was wrong and undone can be entered again for the days it was for.
+    let back = month_before(today);
     let mut takes_effect = on;
     let what = match &ask.change {
         Wanted::Freeze { freeze_kind, until, fee_minor } => {
@@ -339,6 +354,16 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
             }
             if fee < asked {
                 says_if(false, format!("The terms ask {} for each month of a freeze.", amount(asked, currency)));
+            }
+            // Not being there cannot cost more than being there. A plan that costs nothing has only what the terms ask.
+            let price = life.price_on(on).max(life.base_on(on).map_or(0, |p| p.amount_minor));
+            let most = match term.cadence {
+                Cadence::Yearly => (price + 11) / 12,
+                _ => price,
+            };
+            let most = if most > 0 { most } else { asked };
+            if fee > most {
+                too_much = Some(format!("A month of this freeze can cost {} at most, which is the price of a month.", amount(most, currency)));
             }
             if counts && let Some(most) = terms.freeze_most_days {
                 let counted: Vec<(String,)> = sqlx::query_as("SELECT code FROM memberships.freeze_kind WHERE counts").fetch_all(&mut *db).await?;
@@ -376,8 +401,12 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
             let first = if buying { notice_end } else { earliest_end(life, today) };
             let pending = today < life.starts_on;
             let last = last_day.unwrap_or(if pending { today } else { first });
-            if last < today {
+            if last < today && !(buying && last >= back) {
                 return Err(Error::invalid("last_day", "Choose today or a later day."));
+            }
+            if last < today {
+                backdate = (today - last).num_days();
+                says_if(false, "That day has passed.".into());
             }
             takes_effect = last + Duration::days(1);
             if pending {
@@ -405,6 +434,10 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
                     let fee = fee_minor.unwrap_or(asked);
                     if fee < 0 {
                         return Err(Error::invalid("fee_minor", "A fee cannot be below zero."));
+                    }
+                    let left = left_of(life, last);
+                    if fee > left {
+                        too_much = Some(format!("Leaving early can cost {} at most, which is what is left until {end}.", amount(left, currency)));
                     }
                     says_if(
                         fee >= asked,
@@ -558,9 +591,15 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
     };
     if takes_effect < today - Duration::days(backdate) {
         let how_far = if backdate == 0 { "Choose today or a later day.".into() } else { format!("This kind may begin up to {} back.", days(backdate)) };
-        return Err(Error::invalid("on", how_far));
+        if !matches!(ask.change, Wanted::Freeze { .. }) || on < back {
+            return Err(Error::invalid("on", how_far));
+        }
+        says.push(Says { ok: false, text: how_far });
     }
-    Ok(Worked { on: takes_effect, what, says })
+    if let Some(text) = &too_much {
+        says.push(Says { ok: false, text: text.clone() });
+    }
+    Ok(Worked { on: takes_effect, what, says, too_much })
 }
 
 /// Tries a change with every other one, and says in full why it cannot be.
@@ -695,6 +734,9 @@ pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     if p.record.row.version != expected {
         return Err(Error::stale());
     }
+    if let Some(text) = p.worked.too_much.as_ref().filter(|_| !body.waive) {
+        return Err(Error::invalid("fee_minor", text.clone()));
+    }
     if let Some(no) = p.worked.says.iter().find(|s| !s.ok).filter(|_| !body.waive) {
         return Err(Error::Told(Box::new(Problem { kind: "terms".into(), status: 409, detail: no.text.clone(), field: Some("waive".into()) })));
     }
@@ -797,13 +839,31 @@ pub(super) async fn tell_state(tx: &mut PgConnection, actor: &Value, r: &Record,
     Ok(())
 }
 
-/// Whether a change can still be taken back: before its day, or on the day it was made. A new price or extra can be until it is on a bill.
-pub(super) fn can_undo(r: &Record, c: &store::Stored) -> bool {
+/// Whether a change can still be taken back: before its day, or on the day it was made. What `on_no_bill` finds can be until it is on a bill.
+pub(super) fn can_undo(r: &Record, c: &store::Stored, on_no_bill: &HashSet<Uuid>) -> bool {
     (c.state == "scheduled" && c.effective_on > r.today)
         || (c.state == "done" && store::today_in(&r.row.time_zone, c.made_at) == r.today)
-        || (["scheduled", "done"].contains(&c.state.as_str())
-            && matches!(c.details.0, What::Price { .. } | What::AddAddon { .. })
-            && r.row.billed_through.is_none_or(|b| b < c.effective_on))
+        || on_no_bill.contains(&c.id)
+}
+
+/// The new prices, extras, freezes with a fee and early ends of these memberships that no bill has. Days that were billed
+/// before a price was typed were billed without it, so they do not count.
+pub(super) async fn on_no_bill(db: &mut PgConnection, memberships: &[Uuid]) -> Result<HashSet<Uuid>> {
+    let found: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT c.id FROM memberships.membership_change c JOIN memberships.membership m ON m.id = c.membership_id
+         WHERE c.membership_id = ANY($1) AND c.state IN ('scheduled', 'done') AND (c.kind IN ('price', 'add_addon', 'buy_out') OR c.kind = 'freeze' AND (c.details ->> 'fee_minor')::bigint > 0)
+           AND c.effective_on >= coalesce(billing.harbor_from(m.id), '-infinity')
+           AND CASE c.kind WHEN 'buy_out' THEN NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = 'once:' || c.id)
+             WHEN 'add_addon' THEN NOT EXISTS (SELECT 1 FROM billing.billed_days d WHERE d.membership_id = m.id AND d.addon_id = (c.details ->> 'addon_id')::uuid)
+             ELSE NOT EXISTS (SELECT 1 FROM billing.billed_days d WHERE d.membership_id = m.id AND d.addon_id IS NULL AND d.last_day >= c.effective_on
+                 AND (d.created_at > c.made_at OR EXISTS (SELECT 1 FROM billing.correction k WHERE k.billed_days_id = d.id AND k.created_at > c.made_at)))
+               AND (m.billed_through IS NULL OR m.billed_through < c.effective_on OR EXISTS (SELECT 1 FROM billing.billed_days d
+                 WHERE d.membership_id = m.id AND d.addon_id IS NULL AND d.billed_by = 'harbor' AND c.effective_on BETWEEN d.first_day AND d.last_day)) END",
+    )
+    .bind(memberships)
+    .fetch_all(db)
+    .await?;
+    Ok(found.into_iter().collect())
 }
 
 struct Undo {
@@ -829,7 +889,7 @@ async fn without(db: &mut PgConnection, caller: &Caller, id: Uuid, expected: Opt
     if undone.state == "undone" {
         return Err(Error::conflict("This was undone already."));
     }
-    if !can_undo(&r, &undone) {
+    if !can_undo(&r, &undone, &on_no_bill(db, &[membership]).await?) {
         return Err(Error::conflict(format!("This took effect on {} and is part of the record now. Make a new change instead.", undone.effective_on)));
     }
     let names = Names::load(db, std::slice::from_ref(&r)).await?;
@@ -918,7 +978,7 @@ pub(crate) async fn end_share(tx: &mut PgConnection, actor: &Value, membership: 
     if r.state() == Standing::Ended || before.life.share_on(on).is_none() || before.life.state_on(on) == Standing::Ended {
         return Ok(());
     }
-    let p = place(tx, r, before, Worked { on, what: What::EndShare, says: vec![] }, reason, actor).await?;
+    let p = place(tx, r, before, Worked { on, what: What::EndShare, says: vec![], too_much: None }, reason, actor).await?;
     save(tx, actor, &p, None).await?;
     Ok(())
 }

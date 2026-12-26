@@ -726,6 +726,11 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
             plan.limit_percent
         ));
     }
+    if let (false, true, Some((was, is))) = (run.approved, run.rest_of.is_none(), sums.tax_jumps()) {
+        let percent = |points: i64| format!("{}.{} percent", points / 100, points % 100 / 10);
+        let before = was.map(|was| format!(" Last month it was {}.", percent(was))).unwrap_or_default();
+        why.push(format!("Tax adds {} to the bills.{before} Check the tax rates.", percent(is)));
+    }
     if !why.is_empty() {
         let first = run.told_at.is_none();
         let version: i32 = sqlx::query_scalar(
@@ -840,6 +845,7 @@ pub(super) async fn stand_still(app: &App, club: Uuid, run: Uuid, mark: Uuid) ->
 }
 
 /// What a run comes to beside last month.
+#[derive(Default)]
 struct Sums {
     currency: String,
     payers: i64,
@@ -856,6 +862,8 @@ struct Sums {
     new: bool,
     /// And it has new members.
     growing: bool,
+    /// Amount and tax of the bills of last month, and of this run.
+    taxed: [(i64, i64); 2],
     /// What each kind of reason comes to.
     by_reason: Vec<(String, i64)>,
 }
@@ -883,8 +891,20 @@ async fn sums(db: &mut PgConnection, club: &Club, run: Uuid, approved: bool) -> 
     let by_reason: Vec<(String, i64)> = sqlx::query_as(crate::db::fixed(sql)).bind(run).fetch_all(&mut *db).await?;
     let months: i64 = sqlx::query_scalar("SELECT count(DISTINCT period_start) FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state = 'done'")
         .bind(club.id)
-        .fetch_one(db)
+        .fetch_one(&mut *db)
         .await?;
+    let sql = format!(
+        "SELECT coalesce(sum(net_minor), 0)::bigint, coalesce(sum(tax_minor), 0)::bigint FROM billing.run_item WHERE run_id = $1 AND total_minor > 0 AND {mine}"
+    );
+    let is: (i64, i64) = sqlx::query_as(crate::db::fixed(sql)).bind(run).fetch_one(&mut *db).await?;
+    let was: (i64, i64) = sqlx::query_as(
+        "SELECT coalesce(sum(i.net_minor), 0)::bigint, coalesce(sum(i.tax_minor), 0)::bigint FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id
+         WHERE r.club_id = $2 AND r.kind = 'bill' AND i.invoice_id IS NOT NULL AND r.period_start = (SELECT period_start - interval '1 month' FROM billing.run WHERE id = $1)",
+    )
+    .bind(run)
+    .bind(club.id)
+    .fetch_one(&mut *db)
+    .await?;
     let new = months < FIRST_MONTHS;
     let of = |kind: &str| by_reason.iter().filter(|r| r.0 == kind).map(|r| r.1).sum::<i64>();
     // Yearly payments fall together in one month and are gone in the next.
@@ -901,6 +921,7 @@ async fn sums(db: &mut PgConnection, club: &Club, run: Uuid, approved: bool) -> 
         yearly: yearly != 0,
         new,
         growing: started != 0,
+        taxed: [was, is],
         by_reason,
     })
 }
@@ -916,6 +937,14 @@ impl Sums {
         // Without a last month all of it is more.
         let percent = if last == 0 { 100 } else { i64::try_from(by * 100 / last).unwrap_or(i64::MAX) };
         percent.max(1) * self.counted.signum()
+    }
+
+    /// What tax adds to the bills in hundredths of a percent, last month and now, when it has grown by more than five percent of them,
+    /// or is above thirty where there is no last month. The amounts without tax say nothing about it.
+    fn tax_jumps(&self) -> Option<(Option<i64>, i64)> {
+        let points = |(net, tax): (i64, i64)| (net > 0).then(|| i64::try_from(i128::from(tax) * 10_000 / i128::from(net)).unwrap_or(i64::MAX));
+        let (was, is) = (points(self.taxed[0]), points(self.taxed[1])?);
+        (is > was.map_or(3_000, |w| w + 500)).then_some((was, is))
     }
 
     fn amount(&self, minor: i64) -> String {
@@ -970,6 +999,16 @@ mod tests {
     }
 
     #[test]
+    fn tax_that_grows_far_more_than_the_bills_is_seen() {
+        let of = |was, is| Sums { taxed: [was, is], ..Sums::default() }.tax_jumps();
+        assert_eq!(of((100_000, 8_875), (200_000, 17_750)), None);
+        assert_eq!(of((100_000, 8_875), (100_000, 88_750)), Some((Some(887), 8_875)));
+        assert_eq!(of((100_000, 0), (100_000, 20_000)), Some((Some(0), 2_000)), "a tax that was never charged before");
+        assert_eq!((of((0, 0), (100_000, 27_000)), of((0, 0), (100_000, 31_000))), (None, Some((None, 3_100))));
+        assert_eq!(of((100_000, 20_000), (0, 0)), None);
+    }
+
+    #[test]
     fn a_club_is_billed_at_its_own_hour() {
         assert_eq!(at("2030-01-01", 1, 6, Zone::of_club("America/New_York")), "2030-01-01T11:00:00+00:00");
         assert_eq!(at("2030-07-01", 1, 6, Zone::of_club("America/New_York")), "2030-07-01T10:00:00+00:00");
@@ -986,19 +1025,7 @@ mod tests {
     }
 
     fn sums(last: i64, last_payers: i64, counted: i64) -> Sums {
-        Sums {
-            currency: "USD".into(),
-            payers: 1,
-            unexplained: 0,
-            no_provider: 0,
-            last,
-            last_payers,
-            counted,
-            yearly: false,
-            new: false,
-            growing: false,
-            by_reason: vec![],
-        }
+        Sums { currency: "USD".into(), payers: 1, last, last_payers, counted, ..Sums::default() }
     }
 
     #[test]
