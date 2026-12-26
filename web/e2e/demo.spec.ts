@@ -194,6 +194,26 @@ test("what the invented clubs sell and say is there with its pictures", async ()
   await works("plan");
 });
 
+test("a club that has not moved yet says so, and refuses a change with the reason", async () => {
+  await page.goto("/payments");
+  const said = page.getByText("The other system still charges the members of Tidewater North Shore, and Harbor charges none of them.");
+  await expect(said).toBeVisible();
+  await expect(page.getByText(/^Nobody has said who charges/)).toHaveCount(0);
+  await said.getByRole("link", { name: "Go to the move" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Tidewater North Shore" })).toBeVisible();
+  await works("not-moved");
+  const refused = await page.evaluate(async () => {
+    const get = async (path: string) => (await fetch(path)).json();
+    const club = ((await get("/v1/clubs")) as { id: string; name: string }[]).find((c) => c.name === "Tidewater North Shore")!.id;
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    const [its] = ((await get(`/v1/schedule?club_id=${club}&from=${day(1)}&to=${day(6)}`)) as { sessions: { id: string }[] }).sessions;
+    const r = await fetch(`/v1/schedule/sessions/${its!.id}/cancel`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": crypto.randomUUID(), "x-harbor-request": "1" }, body: JSON.stringify({ reason: "The coach is ill" }) });
+    return { status: r.status, body: await r.text() };
+  });
+  expect(refused.status, refused.body).toBe(409);
+  expect(refused.body).toContain("still run by your current system");
+});
+
 test("who comes in can be looked at, and the page says it cannot be changed", async () => {
   for (const [name, path, title] of [["users", "/settings/staff", "Staff"], ["roles", "/settings/roles", "Roles"], ["sign-in", "/settings/sign-in", "Sign in"], ["keys", "/settings/keys", "API keys"], ["updates", "/updates", "Updates"]] as const) {
     await page.goto(path);

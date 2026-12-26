@@ -1,6 +1,6 @@
-//! An invented club halfway through its move, made from the files in examples/moving.
+//! An invented club halfway through its move, made from the files in examples/moving, and the one of the demo that begins it.
 
-use chrono::{Days, Utc};
+use chrono::{Days, Months, NaiveDate, Utc};
 use harbor_core::check::Folder;
 use harbor_core::moving::{Size, example};
 use serde_json::json;
@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use super::{MoveChoice, alone, begin_move};
 use crate::app::App;
+use crate::billing::owed::month_of;
 use crate::error::Result;
 use crate::imports;
 
@@ -44,6 +45,31 @@ pub async fn fill(app: &App) -> Result<()> {
         .await?;
     tx.commit().await?;
     imports::run_folder(app, &exports(&example(today)), "Exports of the old system", false, &actor).await?;
+    Ok(())
+}
+
+/// Starts the move of a club that is here already, as staff do under Move data. From then on its other system runs it.
+pub async fn begin(app: &App, club: &str, source: &str, today: NaiveDate) -> Result<()> {
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = $1").bind(club).fetch_one(&app.pool).await?;
+    // In the week after a billing day, and far enough ahead for every step.
+    let next = month_of(today).0 + Months::new(1);
+    let bills = if next - today < chrono::TimeDelta::days(17) { next + Months::new(1) } else { next };
+    let choice = MoveChoice {
+        name: club.into(),
+        club_id: Some(id),
+        source: Some(source.into()),
+        size: Size::Small,
+        switch_on: bills + Days::new(4),
+        billing_day: 1,
+        lead: "Omar Haddad".into(),
+        sample: None,
+        keep_files: false,
+    };
+    let mut tx = app.pool.begin().await?;
+    alone(&mut tx, false).await?;
+    begin_move(&mut tx, &json!({ "kind": "staff", "name": "Petra Holm" }), Uuid::now_v7(), &choice).await?;
+    tx.commit().await?;
+    app.publish().await;
     Ok(())
 }
 

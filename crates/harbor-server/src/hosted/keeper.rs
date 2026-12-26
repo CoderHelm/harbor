@@ -10,9 +10,10 @@ use uuid::Uuid;
 use super::{Limits, ROLES, Staff};
 use crate::app::{App, Work};
 use crate::auth;
+use crate::billing::demo::past::Made;
 use crate::error::Result;
 use crate::files::{Files, KINDS};
-use crate::{db, demo};
+use crate::{db, demo, moves};
 
 /// Kept as they are in every copy. The program in front refuses to change them, and this holds if it is ever mistaken.
 const CLOSED: &str = "
@@ -39,13 +40,13 @@ END $$;";
 pub struct Next {
     /// The first copy in use ends.
     pub ends_at: Option<DateTime<Utc>>,
-    /// The day the invented data is for.
+    /// The day the invented data is for, at the club where it begins last.
     pub day: NaiveDate,
 }
 
 impl Next {
     pub fn is_due(&self, now: DateTime<Utc>) -> bool {
-        self.day != now.date_naive() || self.ends_at.is_some_and(|t| t <= now)
+        self.day != demo::day_at(now) || self.ends_at.is_some_and(|t| t <= now)
     }
 }
 
@@ -65,7 +66,7 @@ pub async fn keep(main: &App, limits: &Limits, afresh: bool) -> Result<Next> {
 }
 
 async fn keep_held(main: &App, limits: &Limits, afresh: bool) -> Result<Next> {
-    let day = Utc::now().date_naive();
+    let day = demo::day_at(Utc::now());
     // Nobody else is making one now, so one still being made was cut off.
     sqlx::query("UPDATE platform.place SET state = 'ending' WHERE $1 OR state = 'making' OR state = 'taken' AND ends_at <= now()")
         .bind(afresh)
@@ -128,7 +129,10 @@ async fn template(main: &App, limits: &Limits, day: NaiveDate) -> Result<String>
     let began = std::time::Instant::now();
     let name = begin(&main.pool, day).await?;
     sqlx::query(db::fixed(format!("CREATE DATABASE {name}"))).execute(&main.pool).await?;
-    let pool = db::connect(main.pool.connect_options().as_ref().clone().database(&name), 4).await?;
+    let pool = db::connect(main.pool.connect_options().as_ref().clone().database(&name), 12).await?;
+    if limits.past {
+        Made::mark(&pool).await?;
+    }
     let folder = std::env::temp_dir().join(&name);
     let filled = fill(main, &pool, Files::Folder(folder.clone()), limits).await;
     pool.close().await;
@@ -149,6 +153,8 @@ async fn fill(main: &App, pool: &PgPool, files: Files, limits: &Limits) -> Resul
     db::grant(pool).await?;
     let app = App { pool: pool.clone(), files, work: Work::Caller, place: None, team: None, ..main.clone() };
     demo::fill(&app, limits.people, false).await?;
+    // Last, because from then on nothing of this club is changed in Harbor.
+    moves::demo::begin(&app, demo::NOT_MOVED, demo::SOURCE, demo::day_at(Utc::now())).await?;
     demo::only_invented(pool).await?;
     let staff = staff(&app).await?;
     // A visitor cannot open a locked screen again, so it does not lock while the copy lasts.
@@ -161,6 +167,12 @@ async fn fill(main: &App, pool: &PgPool, files: Files, limits: &Limits) -> Resul
     )
     .execute(pool)
     .await?;
+    if limits.past {
+        // From here on no day in it can be moved. If anything was wrong before this line, it is never used.
+        Made::finish(pool).await?;
+        // Moving days left room behind that every copy would carry.
+        sqlx::query("VACUUM (FULL)").execute(pool).await?;
+    }
     sqlx::raw_sql(CLOSED).execute(pool).await?;
     // Every copy starts with what the planner needs to know.
     sqlx::query("VACUUM (FREEZE, ANALYZE)").execute(pool).await?;
