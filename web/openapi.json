@@ -2474,7 +2474,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Pay with a gift card.",
+        "summary": "Pay with a gift card. It pays what they owe now, and what is left stays on the card.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "useGiftCard",
         "parameters": [
@@ -2504,7 +2504,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BillingAccount"
+                  "$ref": "#/components/schemas/GiftCardUsed"
                 }
               }
             }
@@ -59073,6 +59073,32 @@
           }
         }
       },
+      "GiftCardUsed": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BillingAccount"
+          },
+          {
+            "type": "object",
+            "required": [
+              "used_minor",
+              "left_minor"
+            ],
+            "properties": {
+              "left_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "What is still on the gift card."
+              },
+              "used_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How much of the gift card was used."
+              }
+            }
+          }
+        ]
+      },
       "GiveCredit": {
         "type": "object",
         "required": [
@@ -82906,7 +82932,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "All that is on it when empty. What is more than they owe becomes account credit."
+            "description": "What they owe now when empty, at most what is on the card. The rest stays on it. With `more_than_owed` all that is on the card."
           },
           "code": {
             "type": "string"
@@ -82914,6 +82940,10 @@
           "even_if_open": {
             "type": "boolean",
             "description": "Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`."
+          },
+          "more_than_owed": {
+            "type": "boolean",
+            "description": "Use more than they owe. The rest becomes account credit. Without it, more than they owe is refused with `422`, and so is any use while they owe nothing."
           },
           "open_reason": {
             "type": [
