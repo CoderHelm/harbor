@@ -34,6 +34,12 @@ pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
                AND NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND updated_at > now() - interval '2 hours')))"
                 .to_owned(),
         ),
+        // Nobody at these clubs is charged until a person says that the provider accepts them again.
+        (
+            "charging_refused",
+            "SELECT count(DISTINCT o.club_id) FROM billing.provider_refusal r JOIN billing.provider_account o ON o.id = r.provider_account_id WHERE r.ended_at IS NULL AND o.state = 'on'"
+                .to_owned(),
+        ),
         (
             "memberships_late",
             format!(
