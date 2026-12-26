@@ -11,6 +11,10 @@ Before you press it for the first time, [make a snapshot of the database](backup
 
 Harbor looks for a release every hour and shows it under **Settings**, **Updates**, where one press starts it. An update prepares a CloudFormation change set, refuses it if it would replace or remove your database, your files or the list of staff, applies it, and watches for ten minutes. If requests start to fail, AWS takes the whole update back. Database changes always work with the release before, so going back is safe.
 
+## Prices that were planned before
+
+If a price change was planned before your club began to send messages about prices, Harbor writes to nobody about it by itself. **Messages** says how many of these messages wait for you, and they go only after somebody presses **Send them**.
+
 ## What a club sees after the update that moves payments
 
 - Payments that failed or were disputed before the update are read by the rules that hold now. A card that was reported stolen, an account that was closed and a permission that was taken back are not charged again, and the payer is asked for another way to pay.
@@ -54,7 +58,7 @@ Countries change their clocks, sometimes with a few weeks' notice. Harbor carrie
 
 Until an install is updated, both go on with the rules they have. If your country announces a change, install the newest release before the day it takes effect. Otherwise Harbor is off by the difference from that day on: days begin at the wrong time, and so do bills and classes.
 
-Once an hour Harbor compares the clock of every club in the program and in the database. If they do not agree, the page names them, you get the alarm `zone_rules`, and nothing is billed at those clubs until they do. Installing the newest update brings them together again. If there is none, [open an issue](https://github.com/CoderHelm/harbor/issues).
+Once an hour Harbor compares the clock of every club in the program and in the database. If they do not agree, the page names them, you get the alarm `zone_rules`, and nothing is billed at those clubs until they do. The front desk and the doors stay open: nobody is refused there because of a day, an hour or a late payment, and the front desk says why. Installing the newest update brings them together again. If there is none, [open an issue](https://github.com/CoderHelm/harbor/issues).
 
 ## Failed updates
 

@@ -164,7 +164,7 @@ export function Import() {
           {kept > 0 && <label className="tick"><input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />Replace the {many(kept, "record")} that staff changed in Harbor</label>}
         </Now>
       )}
-      {i.charged_there.length > 0 && <p>Harbor charges nobody at {i.charged_there.join(", ")} yet. The system before goes on charging there until somebody switches.</p>}
+      {i.charged_there.length > 0 && <p>Harbor charges nobody at {i.charged_there.join(", ")} yet. Your current system goes on charging there until somebody switches.</p>}
       {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
       {i.state === "done" && <LostBalances import={i} />}
       {["ready", "done"].includes(i.state) && !matching && <><Waiting import={i} /><NeverBilled import={i} /><SharedBills import={i} /></>}

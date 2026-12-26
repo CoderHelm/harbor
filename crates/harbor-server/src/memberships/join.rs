@@ -16,6 +16,7 @@ use super::changes::{SELL, SetPrice, WRITE, account, agreement, by_hand, named, 
 use super::effect::{Outlook, outlook};
 use super::terms::{self, PlanPrice};
 use super::{Known, store};
+use crate::access::blocked;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ahead;
@@ -108,16 +109,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
     let mut warnings = Vec::new();
     for p in &everyone {
         let name = person_name(db, *p, if *p == ask.holder_id { "holder_id" } else { "covers" }).await?;
-        let blocked: Option<(String,)> = sqlx::query_as(
-            "SELECT reason FROM people.block WHERE person_id = $1 AND 'buy' = ANY(scope) AND lifted_at IS NULL AND (club_id IS NULL OR club_id = $2)
-               AND starts_on <= $3 AND (ends_on IS NULL OR ends_on >= $3) LIMIT 1",
-        )
-        .bind(p)
-        .bind(ask.club_id)
-        .bind(today)
-        .fetch_optional(&mut *db)
-        .await?;
-        if let Some((why,)) = blocked {
+        if let Some((_, why)) = blocked(db, ask.club_id, &[*p], "buy", today).await?.into_iter().next() {
             return Err(Error::conflict(format!("{name} is blocked from buying: {why}")));
         }
         let held: Vec<(String,)> = sqlx::query_as(

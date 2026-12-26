@@ -37,6 +37,8 @@ export async function picture(on: Page, folder: string, name: string, { part, hi
       const from = await on.locator("main").evaluate(cut, high);
       clip = { x: 0, y: from.top, width, height: from.high };
     }
+    // The bar over the page follows the window, and would lie over a part further down.
+    if (!over) await on.evaluate(() => scrollTo(0, 0));
     const png = (await on.screenshot({ clip, fullPage: !over })).toString("base64");
     await on.evaluate(seen, "");
     const webp = await encoder.evaluate(async (data) => {

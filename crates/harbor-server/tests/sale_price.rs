@@ -69,6 +69,10 @@ async fn a_plan_without_a_published_price_is_not_sold(pool: PgPool) {
     assert_eq!(of(&list, SOLO)["price"]["price_minor"], 4900);
     let list = c.desk.get(&format!("/v1/plans-for-sale?club_id={SOUTH}")).await.body;
     assert_eq!(of(&list, NEW)["price"]["price_minor"], 4000);
+    for (club, new) in [(NORTH, Value::Null), (SOUTH, json!(4000))] {
+        let desk = c.desk.get(&format!("/v1/desk/plans?club_id={club}")).await.body["plans"].clone();
+        assert_eq!((&of(&desk, NEW)["price_minor"], &of(&desk, SOLO)["price_minor"]), (&new, &json!(4900)), "{desk}");
+    }
 
     // Nor is one in the money of another country.
     c.publish("price", "Mornings in euros", &[NORTH], &day(-1), json!({ "product": NEW, "amount": { "amount_minor": 4000, "currency": "EUR" } })).await;

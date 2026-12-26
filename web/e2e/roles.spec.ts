@@ -16,7 +16,7 @@ const open: Record<string, string> = {
 };
 
 /** The whole menu of the front desk. */
-const desk = ["/schedule", "/members"];
+const desk = ["/desk", "/entries", "/sales", "/stock", "/schedule", "/members", "/documents"];
 /** Roles that see no money of a whole club. */
 const without = ["Front desk", "Member services", "Schedule manager", "Coach"];
 
@@ -81,6 +81,9 @@ async function payer(page: Page) {
   }
   throw new Error("Nobody owes for a membership of their own");
 }
+
+// Signing in ends the session a browser had. This one starts without the one that the other files share.
+test.use({ storageState: { cookies: [], origins: [] } });
 
 test("the menu shows a role what the server lets it read, and nothing else", async ({ browser, page }) => {
   test.setTimeout(900_000);

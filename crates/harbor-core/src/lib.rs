@@ -1,5 +1,6 @@
 //! The rules of Harbor that need no database and no network.
 
+pub mod access;
 pub mod bring;
 pub mod check;
 pub mod connect;

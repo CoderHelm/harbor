@@ -274,6 +274,13 @@ pub async fn price(db: &mut PgConnection, plan: Uuid, club: Uuid, holder: Option
     Ok(with)
 }
 
+/// The currency of a club, and what each of these plans costs there somebody nothing is known about. None is not for sale.
+pub async fn listed(db: &mut PgConnection, club: Uuid, on: NaiveDate, plans: &[Uuid]) -> Result<(String, Vec<Option<i64>>)> {
+    let place = place(db, club, on).await?;
+    let prices = plans.iter().map(|p| place.price(*p, "", None, None).ok().map(|p| p.price_minor)).collect();
+    Ok((place.currency, prices))
+}
+
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct SaleAt {

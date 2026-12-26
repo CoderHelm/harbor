@@ -48,6 +48,7 @@ Everyone: members, children, parents who only pay. No email is needed.
 | `last_name` | Yes | Last name | Text, up to 200 characters |
 | `preferred_name` |  | What they like to be called | Text, up to 200 characters |
 | `birth_date` |  | Birth date | Date, `YYYY-MM-DD` |
+| `adult_said` |  | Whether staff know them to be an adult. Only counts without a birth date | `true` or `false` |
 | `category` |  | Your own grouping, such as `student` or `staff` | Text, up to 100 characters |
 | `home_club_id` |  | The club they mostly use | An `id` in `clubs.csv` |
 | `status` |  | `active` when left empty | One of `active`, `closed` |

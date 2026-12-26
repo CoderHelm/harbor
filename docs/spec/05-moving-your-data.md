@@ -64,13 +64,15 @@ A folder, or a zip of it, with a small `harbor.json` and the CSV files you have.
 
 The class files are in Harbor's own format only. They may lie in the same folder as foreign exports, and then go along as they are. New files and new optional columns are additions, so a version 1 folder keeps working.
 
+Papers signed in the old system are written down with `POST /v1/documents/signed-before`, up to 500 at a time, by the old id of each person and with the name of that system. Sending them again writes nothing twice.
+
 ### Other data to ask for
 
 Harbor does not load these. Ask your current provider for them all the same, in these columns, because you may not get them later.
 
 | File | Columns | What decides |
 | --- | --- | --- |
-| `documents.csv` and a folder of files | id, person_id, signed_by_person_id, kind, version, signed_at, file | The file goes to storage unread, by its hash. A row without its file is refused. Harbor shows it and never asks for it to be signed again unless the kind says so |
+| `documents.csv` and a folder of files | id, person_id, signed_by_person_id, kind, version, signed_at, file | That somebody signed is written down as above. Keep the files themselves |
 | `entries.csv` | id, person_id, club_id, entered_at, door | Only for reading and for reports. An entry never opens a door |
 | `packs.csv` | id, person_id, club_id, name, bought, left, expires_on, price, currency | The rest is one opening entry, as with a balance. A changed rest posts the difference |
 | `gift_cards.csv` | id, code, club_id, left, currency, expires_on | The code is stored as a fingerprint. The rest is owed by the club, so it is part of the money that must agree |

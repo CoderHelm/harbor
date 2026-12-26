@@ -10,14 +10,14 @@ function texts(source: string) {
   const next = /\/\/[^\n]*|'(?:\\.[^']*|[^\\'])'|"((?:\\[\s\S]|[^"\\])*)"/g;
   for (const m of source.matchAll(next)) {
     if (m[1] === undefined) continue;
-    found.push({ text: m[1].replace(/\\\n\s*/g, "").replaceAll('\\"', '"'), before: source.slice(Math.max(0, m.index - 90), m.index), line: source.slice(0, m.index).split("\n").length });
+    found.push({ text: m[1].replace(/\\\n\s*/g, "").replaceAll('\\"', '"').replaceAll("{{", "{").replaceAll("}}", "}"), before: source.slice(Math.max(0, m.index - 90), m.index), line: source.slice(0, m.index).split("\n").length });
   }
   return found;
 }
 
 /** Text that is no reason: parts of one that has a sentence, and what the files as a whole are told. */
 const parts = [
-  "memberships shared", "only changes", "billed through ", "last day ", "from ", "no last day", "payment_methods removed", "{column} {message}.", "{amount} {currency}", "{} {currency}", "{} {}", "{} {} percent", "{} the rest",
+  "memberships shared", "only changes", "billed through ", "last day ", "from ", "no last day", "payment_methods removed", "{column} {}.", "{column} {kind}.", "{column} {message}", "{amount} {currency}", "{} {currency}", "{} {}", "{} {} percent", "{} the rest",
   "they do not name the same payer", "they do not have the same price", "they do not have the same state and days", "; or ", ", and ", " or ", " and ", "On {on} the parts come to {} and the price is {}", "{what}: {all}", "{reason} {}", " and {} more", "{e}, in membership_payers.csv.", "{message}. The last to pay pays less.",
   "Nobody is billed for it until this is settled. The price is {price}. Who pays: {}.",
 ];

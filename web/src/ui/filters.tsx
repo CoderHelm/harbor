@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { date } from "../format";
 import type { Find, Found } from "../lists";
 import { DateField } from "./date-field";
@@ -37,36 +37,71 @@ function says(f: FilterField, its: Part[]): string {
   return [low && `${f.kind === "day" ? "from" : "over"} ${said(low.value)}`, high && `${f.kind === "day" ? "to" : "under"} ${said(high.value)}`].filter(Boolean).join(", ");
 }
 
-/** The conditions of a list, each a word that can be changed or taken away, and a button to add one. Values of one field are "or", fields together are "and". */
-export function Conditions({ fields, value, onChange }: { fields: FilterField[]; value: string[]; onChange: (where: string[]) => void }) {
-  const [open, setOpen] = useState<string>();
-  const add = useRef<HTMLButtonElement>(null);
+/**
+ * The conditions of a list, each a word that can be changed or taken away, and a button to add one. Values of one field are "or", fields together are "and".
+ * They have one line. Where they do not fit in it, the button says how many there are and opens them as a list.
+ */
+export function Conditions({ fields, value, onChange, children }: { fields: FilterField[]; value: string[]; onChange: (where: string[]) => void; /** After them, once there is one. */ children?: ReactNode }) {
+  const [open, setOpen] = useState<string>(), [listed, setListed] = useState(false);
+  const add = useRef<HTMLButtonElement>(null), group = useRef<HTMLDivElement>(null);
   const parts = value.map(parse), used = [...new Set(parts.map((p) => p.key))].flatMap((k) => fields.find((f) => f.key === k) ?? []);
+  const folded = useFolded(group, value.join()) && used.length > 0;
+  const back = () => { setOpen(undefined); setListed(false); add.current?.focus(); };
   const set = (key: string, next: string[]) => {
     // A condition that is changed keeps its place.
     const at = value.findIndex((v) => parse(v).key === key), rest = value.filter((v) => parse(v).key !== key);
     onChange(at < 0 ? [...rest, ...next] : [...rest.slice(0, at), ...next, ...rest.slice(at)]);
   };
-  const back = () => { setOpen(undefined); add.current?.focus(); };
+  const clear = () => { onChange(value.filter((v) => !fields.some((f) => f.key === parse(v).key))); back(); };
+  const words = used.map((f) => <Word key={f.key} field={f} its={parts.filter((p) => p.key === f.key)} open={open === f.key} onOpen={(o) => setOpen(o ? f.key : undefined)} onSet={(next) => { set(f.key, next); if (folded || !next.length) back(); }} />);
+  const escape = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); back(); } };
   return (
-    <div className="conditions" role="group" aria-label="Filters">
-      {used.map((f) => <Word key={f.key} field={f} its={parts.filter((p) => p.key === f.key)} open={open === f.key} onOpen={(o) => setOpen(o ? f.key : undefined)} onSet={(next) => set(f.key, next)} />)}
-      <button type="button" ref={add} className="button plain" aria-haspopup="dialog" aria-expanded={open?.startsWith("+") ?? false} onClick={() => setOpen(open?.startsWith("+") ? undefined : "+")}><Icon name="filter" size={16} />Filter</button>
+    <div className="conditions" role="group" aria-label="Filters" ref={group}>
+      {!folded && words}
+      <button type="button" ref={add} className="button plain" aria-haspopup="dialog" aria-expanded={listed || (open?.startsWith("+") ?? false)} onClick={() => { if (listed || open?.startsWith("+")) { setListed(false); setOpen(undefined); } else if (folded) setListed(true); else setOpen("+"); }}><Icon name="filter" size={16} />Filter{folded && ` ${used.length}`}</button>
+      {folded && listed && (
+        <Pop at={add} className="filter-of all-filters" role="dialog" aria-label="Filters of this list" onClose={() => { setListed(false); setOpen(undefined); }} onKeyDown={escape}>
+          {words}
+          <footer><button type="button" className="link" onClick={() => { setListed(false); setOpen("+"); }}>Add a filter</button><button type="button" className="link" onClick={clear}>Clear filters</button></footer>
+        </Pop>
+      )}
       {open?.startsWith("+") && (
-        <Pop at={add} className="filter-of" role="dialog" aria-label="Add a filter" onClose={() => setOpen(undefined)} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); back(); } }}>
+        <Pop at={add} className="filter-of" role="dialog" aria-label="Add a filter" onClose={() => setOpen(undefined)} onKeyDown={escape}>
           {open === "+" ? <Names fields={fields.filter((f) => !used.includes(f))} onChoose={(k) => setOpen(`+${k}`)} />
             : <Editor key={open} field={fields.find((f) => `+${f.key}` === open)!} its={[]} onDone={(next) => { set(open.slice(1), next); back(); }} />}
         </Pop>
       )}
-      {used.length > 0 && <button type="button" className="link" onClick={() => { onChange(value.filter((v) => !fields.some((f) => f.key === parse(v).key))); add.current?.focus(); }}>Clear filters</button>}
+      {!folded && used.length > 0 && <><button type="button" className="link" onClick={clear}>Clear filters</button>{children}</>}
     </div>
   );
 }
 
+/** Whether what is in the line is wider than the row it stands in. It goes by the row and not by the window, since a panel can lie beside the list. */
+function useFolded(group: RefObject<HTMLDivElement | null>, what: string) {
+  const [needs, setNeeds] = useState(0), folded = needs > 0;
+  useLayoutEffect(() => setNeeds(0), [what]);
+  useLayoutEffect(() => {
+    const line = group.current!, row = line.parentElement!;
+    const look = () => {
+      if (!folded) { if (line.scrollWidth > line.clientWidth + 1) setNeeds(line.scrollWidth); return; }
+      const style = getComputedStyle(row);
+      if (row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) >= needs) setNeeds(0);
+    };
+    look();
+    const watch = new ResizeObserver(look);
+    for (const e of [row, ...line.children]) if (!e.classList.contains("pop")) watch.observe(e);
+    return () => watch.disconnect();
+  });
+  return folded;
+}
+
 function Names({ fields, onChoose }: { fields: FilterField[]; onChoose: (key: string) => void }) {
+  // Once the box is open: before that nothing in it can be focused.
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => list.current?.querySelector("button")?.focus(), []);
   return (
-    <ul className="fields" onKeyDown={(e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!by) return; e.preventDefault(); const all = [...e.currentTarget.querySelectorAll("button")]; all[(all.indexOf(document.activeElement as HTMLButtonElement) + by + all.length) % all.length]?.focus(); }}>
-      {fields.map((f, n) => <li key={f.key}><button type="button" ref={(e) => { if (n === 0 && !document.activeElement?.closest(".fields")) e?.focus(); }} onClick={() => onChoose(f.key)}>{f.name}</button></li>)}
+    <ul className="fields" ref={list} onKeyDown={(e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!by) return; e.preventDefault(); const all = [...e.currentTarget.querySelectorAll("button")]; all[(all.indexOf(document.activeElement as HTMLButtonElement) + by + all.length) % all.length]?.focus(); }}>
+      {fields.map((f) => <li key={f.key}><button type="button" onClick={() => onChoose(f.key)}>{f.name}</button></li>)}
     </ul>
   );
 }
