@@ -1,5 +1,7 @@
 //! The people who work in Harbor, and the roles they hold.
 
+use std::collections::BTreeSet;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -15,13 +17,36 @@ use crate::auth::{self, Caller, PERMISSIONS};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::directory::{self, Act, PASSWORD, Question};
 use crate::error::{Error, Problem, Result};
-use crate::signin;
+use crate::{regions, signin};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct Grant {
     pub role_id: Uuid,
-    /// Null for every club.
+    /// The clubs that were named. Null for every club, and empty for a role over regions only.
     pub clubs: Option<Vec<Uuid>>,
+    /// The regions it is over. It counts at the clubs that are in them at that moment.
+    #[serde(default)]
+    pub regions: Option<Vec<Uuid>>,
+}
+
+impl Grant {
+    fn over(&self) -> &[Uuid] {
+        self.regions.as_deref().unwrap_or_default()
+    }
+
+    /// Whether both say the same, in whatever order.
+    fn same(&self, other: &Grant) -> bool {
+        let sorted = |ids: &[Uuid]| ids.iter().copied().collect::<BTreeSet<_>>();
+        self.role_id == other.role_id && self.clubs.as_deref().map(sorted) == other.clubs.as_deref().map(sorted) && sorted(self.over()) == sorted(other.over())
+    }
+}
+
+/// A role as it counts now: a region is worked out to its clubs.
+#[derive(Clone, Debug, FromRow)]
+pub struct Counts {
+    role_id: Uuid,
+    /// None is every club.
+    clubs: Option<Vec<Uuid>>,
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
@@ -45,6 +70,10 @@ pub struct StaffMember {
     pub roles: Vec<Grant>,
     /// Roles that come from directory groups.
     pub group_roles: Vec<Grant>,
+    /// All of them as they count now.
+    #[serde(skip)]
+    #[schema(ignore)]
+    pub counts: Vec<Counts>,
     pub ways: Vec<StaffWay>,
     /// Whether one of these is a company directory that is on. A role that needs one waits without it.
     pub has_directory: bool,
@@ -86,21 +115,40 @@ const ROW: &str = "SELECT u.id, u.name, u.email, u.number, u.invited_to IS NOT N
     EXISTS (SELECT 1 FROM platform.staff_identity i JOIN platform.sign_in_provider p ON p.id = i.provider_id WHERE i.staff_user_id = u.id AND p.on_at IS NOT NULL) AS has_directory
     FROM platform.staff_user u";
 
-async fn grants(db: &mut PgConnection, staff: Uuid) -> Result<Vec<Grant>> {
-    let rows: Vec<(Uuid, Option<Vec<Uuid>>)> = sqlx::query_as(
-        "SELECT g.role_id, g.clubs FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1 ORDER BY r.everything DESC, r.name",
-    )
-    .bind(staff)
-    .fetch_all(db)
-    .await?;
-    Ok(rows.into_iter().map(|(role_id, clubs)| Grant { role_id, clubs }).collect())
+#[derive(FromRow)]
+struct Held {
+    #[sqlx(flatten)]
+    counts: Counts,
+    region_id: Option<Uuid>,
+    by_group: bool,
+}
+
+/// Roles as they were given: one line for a role and the regions it is over, and one for each list of clubs a group gives.
+fn as_given(held: &[Held], by_group: bool) -> Vec<Grant> {
+    let mut all: Vec<Grant> = Vec::new();
+    for h in held.iter().filter(|h| h.by_group == by_group) {
+        let Counts { role_id, clubs } = h.counts.clone();
+        let Some(region) = h.region_id else {
+            let grant = Grant { role_id, clubs, regions: Some(vec![]) };
+            if !all.contains(&grant) {
+                all.push(grant);
+            }
+            continue;
+        };
+        // Every club and a region cannot be sent together, so they stay two lines here as well.
+        match all.iter_mut().find(|g| g.role_id == role_id && g.clubs.is_some()) {
+            Some(Grant { regions: Some(over), .. }) if over.contains(&region) => {}
+            Some(Grant { regions: Some(over), .. }) => over.push(region),
+            _ => all.push(Grant { role_id, clubs: Some(vec![]), regions: Some(vec![region]) }),
+        }
+    }
+    all
 }
 
 async fn whole(db: &mut PgConnection, r: Row) -> Result<StaffMember> {
-    let roles = grants(db, r.id).await?;
-    let group_roles: Vec<(Uuid, Option<Vec<Uuid>>)> = sqlx::query_as(
-        "SELECT DISTINCT g.role_id, g.clubs FROM platform.staff_identity i JOIN platform.sign_in_provider p ON p.id = i.provider_id AND p.on_at IS NOT NULL
-         JOIN platform.group_rule g ON g.provider_id = p.id AND g.group_value = ANY(i.groups) WHERE i.staff_user_id = $1",
+    let held: Vec<Held> = sqlx::query_as(
+        "SELECT h.role_id, h.clubs, h.region_id, h.identity_id IS NOT NULL AS by_group FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id
+         LEFT JOIN platform.region g ON g.id = h.region_id WHERE h.staff_user_id = $1 ORDER BY r.everything DESC, r.name, g.name NULLS FIRST",
     )
     .bind(r.id)
     .fetch_all(&mut *db)
@@ -115,7 +163,7 @@ async fn whole(db: &mut PgConnection, r: Row) -> Result<StaffMember> {
     let state = match () {
         () if r.off => "off",
         () if r.invited && r.last_sign_in_at.is_none() => "invited",
-        () if roles.is_empty() && group_roles.is_empty() => "waiting",
+        () if held.is_empty() => "waiting",
         () => "active",
     };
     Ok(StaffMember {
@@ -124,8 +172,9 @@ async fn whole(db: &mut PgConnection, r: Row) -> Result<StaffMember> {
         email: r.email,
         number: r.number,
         state: state.into(),
-        roles,
-        group_roles: group_roles.into_iter().map(|(role_id, clubs)| Grant { role_id, clubs }).collect(),
+        roles: as_given(&held, false),
+        group_roles: as_given(&held, true),
+        counts: held.into_iter().map(|h| h.counts).collect(),
         ways,
         has_directory: r.has_directory,
         last_sign_in_at: r.last_sign_in_at,
@@ -147,8 +196,7 @@ async fn one(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<StaffMember>
 /// Whether someone looks after this member of staff: someone waiting for a role, or with one at their clubs.
 fn within(clubs: &Option<Vec<Uuid>>, s: &StaffMember) -> bool {
     let Some(mine) = clubs else { return true };
-    let mut all = s.roles.iter().chain(&s.group_roles).peekable();
-    all.peek().is_none() || all.any(|g| g.clubs.as_ref().is_some_and(|c| c.iter().any(|c| mine.contains(c))))
+    s.counts.is_empty() || s.counts.iter().any(|h| h.clubs.as_ref().is_some_and(|c| c.iter().any(|c| mine.contains(c))))
 }
 
 /// Reads what became of changes to password accounts, of these people or of everyone.
@@ -218,14 +266,35 @@ async fn may_change(db: &mut PgConnection, caller: &Caller, s: &StaffMember) -> 
     if !within(&caller.clubs("staff.manage")?, s) {
         return Err(Error::not_found("staff member"));
     }
-    for g in s.roles.iter().chain(&s.group_roles) {
-        may_hand_out(db, caller, g.role_id, g.clubs.as_deref()).await?;
+    for h in &s.counts {
+        may_hand_out(db, caller, h.role_id, h.clubs.as_deref()).await?;
     }
     Ok(())
 }
 
-async fn give(db: &mut PgConnection, staff: Uuid, grants: &[Grant]) -> Result<()> {
+/// Whether this caller may give all of these, at the clubs named and at those the regions have at this moment.
+async fn may_give(db: &mut PgConnection, caller: &Caller, grants: &[Grant]) -> Result<()> {
+    auth::hold_regions(db, false).await?;
     for g in grants {
+        if !g.over().is_empty() && g.clubs.is_none() {
+            return Err(Error::invalid("roles", "A role is for every club or over regions, not both. Send `clubs` as an empty list with regions."));
+        }
+        if g.over().is_empty() || g.clubs.as_ref().is_none_or(|c| !c.is_empty()) {
+            may_hand_out(db, caller, g.role_id, g.clubs.as_deref()).await?;
+        }
+        for region in g.over() {
+            let clubs = regions::clubs(db, *region, "roles").await?;
+            may_hand_out(db, caller, g.role_id, Some(&clubs)).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes these all the roles somebody has by name.
+async fn give(db: &mut PgConnection, staff: Uuid, grants: &[Grant]) -> Result<()> {
+    auth::knows_regions(db).await?;
+    let named: Vec<&Grant> = grants.iter().filter(|g| g.over().is_empty() || g.clubs.as_ref().is_none_or(|c| !c.is_empty())).collect();
+    for g in &named {
         sqlx::query(
             "INSERT INTO platform.role_grant (staff_user_id, role_id, clubs) VALUES ($1, $2, $3) ON CONFLICT (staff_user_id, role_id) DO UPDATE SET clubs = excluded.clubs",
         )
@@ -239,6 +308,21 @@ async fn give(db: &mut PgConnection, staff: Uuid, grants: &[Grant]) -> Result<()
             _ => e.into(),
         })?;
     }
+    let kept: Vec<Uuid> = named.iter().map(|g| g.role_id).collect();
+    sqlx::query("DELETE FROM platform.role_grant WHERE staff_user_id = $1 AND role_id <> ALL($2)").bind(staff).bind(kept).execute(&mut *db).await?;
+    let (roles, over): (Vec<Uuid>, Vec<Uuid>) = grants.iter().flat_map(|g| g.over().iter().map(|r| (g.role_id, *r))).unzip();
+    sqlx::query("DELETE FROM platform.role_over WHERE staff_user_id = $1 AND (role_id, region_id) NOT IN (SELECT * FROM unnest($2::uuid[], $3::uuid[]))")
+        .bind(staff)
+        .bind(&roles)
+        .bind(&over)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query("INSERT INTO platform.role_over (staff_user_id, role_id, region_id) SELECT $1, * FROM unnest($2::uuid[], $3::uuid[]) ON CONFLICT DO NOTHING")
+        .bind(staff)
+        .bind(&roles)
+        .bind(&over)
+        .execute(db)
+        .await?;
     Ok(())
 }
 
@@ -251,7 +335,13 @@ async fn named(db: &mut PgConnection, grants: &[Grant]) -> Result<Value> {
             None => None,
             Some(c) => Some(sqlx::query_scalar("SELECT name FROM platform.club WHERE id = ANY($1) ORDER BY name").bind(c).fetch_all(&mut *db).await?),
         };
-        all.push(json!({ "role": name, "clubs": clubs }));
+        let mut one = json!({ "role": name, "clubs": clubs });
+        if !g.over().is_empty() {
+            let over: Vec<String> =
+                sqlx::query_scalar("SELECT name FROM platform.region WHERE id = ANY($1) ORDER BY name").bind(g.over()).fetch_all(&mut *db).await?;
+            one["regions"] = json!(over);
+        }
+        all.push(one);
     }
     Ok(Value::Array(all))
 }
@@ -306,9 +396,7 @@ pub async fn invite(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         Begin::New(c) => c,
         Begin::Repeat(a) => return Ok(a),
     };
-    for g in &body.roles {
-        may_hand_out(&mut c.tx, &caller, g.role_id, g.clubs.as_deref()).await?;
-    }
+    may_give(&mut c.tx, &caller, &body.roles).await?;
     let (directory_only,): (bool,) = sqlx::query_as("SELECT directory_only FROM platform.sign_in_setting").fetch_one(&mut *c.tx).await?;
     if directory_only && matches!(body.way.as_str(), "link" | PASSWORD) {
         return Err(Error::invalid("way", "Staff sign in with the company directory only. Choose that."));
@@ -416,14 +504,18 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     }
     if let Some(roles) = &body.roles {
         one_each(roles)?;
-        for g in roles {
-            may_hand_out(&mut c.tx, &caller, g.role_id, g.clubs.as_deref()).await?;
+        // A program that knows nothing of regions would take these away without a word.
+        if was.roles.iter().any(|g| !g.over().is_empty()) && roles.iter().any(|g| g.regions.is_none()) {
+            return Err(Error::invalid("roles", "This person has a role over a region. Send `regions` with each role."));
         }
-        if *roles != was.roles {
+        let had = |role: Uuid, region: &Uuid| was.roles.iter().any(|g| g.role_id == role && g.over().contains(region));
+        if id == me && roles.iter().any(|g| g.over().iter().any(|r| !had(g.role_id, r))) {
+            return Err(Error::forbidden("Nobody gives themselves a role over a region. Ask someone else who runs these clubs."));
+        }
+        may_give(&mut c.tx, &caller, roles).await?;
+        if roles.len() != was.roles.len() || !roles.iter().all(|g| was.roles.iter().any(|w| w.same(g))) {
             (before["roles"], after["roles"]) = (named(&mut c.tx, &was.roles).await?, named(&mut c.tx, roles).await?);
-            let kept: Vec<Uuid> = roles.iter().map(|g| g.role_id).collect();
             give(&mut c.tx, id, roles).await?;
-            sqlx::query("DELETE FROM platform.role_grant WHERE staff_user_id = $1 AND role_id <> ALL($2)").bind(id).bind(kept).execute(&mut *c.tx).await?;
         }
     }
     let off = body.off.unwrap_or(was.state == "off");
@@ -579,9 +671,12 @@ pub struct Roles {
 }
 
 const ROLE: &str =
-    "SELECT r.id, r.name, r.about, r.everything, r.permissions, r.offered, r.offered_away, (SELECT count(*) FROM platform.role_grant WHERE role_id = r.id) AS people,
-    (SELECT count(*) FROM platform.group_rule WHERE role_id = r.id) AS groups, r.needs_directory,
-    (SELECT count(*) FROM platform.role_grant g JOIN platform.staff_user u ON u.id = g.staff_user_id WHERE g.role_id = r.id AND u.disabled_at IS NULL
+    "SELECT r.id, r.name, r.about, r.everything, r.permissions, r.offered, r.offered_away, (SELECT count(*) FROM (SELECT staff_user_id FROM platform.role_grant WHERE role_id = r.id
+      UNION SELECT staff_user_id FROM platform.role_over WHERE role_id = r.id) h) AS people,
+    (SELECT count(*) FROM (SELECT provider_id, group_value FROM platform.group_rule WHERE role_id = r.id
+      UNION SELECT provider_id, group_value FROM platform.group_over WHERE role_id = r.id) h) AS groups, r.needs_directory,
+    (SELECT count(*) FROM platform.staff_user u WHERE u.disabled_at IS NULL AND EXISTS (SELECT 1 FROM platform.role_grant WHERE staff_user_id = u.id AND role_id = r.id
+         UNION ALL SELECT 1 FROM platform.role_over WHERE staff_user_id = u.id AND role_id = r.id)
        AND NOT EXISTS (SELECT 1 FROM platform.staff_identity i JOIN platform.sign_in_provider p ON p.id = i.provider_id WHERE i.staff_user_id = u.id AND p.on_at IS NOT NULL)) AS without_directory,
     r.version FROM platform.role r";
 

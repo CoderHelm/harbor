@@ -193,6 +193,8 @@ pub async fn audit_log(State(app): State<App>, caller: Caller, Query(q): Query<A
              WHEN 'staff_user' THEN (SELECT name FROM platform.staff_user WHERE id = a.subject_id)
              WHEN 'role' THEN (SELECT name FROM platform.role WHERE id = a.subject_id)
              WHEN 'sign_in_provider' THEN (SELECT name FROM platform.sign_in_provider WHERE id = a.subject_id)
+             WHEN 'region' THEN (SELECT name FROM platform.region WHERE id = a.subject_id)
+             WHEN 'club_set' THEN (SELECT name FROM platform.club_set WHERE id = a.subject_id)
              WHEN 'api_key' THEN (SELECT name FROM platform.api_key WHERE id = a.subject_id) END, a.after->>'name', a.before->>'name') AS subject_name, a.person_id,
            (SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id) AS person_name, a.before, a.after
          FROM platform.audit_log a

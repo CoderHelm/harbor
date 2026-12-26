@@ -65,6 +65,7 @@ const COMPANIES: List = List {
     // A company belongs to no club. Its people and memberships are counted for the clubs of whoever asks.
     mine: "true",
     at: "true",
+    many: None,
     search: "lower(concat_ws(' ', r.name, r.contact_name, r.contact_email)) LIKE {}",
     short: "",
     fields: &[
