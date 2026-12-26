@@ -346,7 +346,14 @@ async fn a_card_that_was_cut_short_lets_nobody_in_and_is_counted(pool: PgPool) {
 
     let rule = |lengths: Value, version: i32| json!({ "club_id": p.club, "owes_limit_minor": null, "code_seconds": 30, "allow_list_hours": 24, "guest_passes_month": 2, "card_lengths": lengths, "version": version });
     assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule(json!([3]), 0))).await.status, 422);
+    // The reader of a door sends a number whole, so there nobody's is nobody's until the club says how long its cards are.
+    let made = p.made("/v1/access/machines", json!({ "point_id": p.desk, "club_id": p.club, "name": "Left", "kind": "desk" })).await;
+    let paired = Client::new(&p.app).with("x-harbor-pair", made["code"].as_str().unwrap()).send("POST", "/v1/machine/pair", None).await;
+    let machine = Client::new(&p.app).with("x-harbor-machine", paired.body["key"].as_str().unwrap());
+    let door = async |text: &str| machine.send("POST", "/v1/machine/check", Some(json!({ "text": text }))).await.body["decision"]["reason"].clone();
+    assert_eq!((door("100482").await, door("8213").await), (json!("unknown"), json!("ok")));
     assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule(json!([8]), 0))).await.status, 200);
+    assert_eq!((door("100482").await, door("55501234").await), (json!("not_read"), json!("unknown")));
     let floor = p.staff.get(&format!("/v1/desk/floor?club_id={}", p.club)).await.body;
     assert_eq!(floor["card_lengths"], json!([8]));
     assert_eq!(reason(&answer("5550123", json!({})).await).unwrap(), "not_read", "one is missing");

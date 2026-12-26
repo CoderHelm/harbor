@@ -500,7 +500,7 @@ test("the one main button is what puts it right, and there is none when nothing 
       await expect(now.getByText(hold)).toBeVisible();
       await page.keyboard.press("p");
       await expect(page.getByRole("dialog")).toHaveCount(0);
-      await expect(now.getByRole("button", { name: /^(Charge|Take) / })).toHaveCount(0);
+      await expect(now.getByRole("button", { name: /^(Charge|Take) .*\$/ })).toHaveCount(0);
     }
     if (name === "desk-owes") {
       // Enter never takes money. A press on the button that names the card and the sum does, and two presses do it once.

@@ -249,6 +249,15 @@ async fn an_address_that_came_back_is_left_alone(pool: PgPool) {
     let first: Uuid = p.one("SELECT id FROM messages.message WHERE kind = 'welcome'").await;
     let gone = json!({ "type": "came_back", "address": "ADA@example.com", "message_id": first, "said": "550 no such user" });
     assert_eq!(word(0, &harbor::auth::secret(), gone.clone()).await.status, 401);
+    // Signed, but nothing that could be a word about a message.
+    for (what, status) in [
+        (json!({ "type": "came_back", "address": "ada@example.com", "said": "x".repeat(70_000) }), 413),
+        (json!({ "type": "came_back", "address": "ada@example.com", "reference": "x".repeat(1_001) }), 422),
+        (json!({ "type": "came_back", "address": ["ada@example.com"] }), 422),
+        (json!({ "type": "came_back" }), 422),
+    ] {
+        assert_eq!(word(0, &say[0].1, what).await.status, status);
+    }
     assert_eq!(Client::new(&p.app).send("POST", &say[0].0, Some(gone.clone())).await.status, 401);
     for _ in 0..2 {
         assert_eq!(word(0, &say[0].1, gone.clone()).await.status, 200);

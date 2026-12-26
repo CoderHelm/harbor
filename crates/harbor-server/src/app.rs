@@ -857,7 +857,7 @@ fn message_routes() -> OpenApiRouter<App> {
         .routes(routes!(messages::adapters, messages::add_adapter))
         .routes(routes!(messages::change_adapter))
         .routes(routes!(messages::approve_links))
-        .routes(routes!(messages::setup::word))
+        .routes(routes!(messages::setup::word).layer(DefaultBodyLimit::max(messages::setup::MAX_WORD)))
         .routes(routes!(messages::setup::read_check, messages::setup::check))
         .routes(routes!(messages::setup::read, messages::setup::save))
         .routes(routes!(messages::setup::read_rule, messages::setup::save_rule))

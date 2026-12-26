@@ -271,7 +271,7 @@ async fn sign(app: &App, home: &Club, version: Uuid) -> anyhow::Result<()> {
            ARRAY(SELECT m.club_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
              WHERE mp.person_id = p.id AND m.state = 'active' AND people.is_adult(g))
          FROM people.person p JOIN people.relationship r ON r.to_person_id = p.id AND 'sign_for' = ANY(r.rights)
-         JOIN people.person g ON g.id = r.from_person_id WHERE p.birth_date > current_date - interval '18 years' ORDER BY p.id, g.id",
+         JOIN people.person g ON g.id = r.from_person_id WHERE p.birth_date > platform.today(coalesce(p.home_club_id, $1)) - interval '18 years' ORDER BY p.id, g.id",
     )
     .bind(home.id)
     .fetch_all(db)
@@ -339,7 +339,7 @@ async fn todos(db: &PgPool, club: &Club) -> anyhow::Result<()> {
     }
     // Somebody has a birthday today, whenever this is loaded.
     sqlx::query(
-        "UPDATE people.person SET birth_date = make_date(extract(year FROM birth_date)::int, extract(month FROM current_date)::int, least(extract(day FROM current_date)::int, 28))
+        "UPDATE people.person SET birth_date = make_date(extract(year FROM birth_date)::int, extract(month FROM platform.today($1))::int, least(extract(day FROM platform.today($1))::int, 28))
          WHERE id IN (SELECT mp.person_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id WHERE m.club_id = $1 AND m.state = 'active' ORDER BY mp.id OFFSET 20 LIMIT 2)",
     )
     .bind(club.id)
