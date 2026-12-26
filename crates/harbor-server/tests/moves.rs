@@ -5269,6 +5269,7 @@ async fn a_move_can_be_read_in_every_state_and_reading_it_leaves_nothing_behind(
     read_all(&pool, &boss, &north, None, "preparing").await;
     pass(&boss, &north).await;
     let run = async |state: &str| {
+        settle_who_pays(&boss, &north).await;
         let asked = boss.send("POST", &format!("/v1/moves/{north}/turns"), Some(json!({ "what": "club" }))).await;
         assert_eq!(asked.status, 202, "{}", asked.body);
         let turn = asked.body["id"].as_str().unwrap().to_string();
