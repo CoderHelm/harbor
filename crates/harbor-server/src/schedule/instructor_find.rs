@@ -26,12 +26,14 @@ const INSTRUCTORS: List = List {
     from: "bookings.instructor r",
     mine: AT,
     at: AT,
+    many: None,
     search: "lower(r.name) LIKE {}",
     short: "",
     fields: &[
         Field::new("name", Holds::Text).sort(&["lower(r.name)"]),
         Field::new("status", Holds::OneOf(&["active", "left"])).is("r.state = ANY({})"),
         Field::new("club_id", Holds::Id).is(AT),
+        Field::new("region_id", Holds::Region).is("EXISTS (SELECT 1 FROM bookings.instructor_club WHERE instructor_id = r.id AND live AND club_id = ANY({}))"),
         Field::new("qualification_id", Holds::Id).is("EXISTS (SELECT 1 FROM bookings.instructor_qualification WHERE instructor_id = r.id
           AND ended_at IS NULL AND (expires_on IS NULL OR expires_on >= {today}) AND qualification_id = ANY({}))"),
         Field::new("activity_id", Holds::Id).is("EXISTS (SELECT 1 FROM bookings.activity a WHERE a.id = ANY({}) AND (a.qualification_id IS NULL

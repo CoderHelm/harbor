@@ -32,8 +32,9 @@ use crate::{
     access, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, seal, signing, stock, stock_find, texts, webhooks,
 };
 use crate::{
-    adults, billing, blocks, change, club_find, companies, company_find, content, events, export, family, imports, keys, mapping, memberships, merge,
-    moving_payments, overview, people, people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, updates, watch, web,
+    adults, billing, blocks, change, club_find, club_sets, companies, company_find, content, events, export, family, imports, keys, mapping, memberships,
+    merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, staff, staff_find, updates, watch,
+    web,
 };
 
 #[derive(Clone)]
@@ -471,6 +472,12 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(reports::report_staying))
         .routes(routes!(reports::report_coaches))
         .routes(routes!(reports::report_rows))
+        .routes(routes!(regions::list, regions::add))
+        .routes(routes!(regions::update, regions::remove))
+        .routes(routes!(regions::look))
+        .routes(routes!(regions::find))
+        .routes(routes!(club_sets::list, club_sets::add))
+        .routes(routes!(club_sets::update, club_sets::remove))
         .routes(routes!(help::read, help::let_in, help::end))
 }
 

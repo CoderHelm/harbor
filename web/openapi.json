@@ -2856,7 +2856,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -3002,7 +3002,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -7225,7 +7225,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -7371,7 +7371,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -7487,6 +7487,294 @@
           },
           "422": {
             "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/club-sets": {
+      "get": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "The sets of clubs with a club you may do anything in.",
+        "operationId": "listClubSets",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClubSet"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Keep some clubs under one name.",
+        "operationId": "addClubSet",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClubSetTerms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubSet"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/club-sets/{id}": {
+      "put": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Change the name or the clubs of a set.",
+        "operationId": "changeClubSet",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClubSetTerms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubSet"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Remove a set. Its clubs stay as they are.",
+        "operationId": "removeClubSet",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7646,7 +7934,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -7792,7 +8080,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -9808,7 +10096,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -9954,7 +10242,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -11397,7 +11685,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -11543,7 +11831,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -13893,7 +14181,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -14039,7 +14327,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -15411,7 +15699,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -15557,7 +15845,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -18416,7 +18704,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -18661,7 +18949,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -18759,7 +19047,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -18857,7 +19145,105 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. The likely ones come when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "description": "The names of these instead, up to 100 ids with commas between them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "20 when it is left out, and 50 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChoiceList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/find/regions": {
+      "get": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Find a region to choose.",
+        "operationId": "findRegions",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -18955,7 +19341,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -21052,7 +21438,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -21198,7 +21584,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -22164,7 +22550,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -22310,7 +22696,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -25135,7 +25521,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -25281,7 +25667,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -34014,7 +34400,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -34160,7 +34546,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -37050,7 +37436,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -37196,7 +37582,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -37797,7 +38183,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -37943,7 +38329,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -39295,6 +39681,394 @@
           }
         },
         "security": []
+      }
+    },
+    "/v1/regions": {
+      "get": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "The regions with a club you may do anything in.",
+        "operationId": "listRegions",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Region"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Add a region. It has no clubs yet, so nobody can do more because of it.",
+        "operationId": "addRegion",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRegion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Region"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/regions/{id}": {
+      "put": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Change a region: its name, the region it lies in, and its clubs. Roles over it count at the new clubs, and no longer at the old, from the next request on.",
+        "operationId": "changeRegion",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegionTerms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Region"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Remove a region that has no clubs, no regions inside it and no roles over it.",
+        "operationId": "removeRegion",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/regions/{id}/look": {
+      "post": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "See who would gain and who would lose a role at which club, before a region is changed. Nothing is saved.",
+        "operationId": "lookAtRegionChange",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegionTerms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegionEffect"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/relationships": {
@@ -44839,7 +45613,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -44985,7 +45759,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -45584,7 +46358,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -45730,7 +46504,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -46661,7 +47435,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -46807,7 +47581,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -51391,6 +52165,14 @@
           "name": {
             "type": "string"
           },
+          "region_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The region it is in."
+          },
           "state": {
             "type": "string"
           },
@@ -51958,6 +52740,61 @@
             "description": "`planned`, `open` or `closed`."
           },
           "time_zone": {
+            "type": "string"
+          }
+        }
+      },
+      "ClubSet": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "clubs",
+          "whole",
+          "version"
+        ],
+        "properties": {
+          "clubs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Its clubs that you see."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "whole": {
+            "type": "boolean",
+            "description": "False when there are clubs in it that you do not see."
+          }
+        }
+      },
+      "ClubSetTerms": {
+        "type": "object",
+        "required": [
+          "name",
+          "clubs"
+        ],
+        "properties": {
+          "clubs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "All the clubs it should have."
+          },
+          "name": {
             "type": "string"
           }
         }
@@ -58099,7 +58936,18 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "Null for every club."
+            "description": "The clubs that were named. Null for every club, and empty for a role over regions only."
+          },
+          "regions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The regions it is over. It counts at the clubs that are in them at that moment."
           },
           "role_id": {
             "type": "string",
@@ -58171,6 +59019,14 @@
           "label": {
             "type": "string",
             "description": "What people call it."
+          },
+          "region_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The region it is over. `clubs` is empty then."
           },
           "role": {
             "type": "string"
@@ -65580,7 +66436,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "Left out for every club."
+            "description": "Left out for every club. An empty list with a region."
           },
           "group_value": {
             "type": "string",
@@ -65588,6 +66444,14 @@
           },
           "label": {
             "type": "string"
+          },
+          "region_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The region the role is over, in place of clubs."
           },
           "role_id": {
             "type": "string",
@@ -66696,6 +67560,25 @@
             "description": "Whether it also comes off the bill. When false they owe it again."
           },
           "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "NewRegion": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "inside": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The region it lies in."
+          },
+          "name": {
             "type": "string"
           }
         }
@@ -68578,6 +69461,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The region it is over, which these clubs are in."
           }
         }
       },
@@ -73487,6 +74377,116 @@
           }
         }
       },
+      "Region": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "clubs",
+          "club_count",
+          "whole",
+          "version"
+        ],
+        "properties": {
+          "club_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs you see in it, with those of the regions inside it."
+          },
+          "clubs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Its own clubs that you see. Those of the regions inside it are not among them."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inside": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The region it lies in, when you see that one."
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "whole": {
+            "type": "boolean",
+            "description": "False when there are clubs in it that you do not see. Numbers are then about your clubs in it."
+          }
+        }
+      },
+      "RegionEffect": {
+        "type": "object",
+        "required": [
+          "gains",
+          "loses",
+          "seen"
+        ],
+        "properties": {
+          "gains": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleReach"
+            }
+          },
+          "loses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleReach"
+            }
+          },
+          "seen": {
+            "type": "string",
+            "description": "Send this with the change. It stands for exactly these lists."
+          }
+        }
+      },
+      "RegionTerms": {
+        "type": "object",
+        "required": [
+          "name",
+          "clubs"
+        ],
+        "properties": {
+          "clubs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "All the clubs it should have itself. One that is in another region leaves that one."
+          },
+          "inside": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The region it lies in. Null for none."
+          },
+          "name": {
+            "type": "string"
+          },
+          "seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the look at this change answered as `seen`. Needed when somebody gains or loses a role at a club."
+          }
+        }
+      },
       "RegisteredApp": {
         "type": "object",
         "description": "A website or phone app the club lets in.",
@@ -75279,9 +76279,53 @@
           "name": {
             "type": "string"
           },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The region it is over, when it was given for one."
+          },
           "waits": {
             "type": "boolean",
             "description": "Whether it waits, because it needs the company directory and they have not signed in with it."
+          }
+        }
+      },
+      "RoleReach": {
+        "type": "object",
+        "description": "Somebody, or a directory group, and the clubs a role begins or stops to count at.",
+        "required": [
+          "name",
+          "role",
+          "clubs",
+          "off"
+        ],
+        "properties": {
+          "clubs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClubName"
+            }
+          },
+          "name": {
+            "type": "string",
+            "description": "The name of the person or of the group."
+          },
+          "off": {
+            "type": "boolean",
+            "description": "Whether they cannot sign in now."
+          },
+          "role": {
+            "type": "string"
+          },
+          "staff_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null for a group."
           }
         }
       },

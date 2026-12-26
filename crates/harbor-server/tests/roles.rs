@@ -480,7 +480,17 @@ async fn the_front_desk_sees_its_own_drawers_and_no_payments_of_the_club(pool: P
     );
 
     // What members paid toward their balance is the billing of the club. One member's is with that member.
-    for path in ["/v1/desk/sales/page".to_string(), format!("/v1/desk/sales/page?scope=club:{}", c.north), "/v1/desk/sales".to_string()] {
+    let coast = Uuid::now_v7();
+    sqlx::query("INSERT INTO platform.region (id, name) VALUES ($1, 'Coast')").bind(coast).execute(db).await.unwrap();
+    sqlx::query("INSERT INTO platform.club_region (club_id, region_id) VALUES ($1, $3), ($2, $3)")
+        .bind(c.north)
+        .bind(c.south)
+        .bind(coast)
+        .execute(db)
+        .await
+        .unwrap();
+    let page = |scope: String| format!("/v1/desk/sales/page{scope}");
+    for path in [page(String::new()), page(format!("?scope=club:{}", c.north)), page(format!("?scope=region:{coast}")), "/v1/desk/sales".to_string()] {
         let kinds = async |who: &Browser| {
             let body = who.get(&path).await.body;
             let rows = body.get("rows").unwrap_or(&body).as_array().unwrap().clone();

@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Problem, Result};
-use crate::lists::{Ask, Asked, Field, Holds, List, ListMarks, ListPlace};
+use crate::lists::{self, Ask, Asked, Field, Holds, List, ListMarks, ListPlace};
 use crate::sales::SEES;
 
 const KINDS: &[&str] = &["sale", "return", "payment"];
@@ -22,6 +22,7 @@ const SALES: List = List {
     from: "desk.sale r {sample}",
     mine: "r.club_id = ANY({})",
     at: "r.club_id = ANY({})",
+    many: None,
     // By the number on the receipt, the member, or what was sold.
     search: "r.id IN (
         SELECT s.id FROM desk.sale s WHERE s.number = left(substring({} FROM '^%([0-9]+)%$'), 18)::bigint
@@ -86,17 +87,17 @@ pub struct ListedSales {
 /// balance is with each member.
 async fn asked(app: &App, caller: &Caller, mut ask: Ask) -> Result<Asked> {
     let clubs = caller.clubs_of(SEES)?;
-    let one = ask.scope.as_deref().and_then(|s| s.strip_prefix("club:")).and_then(|id| id.parse::<Uuid>().ok());
-    let bills = match (one, caller.clubs_or_none("billing.read"), &clubs) {
-        (_, None, _) => true,
-        (Some(club), Some(at), _) => at.contains(&club),
-        (None, Some(at), Some(all)) => all.iter().all(|c| at.contains(c)),
-        (None, Some(_), None) => false,
+    let mut db = app.pool.acquire().await?;
+    let asked = lists::scope(&mut db, ask.scope.as_deref(), clubs.as_deref()).await?;
+    let bills = match (caller.clubs_or_none("billing.read"), asked.as_ref().or(clubs.as_ref())) {
+        (None, _) => true,
+        (Some(at), Some(all)) => all.iter().all(|c| at.contains(c)),
+        (Some(_), None) => false,
     };
     if !bills {
         ask.filters.push("kind:none:payment".into());
     }
-    SALES.read(&mut *app.pool.acquire().await?, &ask, clubs).await
+    SALES.read(&mut db, &ask, clubs).await
 }
 
 /// A page of the sales and returns at the desks, and with the right to read billing the payments too.

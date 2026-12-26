@@ -545,6 +545,24 @@ async fn a_user_hears_of_another_role_and_not_of_another_name(pool: PgPool) {
     let sent = change(json!({ "roles": [{ "role_id": role, "clubs": [p.club] }] })).await;
     assert_eq!(sent, [("staff_role_changed".into(), "sent".into(), Some("kai@example.com".into()))]);
     assert!(newest(&p).await["text"].as_str().unwrap().contains("Club manager"));
+    // A role over a region is one like any other, at the clubs that are in it.
+    let coast = Uuid::now_v7();
+    sqlx::query("INSERT INTO platform.region (id, name) VALUES ($1, 'Coast')").bind(coast).execute(&p.app.pool).await.unwrap();
+    let role: Uuid = p.one("SELECT id FROM platform.role WHERE name = 'Finance'").await;
+    change(json!({ "roles": [{ "role_id": role, "clubs": [], "regions": [coast] }] })).await;
+    assert!(newest(&p).await["text"].as_str().unwrap().contains("Finance"));
+    let hears = async |club: Option<Uuid>| {
+        let all: Vec<String> =
+            sqlx::query_scalar("SELECT email FROM platform.staff_user WHERE id IN (SELECT platform.staff_who_may('billing.read', $1)) ORDER BY email")
+                .bind(club)
+                .fetch_all(&p.app.pool)
+                .await
+                .unwrap();
+        all.contains(&"kai@example.com".to_string())
+    };
+    assert!(!hears(Some(p.club)).await, "no club is in the region yet");
+    sqlx::query("INSERT INTO platform.club_region (club_id, region_id) VALUES ($1, $2)").bind(p.club).bind(coast).execute(&p.app.pool).await.unwrap();
+    assert!(hears(Some(p.club)).await && !hears(None).await);
 }
 
 /// Everybody reads who writes to them and why, and nobody is called a member who is none.
