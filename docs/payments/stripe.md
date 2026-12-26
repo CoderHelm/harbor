@@ -36,6 +36,21 @@ Stripe sends only what you choose. The settings page lists the same names.
 | `payment_method.detached` | A stored card or account is gone |
 | `payout.paid` | Money is on its way to your bank, and Harbor fetches what it is made of |
 
+## When a notice does not arrive
+
+Harbor does not rely on notices alone. Every hour it reads Stripe's own list of events, and once a day the lists of disputes and early fraud warnings. What it finds there and never arrived counts the same as a notice, and only once. Payments, refunds and cards Harbor knows nothing of are left out the first time, for an account that also serves another system. How a charge ended is asked for each charge without an answer.
+
+The settings page of the provider shows when Harbor last looked, what it found, and what went wrong. A restricted key needs the right to read these, besides what it needs for charges and refunds:
+
+| Right to read | What for |
+| --- | --- |
+| Events | What was not told in the last 30 days |
+| Disputes | Disputes of any age that are open |
+| Radar | Early fraud warnings |
+| Charges, payment intents, payment methods, refunds and Checkout sessions | What an event is about |
+
+When no notice arrives for three days after Harbor took a payment, the settings page says so and the alarm for billing work goes off. Look in Stripe whether the endpoint is on and answers.
+
 ## Several clubs with one account
 
 Clubs that collect through the same Stripe account can use the same name for the keys. Add one endpoint only, with the address of any of these clubs. What arrives there counts for the club it is about. A club with an account of its own needs a name, keys and an endpoint of its own.

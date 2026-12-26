@@ -373,16 +373,76 @@ fn cell(row: &csv::StringRecord, at: &HashMap<String, usize>, name: &str) -> Str
     at.get(name).and_then(|n| row.get(*n)).unwrap_or_default().trim().to_string()
 }
 
+/// The kind of a notice that brought a dispute report.
+const DISPUTE_REPORT: &str = "DISPUTE_REPORT";
+
+/// What a row of a dispute report is called in a notice. None for one that moves no money and asks for nothing.
+fn event_of(record: &str) -> Option<&str> {
+    Some(match record {
+        "RequestForInformation" => "REQUEST_FOR_INFORMATION",
+        "NotificationOfFraud" => "NOTIFICATION_OF_FRAUD",
+        "NotificationOfChargeback" => "NOTIFICATION_OF_CHARGEBACK",
+        "Chargeback" => "CHARGEBACK",
+        "SecondChargeback" => "SECOND_CHARGEBACK",
+        "ChargebackReversed" => "CHARGEBACK_REVERSED",
+        "PreArbitrationWon" => "PREARBITRATION_WON",
+        "PreArbitrationLost" => "PREARBITRATION_LOST",
+        "InformationSupplied" | "AcquirerPreArbitrationUploaded" => return None,
+        other => other,
+    })
+}
+
+/// Reads a dispute report. Each row becomes the notice Adyen sends of the same thing, with the same id, so whichever is
+/// read first counts.
+pub fn disputes(bytes: &[u8], account: &str) -> Result<Vec<Notice>, String> {
+    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(bytes);
+    let at = columns(&mut reader, &["Psp Reference", "Record Type", "Dispute PSP Reference", "Dispute Currency", "Dispute Amount"], "dispute")?;
+    let mut out = Vec::new();
+    for (n, row) in reader.records().enumerate() {
+        let row = row.map_err(|e| e.to_string())?;
+        let get = |name: &str| cell(&row, &at, name);
+        let theirs = get("Merchant Account");
+        if !theirs.is_empty() && theirs != account {
+            return Err(format!("Line {} is about the merchant account {theirs}.", n + 2));
+        }
+        let (record, dispute_ref, payment_ref) = (get("Record Type"), get("Dispute PSP Reference"), get("Psp Reference"));
+        let Some(event) = event_of(&record) else { continue };
+        if dispute_ref.is_empty() || payment_ref.is_empty() {
+            return Err(format!("Line {} does not say which dispute or which payment it is about.", n + 2));
+        }
+        let (currency, paid_in, amount) = (get("Dispute Currency"), get("Payment Currency"), get("Dispute Amount"));
+        let mut item = json!({
+            "eventCode": event, "success": "true", "pspReference": dispute_ref, "originalReference": payment_ref, "merchantReference": get("Merchant Reference"),
+            "paymentMethod": get("Payment Method"), "reason": get("Dispute Reason"),
+            "additionalData": {
+                "disputeStatus": get("Status"), "chargebackReasonCode": get("CB Reason Code"), "nofReasonCode": get("NoF Reason Code"), "rfiReasonCode": get("RFI Reason Code"),
+            },
+        });
+        // In another currency than the payment it cannot be counted against it.
+        if !amount.is_empty() && (paid_in.is_empty() || paid_in == currency) {
+            let value = money::parse(amount.trim_start_matches('-'), &currency).map_err(|e| format!("Line {}: Dispute Amount {e}.", n + 2))?;
+            item["amount"] = json!({ "value": value, "currency": currency });
+        }
+        out.push(Notice { id: format!("{event}:{dispute_ref}:true"), kind: event.into(), about: about(&item), seen: seen(&item) });
+    }
+    Ok(out)
+}
+
+/// Where each column of a report is, by its heading.
+fn columns(reader: &mut csv::Reader<&[u8]>, needed: &[&str], report: &str) -> Result<HashMap<String, usize>, String> {
+    let headings = reader.headers().map_err(|e| e.to_string())?;
+    let at: HashMap<String, usize> = headings.iter().enumerate().map(|(n, h)| (h.trim_start_matches('\u{feff}').trim().to_string(), n)).collect();
+    match needed.iter().find(|name| !at.contains_key(**name)) {
+        Some(name) => Err(format!("The column {name} is missing from the {report} report.")),
+        None => Ok(at),
+    }
+}
+
 /// Reads a settlement details report. Each batch in it is one payout.
 pub fn settlement(bytes: &[u8], account: &str) -> Result<Vec<Payout>, String> {
     let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(bytes);
-    let headings = reader.headers().map_err(|e| e.to_string())?.clone();
-    let at: HashMap<String, usize> = headings.iter().enumerate().map(|(n, h)| (h.trim_start_matches('\u{feff}').trim().to_string(), n)).collect();
-    for needed in ["Psp Reference", "Type", "Batch Number", "Net Currency", "Net Debit (NC)", "Net Credit (NC)", "Creation Date"] {
-        if !at.contains_key(needed) {
-            return Err(format!("The column {needed} is missing from the settlement report."));
-        }
-    }
+    let needed = ["Psp Reference", "Type", "Batch Number", "Net Currency", "Net Debit (NC)", "Net Credit (NC)", "Creation Date"];
+    let at = columns(&mut reader, &needed, "settlement")?;
     let mut out: Vec<Payout> = Vec::new();
     for (n, row) in reader.records().enumerate() {
         let row = row.map_err(|e| e.to_string())?;
@@ -528,22 +588,20 @@ impl Adyen {
     }
 
     /// Fetches a report a notice named, from Adyen's own address and for this account only.
-    async fn report(&self, url: &str) -> Answer {
+    async fn report(&self, url: &str) -> Result<About, Answer> {
         let folder = format!("{}/reports/download/MerchantAccount/{}/", self.place.reports, self.place.merchant_account);
         let named =
             url.strip_prefix(&folder).filter(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)) && !f.contains(".."));
-        let Some(named) = named else { return Answer::Refused { why: "The report is not at Adyen's address for this account.".into() } };
-        if !named.starts_with("settlement_detail_report") || !named.ends_with(".csv") {
-            return Answer::Notices(Vec::new());
-        }
+        let Some(named) = named else { return Err(Answer::Refused { why: "The report is not at Adyen's address for this account.".into() }) };
+        let read: fn(&[u8], &str) -> Result<About, String> = match named {
+            _ if !named.ends_with(".csv") => return Ok(About::Other),
+            _ if named.starts_with("settlement_detail_report") => |bytes, account| settlement(bytes, account).map(About::Payouts),
+            _ if named.starts_with("dispute_report") => |bytes, account| disputes(bytes, account).map(About::Disputes),
+            _ => return Ok(About::Other),
+        };
         let key = if self.keys.report_key.is_empty() { &self.keys.api_key } else { &self.keys.report_key };
-        match super::fetch(self.http.get(url).header("x-api-key", key)).await {
-            Ok(bytes) => match settlement(&bytes, &self.place.merchant_account) {
-                Ok(payouts) => Answer::Payouts(payouts),
-                Err(why) => Answer::Refused { why },
-            },
-            Err(answer) => answer,
-        }
+        let bytes = super::fetch(self.http.get(url).header("x-api-key", key)).await?;
+        read(&bytes, &self.place.merchant_account).map_err(|why| Answer::Refused { why })
     }
 
     async fn item(&self, item: &Value) -> Result<Notice, Answer> {
@@ -563,11 +621,7 @@ impl Adyen {
             item.get("success").map(|v| v.to_string().replace('"', "")).unwrap_or_default()
         );
         let about = match kind.as_str() {
-            "REPORT_AVAILABLE" => match self.report(&text(item, "/reason").unwrap_or_default()).await {
-                Answer::Payouts(payouts) => About::Payouts(payouts),
-                Answer::Notices(_) => About::Other,
-                other => return Err(other),
-            },
+            "REPORT_AVAILABLE" => self.report(&text(item, "/reason").unwrap_or_default()).await?,
             _ => about(item),
         };
         // Without the details in the notice, what was stored is asked for.
@@ -582,6 +636,7 @@ impl Adyen {
             }
             other => other,
         };
+        let kind = if matches!(about, About::Disputes(_)) { DISPUTE_REPORT.into() } else { kind };
         Ok(Notice { id, kind, about, seen: seen(item) })
     }
 
@@ -1011,6 +1066,33 @@ mod tests {
         );
         assert!(matches!(about(&disputed("")), About::Dispute { answer_by: None, .. }));
         assert!(matches!(about(&back), About::Dispute { answer_by: None, .. }));
+    }
+
+    #[test]
+    fn a_row_of_a_dispute_report_is_the_notice_of_it() {
+        let read = |rows: &str| {
+            let head = "Merchant Account,Record Type,Psp Reference,Dispute PSP Reference,Dispute Currency,Dispute Amount,Payment Currency,Payment Method,CB Reason Code,Status";
+            disputes(format!("\u{feff}{head}\n{rows}").as_bytes(), "TidewaterCards")
+        };
+        let rows = read(
+            "TidewaterCards,Chargeback,P1,D1,USD,129.00,USD,visa,10.4,\nTidewaterCards,Chargeback,P2,D2,USD,40.00,USD,ach,R10,\n\
+             TidewaterCards,ChargebackReversed,P1,D1,USD,129.00,USD,visa,,Won\nTidewaterCards,SecondChargeback,P1,D1,EUR,120.00,USD,visa,,\n\
+             TidewaterCards,InformationSupplied,P1,D1,USD,0.00,USD,visa,,\nTidewaterCards,SomethingNew,P1,D1,USD,0.00,USD,visa,,\n",
+        )
+        .unwrap();
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["CHARGEBACK:D1:true", "CHARGEBACK:D2:true", "CHARGEBACK_REVERSED:D1:true", "SECOND_CHARGEBACK:D1:true", "SomethingNew:D1:true"]);
+        let said: Vec<(&str, i64)> = rows
+            .iter()
+            .filter_map(|r| match &r.about {
+                About::Dispute { state, amount_minor, .. } => Some((state.as_str(), *amount_minor)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, [("open", 12_900), ("lost", 4_000), ("won", 12_900), ("lost", 0)], "no amount in another currency");
+        assert_eq!((&rows[4].about, rows[4].seen.payment_ref.as_deref()), (&About::Unknown, Some("P1")));
+        assert!(read("AnotherAccount,Chargeback,P1,D1,USD,129.00,USD,visa,,\n").is_err());
+        assert!(disputes(b"Merchant Account,Record Type\n", "TidewaterCards").is_err());
     }
 
     #[test]
