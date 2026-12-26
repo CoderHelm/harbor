@@ -357,6 +357,13 @@ async fn the_desk_is_told_what_happened_to_a_payment_and_not_how_billing_ends_it
     let open = |state: &str, more: &str| {
         format!("UPDATE billing.payment SET state = '{state}', decline_code = NULL, decline_text = NULL, settled_at = NULL, {more} WHERE id = $1")
     };
+    // The provider said something that Harbor could not act on. It may be that the payment was taken after all.
+    let look_first = "Do not take it again. Billing is looking at it.";
+    let unread = |state: &str| {
+        format!(
+            "UPDATE billing.payment SET {state}, look = 'The provider said something about this payment that Harbor could not act on. Look at it at the provider.' WHERE id = $1"
+        )
+    };
     let late = "created_at = now() - interval '30 days', provider_ref = NULL, look = NULL";
     for (case, (n, id, sql, says)) in [
         (0, taken, "UPDATE billing.payment SET look = 'Raw words of the provider.' WHERE id = $1".into(), "Do not take it again. Billing is looking at it."),
@@ -373,6 +380,19 @@ async fn the_desk_is_told_what_happened_to_a_payment_and_not_how_billing_ends_it
                 .into(),
             another_way,
         ),
+        (0, taken, unread("state = 'paid'"), look_first),
+        (
+            0,
+            taken,
+            format!(
+                "WITH back AS ({} RETURNING payment_id) {} OR id IN (SELECT payment_id FROM back)",
+                dispute("lost", "fraudulent 10.4", "dp_3"),
+                unread("version = version")
+            ),
+            look_first,
+        ),
+        (1, refused, unread("state = 'missed', decline_text = NULL"), look_first),
+        (1, refused, unread("state = 'declined', decline_code = 'expired_card', decline_text = 'Raw words of the provider.'"), look_first),
     ]
     .into_iter()
     .enumerate()
@@ -393,7 +413,9 @@ async fn the_desk_is_told_what_happened_to_a_payment_and_not_how_billing_ends_it
                 for words in kept_back(whole).into_iter().filter(|w| w.len() > 5) {
                     assert!(!answer.contains(words), "{name} reads what is kept back, case {case}");
                 }
-                assert!(!answer.contains("10.4") && !answer.contains("Raw words"), "{name} reads the words of the provider case {case}");
+                // With what stands before it, because a time of day can end in 10.4 seconds.
+                let code = [" 10.4", "\"10.4"].iter().any(|c| answer.contains(c));
+                assert!(!code && !answer.contains("Raw words"), "{name} reads the words of the provider case {case}");
                 for k in ["amount_minor", "created_at", "label", "state", "how", "taken_minor"] {
                     assert_eq!(seen[k], whole[k], "{name}: {k} case {case}");
                 }

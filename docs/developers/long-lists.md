@@ -177,9 +177,9 @@ One row for each club that is not closed.
 | `state` | `any`, `none`: `planned`, `open`, `closed` |
 | **`active`**, **`frozen`** | `over`, `under`: memberships. They need the permission `people.read` |
 | **`owing`**, **`no_way_to_pay`** | `over`, `under`: people who owe, and those without a payment method. They need the permission `billing.read` |
-| **`overdue`** | Only to sort by: what should have been paid by now. It needs the permission `billing.read` |
+| **`overdue`**, **`monthly`** | Only to sort by: what should have been paid by now, and what is billed a month. They need the permission `billing.read` |
 
-`sort=-overdue` begins with the clubs of the currency most clubs use, then come those of the next.
+`sort=-overdue` begins with the clubs of the currency most clubs use, then come those of the next. Clubs where Harbor bills nobody and has nothing open come last. `billed_by` says who bills there. It is `some_members` where Harbor bills only some, and then the amounts are what Harbor itself bills and is owed.
 
 ### Companies
 

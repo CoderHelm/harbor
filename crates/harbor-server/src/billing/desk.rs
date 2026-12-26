@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::accounts::BillingAccount;
 use super::failures::{self, Failure};
 use super::pay_links;
-use super::payments::{Payment, PaymentRow};
+use super::payments::{NOT_READ, Payment, PaymentRow};
 use crate::auth::Caller;
 use crate::moving_payments::history::OldPayment;
 
@@ -18,6 +18,11 @@ const NOT_YET: &str = "The bank could not collect this payment yet, and still ca
 const DISPUTED: &str = "The payer's bank is looking into this payment. Do not take it again. Billing is looking at it.";
 const BOTH_WAYS: &str =
     "This payment was refunded, and the payer's bank asks for it back or took it as well. Do not take or give back anything for it. Billing is looking at it.";
+/// Said at the desk instead of taking money.
+pub const HOLD: &str =
+    "There is news about an earlier payment that somebody has to look at first. Take nothing for what they owe until then. Billing is looking at it.";
+const NEWS: &str =
+    "There is news about this payment that somebody has to look at first. Do not give anything back for it. Do not take it again. Billing is looking at it.";
 const TAKEN_BACK: &str = "This payment was taken back. What they owe now stands on their account, and they can pay it another way.";
 const NOT_TAKEN: &str = "This payment was not taken. What they owe now stands on their account, and they can pay it another way.";
 const TAKEN: &str = "This payment was taken. Do not take it again. Billing is looking at it.";
@@ -86,6 +91,7 @@ impl Sight {
             }
             if let Some(d) = &mut a.debt {
                 let said = match d.last_state.as_deref() {
+                    _ if d.news => HOLD,
                     Some("returned") => TAKEN_BACK,
                     _ if d.last_text.as_deref() == Some(pay_links::LET_GO) => LET_GO,
                     Some("missed") => NOT_SENT,
@@ -108,6 +114,8 @@ impl Sight {
 /// The more careful one comes first: whatever may still take money, or has taken it, is said before that they can pay again.
 fn warning(p: &PaymentRow) -> &'static str {
     match p.state.as_str() {
+        // What it says may be that the payment ended in another way than Harbor has it.
+        _ if p.look.as_deref().is_some_and(|l| l.contains(NOT_READ)) => NEWS,
         _ if p.let_go => LET_GO,
         _ if p.missing_since.is_some() => MISSING,
         _ if p.collects_until.is_some() => NOT_YET,
@@ -125,8 +133,13 @@ fn refusal(p: &PaymentRow) -> &'static str {
     match p.state.as_str() {
         _ if p.let_go => LET_GO,
         "missed" => NOT_SENT,
-        _ => plain(p.decline_code.as_deref().map_or(Cause::Unknown, |code| cause(&p.how, code))),
+        _ => why_not(&p.how, p.decline_code.as_deref()),
     }
+}
+
+/// Why a payment was declined, in the words of the desk.
+pub fn why_not(how: &str, code: Option<&str>) -> &'static str {
+    plain(code.map_or(Cause::Unknown, |code| cause(how, code)))
 }
 
 fn plain(why: Cause) -> &'static str {

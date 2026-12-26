@@ -371,8 +371,8 @@ test("whoever may only look sees who can do the rest", async ({ page }) => {
     [`/invoices/${invoices[0]!.id}`, "Take payments, send bills and refund up to the club's limit", ["Take payment", "More"]],
     ["/matching", "Take payments, send bills and refund up to the club's limit", ["Record a deposit"]],
     [`/billing/share/${(await shared(page)).id}`, "Take payments, send bills and refund up to the club's limit", ["Add a payer", "Change", "End", "Remove"]],
-    ["/billing-setup", "Change sign-in, API keys and updates", ["Change"]],
-    ["/billing-setup/provider", "Change sign-in, API keys and updates", ["Change", "Add a provider"]],
+    ["/billing-setup", "Change sign-in, API keys, websites and updates", ["Change"]],
+    ["/billing-setup/provider", "Change sign-in, API keys, websites and updates", ["Change", "Add a provider"]],
     ["/billing-setup/companies", "Take payments, send bills and refund up to the club's limit", []],
   ];
   for (const [n, [at, says, gone]] of tries.entries()) {
