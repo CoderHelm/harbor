@@ -828,12 +828,8 @@ async fn a_test_goes_to_nobody_but_yourself(pool: PgPool) {
     p.sends().await;
     let ask = json!({ "club_id": p.club, "language": "en" });
     assert_eq!(p.by_key().await.post("/v1/message-kinds/welcome/test", ask.clone()).await.status, 403, "a key has no mailbox");
-    let (token, _) = harbor::auth::sign_in_link(&p.app.pool, "marta@example.com", "Marta Quill").await.unwrap();
-    let r = Client::new(&p.app).with("x-harbor-request", "1").send("POST", "/v1/session", Some(json!({ "token": token }))).await;
-    assert!(r.status.is_success(), "{}", r.body);
-    let cookie = r.headers["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
-    let marta = Client::new(&p.app).with("cookie", &cookie).with("x-harbor-request", "1");
-    let r = marta.send("POST", "/v1/message-kinds/welcome/test", Some(ask)).await;
+    let marta = Browser::staff(&p.app, "marta@example.com", &[("Administrator", None)]).await;
+    let r = marta.post("/v1/message-kinds/welcome/test", ask).await;
     assert_eq!((r.status.as_u16(), &r.body["address"]), (201, &json!("marta@example.com")), "{}", r.body);
     p.app.run(Job::Send, None).await.unwrap();
     assert_eq!(log(&p).await, [("welcome".into(), "sent".into(), Some("marta@example.com".into()))]);
@@ -842,8 +838,8 @@ async fn a_test_goes_to_nobody_but_yourself(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_morning_message_to_staff_counts_and_names_nobody(pool: PgPool) {
     let p = place(pool).await;
-    Browser::staff(&p.app, "marta@example.com", &[("Front desk", Some(vec![p.club]))]).await;
-    // Whoever does not work at the desk of this club is not told.
+    Browser::staff(&p.app, "marta@example.com", &[("Front desk", None)]).await;
+    // It counts what waits at every club, so whoever works at one of them is not told.
     Browser::staff(&p.app, "kai@example.com", &[("Front desk", Some(vec![p.other_club]))]).await;
     sql(&p, "INSERT INTO messages.message (id, person_id, kind, channel, address, subject, body, state, due_at) SELECT gen_random_uuid(), id, 'welcome', 'email', 'ada@example.com', 'Hi', 'Hi', 'failed', now() FROM people.person WHERE first_name = 'Ada'").await;
     // At noon wherever this runs.

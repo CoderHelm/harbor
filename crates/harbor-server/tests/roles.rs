@@ -168,7 +168,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
 }
 
 /// Opened without a sign in, by a password, a link or the secret in the request. So they read it first.
-const OPEN: [&str; 12] = [
+const OPEN: [&str; 10] = [
     "signInWithLink",
     "beginSignIn",
     "finishSignIn",
@@ -176,12 +176,10 @@ const OPEN: [&str; 12] = [
     "readMethodLink",
     "openMethodLink",
     "backFromMethodLink",
-    // What was sent says who they are: a code that pairs once, a code or a token of a member, a link in an email, and what a provider signed.
-    "pairMachine",
+    // What was sent says who they are: a code or a token of a member, or a link in an email.
     "makeMemberTokens",
     "signMemberOut",
     "stopNews",
-    "tellAboutMessage",
 ];
 
 /// A key may do part of these, and which part stands in the request. A key may pause a run, and only a person starts one.
