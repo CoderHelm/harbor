@@ -131,6 +131,9 @@ fn at(q: &mut QueryBuilder<Postgres>, home: Option<Uuid>, mine: &Option<Vec<Uuid
     }
 }
 
+/// So many people are found first and then sorted. Any more are read in the order of their names until a page is full.
+const FEW: i64 = 100_000;
+
 /// Find people. What they owe, and finding people by it, takes `billing.read`.
 #[utoipa::path(get, path = "/v1/people", operation_id = "findPeople", tag = "People", params(Find), responses((status = 200, body = PersonPage)))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>) -> Result<Json<PersonPage>> {
@@ -174,7 +177,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
     };
     let mut guess = QueryBuilder::new(format!("{} ", lists::GUESS));
     ask(&mut guess);
-    let few = lists::about(&mut *app.pool.acquire().await?, guess).await? < lists::FEW;
+    let few = lists::about(&mut *app.pool.acquire().await?, guess).await? < FEW;
     let mut page = QueryBuilder::new("WITH page AS (SELECT * FROM (SELECT r.id AS at, r.last_name AS last, r.first_name AS first ");
     ask(&mut page);
     if let Some((last, first, id)) = after {

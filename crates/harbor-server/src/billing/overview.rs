@@ -232,6 +232,7 @@ static CLUBS: LazyLock<List> = LazyLock::new(|| {
         from: kept(format!("platform.club r JOIN ({}) w ON w.club_id = r.id", waiting().replace("{clubs}", "{at}"))),
         mine: "r.id = ANY({})",
         at: "r.id = ANY({})",
+        many: None,
         search: "lower(r.name) LIKE {}",
         short: "",
         fields: fields.leak(),

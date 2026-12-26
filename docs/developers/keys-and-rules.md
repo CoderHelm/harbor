@@ -27,7 +27,7 @@ Everything a key does is under **Activity**, with its name.
 
 ## Permissions
 
-A key has the permissions you give it, at the clubs you give it. Give it as few as it needs. Each route in the reference says what it asks for. Without it the answer is `403`.
+A key has the permissions you give it, at the clubs you give it. A club that joins a region later is not added to it. Give it as few as it needs. Each route in the reference says what it asks for. Without it the answer is `403`.
 
 | Permission | What it allows |
 | --- | --- |
@@ -57,7 +57,7 @@ A key stands for a program, never for a person. So it cannot do what a member or
 - **Taking money.** Charging a card or bank account on file, charging a debt, a card reader, paying with a gift card, installments, and which payment method is charged. Marking a payment as reviewed.
 - **Giving money back.** Refunds, credit, credit notes, gift cards as a present, and waiving a fee.
 - **What somebody owes.** Billing a booking fee, merging two people, companies with their agreements and lists, tax and the other billing settings, and who shares a bill.
-- **The club itself.** Staff, roles, keys, how staff sign in, the emergency administrator, updates, billing runs, write offs and the payment provider.
+- **The club itself.** Staff, roles, regions, keys, how staff sign in, the emergency administrator, updates, billing runs, write offs and the payment provider.
 
 A key can preview a sale or a change, and record a payment that was taken elsewhere.
 
