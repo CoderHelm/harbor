@@ -1,8 +1,8 @@
 ---
-description: Say what a freeze costs, how long it can last, what leaving early costs, and when somebody can change plan.
+description: Set the terms for a break, for leaving and for changing plan. What each costs, how long it can last, and when it can begin.
 order: 80
 who: Any role that can change content. Publishing needs a role that can publish, and somebody else to approve it.
-also: rules policy terms freeze fee days cooling off early leaving reasons commitment notice
+also: rules policy terms fee days cooling off early leaving reasons commitment notice
 ---
 
 # Set the rules for freezes and leaving

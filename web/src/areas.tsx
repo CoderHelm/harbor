@@ -91,7 +91,7 @@ export const places: Place[] = [
   { area: "Calendar", name: "Room bookings", to: "/rooms", page: Rooms, needs: ["schedule.read"], menu: ["schedule.write"], also: "rooms studios spaces courts pools" },
   { area: "Calendar", name: "Closures", to: "/closures", page: Closures, needs: ["schedule.read"], inner: { "*": Closures }, also: "holds rent rental requests", linked: true },
   { area: "Members", name: "Members", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find everyone" },
-  { area: "Members", name: "Exceptions", to: "/exceptions", page: Exceptions, needs: ["memberships.write", "billing.read"], also: "approve against rules waived second person" },
+  { area: "Members", name: "Exceptions", to: "/exceptions", page: Exceptions, needs: ["memberships.write", "memberships.except", "billing.read"], also: "approve against rules waived second person" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["memberships.write", "billing.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
   { area: "Members", name: "Scheduled changes", to: "/coming", page: Coming, needs: ["memberships.write", "billing.read"], also: "planned freezes leaving upcoming" },
   { area: "Billing", name: "Billing runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage, "pretend-pay/:id": PretendToPay }, below: { "share/:id": oneMember, "stored/:id": oneMember, "pretend/:id": oneMember, "pretend-pay/:id": oneMember }, also: "bill month charge" },

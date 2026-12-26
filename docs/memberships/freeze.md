@@ -2,7 +2,7 @@
 description: Pause a membership for some weeks or months, and see what the member pays meanwhile.
 order: 20
 who: Any role that can freeze memberships, such as Front desk or Member services
-also: pause hold suspend break medical injury travel stop for a while unfreeze
+also: freeze pause hold suspend break medical injury travel stop for a while unfreeze
 ---
 
 # Freeze a membership

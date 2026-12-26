@@ -17,7 +17,8 @@ pub fn routes() -> Vec<Route> {
         ("listFreezeWays", May("memberships.read", Its), none()),
         ("previewMembershipChange", May("memberships.write", Its), json!({ "kind": "cancel" })),
         ("changeMembership", May("memberships.write", Its), json!({ "kind": "cancel", "reason": "x" })),
-        ("listMembershipExceptions", May("memberships.read", Its), none()),
+        // This needs memberships.read as well, which everyone in the test holds.
+        ("listMembershipExceptions", Any(&["memberships.write", "memberships.except", "billing.read"]), none()),
         ("answerMembershipException", person(May("memberships.except", Its)), json!({ "approved": true })),
         ("previewUndo", Any(&["memberships.sell", "memberships.write"]), none()),
         ("undoMembershipChange", Any(&["memberships.sell", "memberships.write"]), none()),

@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::changes::{self, Made, NewChange, Prepared, Wanted, holder, prepare, save};
 use super::words::describe;
 use crate::app::App;
-use crate::auth::Caller;
+use crate::auth::{Caller, overlap};
 use crate::catalog;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
@@ -158,6 +158,9 @@ const ROWS: &str = "SELECT e.id, e.membership_id, who.id AS person_id, who.first
   LEFT JOIN LATERAL (SELECT p.id, p.first_name, p.last_name FROM memberships.membership_person m JOIN people.person p ON p.id = m.person_id
     WHERE m.membership_id = e.membership_id AND m.role = 'holder' ORDER BY m.starts_on DESC, m.id LIMIT 1) who ON true";
 
+/// The list says what was given up across a club, so seeing one member's membership is not enough for it.
+const SEEN_BY: &[&str] = &["memberships.write", "memberships.except", "billing.read"];
+
 /// The clubs whose exceptions somebody may answer.
 async fn answers_at(db: &mut PgConnection, caller: &Caller) -> Result<Vec<Uuid>> {
     if caller.person().is_err() {
@@ -174,7 +177,7 @@ async fn answers_at(db: &mut PgConnection, caller: &Caller) -> Result<Vec<Uuid>>
 #[utoipa::path(get, path = "/v1/membership-exceptions", operation_id = "listMembershipExceptions", tag = "Memberships", params(Which),
     responses((status = 200, body = Exceptions)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Which>) -> Result<Json<Exceptions>> {
-    let clubs = caller.clubs("memberships.read")?;
+    let clubs = overlap(caller.clubs("memberships.read")?, caller.clubs_of(SEEN_BY)?);
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let mut db = app.pool.acquire().await?;
     let mine = answers_at(&mut db, &caller).await?;
