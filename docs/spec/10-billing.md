@@ -158,6 +158,8 @@ A key cannot answer. A yes to a price is no yes to the total of the month, which
 
 **What it leaves to a person.** Harbor never lets a paused run go on. A club that another system bills is never billed. The first run after a move is started by a person and begins with a small group. When another run stands paused at the hour, or the first run is still to be made, an alarm says so once a month.
 
+**A month without a run.** Harbor keeps from which month to which it bills a club by itself, also after somebody switched it off. When the day of a month passes and no run begins, because billing is paused or Harbor was down, the billing page names that month from then on, and `billing_waits` says it once. A run takes in the month before its own. For one that is further back the page says that no run goes back that far.
+
 **After the database was put back.** Whatever a run starts, whoever started it, is also written down outside the database: the run before its first charge, and each payment before it is asked for. When that cannot be written, nobody is charged. When the database does not know what stands there, it is from an earlier time. Then an open run pauses, no run starts by itself, and nobody is charged until a person has compared the payments with the provider and lets it go on.
 
 ### By a person

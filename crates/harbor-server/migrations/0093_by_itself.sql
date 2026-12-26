@@ -25,11 +25,24 @@ CREATE TABLE billing.by_itself (
   looked_at     timestamptz,
   -- the month for which it was said that something stands in the way of its run
   said_month    date,
+  -- the newest month for which it was said that its day passed without a run
+  said_late     date,
   version       int NOT NULL DEFAULT 1,
   updated_at    timestamptz NOT NULL DEFAULT now(),
   CHECK (NOT bills OR decided_by ->> 'kind' = 'staff'),
   CHECK ((paused_by IS NULL) = (paused_at IS NULL))
 );
+
+-- The months Harbor bills by itself, a row for each time it was switched on. It stays when it is switched off, so that a month
+-- nobody billed can still be found.
+CREATE TABLE billing.by_itself_time (
+  club_id     uuid NOT NULL REFERENCES platform.club (id),
+  from_month  date NOT NULL CHECK (extract(day FROM from_month) = 1),
+  -- the first month it does not bill any more. Null while it is on
+  until_month date CHECK (until_month >= from_month AND extract(day FROM until_month) = 1),
+  PRIMARY KEY (club_id, from_month)
+);
+CREATE UNIQUE INDEX by_itself_now ON billing.by_itself_time (club_id) WHERE until_month IS NULL;
 
 -- Whether Harbor's files hold what the runs of a club started and asked for. When they say something this database does not know, it
 -- was put back to an earlier state. `told` is what a person was told about, and

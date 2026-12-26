@@ -1302,19 +1302,19 @@ async fn a_refusal_by_the_provider_and_a_restore_on_top_are_answered_each_on_its
     sql(&w, "UPDATE billing.run SET state = 'paused', refused = true, failure = 'Refused'").await;
     sql(&w, "INSERT INTO billing.provider_refusal (id, provider_account_id, said) SELECT gen_random_uuid(), id, 'Invalid API Key' FROM billing.provider_account WHERE state = 'on'").await;
     let (one, two) = (backup(&mut w).await, backup(&mut w).await);
-    let works_again = async |w: &World, runs: &[Uuid]| {
-        let r = send(&w.desk, "POST", &format!("/v1/clubs/{}/billing/works-again", w.club), json!({ "runs": runs }), None).await;
+    let works_again = async |w: &World| {
+        let r = send(&w.desk, "POST", &format!("/v1/clubs/{}/billing/works-again", w.club), json!({ "runs": [run] }), None).await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.body);
         work(w).await;
     };
     let failure = async |w: &World| w.get(&format!("/v1/billing/runs/{run}")).await["failure"].as_str().unwrap_or_default().to_owned();
-    works_again(&w, &[run]).await;
+    works_again(&w).await;
     assert_eq!(taken(&w).await, PRICE * 3);
 
     // First that the provider works again, then that the club goes on after the restore.
     work(&one).await;
     assert_eq!((taken(&one).await, failure(&one).await.as_str()), (PRICE * 3, "Refused"));
-    works_again(&one, &[run]).await;
+    works_again(&one).await;
     assert_eq!(taken(&one).await, PRICE * 3, "one answer is not enough");
     assert!(failure(&one).await.starts_with("The database was put back"), "{}", failure(&one).await);
     let let_go = "SELECT count(*) FROM billing.on_record WHERE club_id = $1 AND let_go IS NOT NULL";
@@ -1322,15 +1322,59 @@ async fn a_refusal_by_the_provider_and_a_restore_on_top_are_answered_each_on_its
     does(&one, run, "resume").await;
     assert_eq!(one.number(let_go).await, 1);
 
-    // The other way round. Letting the run go on says nothing about the restore while the provider refuses the club.
+    // Letting the refused run go on says the same as that the provider works again, and nothing about the restore.
     let version = two.get(&format!("/v1/billing/runs/{run}")).await["version"].as_i64();
     send(&two.desk, "POST", &format!("/v1/billing/runs/{run}"), json!({ "action": "resume" }), version).await;
     work(&two).await;
     assert_eq!((taken(&two).await, two.number(let_go).await), (PRICE * 3, 0), "{}", failure(&two).await);
-    works_again(&two, &[]).await;
-    assert_eq!((taken(&two).await, two.number(let_go).await), (PRICE * 3, 0), "{}", failure(&two).await);
+    assert!(failure(&two).await.starts_with("The database was put back"), "{}", failure(&two).await);
+    does(&two, run, "resume").await;
+    assert_eq!(two.number(let_go).await, 1);
     gone(one).await;
     gone(two).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_month_whose_day_passed_without_a_run_is_named_until_one_takes_it(pool: PgPool) {
+    let w = world(app(pool), &["good"; 2]).await;
+    on(&w).await;
+    let (this, before, long_ago) = (month().0, month().0 - Months::new(1), month().0 - Months::new(2));
+    assert_eq!(about(&w).await["late"], json!([]));
+    // It has been on for two months, and was paused all the time.
+    sqlx::query("UPDATE billing.by_itself_time SET from_month = $2 WHERE club_id = $1").bind(w.club).bind(long_ago).execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.by_itself SET month = $2, hour = 0 WHERE club_id = $1").bind(w.club).bind(long_ago).execute(&w.pool).await.unwrap();
+    let one = |month: NaiveDate, too_far: bool| json!({ "month": month, "too_far": too_far });
+    assert_eq!(about(&w).await["late"], json!([one(long_ago, true), one(before, false)]), "the run of this month is about to come");
+    w.done("POST", &path(&w), json!({ "action": "pause" })).await;
+    let all_three = json!([one(long_ago, true), one(before, false), one(this, false)]);
+    assert_eq!(about(&w).await["late"], all_three);
+    // Each is said once.
+    for month in [long_ago, before, this, this] {
+        work(&w).await;
+        let said: Option<NaiveDate> =
+            sqlx::query_scalar("SELECT said_late FROM billing.by_itself WHERE club_id = $1").bind(w.club).fetch_one(&w.pool).await.unwrap();
+        assert_eq!(said, Some(month));
+    }
+    nobody_billed(&w).await;
+
+    // The run of this month takes in the one before.
+    w.done("POST", &path(&w), json!({ "action": "go_on" })).await;
+    due(&w, Duration::minutes(1)).await;
+    work(&w).await;
+    assert_eq!(about(&w).await["late"], json!([one(long_ago, true)]));
+
+    // Switching it off and on again hides nothing.
+    let bills = async |bills: bool| {
+        let version = about(&w).await["version"].as_i64();
+        let r = send(&w.desk, "PUT", &path(&w), json!({ "bills": bills }), version).await;
+        assert_eq!((r.status, &r.body["late"]), (StatusCode::OK, &json!([one(long_ago, true)])), "{}", r.body);
+    };
+    bills(false).await;
+    let times = "SELECT from_month::text || ' ' || coalesce(until_month::text, 'now') FROM billing.by_itself_time WHERE club_id = $1 ORDER BY from_month";
+    let next = this + Months::new(1);
+    assert_eq!(w.text(times).await, [format!("{long_ago} {next}")]);
+    bills(true).await;
+    assert_eq!(w.text(times).await, [format!("{long_ago} {next}"), format!("{next} now")]);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

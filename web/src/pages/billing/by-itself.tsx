@@ -63,6 +63,20 @@ const worked = (p: Plan, live: Live) => (live?.by_itself && !live.rest_of && liv
 /** Whether the next run is said on top, with its buttons. */
 export const hasNext = (p: Plan, live: Live) => Boolean(p.bills && !p.not_yet && !p.paused_at && !worked(p, live)?.stopped);
 
+const names = (months: string[]) => new Intl.ListFormat("en").format(months.map((m) => month(m, true)));
+
+/** The months whose day passed without a run. */
+export function LateMonths({ plan: p }: { plan: Plan }) {
+  if (!p.late.length) return null;
+  const all = p.late.map((l) => l.month), far = p.late.filter((l) => l.too_far).map((l) => l.month), near = all.filter((m) => !far.includes(m));
+  return (
+    <Now problem title={`${names(all)} ${all.length === 1 ? "is" : "are"} not billed`}>
+      {near.length > 0 && <p>{p.paused_at ? `Billing is paused. After Go on, Harbor bills ${names(near)} with the next run.` : p.bills ? `The next run bills ${names(near)} as well.` : `Work ${names(near)} out and start the run.`}</p>}
+      {far.length > 0 && <p>No billing run goes back to {names(far)}. Bill the members for {far.length === 1 ? "it" : "them"} by hand.</p>}
+    </Now>
+  );
+}
+
 /** What comes next, on top of the billing runs. `more` stands beside its buttons. */
 export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club: Club; live: Live; waits: number; more: ReactNode }) {
   const go = useNavigate(), can = useCan(club.id), [asking, setAsking] = useState(false);

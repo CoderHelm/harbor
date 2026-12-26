@@ -74,10 +74,11 @@ struct Kept {
     paused_why: Option<String>,
     looked_at: Option<DateTime<Utc>>,
     said_month: Option<NaiveDate>,
+    said_late: Option<NaiveDate>,
     version: i32,
 }
 
-const KEPT: &str = "SELECT day, hour, limit_percent, bills, decided_by, decided_at, month, once_at, paused_by, paused_at, paused_why, looked_at, said_month, version FROM billing.by_itself WHERE club_id = $1";
+const KEPT: &str = "SELECT day, hour, limit_percent, bills, decided_by, decided_at, month, once_at, paused_by, paused_at, paused_why, looked_at, said_month, said_late, version FROM billing.by_itself WHERE club_id = $1";
 
 async fn kept(db: &mut PgConnection, club: Uuid) -> Result<Option<Kept>> {
     Ok(sqlx::query_as(KEPT).bind(club).fetch_optional(db).await?)
@@ -112,6 +113,55 @@ async fn next(db: &mut PgConnection, club: Uuid, kept: &Kept, zone: Zone) -> Res
     Ok((month, at))
 }
 
+/// A month whose day has passed and that no run has begun to bill, although Harbor bills the club by itself.
+#[derive(Serialize, ToSchema)]
+pub struct LateMonth {
+    /// The first day of the month.
+    pub month: NaiveDate,
+    /// No run goes back that far any more.
+    pub too_far: bool,
+}
+
+/// The months that Harbor should have billed by itself and that no run took, the oldest first. A run takes in the month before its own.
+async fn late(db: &mut PgConnection, club: Uuid, kept: &Kept, zone: Zone) -> Result<Vec<LateMonth>> {
+    let now = Utc::now();
+    let this = month_of(now.with_timezone(&zone).date_naive()).0;
+    // What another system billed before the club came back is not late.
+    let open: Vec<NaiveDate> = sqlx::query_scalar(
+        "SELECT DISTINCT g::date FROM billing.by_itself_time t
+           LEFT JOIN platform.run_by b ON b.club_id = t.club_id AND b.area = 'payments' AND b.activity_id IS NULL
+           CROSS JOIN LATERAL generate_series(greatest(t.from_month, date_trunc('month', b.charge_day)::date)::timestamp, least((t.until_month - interval '1 month')::date, $2)::timestamp, interval '1 month') g
+         WHERE t.club_id = $1 AND NOT EXISTS (SELECT 1 FROM billing.run r WHERE r.club_id = $1 AND r.kind = 'bill' AND r.rest_of IS NULL AND r.started_at IS NOT NULL
+           AND r.state IN ('running', 'paused', 'done') AND r.period_start IN (g::date, (g + interval '1 month')::date)) ORDER BY 1",
+    )
+    .bind(club)
+    .bind(this)
+    .fetch_all(db)
+    .await?;
+    let due = |month| kept.once_at.filter(|_| kept.bills && month == kept.month).unwrap_or_else(|| due_at(month, kept.day, kept.hour, zone));
+    // The run of this month comes within the hour, unless billing is paused.
+    let passed = |month: &NaiveDate| due(*month) <= now && (*month < this || kept.paused_at.is_some());
+    Ok(open.into_iter().filter(passed).map(|month| LateMonth { month, too_far: month < this - Months::new(1) }).collect())
+}
+
+/// Says once for each month that its day passed without a run. Whoever paused it may have forgotten.
+async fn say_late(tx: &mut PgConnection, club: Uuid) -> Result<Option<Say>> {
+    let Some(plan) = kept(tx, club).await?.filter(|k| k.bills) else { return Ok(None) };
+    if not_yet(tx, club).await?.is_some() {
+        return Ok(None);
+    }
+    let zone = zone(tx, club).await?;
+    let new = late(tx, club, &plan, zone).await?.into_iter().find(|l| plan.said_late.is_none_or(|said| l.month > said));
+    let Some(LateMonth { month, .. }) = new else { return Ok(None) };
+    let name: String =
+        sqlx::query_scalar("UPDATE billing.by_itself b SET said_late = $2 FROM platform.club c WHERE b.club_id = $1 AND c.id = b.club_id RETURNING c.name")
+            .bind(club)
+            .bind(month)
+            .fetch_one(tx)
+            .await?;
+    Ok(Some(Say::new("billing_waits", &name, month, None, LATE)))
+}
+
 /// What a club decided about the run that starts by itself, and what comes next.
 #[derive(Serialize, ToSchema)]
 pub struct BillingByItself {
@@ -136,6 +186,8 @@ pub struct BillingByItself {
     /// The first day of the month that is billed next, and when. It says what would come when nobody has decided.
     pub month: NaiveDate,
     pub next_at: DateTime<Utc>,
+    /// Months whose day passed without a run, the oldest first.
+    pub late: Vec<LateMonth>,
     pub version: i32,
 }
 
@@ -156,6 +208,7 @@ pub(super) async fn about(db: &mut PgConnection, club: Uuid) -> Result<BillingBy
     let name = |v: &Value| v["name"].as_str().map(str::to_owned);
     Ok(match kept(db, club).await? {
         Some(k) => {
+            let late = if not_yet.is_none() { late(db, club, &k, zone).await? } else { Vec::new() };
             let (month, next_at) = if k.bills { next(db, club, &k, zone).await? } else { upcoming(db, club, k.day, k.hour, zone).await? };
             BillingByItself {
                 club_id: club,
@@ -171,6 +224,7 @@ pub(super) async fn about(db: &mut PgConnection, club: Uuid) -> Result<BillingBy
                 not_yet,
                 month,
                 next_at,
+                late,
                 version: k.version,
             }
         }
@@ -190,6 +244,7 @@ pub(super) async fn about(db: &mut PgConnection, club: Uuid) -> Result<BillingBy
                 not_yet,
                 month,
                 next_at,
+                late: Vec::new(),
                 version: 0,
             }
         }
@@ -267,6 +322,25 @@ pub(crate) async fn decide(tx: &mut PgConnection, club: Uuid, body: &DecideByIts
     .bind(once_at)
     .execute(&mut *tx)
     .await?;
+    let was_on = before.as_ref().filter(|k| k.bills);
+    if let (Some(k), false) = (was_on, bills) {
+        // This month belongs to the time that ends when its day has passed.
+        let this = month_of(Utc::now().with_timezone(&zone).date_naive()).0;
+        let until = if due_at(this, k.day, k.hour, zone) <= Utc::now() { this + Months::new(1) } else { this };
+        sqlx::query("UPDATE billing.by_itself_time SET until_month = greatest(from_month, $2) WHERE club_id = $1 AND until_month IS NULL")
+            .bind(club)
+            .bind(until)
+            .execute(&mut *tx)
+            .await?;
+    } else if was_on.is_none() && bills {
+        sqlx::query(
+            "INSERT INTO billing.by_itself_time (club_id, from_month) VALUES ($1, $2) ON CONFLICT (club_id, from_month) DO UPDATE SET until_month = NULL",
+        )
+        .bind(club)
+        .bind(month)
+        .execute(&mut *tx)
+        .await?;
+    }
     let after = about(tx, club).await?;
     let what = match (before.as_ref().is_some_and(|k| k.bills), bills) {
         (false, true) => "billing_by_itself.on",
@@ -395,13 +469,14 @@ const BELOW: &str = "This billing run came to far less than the month before. Op
 const FIRST: &str = "The first billing run after the move is not made yet, so nobody at this club is billed. Open Billing runs, work the month out and bill a small group first.";
 const IN_THE_WAY: &str = "The month cannot be billed, because another billing run stands paused. Open it under Billing runs, and finish it.";
 const STOOD_STILL_ALARM: &str = "The database was put back to an earlier state in the middle of a billing run, so the run paused. Compare the payments with your payment provider, and then let it go on under Billing runs.";
+const LATE: &str = "The day of this month has passed, and no billing run has billed it. Open Billing runs, and let billing go on when it is paused.";
 const HELD_BACK: &str = "The database was put back to an earlier state, so nobody is charged what earlier billing runs held back. Compare the payments with your payment provider. The next billing run pauses and asks a person before anybody is charged.";
 const PUT_BACK: &str = "The database was put back to an earlier state, so no billing starts by itself. Compare the payments with your payment provider, and then let it go on under Billing runs.";
 
 /// Goes through every club that is billed by itself. One club's trouble does not hold up another's.
 pub async fn look(app: &App) -> Result<()> {
     let clubs: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT b.club_id FROM billing.by_itself b JOIN platform.club c ON c.id = b.club_id WHERE b.bills AND b.paused_at IS NULL AND c.state <> 'closed' ORDER BY b.club_id",
+        "SELECT b.club_id FROM billing.by_itself b JOIN platform.club c ON c.id = b.club_id WHERE b.bills AND c.state <> 'closed' ORDER BY b.club_id",
     )
     .fetch_all(&app.pool)
     .await?;
@@ -463,12 +538,13 @@ async fn at(app: &App, club: Uuid) -> Result<()> {
     if mine.is_none() {
         return Ok(());
     }
+    let late = say_late(&mut tx, club).await?;
     let does = Box::pin(what_is_due(app, &mut tx, club)).await?;
     super::stops::here().await;
     tx.commit().await?;
     super::stops::here().await;
     app.publish().await;
-    if let Some(say) = does.say {
+    for say in late.into_iter().chain(does.say) {
         say.out(app);
     }
     if let Some(job) = does.job {

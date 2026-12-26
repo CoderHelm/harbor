@@ -232,6 +232,11 @@ async fn starts_by_itself(app: &App, club: Uuid, run: Uuid) -> Result<()> {
         .bind(month)
         .execute(&app.pool)
         .await?;
+    sqlx::query("INSERT INTO billing.by_itself_time (club_id, from_month) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+        .bind(club)
+        .bind(month)
+        .execute(&app.pool)
+        .await?;
     sqlx::query("UPDATE billing.run SET by_itself = true, due_at = $2, created_by = $3 WHERE id = $1")
         .bind(run)
         .bind(by_itself::due_at(month, 1, 6, Zone::of_club(&zone)))
