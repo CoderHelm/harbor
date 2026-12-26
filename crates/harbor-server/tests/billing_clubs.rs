@@ -105,6 +105,8 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
         ("/v1/payments/{}/refunds", why(), s(payment.0)),
         ("/v1/bookings/{}/bill-fee", json!({ "not_charged_elsewhere": true }), s(booking)),
         ("/v1/bookings/{}/waive-fee", why(), s(booking)),
+        ("/v1/billing/unbilled/{}/2030-01-01/bill", json!({ "amount_minor": 1 }), s(member)),
+        ("/v1/billing/unbilled/{}/2030-01-01/let-go", json!({ "amount_minor": 1, "reason": "x" }), s(member)),
     ] {
         asks.push(("POST", path.into(), Some(body), id));
     }
@@ -136,7 +138,7 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
         assert_eq!((theirs.status.as_u16(), &theirs.body["field"], &theirs.body), (422, &json!("person_id"), &missing.body), "{path}");
     }
     // A club that is named is refused.
-    for path in ["billing", "billing/ledger", "billing/matching", "billing/journal", "billing/journal.csv"] {
+    for path in ["billing", "billing/unbilled", "billing/ledger", "billing/matching", "billing/journal", "billing/journal.csv"] {
         assert_eq!(desk.get(&format!("/v1/{path}?club_id={}&from={}&to={}", there.club, month().0, month().1)).await.status, 403, "{path}");
     }
     assert_eq!(desk.get(&format!("/v1/clubs/{}/billing", there.club)).await.status, 403);
