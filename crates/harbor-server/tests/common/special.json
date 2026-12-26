@@ -65,6 +65,8 @@
   "platform.import_problem": { "file": "people" },
   "platform.help_grant": { "until": "tomorrow" },
   "platform.import_batch": { "state": "receiving" },
+  "platform.region": { "inside": null },
+  "platform.club_region": { "club_id": "$key:platform.club" },
   "platform.move_part": { "waived_why": null, "settled_at": "now" },
   "platform.move_pass": { "reason": "wyclub had a reason for this" },
   "platform.move_proof": { "month": "2026-01-01" },
