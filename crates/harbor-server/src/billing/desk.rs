@@ -74,6 +74,7 @@ impl Sight {
     pub fn failure(&self, mut f: Failure) -> Failure {
         if !self.sees(f.club_id) && f.code != failures::LET_GO {
             f.code.clone_from(&f.cause);
+            f.said = None;
         }
         f
     }

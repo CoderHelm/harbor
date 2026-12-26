@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import { useParams } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { useToday } from "../../club";
-import { date, many, money } from "../../format";
-import { Area, Button, Choose, type Col, DateField, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Section, TextButton, Tick, toast, Views } from "../../ui";
+import { date, many, moment, money } from "../../format";
+import { Area, Button, Choose, type Col, DateField, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Now, Page, Section, TextButton, Tick, toast, Views } from "../../ui";
+import { WorksAgain } from "./works-again";
 import { type ClubLine, lastNotice, looked, lookedWord, OneClub, useCan, useDo, useSettings, WhoCan, wrong, Wrong } from "./shared";
 
 type All = Schemas["BillingSettings"];
@@ -91,17 +92,30 @@ function EditGeneral({ all, onClose }: Shown & { onClose: () => void }) {
 function Providers({ all }: Shown) {
   const [editing, setEditing] = useState<Schemas["ProviderAccount"] | "new">(), sets = useCan(all.club_id)("settings.manage");
   const nameOf = (code: string) => all.provider_kinds.find((k) => k.code === code)?.name ?? code;
+  const [again, setAgain] = useState(false);
+  const bills = useCan(all.club_id)("billing.write");
   const eventsOf = (code: string) => all.provider_kinds.find((k) => k.code === code)?.events ?? [];
   return (
     <>
+      {again && <WorksAgain club={all.club_id} onClose={() => setAgain(false)} />}
       {all.providers.map((p) => (
-        <Section key={p.id} title={p.name ?? nameOf(p.provider)} aside={sets && <TextButton onClick={() => setEditing(p)}>Change</TextButton>}>
-          <Facts rows={[
-            ["Status", p.state === "on" ? "On" : "Off"], ["Provider", nameOf(p.provider)], ["Takes", p.kinds.map((k) => ({ card: "Cards", bank: "Bank debits" })[k] ?? k).join(" and ").replace(" Bank", " bank")], ["Name of the keys", p.key_name],
-            ["Last notice", lastNotice(p)], [lookedWord(p.provider), looked(p)], ["Send notices to", p.provider !== "demo" && <code>{`${window.location.origin}/v1/payments/notices/${p.id}`}</code>],
-            [`Events to choose at ${nameOf(p.provider)}`, eventsOf(p.provider).length > 0 && eventsOf(p.provider).map((e) => <div key={e}><code>{e}</code></div>)],
-          ]} />
-        </Section>
+        <Fragment key={p.id}>
+          {p.state === "on" && p.refused && (
+            <Now problem title={`Nobody is charged through ${p.name ?? nameOf(p.provider)}`}>
+              <p>{p.refused.text} Since {moment(p.refused.since)}. What the provider said: {p.refused.said}</p>
+              {p.refused.other_clubs.length > 0 && <p>The same key is used at {p.refused.other_clubs.slice(0, 5).join(", ")}{p.refused.other_clubs.length > 5 && ` and ${many(p.refused.other_clubs.length - 5, "other club")}`}.</p>}
+              <p>Put the key right, and then say so here.</p>
+              {bills && <p><Button onClick={() => setAgain(true)}>The provider accepts it again</Button></p>}
+            </Now>
+          )}
+          <Section title={p.name ?? nameOf(p.provider)} aside={sets && <TextButton onClick={() => setEditing(p)}>Change</TextButton>}>
+            <Facts rows={[
+              ["Status", p.state === "on" ? "On" : "Off"], ["Provider", nameOf(p.provider)], ["Takes", p.kinds.map((k) => ({ card: "Cards", bank: "Bank debits" })[k] ?? k).join(" and ").replace(" Bank", " bank")], ["Name of the keys", p.key_name],
+              ["Last notice", lastNotice(p)], [lookedWord(p.provider), looked(p)], ["Send notices to", p.provider !== "demo" && <code>{`${window.location.origin}/v1/payments/notices/${p.id}`}</code>],
+              [`Events to choose at ${nameOf(p.provider)}`, eventsOf(p.provider).length > 0 && eventsOf(p.provider).map((e) => <div key={e}><code>{e}</code></div>)],
+            ]} />
+          </Section>
+        </Fragment>
       ))}
       {!all.providers.length && <p className="quiet">None. Members can pay with cash, checks and wires.</p>}
       {sets && all.provider_kinds.length > 0 && <p className="part"><Button onClick={() => setEditing("new")}>Add a provider</Button></p>}
