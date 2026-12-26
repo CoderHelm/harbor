@@ -1,12 +1,12 @@
 //! Rows as a database gives them, written the way the import format wants them.
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, TimeZone, Utc};
-use chrono_tz::Tz;
 
 use super::recipe::{Clock, Pull};
 use crate::format::Kind;
 use crate::money;
 use crate::shares::billed::NEVER;
+use crate::zone::Zone;
 
 struct Place {
     /// Where the column is in a row.
@@ -71,7 +71,7 @@ impl<'a> Shape<'a> {
         let at = |n: usize| cells.get(n).copied().flatten().map(str::trim).unwrap_or_default();
         let zone = match self.row_zone.map(at) {
             None | Some("") => None,
-            Some(name) => Some(name.parse::<Tz>().map_err(|_| self.wrong("_zone", "is not a time zone Harbor knows"))?),
+            Some(name) => Some(name.parse::<Zone>().map_err(|_| self.wrong("_zone", "is not a time zone Harbor knows"))?),
         };
         let currency = self.places.iter().find(|p| p.kind == Some(Kind::Currency)).map(|p| at(p.at).to_uppercase()).unwrap_or_default();
         let mut out = Vec::with_capacity(self.places.len());
@@ -187,7 +187,7 @@ fn told(text: &str) -> Result<Told, &'static str> {
     Ok(Told { time: day(date)?.and_time(clock), offset, only_a_day: false })
 }
 
-fn at(told: &Told, clock: Option<Tz>) -> Option<DateTime<Utc>> {
+fn at(told: &Told, clock: Option<Zone>) -> Option<DateTime<Utc>> {
     if let Some(offset) = told.offset {
         return Some((told.time - Duration::seconds(offset.into())).and_utc());
     }
@@ -198,13 +198,13 @@ fn at(told: &Told, clock: Option<Tz>) -> Option<DateTime<Utc>> {
 }
 
 /// A point in time. One without a zone needs to be told whose clock it is on.
-pub fn moment(text: &str, clock: Option<Tz>) -> Result<DateTime<Utc>, &'static str> {
+pub fn moment(text: &str, clock: Option<Zone>) -> Result<DateTime<Utc>, &'static str> {
     let told = told(text)?;
     at(&told, clock).ok_or("has no time zone, and the recipe does not say in clocks which one it is")
 }
 
 /// A day. One stored as a time is the day it was on the clock where it began at midnight.
-fn date(text: &str, day: Option<Tz>, clock: Option<Tz>) -> Result<NaiveDate, &'static str> {
+fn date(text: &str, day: Option<Zone>, clock: Option<Zone>) -> Result<NaiveDate, &'static str> {
     let told = told(text)?;
     if told.only_a_day {
         return Ok(told.time.date());

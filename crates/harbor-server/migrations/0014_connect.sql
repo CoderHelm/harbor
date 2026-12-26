@@ -33,7 +33,7 @@ CREATE OR REPLACE FUNCTION platform.who_pays(club uuid) RETURNS TABLE (membershi
     SELECT m.id AS membership_id, a.id AS account_id, a.person_id, a.company_id, true AS own, false AS company_share, s.id IS NULL AS rest, s.share_ppm, s.amount_minor AS fixed_minor,
         s.created_at AS made_at, s.id AS split_id, a.collect, NULL::date AS starts_on, NULL::date AS ends_on
       FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
-      LEFT JOIN billing.split s ON s.membership_id = m.id AND s.account_id = m.account_id AND s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)
+      LEFT JOIN billing.split s ON s.membership_id = m.id AND s.account_id = m.account_id AND s.starts_on <= billing.today($1) AND (s.ends_on IS NULL OR s.ends_on >= billing.today($1))
       WHERE m.club_id = $1
     UNION ALL
     SELECT m.id, a.id, a.person_id, a.company_id, false, false, s.rest, CASE WHEN NOT s.rest THEN s.share_ppm END, s.amount_minor, s.created_at, s.id, a.collect, s.starts_on, s.ends_on

@@ -7,6 +7,7 @@ pub mod bookings;
 pub mod cover;
 pub mod demo;
 pub mod holds;
+pub mod instructor_find;
 pub mod instructors;
 pub mod joining;
 pub mod outside;
@@ -23,7 +24,7 @@ use std::time::Instant;
 
 use axum::http::StatusCode;
 use chrono::NaiveDate;
-use chrono_tz::Tz;
+use harbor_core::zone::Zone;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -73,6 +74,9 @@ pub fn routes() -> OpenApiRouter<App> {
         .routes(routes!(holds::rentals, holds::ask_rental))
         .routes(routes!(holds::answer_rental))
         .routes(routes!(instructors::list, instructors::create))
+        .routes(routes!(instructor_find::page))
+        .routes(routes!(instructor_find::marks))
+        .routes(routes!(instructor_find::find))
         .routes(routes!(instructors::read, instructors::update))
         .routes(routes!(instructors::photo, instructors::set_photo))
         .routes(routes!(instructors::add_qualification))
@@ -147,7 +151,7 @@ pub async fn event(tx: &mut PgConnection, by: &By, kind: &str, subject: (&str, U
 pub struct Site {
     pub id: Uuid,
     pub name: String,
-    pub zone: Tz,
+    pub zone: Zone,
     pub currency: String,
 }
 

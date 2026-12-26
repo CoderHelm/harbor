@@ -19,6 +19,7 @@ Everything Harbor makes is in one CloudFormation stack, named `harbor-<name>`. U
 3. Name the stack `harbor-prod` and type your email. Everything else has a good answer already.
 4. Agree that the stack makes named roles, and create it.
 5. When the stack says `CREATE_COMPLETE`, open **Outputs** and follow **Address**. AWS has emailed you a first password. You choose your own and set up an authenticator app, such as the one in your password manager or phone.
+6. AWS also asks you by email to confirm a subscription to alerts. Choose **Confirm subscription**. Without it you are not told when something in Harbor is stuck.
 
 ## Install from a terminal
 
@@ -44,7 +45,9 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 
 | Parameter | When to change it |
 | --- | --- |
-| `DatabaseMin` | The database is always awake, at `0.5` or more. `0` is only for trying Harbor out: the database then sleeps after 30 minutes without use, and the first person after that waits 15 seconds or more, also at the door |
+| `DatabaseMin` | The database is always awake, at `0.5` or more. `0` is for a public demo. In an install for a club the regular work [keeps the database awake](costs.md#database), so it saves nothing |
+| `RequestsAtOnce` | Leave it at `auto`. Harbor then works out how many requests fit its database and your account, and looks again every day and with every update. AWS keeps this much of your account's [Lambda concurrency](https://docs.aws.amazon.com/lambda/latest/dg/configuration-concurrency.html) for Harbor, and Harbor uses no more. In an account that has too little to spare there is no limit. A number replaces what Harbor worked out, and `0` takes the limit away. The output **Room** of the stack says what holds now |
+| `DatabaseMax` | The most the database grows to. How many connections it allows follows from it, and [changes only when the database restarts](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.setting-capacity.html#aurora-serverless-v2.max-connections). The output **Room** says so when a restart is still to come |
 | `Standby` | `on` keeps a second copy of the database in another zone. It costs as much again |
 | `Hostname`, `HostedZone` | Your own address, when its domain is in Route 53 in the same account. Give the id of the zone, and Harbor makes the certificate and the records itself. In `us-east-1` only |
 | `Hostname`, `DomainCertificateArn` | Your own address, when its domain is anywhere else. Make a certificate for it in AWS Certificate Manager in `us-east-1` first, and afterwards point a CNAME record at the output **HostnameTarget** |
@@ -54,7 +57,7 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 | `Demo` | Leave it off. It is for [a public demo](demo.md) and never for a club |
 | `AutoUpdate` | `on` lets Harbor update itself in the hour you choose |
 
-More staff are invited in Harbor, under **Settings, Users**. [Signing in](sign-in.md) says how to connect Microsoft, Okta, Google or another directory.
+More staff are invited in Harbor, under **Settings, Staff**. [Signing in](sign-in.md) says how to connect Microsoft, Okta, Google or another directory.
 
 ## Set up payments
 

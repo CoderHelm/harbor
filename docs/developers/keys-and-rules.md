@@ -19,7 +19,7 @@ curl -H "X-Api-Key: $HARBOR_KEY" $HARBOR/v1/clubs
 
 Make one under **Settings**, **API keys**. Say what it is for, what it can do, for which clubs and until when. You see the key once, because Harbor does not keep it. To stop a key, press **Turn off** beside it. It stops at once.
 
-![Making a key: what it is for, how long it works and the clubs](../images/key-light.webp)
+![Making a key: what it is for, how long it works and the clubs](../images/key-wide-light.webp)
 
 Everything a key does is under **Activity**, with its name.
 
@@ -30,10 +30,13 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | Permission | What it allows |
 | --- | --- |
 | `people.read` | See members and contact details |
-| `people.write` | Edit members, families, blocks and companies |
+| `people.write` | Edit members, families and blocks. With `memberships.write` also companies |
 | `memberships.read` | See memberships |
-| `memberships.write` | Start, freeze, change and end memberships |
-| `billing.read` | See bills and balances |
+| `memberships.sell` | Sell and freeze memberships |
+| `memberships.write` | Change terms, prices and end memberships |
+| `accounts.read` | See one member's balance, bills and payments, without the provider's numbers and words |
+| `billing.read` | See billing for the whole club, with what `accounts.read` allows |
+| `billing.books` | See the books |
 | `billing.write` | Send bills and take payments, also from a card on file |
 | `billing.refund` | Give money back, up to the limit of the club |
 | `schedule.read` | See the schedule |
@@ -42,11 +45,12 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `imports.run` | Move data in |
 | `export.read` | Take a copy of everything |
 | `audit.read` | See activity |
+| `reports.read` | See reports about whole clubs. Each also asks for the permission of what it counts, and a list of members for `people.read`. The hours of coaches need this or `schedule.write` |
 | `staff.manage` | See staff and roles |
 | `settings.manage` | See keys and sign-in |
 | `health.read` | See answers about health. Only an administrator can give it to a key |
 
-**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in, start an update, approve or start a billing run, approve a write off, change the payment provider, or change who pays for a membership. The reference says so at each of these routes.
+**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in, start an update, approve or start a billing run, approve a write off, change the payment provider, change who pays for a membership, or go against the terms of one. The reference says so at each of these routes.
 
 ## Repeat a request safely
 

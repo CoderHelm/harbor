@@ -4,8 +4,6 @@
 
 An administrator of the account applies this by hand, once, and again when it changes. GitHub cannot: the roles may not touch themselves.
 
-> None of this has been applied to an AWS account yet. The policies are checked by tests that read them the way AWS does, against what each part of a Harbor stack needs. AWS itself has the last word, so do the first deploy while you are there.
-
 `template.yaml` is written from `infra/lib/deploys.mjs`. Change that, then run `node infra/deploys/build.mjs`.
 
 ## 1. Look up what is there
@@ -20,6 +18,8 @@ aws iam list-open-id-connect-providers
 gh api repos/<owner>/<repository>/actions/oidc/customization/sub --jq .sub_claim_prefix
 # The website's distribution.
 aws cloudformation describe-stacks --stack-name harbor-site --query "Stacks[0].Outputs[?OutputKey=='Distribution'].OutputValue" --output text
+# The website's policy for headers.
+aws cloudformation describe-stack-resource --stack-name harbor-site --logical-resource-id Headers --query StackResourceDetail.PhysicalResourceId --output text
 # For a demo or a hosted Harbor that runs already: its gateway, and the secret with the database's password.
 aws cloudformation describe-stack-resource --stack-name harbor-demo --logical-resource-id Gateway --query StackResourceDetail.PhysicalResourceId --output text
 aws rds describe-db-clusters --db-cluster-identifier harbor-demo --query "DBClusters[0].MasterUserSecret.SecretArn" --output text
@@ -30,7 +30,7 @@ aws rds describe-db-clusters --db-cluster-identifier harbor-demo --query "DBClus
 ```sh
 aws cloudformation deploy --stack-name harbor-deploys --template-file infra/deploys/template.yaml \
   --capabilities CAPABILITY_NAMED_IAM --parameter-overrides \
-  SiteDistribution=<id> Zone=<zone id> \
+  SiteDistribution=<id> SiteHeaders=<id> Zone=<zone id> \
   DemoHost=demo.example.com DemoGateway=<id> DemoSecret=<arn> \
   HostedHost=app.example.com Making=hosted
 aws cloudformation describe-stacks --stack-name harbor-deploys --query "Stacks[0].Outputs" --output table
@@ -101,4 +101,6 @@ The same goes for a later release that brings a new thing of that kind, or that 
 
 ## When something is not allowed
 
-The run on GitHub says which part failed and leaves out the account. The whole message is in the stack's events in the CloudFormation console. If a right is missing, add it in `infra/lib/deploys.mjs`, where a test asks for the narrowest form, and apply this again.
+A deploy of the demo or the hosted Harbor first compares the roles in AWS with what the version needs, the list in `infra/lib/needs.mjs`. When it says that a right is missing or that the roles are older, apply this again with the same values: nothing has changed yet.
+
+If AWS refuses something all the same, the run on GitHub says which part failed and leaves out the account. The whole message is in the stack's events in the CloudFormation console. If a right is missing there, add it in `infra/lib/deploys.mjs`, where a test asks for the narrowest form, and apply this again.

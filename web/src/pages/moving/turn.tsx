@@ -7,20 +7,20 @@ import { ago, count, date, many, moment, money } from "../../format";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
 import { WhoPays } from "./apart";
-import { failure, match, type Move, other, type Turn, turnWords, useDo } from "./use";
+import { failure, match, type Move, other, type Turn, underWay, useDo } from "./use";
 import { UnderWay } from "./under-way";
 import { Why } from "./why";
 
 /** One switch, of the club, some people or some classes: what is left to do about it, and the way back. */
-export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
+export function TurnView({ move: m, turn: id, lost }: { move: Move; turn: string; lost?: boolean }) {
   const t = m.turns.find((o) => o.id === id);
   const [back, setBack] = useState(false);
   const go = useNavigate();
   if (!t) return <Empty title="There is no such switch" action={<Button onClick={() => go(`/move/club/${m.id}/switch`)}>Go to the switch</Button>} />;
   const what = t.what === "club" ? "The whole club" : t.name;
   const live = t.state === "switched", bills = live && !t.rehearsal && t.what !== "classes";
-  const title = `${t.rehearsal ? "Rehearsal" : what}: ${turnWords[t.state]?.replace(/^./, (first) => first.toLowerCase())}`;
-  if (["switching", "returning"].includes(t.state)) return <UnderWay move={m} turn={t} label="Where it stands" title={title} />;
+  const title = `${t.rehearsal ? "Rehearsal" : what}: ${underWay(t.state, lost)?.replace(/^./, (first) => first.toLowerCase())}`;
+  if (["switching", "returning"].includes(t.state)) return <UnderWay move={m} turn={t} label="Where it stands" title={title} lost={lost} />;
   return (
     <>
       <Now

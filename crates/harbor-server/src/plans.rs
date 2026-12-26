@@ -1,10 +1,10 @@
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::FromRow;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::App;
@@ -48,7 +48,7 @@ pub async fn add_club(State(app): State<App>, caller: Caller, headers: HeaderMap
     if name.is_empty() || name.chars().count() > 200 {
         return Err(Error::invalid("name", "Give the club a name."));
     }
-    if body.time_zone.parse::<chrono_tz::Tz>().is_err() {
+    if body.time_zone.parse::<harbor_core::zone::Zone>().is_err() {
         return Err(Error::invalid("time_zone", "Choose a time zone, such as Europe/Amsterdam."));
     }
     let letters = |text: &str, n: usize| text.len() == n && text.bytes().all(|b| b.is_ascii_uppercase());
@@ -104,14 +104,24 @@ pub struct Plan {
     pub old_id: Option<String>,
 }
 
-#[utoipa::path(get, path = "/v1/plans", operation_id = "listPlans", tag = "Catalog", responses((status = 200, body = [Plan])))]
-pub async fn plans(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Plan>>> {
-    let clubs = caller.clubs("people.read")?;
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AtClub {
+    /// Only plans that somebody at this club is or was on, with the numbers and the usual price of this club.
+    pub club_id: Option<Uuid>,
+}
+
+#[utoipa::path(get, path = "/v1/plans", operation_id = "listPlans", tag = "Catalog", params(AtClub), responses((status = 200, body = [Plan])))]
+pub async fn plans(State(app): State<App>, caller: Caller, Query(at): Query<AtClub>) -> Result<Json<Vec<Plan>>> {
+    let mut clubs = caller.clubs("people.read")?;
+    if let Some(club) = at.club_id {
+        caller.need_of("people.read", club, "club")?;
+        clubs = Some(vec![club]);
+    }
     let plans = sqlx::query_as(
         "WITH held AS (
-           SELECT m.plan_id, m.state, l.amount_minor, l.currency FROM memberships.membership m
-           LEFT JOIN memberships.membership_price_line l ON l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= current_date)
-           WHERE $1::uuid[] IS NULL OR m.club_id = ANY($1)),
+           SELECT m.plan_id, x.usual_minor AS amount_minor, x.currency FROM memberships.membership m JOIN memberships.prices_on($1, NULL) x ON x.membership_id = m.id
+           WHERE m.state IN ('active', 'frozen')),
          n AS (SELECT plan_id, count(*) FILTER (WHERE state IN ('active', 'frozen')) AS live, count(*) FILTER (WHERE state = 'frozen') AS frozen,
                  count(*) FILTER (WHERE state = 'ended') AS ended FROM memberships.membership
                WHERE $1::uuid[] IS NULL OR club_id = ANY($1) GROUP BY plan_id)
@@ -119,9 +129,9 @@ pub async fn plans(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Pl
            coalesce(n.live, 0) AS live, coalesce(n.frozen, 0) AS frozen, coalesce(n.ended, 0) AS ended, u.amount_minor AS usual_minor, u.currency::text AS currency,
            (SELECT min(r.source_key) FROM platform.import_record r WHERE r.target_id = p.id AND r.file = 'plans') AS old_id
          FROM catalog.plan p LEFT JOIN n ON n.plan_id = p.id
-         LEFT JOIN LATERAL (SELECT amount_minor, currency FROM held WHERE plan_id = p.id AND state IN ('active', 'frozen') AND amount_minor IS NOT NULL
+         LEFT JOIN LATERAL (SELECT amount_minor, currency FROM held WHERE plan_id = p.id AND amount_minor IS NOT NULL
            GROUP BY amount_minor, currency ORDER BY count(*) DESC, amount_minor LIMIT 1) u ON true
-         ORDER BY live DESC, p.name, p.id",
-    ).bind(clubs).fetch_all(&app.pool).await?;
+         WHERE NOT $2 OR n.plan_id IS NOT NULL ORDER BY live DESC, p.name, p.id",
+    ).bind(clubs).bind(at.club_id.is_some()).fetch_all(&app.pool).await?;
     Ok(Json(plans))
 }

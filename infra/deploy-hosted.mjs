@@ -15,6 +15,7 @@ import { parseArgs } from "node:util";
 import { aws, awsInTerminal } from "../installer/lib/aws.mjs";
 import { change, missing, output, settle, signedIn, stackOf, why, withTemplate } from "../installer/lib/commands.mjs";
 import { readRelease } from "./deploy-demo.mjs";
+import { mayDeploy } from "./lib/needs.mjs";
 import { answers, sayer, version } from "./lib/quiet.mjs";
 
 const REGION = "us-east-1";
@@ -42,6 +43,8 @@ export async function deploy(o, io) {
   }
   if (!newer(release.version, now)) throw new Error(`${release.version} is older than ${now}, which is running. Nothing was changed.`);
 
+  await mayDeploy(io, { ...o, template: release.template, there, region: REGION });
+
   // Kept from before, so that going back needs nothing from outside.
   const { TemplateBody: body } = await io.aws(["cloudformation", "get-template", "--stack-name", name, "--template-stage", "Original"], { region: REGION });
   const before = { version: now, template: typeof body === "string" ? body : JSON.stringify(body) };
@@ -64,6 +67,10 @@ async function create(o, io, at, release) {
   // One Harbor for one club is an install like any other. This is for many, and a release has to know how.
   const known = JSON.parse(release.template).Parameters;
   if (!known.Hosting) throw new Error(`${release.version} cannot hold more than one team yet. Nothing was made.`);
+  // The stack asks this too, but only once its first parts are made. A role that may not ask leaves it to the stack.
+  const { AccountLimit: limit } = await io.aws(["lambda", "get-account-settings"], { region: REGION }).catch(() => ({}));
+  if (limit && limit.UnreservedConcurrentExecutions < 160) throw new Error(`This account has ${limit.UnreservedConcurrentExecutions} of Lambda's concurrent executions free, and many teams need 160. Ask AWS for more under Service Quotas, Lambda, Concurrent executions. Nothing was made.`);
+  await mayDeploy(io, { ...o, template: release.template, region: REGION });
   io.say(`${at.name} is not there yet. Making it with ${release.version}.`);
   if (!o.yes && !/^y(es)?$/i.test(await io.ask("Make it (yes/no)"))) { io.say("Nothing was made."); return 1; }
   const wanted = { AdminEmail: o.email, Stage: o.name, Hosting: "many", Hostname: o.host, HostedZone: o.zone, DatabaseMin: "0.5", RolesBoundary: o.boundary, AccountInNames: "off" };

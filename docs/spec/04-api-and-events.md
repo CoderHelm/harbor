@@ -9,7 +9,7 @@
 | Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer. Whatever moves money or changes what somebody owes is refused with `400` and `key_needed` when it has no key. The answer is kept for a day without its secrets: a gift card's code or an address to store a card is in the first answer only, and a repeat has `null` there and `shown_once` |
 | Record versions | A read returns `ETag`. A change sends it back in `If-Match`. A stale version gets `412` |
 | Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault. When another request holds the same records for ten seconds, the answer is `409` and nothing was changed: send it again |
-| Lists | `limit` and `after`. The answer carries `next` when there is more |
+| Lists | `limit` and `after`. The answer carries `next` when there is more. [Long lists](../developers/long-lists.md) also take `scope`, `search`, `where` and `sort` |
 | Formats | Times in ISO 8601 UTC, dates as `YYYY-MM-DD`, money as `amount_minor` and `currency` |
 | Compatibility | Within `/v1` fields are only added. Removing or changing one needs `/v2`, with the old version kept for at least twelve months |
 
@@ -26,8 +26,14 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `content.write` | Writing drafts and adding images. What every club shows takes it at every club |
 | `content.publish` | Approving, publishing and calling off, at every club the record is for |
 | `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
-| `memberships.read`, `memberships.write` | Reading memberships and what is planned, and selling, changing and undoing |
-| `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments |
+| `memberships.read` | Reading memberships and what is planned |
+| `memberships.sell` | Selling at the price of the plan, freezing by the terms, ending a freeze, and undoing a freeze |
+| `memberships.write` | Every other change and undoing it, a price or a freeze fee set by hand, and price increases. It does not include selling or freezing |
+| `memberships.except` | Going against the terms, `waive`, beside the permission for the change. For a person only: no key can be given it |
+| `accounts.read` | Seeing the balance, bills and payments of one member |
+| `billing.read` | Seeing billing for the whole club: lists, totals, runs, payouts, and who owes. It includes `accounts.read` |
+| `billing.write` | Billing, charging and taking payments. For what is about the whole club a person also needs `billing.read` |
+| `billing.books` | Seeing the entries in the books behind a payment, a payout or an invoice |
 | `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. For a key: refunds, credit and credit notes up to the limit |
 | `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
 | `schedule.write` | Planning, publishing, moving and cancelling, instructors with their pay, seasons, programs and rentals |
@@ -37,10 +43,11 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `imports.deliver` | Handing over the files of one system. Harbor makes such a key itself |
 | `export.read` | Taking all data out |
 | `audit.read` | Reading the audit log |
+| `reports.read` | Reading reports, which count whole clubs, beside the permission for what they count: `memberships.read` or `schedule.read`. Rows about members also take `people.read`. The hours of coaches take this or `schedule.write` |
 | `staff.manage` | Inviting staff and giving roles, never more than one holds |
 | `settings.manage` | Sign-in providers, keys, session times, updates and how a club bills |
 
-The `type` of an error says when a session needs something: `signed_out`, `locked` after a time without use, `checking` while the directory is asked, `no_role`, and `prove_again` for the most serious actions.
+The `type` of an error says when a session needs something: `signed_out`, `locked` after a time without use, `checking` while the directory is asked, `no_role`, `directory_needed` when a role counts only after a sign in with the company directory, `emergency` for what the emergency administrator cannot do, and `prove_again` for the most serious actions.
 
 Inviting staff, roles, providers and keys take a person. So do approving, starting or resuming a billing run, approving a write off, changing the payment provider or who shares a bill, and giving back more than the club's limit, and those need a sign in from the last ten minutes. A key is refused there with `403`, whatever it was given.
 

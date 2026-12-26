@@ -2,8 +2,9 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
-import { count, date, many, money, month } from "../../format";
-import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
+import { choose, useOnly } from "../../club";
+import { count, date, local, many, money, month } from "../../format";
+import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Search, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
 import { feeWords, SettleFee, settles } from "./account";
 import { Comparisons } from "./compare";
 import { runWord } from "./runs";
@@ -24,6 +25,7 @@ const change: Record<string, (n: number) => string> = {
 const odd: Record<string, string> = {
   no_method: "No way to pay is chosen", not_corrected: "Billed days that are not corrected", expired: "Card has expired", owes: "Owes from before", gap: "Was not billed for more than a month", nobody: "Nobody is on the membership", free: "Pays nothing", below_zero: "Comes to less than zero", large: "Far more than others pay",
 };
+const oddWords = (all: string[]) => all.map((o, n) => { const text = odd[o] ?? o; return n ? text[0]!.toLowerCase() + text.slice(1) : text; }).join(", ");
 const itemWord: Record<string, string> = { new: "Waiting", invoiced: "Billed, not charged yet", charging: "Being charged", paid: "Paid", pending: "On its way", declined: "Refused", unknown: "No answer yet", billed: "Invoice sent", nothing: "Nothing to pay", held: "Held back", gone: "Nothing owed any more" };
 const bad = ["declined", "unknown", "held"];
 const leftOver: Record<string, string> = { not_billed: "Not billed", no_price: "Nothing says what it costs", not_paid: "Not paid", unknown: "No answer from the provider", paid_too_much: "Paid more than the bill", cost_changed: "Costs something else now", credit_unclear: "A credit to explain", payment_open: "The payment for those days is still open", other_club: "Has moved to another club", other_system: "Still charged by the other system" };
@@ -36,6 +38,8 @@ export function RunPage() {
     queryKey: ["billing", "run", id], queryFn: () => ask(api.GET("/v1/billing/runs/{id}", { params: { path: { id } } })),
     refetchInterval: (it) => (["previewing", "running"].includes(it.state.data?.state ?? "") ? 1500 : false),
   });
+  const go = useNavigate();
+  useOnly(q.data?.club_id ?? "", (id) => { choose(id); go("/billing"); });
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such run" action={<LinkButton to="/billing">Go to billing runs</LinkButton>} /></Page>;
   if (q.error) return <Page title="Billing run"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Billing run"><Loading rows={8} /></Page>;
@@ -61,31 +65,37 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
       {waits && <Now title="Somebody else has to approve this run"><p>Whoever worked it out cannot approve it.</p></Now>}
       {r.state === "done" && <Check run={r} />}
       {r.kind === "compare" && <Comparisons run={r} />}
-      <Section title="Why it changed">
-        <div className="half"><Sum
-          lines={[["Last month before tax", money(r.previous_minor, c)], ...r.by_change.map((x): [ReactNode, ReactNode] => [opens("change", x.key, change[x.key]?.(x.count) ?? x.key), signed(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]}
-          total={["This month", money(r.total_minor, c)]}
-        /></div>
-      </Section>
-      {r.corrections.count > 0 && (
-        <Section title="Corrections of days billed before">
-          <Facts rows={[
-            ["Memberships", opens("line", "Corrections", count(r.corrections.count))],
-            ["Bills go up by", r.corrections.more_minor !== 0 && money(r.corrections.more_minor, c)],
-            ["Bills go down by", r.corrections.less_minor !== 0 && money(-r.corrections.less_minor, c)],
-            ["Goes back as credit", r.corrections.to_credit_minor !== 0 && money(r.corrections.to_credit_minor, c)],
-          ]} />
-        </Section>
-      )}
-      {r.odd.length > 0 && (
-        <Section title="People to look at">
-          <List label="People to look at" rows={r.odd} id={(o) => o.key} name={(o) => odd[o.key] ?? o.key} open={(o) => { pick("odd", o.key); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }} columns={[
-            { name: "Payers", right: true, phone: true, cell: (o) => count(o.count) }, { name: "Amount", right: true, cell: (o) => money(o.amount_minor, c) },
-          ]} />
-        </Section>
-      )}
-      <Section title="How it is paid"><div className="half"><Sum lines={r.by_how.map((x) => [opens("how", x.key, <>{how[x.key] ?? x.key}, {many(x.count, "payer")}</>), money(x.amount_minor, c)])} total={["Total", money(r.total_minor, c)]} /></div></Section>
-      <Section title="What it is for"><div className="half"><Sum lines={[...r.by_line.map((x): [ReactNode, ReactNode] => [opens("line", x.key, x.key), money(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]} total={["Total", money(r.total_minor, c)]} /></div></Section>
+      <div className="halves">
+        <div>
+          <Section title="Why it changed">
+            <Sum
+              lines={[["Last month before tax", money(r.previous_minor, c)], ...r.by_change.map((x): [ReactNode, ReactNode] => [opens("change", x.key, change[x.key]?.(x.count) ?? x.key), signed(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]}
+              total={["This month", money(r.total_minor, c)]}
+            />
+          </Section>
+          {r.corrections.count > 0 && (
+            <Section title="Corrections of days billed before">
+              <Facts rows={[
+                ["Memberships", opens("line", "Corrections", count(r.corrections.count))],
+                ["Bills go up by", r.corrections.more_minor !== 0 && money(r.corrections.more_minor, c)],
+                ["Bills go down by", r.corrections.less_minor !== 0 && money(-r.corrections.less_minor, c)],
+                ["Goes back as credit", r.corrections.to_credit_minor !== 0 && money(r.corrections.to_credit_minor, c)],
+              ]} />
+            </Section>
+          )}
+          {r.odd.length > 0 && (
+            <Section title="People to look at">
+              <List headed first="Why" label="People to look at" rows={r.odd} id={(o) => o.key} name={(o) => odd[o.key] ?? o.key} open={(o) => { pick("odd", o.key); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }} columns={[
+                { name: "Payers", right: true, phone: true, cell: (o) => count(o.count) }, { name: "Amount", right: true, cell: (o) => money(o.amount_minor, c) },
+              ]} />
+            </Section>
+          )}
+        </div>
+        <div>
+          <Section title="How it is paid"><Sum lines={r.by_how.map((x) => [opens("how", x.key, <>{how[x.key] ?? x.key}, {many(x.count, "payer")}</>), money(x.amount_minor, c)])} total={["Total", money(r.total_minor, c)]} /></Section>
+          <Section title="What it is for"><Sum lines={[...r.by_line.map((x): [ReactNode, ReactNode] => [opens("line", x.key, x.key), money(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]} total={["Total", money(r.total_minor, c)]} /></Section>
+        </div>
+      </div>
       <Payers run={r} />
     </Page>
   );
@@ -139,7 +149,7 @@ function Progress({ run: r }: { run: Run }) {
   return (
     <section className="run-progress" aria-label="Progress">
       <progress value={all - left} max={all || 1} aria-label={`${count(all - left)} of ${count(all)} payers done`} />
-      <p>{count(all - left)} of {count(all)} payers done. {money(got, r.currency)} paid.{r.first_only && " It pauses after the first few."}</p>
+      <p>{count(all - left)} of {count(all)} payers done. {money(got, r.currency)} paid.{r.first_only && r.state === "running" && " It pauses after the first few."}</p>
     </section>
   );
 }
@@ -150,7 +160,7 @@ function Check({ run: r }: { run: Run }) {
   const q = useQuery({ queryKey: ["billing", "check", r.id], queryFn: () => ask(api.GET("/v1/billing/runs/{id}/check", { params: { path: { id: r.id } } })) });
   if (q.error) return <Section title="Was anybody missed?"><Failed error={q.error} again={() => q.refetch()} /></Section>;
   if (!q.data) return <Section title="Was anybody missed?"><Loading rows={2} /></Section>;
-  const c = q.data;
+  const c = q.data, below = c.credit_left.length + c.old_days.length + c.booking_fees.length;
   return (
     <>
       <Section title="Was anybody missed?">
@@ -159,6 +169,7 @@ function Check({ run: r }: { run: Run }) {
           ...c.billed.map((t): [string, ReactNode] => [settled[t.key] ?? t.key, `${count(t.count)}, ${money(t.amount_minor, r.currency)} before tax`]),
           ...c.excused.map((t): [string, ReactNode] => [excuse[t.key] ?? t.key, count(t.count)]),
           ["To look at", c.listed.length ? <Problem>{count(c.listed.length)}</Problem> : "Nobody"],
+          ["Also to look at", below > 0 && <Problem>{below === 1 ? "1 other thing" : `${count(below)} other things`}, listed below</Problem>],
         ]} />
       </Section>
       {c.listed.length > 0 && (
@@ -189,7 +200,7 @@ function Check({ run: r }: { run: Run }) {
         <Section title="Booking fees to look at">
           {c.booking_fees_minor > 0 && <p className="quiet">{money(c.booking_fees_minor, r.currency)} for late cancels and no shows is on no bill.</p>}
           <List label="Booking fees to look at" rows={c.booking_fees.slice(0, 100)} id={(f) => f.booking_id} name={(f) => f.person} sub={(f) => `${f.what}, ${date(f.on)}`} open={settles(can) ? setWaiving : undefined} columns={[
-            { name: "Why", cell: (f) => <Problem>{feeWords[f.reason]}</Problem> }, { name: "Fee", right: true, phone: true, cell: (f) => money(f.amount_minor, r.currency) },
+            { name: "Why", cell: (f) => <>{f.waits ? feeWords[f.reason] : <Problem>{feeWords[f.reason]}</Problem>}{f.waits && <small>{local(f.waits)}</small>}</> }, { name: "Fee", right: true, phone: true, cell: (f) => money(f.amount_minor, r.currency) },
           ]} />
           {!settles(can) && <WhoCan to="settle a fee" needs={["billing.write"]} club={r.club_id} />}
           {c.booking_fees.length > 100 && <p className="quiet">The first 100 of {count(c.booking_fees.length)}.</p>}
@@ -261,15 +272,13 @@ function Payers({ run: r }: { run: Run }) {
   return (
     <div id="payers">
       <Section title={chosen ?? "Everyone"} aside={chosen && <Link to="." replace preventScrollReset>Show everyone</Link>}>
-        <div className="search">
-          <input type="search" aria-label="Find a payer" placeholder="Find a payer" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <Search label="Find a payer" hint="Find a payer" value={search} onChange={setSearch} results={q.data && items.length > 0 && <span role="status">{many(q.data.count, "payer")}, {money(q.data.total_minor, r.currency)}</span>}>
           {started && <select aria-label="Status" value={query.state ?? ""} onChange={(e) => setParams(e.target.value ? { state: e.target.value } : {}, { replace: true, preventScrollReset: true })}><option value="">Any status</option>{r.by_state.map((s) => <option key={s.key} value={s.key}>{itemWord[s.key] ?? s.key}</option>)}</select>}
-        </div>
+        </Search>
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={6} /> : !items.length ? <NothingHere /> : (
           <>
-            <p className="quiet" role="status">{many(q.data.count, "payer")}, {money(q.data.total_minor, r.currency)}</p>
-            <List label="Payers" first="Payer" rows={items} id={(i) => i.id} name={(i) => i.payer ?? "Unknown"} sub={(i) => [...new Set(i.lines.map((l) => l.description))].join(", ") || "Nothing to pay"} open={(i) => setOpen(i.id)} current={open} old={q.isPlaceholderData} columns={[
-              { name: started ? "Status" : "Look at", cell: (i) => (started ? <>{bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : itemWord[i.state]}{i.note && <small>{i.note}</small>}</> : i.odd.map((o) => <span key={o} className="problem">{odd[o] ?? o} </span>)) },
+            <List label="Payers" first="Payer" rows={items} id={(i) => i.id} name={(i) => i.payer ?? "Unknown"} sub={(i) => [...new Set(i.lines.map((l) => l.description))].join(", ") || "Nothing to pay"} short={(i) => (started ? (bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : i.note && itemWord[i.state]) : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>)} open={(i) => setOpen(i.id)} current={open} old={q.isPlaceholderData} columns={[
+              { name: started ? "Status" : "Look at", cell: (i) => (started ? <>{bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : itemWord[i.state]}{i.note && <small>{i.note}</small>}</> : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>) },
               { name: "Pays with", cell: (i) => i.method ?? how[i.how] },
               { name: "Last month", right: true, cell: (i) => money(i.previous_minor, i.currency) },
               { name: "This month", right: true, cell: (i) => money(i.net_minor, i.currency) },

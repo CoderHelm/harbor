@@ -156,7 +156,7 @@ async fn a_stopped_load_carries_on_with_the_same_counts(pool: PgPool) {
     loop {
         turns += 1;
         assert!(turns < 200, "it never finished");
-        if harbor::imports::load(&app, whole.id, Some(std::time::Instant::now())).await.unwrap() {
+        if harbor::imports::load(&crate::common::program(&app).await, whole.id, Some(std::time::Instant::now())).await.unwrap() {
             break;
         }
     }
@@ -178,13 +178,13 @@ async fn a_load_held_up_by_another_is_handed_back_and_never_called_done(pool: Pg
     let mut other = pool.acquire().await.unwrap();
     sqlx::query("SELECT pg_advisory_lock($1)").bind(key).execute(&mut *other).await.unwrap();
 
-    assert!(!harbor::imports::load(&app, done.id, Some(std::time::Instant::now())).await.unwrap());
+    assert!(!harbor::imports::load(&crate::common::program(&app).await, done.id, Some(std::time::Instant::now())).await.unwrap());
     assert_eq!(sqlx::query_scalar::<_, String>(state).fetch_one(&pool).await.unwrap(), "loading");
 
     // The other one finishes while this one waits. What it finished stays finished.
     let waiting = tokio::spawn({
         let app = app.clone();
-        async move { harbor::imports::load(&app, done.id, None).await }
+        async move { harbor::imports::load(&crate::common::program(&app).await, done.id, None).await }
     });
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     assert!(!waiting.is_finished());
@@ -214,10 +214,10 @@ async fn uploaded_files_go_after_a_week(pool: PgPool) {
     let app = app(pool.clone());
     let done = run_folder(&app, &folder(&[]), "one", false, &actor()).await.unwrap();
     let key = format!("imports/{}/0", done.id);
-    app.run(Job::Tidy, None).await.unwrap();
+    crate::common::program(&app).await.run(Job::Tidy, None).await.unwrap();
     assert!(app.files.get(&key).await.unwrap().is_some());
     sqlx::query("UPDATE platform.import_batch SET updated_at = now() - interval '8 days'").execute(&pool).await.unwrap();
-    app.run(Job::Tidy, None).await.unwrap();
+    crate::common::program(&app).await.run(Job::Tidy, None).await.unwrap();
     assert!(app.files.get(&key).await.unwrap().is_none());
 }
 
@@ -232,7 +232,7 @@ async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: 
         let id = made.body["id"].as_str().unwrap().to_string();
         app.files.put(&format!("imports/{id}/0"), text.as_bytes().to_vec()).await.unwrap();
         assert_eq!(boss.send("POST", &format!("/v1/imports/{id}/check"), None).await.status, 202);
-        app.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
+        crate::common::program(&app).await.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
         id
     };
     let id = bring("members 05.csv").await;
@@ -255,7 +255,7 @@ async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: 
     assert_eq!(boss.send("PUT", &path, Some(twice)).await.status, 422);
     assert_eq!(boss.send("PUT", &path, Some(recipe)).await.status, 202);
     let id: uuid::Uuid = id.parse().unwrap();
-    app.run(Job::Check(id), None).await.unwrap();
+    crate::common::program(&app).await.run(Job::Check(id), None).await.unwrap();
 
     // Problems name the line in the file that was sent.
     let problems = boss.get(&format!("/v1/imports/{id}/problems")).await.body;
@@ -263,7 +263,7 @@ async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: 
     assert_eq!(of(0), ("members 05.csv", 3, "refused"));
     assert!(problems.as_array().unwrap().iter().any(|p| p["their_line"] == 4 && p["message"].as_str().unwrap().starts_with("Left out")));
     assert_eq!(boss.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 202);
-    app.run(Job::Load(id), None).await.unwrap();
+    crate::common::program(&app).await.run(Job::Load(id), None).await.unwrap();
     let done = boss.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!((&done["state"], &done["source"], &done["reconcile"]["agrees"]), (&json!("done"), &json!("tidewater-old"), &json!(true)), "{done}");
     assert_eq!(number(&pool, "SELECT count(*) FROM people.person").await, 3);
@@ -274,7 +274,7 @@ async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: 
     let seen = boss.get(&format!("/v1/imports/{id}/mapping")).await.body;
     assert_eq!((&seen["remembered"], &seen["recipe"]["source"], &seen["review"]["needs"]), (&json!(true), &json!("tidewater-old"), &json!([])));
     assert_eq!(boss.send("PUT", &format!("/v1/imports/{id}/mapping"), Some(seen["recipe"].clone())).await.status, 202);
-    app.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&app).await.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
     let ready = boss.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!(ready["preview"].as_array().unwrap().iter().map(|c| c["created"].as_i64().unwrap() + c["updated"].as_i64().unwrap()).sum::<i64>(), 0, "{ready}");
 }

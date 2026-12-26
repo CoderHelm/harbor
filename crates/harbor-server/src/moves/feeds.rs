@@ -8,6 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
 use harbor_core::bring;
 use harbor_core::check::Folder;
+use harbor_core::zone::day_of_import;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -24,7 +25,6 @@ use crate::db::lock_key;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::files::Files;
 use crate::imports::{self, Counts, Delivery, Import, LoadChoice};
-use crate::memberships::today_in;
 
 /// Where a club's own programs put deliveries: `incoming/<source>/<any name>/`, with `ready.json` last.
 const INCOMING: &str = "incoming/";
@@ -84,7 +84,7 @@ pub async fn recipe(app: &App, batch: Uuid, folder: &Folder) -> Result<Option<br
     let tables = bring::read(folder).map_err(|e| Error::invalid("files", e.0))?;
     let sketches: Vec<bring::Sketch> = tables.iter().map(bring::sketch).collect();
     let Some(recipe) = bring::reuse(&settled, bring::guess(&sketches), &sketches) else { return Ok(None) };
-    let review = bring::review(&sketches, &recipe, today_in(&recipe.defaults.time_zone, Utc::now()));
+    let review = bring::review(&sketches, &recipe, day_of_import(&recipe.defaults.time_zone, Utc::now()));
     // A heading or a word nobody has seen before is a question for a person.
     if review.needs.iter().any(|n| n.must) || !review.unknown.is_empty() {
         return Ok(None);
@@ -102,7 +102,7 @@ fn sizes(counts: Option<Value>) -> Result<HashMap<String, i64>> {
 /// What is odd about a delivery that was just checked.
 async fn odd(db: &mut PgConnection, batch: Uuid) -> Result<Vec<String>> {
     let row = sqlx::query(
-        "SELECT b.source, b.whole, b.taken_at, b.preview, f.source AS feed, f.shrink_percent,
+        "SELECT b.source, b.whole, b.taken_at, b.preview, coalesce(b.other_currency, '[]') <> '[]' AS other_currency, f.source AS feed, f.shrink_percent,
            (SELECT max(o.taken_at) FROM platform.import_batch o WHERE o.source = f.source AND o.state IN ('loading', 'done') AND o.id <> b.id) AS newest,
            (SELECT o.preview FROM platform.import_batch o WHERE o.source = f.source AND o.state = 'done' AND o.whole AND o.id <> b.id ORDER BY o.finished_at DESC LIMIT 1) AS before
          FROM platform.import_batch b JOIN platform.feed f ON f.id = b.feed_id WHERE b.id = $1",
@@ -114,6 +114,9 @@ async fn odd(db: &mut PgConnection, batch: Uuid) -> Result<Vec<String>> {
     let mut why = Vec::new();
     if source != feed {
         why.push(format!("These files are from {source}, not from {feed}."));
+    }
+    if row.get("other_currency") {
+        why.push("Some amounts are in another currency than their club's.".into());
     }
     let (taken, newest): (Option<DateTime<Utc>>, Option<DateTime<Utc>>) = (row.get("taken_at"), row.get("newest"));
     if let (Some(taken), Some(newest)) = (taken, newest)
@@ -170,7 +173,7 @@ pub async fn arrived(app: &App, batch: Uuid) -> Result<()> {
         return Ok(());
     }
     tx.commit().await?;
-    match imports::begin_load(&mut *app.pool.acquire().await?, batch, &LoadChoice::default()).await {
+    match imports::begin_load(&mut *app.pool.acquire().await?, batch, &LoadChoice::default(), &actor).await {
         Ok(()) => app.start(Job::Load(batch)).await,
         // Another load of this source is still running. The next look for deliveries tries again.
         Err(Error::Told(_)) => Ok(()),

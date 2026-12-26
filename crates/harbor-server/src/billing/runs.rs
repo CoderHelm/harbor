@@ -22,7 +22,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::accounts::account_for;
+use super::accounts::{account_for, company_account};
 use super::corrections::{self, Fix};
 use super::failures::UNREAD;
 use super::fees::{self, Which};
@@ -215,7 +215,21 @@ pub(super) struct Payers {
     companies: HashMap<(Uuid, String), Uuid>,
 }
 
+/// What happens to a company that pays and has no account yet.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum NewPayers {
+    /// It gets one, for a bill that is kept.
+    Made,
+    /// It is named by the account it would get, and nothing is written.
+    Named,
+}
+
+/// Who pays, for a bill that is kept.
 pub(super) async fn payers(db: &mut PgConnection, club: &Club, owed: &[Owed]) -> Result<Payers> {
+    who_pays(db, club, owed, NewPayers::Made).await
+}
+
+async fn who_pays(db: &mut PgConnection, club: &Club, owed: &[Owed], new: NewPayers) -> Result<Payers> {
     let ids: Vec<Uuid> = owed.iter().map(|o| o.membership_id).collect();
     let rows: Vec<Split> = sqlx::query_as(
         "SELECT membership_id, account_id, share_ppm, amount_minor, rest, starts_on, ends_on FROM billing.split WHERE membership_id = ANY($1) ORDER BY created_at, id",
@@ -231,7 +245,17 @@ pub(super) async fn payers(db: &mut PgConnection, club: &Club, owed: &[Owed]) ->
     let paying: HashSet<(Uuid, String)> =
         owed.iter().flat_map(|o| &o.lines).filter(|l| l.company_minor != 0).filter_map(|l| Some((l.company_id?, l.currency.clone()))).collect();
     for (company, currency) in paying {
-        let account = account_for(db, (club.id, &currency), None, Some(company)).await?;
+        let account = if new == NewPayers::Made {
+            account_for(db, (club.id, &currency), None, Some(company)).await?
+        } else {
+            let known: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.account WHERE company_id = $1 AND club_id = $2 AND currency = $3")
+                .bind(company)
+                .bind(club.id)
+                .bind(&currency)
+                .fetch_optional(&mut *db)
+                .await?;
+            known.unwrap_or_else(|| company_account(company, club.id, &currency))
+        };
         companies.insert((company, currency), account);
     }
     Ok(Payers { splits, companies })
@@ -390,9 +414,9 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, c
     out
 }
 
-/// The lines each account would get for what is owed. Gives a company an account when it has none.
-pub async fn parts(db: &mut PgConnection, club: &Club, owed: &[Owed]) -> Result<Vec<(Uuid, Line)>> {
-    let (payers, books) = (payers(db, club, owed).await?, books(db, club.id).await?);
+/// The lines each account would get for what is owed.
+pub(crate) async fn parts(db: &mut PgConnection, club: &Club, owed: &[Owed], new: NewPayers) -> Result<Vec<(Uuid, Line)>> {
+    let (payers, books) = (who_pays(db, club, owed, new).await?, books(db, club.id).await?);
     Ok(dues(owed, &payers, &books, &Ways::default(), club)
         .into_iter()
         .flat_map(|((account, _), due)| due.lines.into_iter().map(move |(_, line)| (account, line)))
@@ -485,7 +509,7 @@ fn plan_only<'a>(owed: &[&'a Owed]) -> Vec<&'a Owed> {
 }
 
 /// Works out a month for every payer of a club.
-pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDate, compare: bool) -> Result<Vec<NewItem>> {
+pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDate, compare: bool, new: NewPayers) -> Result<Vec<NewItem>> {
     let last_month = month - Months::new(1);
     // A comparison is about the month itself, whatever Harbor has billed.
     let since = if compare { Since::Never } else { Since::LastBilled };
@@ -497,7 +521,8 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
     let corrections = if compare { Default::default() } else { corrections::work_out(db, club, None).await? };
     let memberships: HashSet<Uuid> = now.iter().chain(&before).map(|o| o.membership_id).chain(corrections.fixes.iter().map(|f| f.membership_id)).collect();
     let ways = Ways::read(db, club.id, &memberships.into_iter().collect::<Vec<_>>()).await?;
-    let mut due = dues(&now, &payers(db, club, &now).await?, &books, &ways, club);
+    let (paying_now, paid_before) = (who_pays(db, club, &now, new).await?, who_pays(db, club, &before, new).await?);
+    let mut due = dues(&now, &paying_now, &books, &ways, club);
     for f in corrections.fixes {
         due.entry(ways.of(f.membership_id, f.account_id)).or_default().add(f);
     }
@@ -506,7 +531,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
         due.entry(ways.usual(account)).or_default().lines.push((Part::Fee, f.line(club)));
     }
     let unclear: HashSet<Uuid> = corrections.unsettled.iter().map(|u| u.membership_id).collect();
-    let mut was = dues(&before, &payers(db, club, &before).await?, &books, &ways, club);
+    let mut was = dues(&before, &paid_before, &books, &ways, club);
     if !compare {
         for (account, line) in fees::billed_in(db, club, last_month).await? {
             was.entry(ways.usual(account)).or_default().lines.push((Part::Fee, line));
@@ -517,14 +542,19 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
     let going_on: HashSet<Uuid> = nominal.iter().filter(|o| o.what == For::Plan).map(|o| o.membership_id).collect();
 
     let keys: Vec<Key> = due.keys().chain(was.keys()).copied().collect::<HashSet<_>>().into_iter().collect();
+    // One that is only named has no row to read its currency from.
+    let currencies: HashMap<Uuid, &String> =
+        paying_now.companies.iter().chain(&paid_before.companies).map(|((_, currency), account)| (*account, currency)).collect();
     let paying: Vec<Paying> = sqlx::query_as(
-        "SELECT a.id, m.id AS method_id, a.currency::text AS currency, CASE WHEN a.collect = 'invoice' THEN 'invoice' ELSE coalesce(m.kind, 'none') END AS how, coalesce(m.expires_on < $2, false) AS expired,
+        "SELECT k.account AS id, m.id AS method_id, coalesce(a.currency::text, k.currency) AS currency, CASE WHEN a.id IS NULL OR a.collect = 'invoice' THEN 'invoice' ELSE coalesce(m.kind, 'none') END AS how, coalesce(m.expires_on < $2, false) AS expired,
            EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id AND state = 'open') AS owes
-         FROM unnest($1::uuid[], $3::uuid[]) k(account, method) JOIN billing.account a ON a.id = k.account LEFT JOIN billing.payment_method m ON m.id = k.method ORDER BY a.id, m.id",
+         FROM unnest($1::uuid[], $3::uuid[], $4::text[]) k(account, method, currency) LEFT JOIN billing.account a ON a.id = k.account LEFT JOIN billing.payment_method m ON m.id = k.method
+         WHERE a.id IS NOT NULL OR k.currency IS NOT NULL ORDER BY k.account, m.id",
     )
     .bind(keys.iter().map(|k| k.0).collect::<Vec<_>>())
     .bind(club.today)
     .bind(keys.iter().map(|k| k.1).collect::<Vec<_>>())
+    .bind(keys.iter().map(|k| currencies.get(&k.0).map(|c| c.as_str())).collect::<Vec<Option<&str>>>())
     .fetch_all(db)
     .await?;
 
@@ -661,8 +691,8 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
         tx.commit().await?;
         return Ok(());
     }
-    let club = settings::club(&mut tx, club).await?;
-    let items = match Box::pin(work_out(&mut tx, &club, month, kind == "compare")).await {
+    let club = settings::to_bill(&mut tx, club).await?;
+    let items = match Box::pin(work_out(&mut tx, &club, month, kind == "compare", NewPayers::Made)).await {
         Ok(items) => items,
         Err(e) => {
             tx.rollback().await?;
@@ -738,15 +768,15 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
         .fetch_optional(&app.pool)
         .await?;
     let Some((club, month, actor)) = row else { return Ok(Pass::Through) };
-    let club = {
-        let mut db = app.pool.acquire().await?;
-        settings::club(&mut db, club).await?
-    };
     let mut missed: Option<tries::Missed> = None;
     // Any charge that was saved before a stop, and never asked for or never heard back.
-    if let Err(e) = Box::pin(payments::loose_ends(app, club.id, Some(id))).await {
+    if let Err(e) = Box::pin(payments::loose_ends(app, club, Some(id))).await {
         missed = Some(tries::Missed { why: tries::words(&e), often: false });
     }
+    let club = {
+        let mut db = app.pool.acquire().await?;
+        settings::to_bill(&mut db, club).await?
+    };
     let run = Run { app, id, club: &club, month, actor: &actor, deadline };
     // Whoever something went wrong with waits for the next try, so nobody else waits for them.
     let (mut groups, mut bills): (Vec<i32>, Vec<Uuid>) = Default::default();
@@ -846,8 +876,13 @@ async fn close(app: &App, id: Uuid) -> Result<()> {
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(version) = done {
-        let left = Box::pin(check::check(&mut tx, id)).await?.left_over() as i32;
-        sqlx::query("UPDATE billing.run SET left_over = $2 WHERE id = $1").bind(id).bind(left).execute(&mut *tx).await?;
+        let check = Box::pin(check::check(&mut tx, id)).await?;
+        sqlx::query("UPDATE billing.run SET left_over = $2, left_who = $3 WHERE id = $1")
+            .bind(id)
+            .bind(check.left_over() as i32)
+            .bind(check.left_who())
+            .execute(&mut *tx)
+            .await?;
         event(&mut tx, &harbor(), "billing_run.finished", ("billing_run", id), version, json!({})).await?;
     }
     stops::here().await;
@@ -1368,13 +1403,15 @@ pub async fn held_back(app: &App, club: &Club) -> Result<()> {
     .fetch_all(&app.pool)
     .await?;
     let actor = harbor();
+    let mut went = Ok(());
     for (item, run, month) in held {
         let run = Run { app, id: run, club, month, actor: &actor, deadline: None };
         if let Err(e) = run.charge(item).await {
             tracing::error!(%item, error = %e, "a bill that had to wait could not be charged");
+            went = Err(e);
         }
     }
-    Ok(())
+    went
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -1399,7 +1436,7 @@ pub struct RunRow {
     pub started_by: Option<String>,
     /// It is billing the first group, and pauses after them.
     pub first_only: bool,
-    /// How many memberships were neither billed nor excused when it ended. `checkBillingRun` lists them.
+    /// How many things somebody has to look at when it ended: who was not billed or did not pay, credit nobody uses, days that changed and booking fees. `checkBillingRun` lists them.
     pub left_over: Option<i32>,
     pub previewed_at: Option<DateTime<Utc>>,
     pub started_at: Option<DateTime<Utc>>,
@@ -1489,6 +1526,14 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingRun> {
     Ok(BillingRun { row, net_minor, tax_minor, previous_minor, by_state: take(), by_how: take(), by_change: take(), odd: take(), by_line: take(), corrections })
 }
 
+/// The newest billing run of each club.
+pub async fn newest(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<RunRow>> {
+    let sql = format!(
+        "{ROWS} WHERE r.id IN (SELECT DISTINCT ON (club_id) id FROM billing.run WHERE kind = 'bill' AND state <> 'dropped' AND ($1::uuid[] IS NULL OR club_id = ANY($1)) ORDER BY club_id, created_at DESC, id DESC)"
+    );
+    Ok(sqlx::query_as(fixed(sql)).bind(clubs).fetch_all(db).await?)
+}
+
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct RunFind {
@@ -1524,10 +1569,12 @@ pub struct NewRun {
 #[utoipa::path(post, path = "/v1/billing/runs", operation_id = "previewBillingRun", tag = "Billing", request_body = NewRun,
     responses((status = 202, body = BillingRun), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewRun>) -> Result<Answer> {
-    caller.need_at("billing.write", body.club_id)?;
+    for permission in caller.bills_a_club() {
+        caller.need_at(permission, body.club_id)?;
+    }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/runs");
     let tx = &mut change.tx;
-    let club = settings::club(tx, body.club_id).await?;
+    let club = settings::to_bill(tx, body.club_id).await?;
     let (first, last) = month_of(body.month);
     let this = month_of(club.today).0;
     let older = first < this - Months::new(if body.compare { 12 } else { 1 });
@@ -1721,7 +1768,9 @@ pub struct RunAction {
 #[utoipa::path(post, path = "/v1/billing/runs/{id}", operation_id = "changeBillingRun", tag = "Billing", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = RunAction,
     responses((status = 200, body = BillingRun), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RunAction>) -> Result<Answer> {
-    caller.need_any(&["billing.write"])?;
+    for permission in caller.bills_a_club() {
+        caller.need_any(&[permission])?;
+    }
     if ["approve", "start", "resume"].contains(&body.action.as_str()) {
         caller.proved_person()?;
     }
@@ -1734,7 +1783,9 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
             .fetch_optional(&mut **tx)
             .await?;
     let (club, kind, state, version, created_by, waits) = row.ok_or_else(|| Error::not_found("billing run"))?;
-    caller.need_of("billing.write", club, "billing run")?;
+    for permission in caller.bills_a_club() {
+        caller.need_of(permission, club, "billing run")?;
+    }
     if version != expected {
         return Err(Error::stale());
     }

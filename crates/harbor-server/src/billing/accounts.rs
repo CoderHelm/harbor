@@ -1,6 +1,8 @@
 //! Who pays: a person's or a company's account at a club, how it pays, who shares a bill,
 //! and the credit and gift cards it can use.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -35,11 +37,14 @@ pub struct Method {
     pub expires_on: Option<NaiveDate>,
     pub expired: bool,
     pub is_default: bool,
-    pub provider: String,
+    /// Only with `billing.read` at the club.
+    pub provider: Option<String>,
     /// The bank says that the account has new details, so the payer has to store it again.
     pub new_details: bool,
     /// Nothing is charged to it any more, for this reason.
     pub finished: Option<String>,
+    /// The payer has the same one at another club as well.
+    pub also_elsewhere: bool,
 }
 
 /// A part of a membership that one account pays for another, or has paid for it.
@@ -121,7 +126,7 @@ pub struct BillingAccount {
     pub debt: Option<Debt>,
     /// The latest first.
     pub entries: Vec<AccountEntry>,
-    /// The provider that new ways to pay are stored with. Empty when none is switched on.
+    /// The provider that new ways to pay are stored with. Empty when none is switched on, or without `billing.read` at the club.
     pub provider: Option<String>,
     pub version: i32,
 }
@@ -134,7 +139,8 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     );
     let b: Base = sqlx::query_as(fixed(sql)).bind(id).fetch_optional(&mut *db).await?.ok_or_else(|| Error::not_found("account"))?;
     let methods: Vec<Method> = sqlx::query_as(
-        "SELECT m.id, m.kind, m.label, m.expires_on, coalesce(m.expires_on < (now() AT TIME ZONE c.time_zone)::date, false) AS expired, m.is_default, m.provider, m.new_details IS NOT NULL AS new_details, m.finished_cause AS finished
+        "SELECT m.id, m.kind, m.label, m.expires_on, coalesce(m.expires_on < platform.local(now(), c.zone_moments, c.zone_offsets)::date, false) AS expired, m.is_default, m.provider, m.new_details IS NOT NULL AS new_details, m.finished_cause AS finished,
+           EXISTS (SELECT 1 FROM billing.payment_method o WHERE o.provider = m.provider AND o.token_ref = m.token_ref AND o.id <> m.id AND o.ended_at IS NULL) AS also_elsewhere
          FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id JOIN platform.club c ON c.id = a.club_id WHERE m.account_id = $1 AND m.ended_at IS NULL ORDER BY m.is_default DESC, m.created_at DESC",
     )
     .bind(id)
@@ -197,10 +203,21 @@ pub struct AccountFind {
     pub company_id: Option<Uuid>,
 }
 
-/// The accounts of a person or a company, at each club.
+/// What shows an account: the one for a single member, or the one for all of billing when a company owes it for its people.
+pub async fn shown_by(db: &mut PgConnection, account: Uuid) -> Result<&'static str> {
+    let company: Option<bool> = sqlx::query_scalar("SELECT company_id IS NOT NULL FROM billing.account WHERE id = $1").bind(account).fetch_optional(db).await?;
+    Ok(if company == Some(true) { "billing.read" } else { "accounts.read" })
+}
+
+/// The accounts of a person or a company, at each club. Those of a person take `accounts.read`, those of a company `billing.read`.
 #[utoipa::path(get, path = "/v1/billing/accounts", operation_id = "findAccounts", tag = "Billing", params(AccountFind), responses((status = 200, body = [BillingAccount])))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<AccountFind>) -> Result<Json<Vec<BillingAccount>>> {
-    let clubs = caller.clubs("billing.read")?;
+    if q.person_id.is_none() && q.company_id.is_none() {
+        // Nobody named is no way to ask for everybody.
+        caller.need_any(&["accounts.read"])?;
+        return Err(Error::invalid("person_id", "Say whose accounts: a person or a company."));
+    }
+    let clubs = caller.clubs(if q.company_id.is_some() { "billing.read" } else { "accounts.read" })?;
     let mut db = app.pool.acquire().await?;
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM billing.account WHERE (person_id = $1 OR company_id = $2) AND ($3::uuid[] IS NULL OR club_id = ANY($3)) ORDER BY created_at, id LIMIT 20",
@@ -247,13 +264,41 @@ pub(super) async fn seen(tx: &mut PgConnection, caller: &Caller, person: Option<
     people::seen(tx, caller, "billing.write", person).await.map(Some).map_err(people::no_such("person_id"))
 }
 
-pub(super) async fn account_for(tx: &mut PgConnection, (club, currency): (Uuid, &str), person: Option<Uuid>, company: Option<Uuid>) -> Result<Uuid> {
+/// The id a company's account at a club has, or gets with its first bill. So one can be named before there is any.
+pub(crate) fn company_account(company: Uuid, club: Uuid, currency: &str) -> Uuid {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(format!("{company} {club} {currency}"));
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&hash[..16]);
+    Uuid::new_v8(bytes)
+}
+
+/// A company that has no account at a club in this currency.
+pub(crate) struct ToCome {
+    pub company: Uuid,
+    pub name: String,
+    pub currency: String,
+}
+
+/// The accounts that companies would get at a club, by their ids.
+pub(crate) async fn to_come(db: &mut PgConnection, club: Uuid) -> Result<HashMap<Uuid, ToCome>> {
+    let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT co.id, co.name, k.currency FROM people.company co CROSS JOIN (SELECT DISTINCT currency::text AS currency FROM platform.club) k
+         WHERE NOT EXISTS (SELECT 1 FROM billing.account a WHERE a.company_id = co.id AND a.club_id = $1 AND a.currency = k.currency)",
+    )
+    .bind(club)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(company, name, currency)| (company_account(company, club, &currency), ToCome { company, name, currency })).collect())
+}
+
+pub(crate) async fn account_for(tx: &mut PgConnection, (club, currency): (Uuid, &str), person: Option<Uuid>, company: Option<Uuid>) -> Result<Uuid> {
     let (table, field, who) =
         if let Some(p) = person { ("people.person", "person_id", p) } else { ("people.company", "company_id", company.unwrap_or_default()) };
     let known: Option<i32> = sqlx::query_scalar(fixed(format!("SELECT 1 FROM {table} WHERE id = $1"))).bind(who).fetch_optional(&mut *tx).await?;
     known.ok_or_else(|| Error::invalid(field, "There is nobody with that id."))?;
     sqlx::query("INSERT INTO billing.account (id, person_id, company_id, club_id, currency, collect) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING")
-        .bind(Uuid::now_v7())
+        .bind(company.filter(|_| person.is_none()).map_or_else(Uuid::now_v7, |c| company_account(c, club, currency)))
         .bind(person)
         .bind(company)
         .bind(club)
@@ -268,11 +313,11 @@ pub(super) async fn account_for(tx: &mut PgConnection, (club, currency): (Uuid, 
 /// One account with its balance, ways to pay and history.
 #[utoipa::path(get, path = "/v1/billing/accounts/{id}", operation_id = "readAccount", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = BillingAccount), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<BillingAccount>> {
-    caller.need_any(&["billing.read"])?;
+    caller.need_any(&["accounts.read"])?;
     let mut db = app.pool.acquire().await?;
     let account = one(&mut db, id).await?;
-    caller.need_of("billing.read", account.club_id, "account")?;
-    Ok(Json(account))
+    caller.need_of(shown_by(&mut db, id).await?, account.club_id, "account")?;
+    Ok(Json(super::desk::Sight::of(&caller).account(account)))
 }
 
 /// Every field is replaced.
@@ -342,9 +387,10 @@ pub struct PayingCompany {
     pub version: i32,
 }
 
-const COMPANIES: &str = "SELECT c.id, c.name, c.address, c.tax_number, c.bill_email, c.contact_email, c.version,
-    (SELECT count(*) FROM (SELECT s.membership_id FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id WHERE s.company_id = c.id AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) AND s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)
-       UNION SELECT s.membership_id FROM billing.split s JOIN billing.account a ON a.id = s.account_id WHERE a.company_id = c.id AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)) x) AS members,
+const COMPANIES: &str = "WITH day AS MATERIALIZED (SELECT id, platform.today(id) AS today FROM platform.club)
+  SELECT c.id, c.name, c.address, c.tax_number, c.bill_email, c.contact_email, c.version,
+    (SELECT count(*) FROM (SELECT s.membership_id FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id JOIN day ON day.id = m.club_id WHERE s.company_id = c.id AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) AND s.starts_on <= day.today AND (s.ends_on IS NULL OR s.ends_on >= day.today)
+       UNION SELECT s.membership_id FROM billing.split s JOIN billing.account a ON a.id = s.account_id JOIN day ON day.id = a.club_id WHERE a.company_id = c.id AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND s.starts_on <= day.today AND (s.ends_on IS NULL OR s.ends_on >= day.today)) x) AS members,
     (SELECT coalesce(sum(e.amount_minor), 0)::bigint FROM billing.ledger_entry e JOIN billing.account a ON a.id = e.account_id WHERE a.company_id = c.id AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND e.ledger_code = 'receivable') AS owes_minor,
     (SELECT min(currency)::text FROM billing.account WHERE company_id = c.id AND ($1::uuid[] IS NULL OR club_id = ANY($1))) AS currency
   FROM people.company c";
@@ -521,11 +567,11 @@ pub(crate) async fn begin_store(tx: &mut PgConnection, payer: &Payer, kind: &str
 /// How far storing a way to pay is.
 #[utoipa::path(get, path = "/v1/billing/setups/{id}", operation_id = "readSetup", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = StoreSetup), (status = 404, body = Problem)))]
 pub async fn setup(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<StoreSetup>> {
-    caller.need_any(&["billing.read"])?;
+    caller.need_any(&["accounts.read"])?;
     let mut db = app.pool.acquire().await?;
     let row = setup_row(&mut db, id).await?;
     let club: Uuid = sqlx::query_scalar("SELECT club_id FROM billing.account WHERE id = $1").bind(row.account_id).fetch_one(&mut *db).await?;
-    caller.need_of("billing.read", club, "page")?;
+    caller.need_of(shown_by(&mut db, row.account_id).await?, club, "page")?;
     Ok(Json(row))
 }
 
@@ -581,6 +627,9 @@ pub struct MethodAction {
     /// With `remove`, the one to use from now on. When the usual one is removed without this, none is chosen and nothing is charged by itself.
     #[serde(default)]
     pub instead: Option<Uuid>,
+    /// With `remove`, also at the payer's other clubs that have it and where you may change it. Without this it stays there and is charged there.
+    #[serde(default)]
+    pub everywhere: bool,
 }
 
 /// Makes one the usual way to pay. The payer must be held.
@@ -606,6 +655,23 @@ pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let tx = &mut change.tx;
     let account: Option<Uuid> = sqlx::query_scalar("SELECT account_id FROM billing.payment_method WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
     let account = account.ok_or_else(|| Error::not_found("way to pay"))?;
+    let mut others: Vec<(Uuid, Uuid)> = Vec::new();
+    if body.action == "remove" && body.everywhere {
+        let clubs = caller.clubs("billing.write")?;
+        others = sqlx::query_as(
+            "SELECT m.id, m.account_id FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id
+             WHERE m.id = ANY (billing.same_card($1)) AND m.id <> $1 AND m.ended_at IS NULL AND ($2::uuid[] IS NULL OR a.club_id = ANY($2)) ORDER BY m.account_id",
+        )
+        .bind(id)
+        .bind(clubs)
+        .fetch_all(&mut **tx)
+        .await?;
+        let mut payers: Vec<Uuid> = others.iter().map(|o| o.1).chain([account]).collect();
+        payers.sort_unstable();
+        for payer in payers {
+            hold(tx, payer).await?;
+        }
+    }
     let payer = hold(tx, account).await?;
     caller.need_of("billing.write", payer.club_id, "way to pay")?;
     // Read once the payer is held, because somebody else may just have removed it.
@@ -616,20 +682,24 @@ pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     match body.action.as_str() {
         "use" => choose(tx, &payer, id, label.as_deref(), &actor).await?,
         "remove" => {
+            let gone: Vec<Uuid> = others.iter().map(|o| o.0).chain([id]).collect();
             let busy: Option<i32> =
-                sqlx::query_scalar("SELECT 1 FROM billing.payment WHERE method_id = $1 AND state IN ('sent', 'unknown', 'pending') LIMIT 1")
-                    .bind(id)
+                sqlx::query_scalar("SELECT 1 FROM billing.payment WHERE method_id = ANY($1) AND state IN ('sent', 'unknown', 'pending') LIMIT 1")
+                    .bind(&gone)
                     .fetch_optional(&mut **tx)
                     .await?;
             if busy.is_some() {
                 return Err(Error::conflict("A payment with this is still on its way. Wait for it to finish."));
             }
-            sqlx::query("UPDATE billing.payment_method SET is_default = false, ended_at = now(), version = version + 1, updated_at = now() WHERE id = $1")
-                .bind(id)
+            sqlx::query("UPDATE billing.payment_method SET is_default = false, ended_at = now(), version = version + 1, updated_at = now() WHERE id = ANY($1) AND ended_at IS NULL")
+                .bind(&gone)
                 .execute(&mut **tx)
                 .await?;
-            audit(tx, &actor, "payment_method.removed", ("account", account), payer.person_id, None, Some(json!({ "label": label }))).await?;
-            event(tx, &actor, "payment_method.removed", ("account", account), 1, json!({ "payment_method_id": id })).await?;
+            for (method, account) in others.iter().copied().chain([(id, account)]) {
+                audit(tx, &actor, "payment_method.removed", ("account", account), payer.person_id, None, Some(json!({ "label": label, "with_id": method })))
+                    .await?;
+                event(tx, &actor, "payment_method.removed", ("account", account), 1, json!({ "payment_method_id": method })).await?;
+            }
             if let Some(other) = body.instead {
                 let found: Option<Option<String>> =
                     sqlx::query_scalar("SELECT label FROM billing.payment_method WHERE id = $1 AND account_id = $2 AND ended_at IS NULL")
@@ -886,7 +956,7 @@ pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Pat
         ));
     }
     let before: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT to_char(m.created_at AT TIME ZONE c.time_zone, 'FMHH12:MI AM'), m.actor ->> 'name' FROM billing.gift_card_move m JOIN billing.gift_card g ON g.id = m.gift_card_id JOIN platform.club c ON c.id = g.club_id
+        "SELECT to_char(platform.local(m.created_at, c.zone_moments, c.zone_offsets), 'FMHH12:MI AM'), m.actor ->> 'name' FROM billing.gift_card_move m JOIN billing.gift_card g ON g.id = m.gift_card_id JOIN platform.club c ON c.id = g.club_id
          WHERE g.id = $1 AND m.account_id = $2 AND m.kind = 'used' AND m.amount_minor = -$3::bigint AND m.created_at > now() - interval '10 minutes' ORDER BY m.id DESC LIMIT 1",
     )
     .bind(card)

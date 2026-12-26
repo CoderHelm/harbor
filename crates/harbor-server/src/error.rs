@@ -2,10 +2,13 @@
 
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+
+/// Seconds after which a refusal for lack of room is worth another try.
+const RETRY_AFTER: &str = "3";
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct Problem {
@@ -22,6 +25,9 @@ pub struct Problem {
 
 /// Said when somebody else held a row for too long.
 pub const BUSY: &str = "Somebody is working on this right now. Nothing was changed. Try again in a moment.";
+
+/// Its type. Unlike any other `409` it is worth another try.
+const IN_USE: &str = "in_use";
 
 #[derive(Debug)]
 pub enum Error {
@@ -43,6 +49,18 @@ impl Error {
     /// A refusal the screens act on by its name.
     pub fn because(status: u16, kind: &str, detail: impl Into<String>) -> Self {
         Error::Told(Box::new(Problem { kind: kind.into(), status, detail: detail.into(), field: None }))
+    }
+    /// Every connection is taken, or the database takes no more.
+    fn busy() -> Self {
+        Error::because(503, "busy", "Harbor is doing a lot at once. Try again in a moment.")
+    }
+    /// Harbor got no connection to the database, so nothing was done yet. A database that starts again or moves turns some away.
+    pub(crate) fn no_connection(e: sqlx::Error) -> Self {
+        if matches!(e, sqlx::Error::PoolTimedOut) {
+            return e.into();
+        }
+        tracing::error!(error = %e, "could not connect to the database");
+        Error::busy()
     }
     pub fn not_found(what: &str) -> Self {
         told(StatusCode::NOT_FOUND, "not_found", format!("There is no {what} with that id."), None)
@@ -87,6 +105,14 @@ impl Error {
     pub(crate) fn old_plan(&self) -> bool {
         matches!(self, Error::Broken(e) if e.chain().any(|e| e.downcast_ref::<sqlx::Error>().is_some_and(crate::db::old_plan)))
     }
+
+    /// The transaction waited for somebody else, too long or in a circle, and was not saved. It can be done again.
+    pub(crate) fn gave_way(&self) -> bool {
+        match self {
+            Error::Told(p) => p.kind == IN_USE,
+            Error::Broken(e) => e.chain().any(|e| e.downcast_ref::<sqlx::Error>().is_some_and(crate::db::gave_way)),
+        }
+    }
 }
 
 /// Marks the answer to a request that another connection may do.
@@ -107,14 +133,28 @@ impl From<sqlx::Error> for Error {
         // The database's own guard, whichever change ran into it.
         match e.as_database_error().and_then(|d| d.code()).as_deref() {
             Some("HB001") => return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first."),
-            Some("55P03") => return Error::conflict(BUSY),
+            Some("HB002") => {
+                return Error::conflict(
+                    "This is the emergency administrator, who has to stay one while the company directory is needed. Name another under Sign-in first.",
+                );
+            }
+            Some("HB003") => {
+                return Error::conflict(
+                    "Staff or one of the roles need the company directory, and no other one is on. Change that under Sign-in and Roles first.",
+                );
+            }
+            Some("55P03") => return Error::because(409, IN_USE, BUSY),
             _ => {}
         }
-        // Limits a team can run into on a server that holds many.
+        if matches!(e, sqlx::Error::PoolTimedOut) {
+            tracing::warn!("no connection to the database was free in time");
+            return Error::busy();
+        }
+        // The database is full, or a question took longer than a page or a team may ask.
         match e.as_database_error().and_then(|d| d.code()).as_deref() {
-            Some("53300") => return Error::because(503, "busy", "Harbor is doing a lot at once. Try again in a moment."),
+            Some("53300") => return Error::busy(),
             Some("57014") => {
-                return Error::because(503, "too_long", "That took too long, so Harbor stopped it. Nothing was changed. Try again, or ask for less at once.");
+                return Error::because(503, "too_long", "This took too long, so Harbor stopped it. Try again, or ask for less at once.");
             }
             _ => {}
         }
@@ -134,7 +174,9 @@ impl From<JsonRejection> for Error {
 }
 impl From<anyhow::Error> for Error {
     fn from(e: anyhow::Error) -> Self {
-        Error::Broken(e)
+        // It may have been told more on the way here.
+        let waited = e.chain().any(|e| matches!(e.downcast_ref::<sqlx::Error>(), Some(sqlx::Error::PoolTimedOut)));
+        if waited { sqlx::Error::PoolTimedOut.into() } else { Error::Broken(e) }
     }
 }
 impl From<serde_json::Error> for Error {
@@ -162,10 +204,32 @@ impl IntoResponse for Error {
             }
         };
         let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let come_back = status == StatusCode::SERVICE_UNAVAILABLE || problem.kind == IN_USE;
         let mut answer = (status, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response();
+        if come_back {
+            answer.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static(RETRY_AFTER));
+        }
         if old {
             answer.extensions_mut().insert(OldPlan);
         }
         answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::Context;
+
+    use super::*;
+
+    #[test]
+    fn a_full_database_says_when_to_come_back() {
+        let told: anyhow::Result<()> = Err(sqlx::Error::PoolTimedOut).context("the list could not be read");
+        for e in [Error::from(sqlx::Error::PoolTimedOut), Error::from(told.unwrap_err())] {
+            let answer = e.into_response();
+            assert_eq!((answer.status().as_u16(), answer.headers()[header::RETRY_AFTER].to_str().ok()), (503, Some(RETRY_AFTER)));
+        }
+        let other = Error::from(anyhow::anyhow!("something else")).into_response();
+        assert!(other.status() == 500 && !other.headers().contains_key(header::RETRY_AFTER));
     }
 }

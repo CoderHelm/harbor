@@ -1,6 +1,6 @@
 //! Invoices, credit notes, and what is put against them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::ledger::{self, PAYER, Post, post};
 use super::settings::{self, Club, Rates};
-use super::{debts, stops};
+use super::{accounts, debts, stops};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
@@ -215,7 +215,7 @@ pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'
     if ahead > 0 {
         left -= settle(tx, id, ahead.min(left), "balance", None).await?;
     }
-    let credit = ledger::credit(tx, payer.id).await?.min(left);
+    let credit = ledger::free_credit(tx, payer.id).await?.min(left);
     if credit > 0 {
         let source = Uuid::now_v7();
         left -= settle(tx, id, credit, "credit", Some(source)).await?;
@@ -350,7 +350,7 @@ pub async fn settle(tx: &mut PgConnection, invoice: Uuid, amount: i64, kind: &st
 
 /// Uses account credit for what is owed, before anything is charged. The payer must be held.
 pub async fn use_credit(tx: &mut PgConnection, club: &Club, payer: &Payer, actor: &Value) -> Result<i64> {
-    let amount = ledger::credit(tx, payer.id).await?.min(ledger::owes(tx, payer.id).await?);
+    let amount = ledger::free_credit(tx, payer.id).await?.min(ledger::owes(tx, payer.id).await?);
     if amount <= 0 {
         return Ok(0);
     }
@@ -395,6 +395,32 @@ pub async fn put(tx: &mut PgConnection, account: Uuid, amount: i64, kind: &str, 
             break;
         }
         left -= settle(tx, invoice, left.min(due), kind, Some(source)).await?;
+    }
+    Ok(left)
+}
+
+/// Puts money that came after less was owed only on what it was asked for: its bill, or without one what was owed then.
+pub async fn put_on_its_own(tx: &mut PgConnection, account: Uuid, amount: i64, payment: Uuid, bill: Option<Uuid>, asked_at: DateTime<Utc>) -> Result<i64> {
+    let open: Vec<(Uuid, i64, bool)> = sqlx::query_as(
+        "SELECT id, open_minor, CASE WHEN $2::uuid IS NULL THEN created_at <= $3 ELSE id = $2 END FROM billing.invoice_standing
+         WHERE account_id = $1 AND open_minor > 0 ORDER BY due_on, number",
+    )
+    .bind(account)
+    .bind(bill)
+    .bind(asked_at)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut left = amount;
+    if bill.is_none() {
+        // What came over from an old system has no bill.
+        let carried = (ledger::owes(tx, account).await? - open.iter().map(|i| i.1).sum::<i64>()).max(0);
+        left -= carried.min(left);
+    }
+    for (invoice, due, _) in open.into_iter().filter(|i| i.2) {
+        if left == 0 {
+            break;
+        }
+        left -= settle(tx, invoice, left.min(due), "payment", Some(payment)).await?;
     }
     Ok(left)
 }
@@ -456,7 +482,7 @@ struct Off<'a> {
 }
 
 /// Takes an amount off an invoice with a credit note. What they had paid for it already
-/// becomes account credit.
+/// becomes account credit, and never what was written off.
 pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invoice: Uuid, amount: i64, reason: &str, actor: &Value) -> Result<Uuid> {
     let i: Held = sqlx::query_as("SELECT account_id, club_id, tax_minor, total_minor, credited_minor, open_minor FROM billing.invoice_standing WHERE id = $1")
         .bind(invoice)
@@ -572,10 +598,95 @@ pub async fn fee_back(tx: &mut PgConnection, club: &Club, payer: &Payer, invoice
     take_off(tx, club, payer, Off { invoice, open_minor, lines, priced, reason }, actor).await
 }
 
-/// Writes a credit note for an invoice and posts it. What was paid already becomes account credit.
+/// Makes the debts written off on an invoice smaller, the latest first, and says by how much. Each keeps its own id, so
+/// that a correction of the same days counts only what is left of it.
+async fn undo_write_off(tx: &mut PgConnection, invoice: Uuid, most: i64) -> Result<i64> {
+    let written_off: Vec<(Option<Uuid>, i64)> = sqlx::query_as(
+        "SELECT source_id, sum(amount_minor)::bigint FROM billing.settlement WHERE invoice_id = $1 AND kind = 'write_off'
+         GROUP BY source_id HAVING sum(amount_minor) > 0 ORDER BY max(created_at) DESC, source_id",
+    )
+    .bind(invoice)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut undone = 0;
+    for (source, minor) in written_off {
+        undone -= settle(tx, invoice, -minor.min(most - undone), "write_off", source).await?;
+    }
+    Ok(undone)
+}
+
+/// What stands behind an invoice now.
+#[derive(FromRow)]
+pub struct Behind {
+    id: Uuid,
+    open_minor: i64,
+    pub written_off_minor: i64,
+    /// Really paid, and not credit since.
+    pub paid_minor: i64,
+    /// The part of it that is disputed, so nobody knows yet whether it stays.
+    pub disputed_minor: i64,
+    /// The part of it that a refund on its way takes back.
+    pub going_back_minor: i64,
+}
+
+impl Behind {
+    /// What was paid and can become credit or be given back now.
+    pub fn stays(&self) -> i64 {
+        (self.paid_minor - self.disputed_minor - self.going_back_minor).max(0)
+    }
+
+    /// The most a credit note can take off now.
+    pub fn can_come_off(&self) -> i64 {
+        self.open_minor.max(0) + self.written_off_minor + self.stays()
+    }
+
+    /// Why an amount cannot come off yet, and what settles it. None when it can.
+    pub fn why_not_yet(&self, amount: i64, currency: &str) -> Option<String> {
+        if amount <= self.can_come_off() || self.disputed_minor + self.going_back_minor <= 0 {
+            return None;
+        }
+        let said = |minor| format!("{} {currency}", harbor_core::money::format(minor, currency));
+        let mut why = match self.can_come_off() {
+            0 => "Nothing can come off this bill now.".to_string(),
+            most => format!("Up to {} can come off this bill now.", said(most)),
+        };
+        if self.disputed_minor > 0 {
+            why += &format!(" The payer disputes {} of what was paid for it. That can come off once the dispute has ended.", said(self.disputed_minor));
+        }
+        if self.going_back_minor > 0 {
+            why += &format!(" A refund of {} is on its way. That can come off once the refund has gone out or has failed.", said(self.going_back_minor));
+        }
+        Some(why)
+    }
+}
+
+pub async fn behind(db: &mut PgConnection, invoices: &[Uuid]) -> Result<HashMap<Uuid, Behind>> {
+    let rows: Vec<Behind> = sqlx::query_as(
+        "SELECT i.id, i.open_minor, o.written_off_minor, i.settled_minor - o.written_off_minor AS paid_minor, g.disputed_minor, g.going_back_minor
+         FROM billing.invoice_standing i
+         CROSS JOIN LATERAL (SELECT coalesce(sum(amount_minor), 0)::bigint AS written_off_minor FROM billing.settlement WHERE invoice_id = i.id AND kind = 'write_off') o
+         CROSS JOIN LATERAL (SELECT coalesce(sum(least(x.here, x.disputed)), 0)::bigint AS disputed_minor, coalesce(sum(least(x.here - least(x.here, x.disputed), x.going)), 0)::bigint AS going_back_minor
+           FROM (SELECT greatest(0, (SELECT coalesce(sum(s.amount_minor), 0) FROM billing.settlement s WHERE s.invoice_id = i.id AND s.kind <> 'to_credit' AND (s.source_id = p.id
+                 OR s.source_id IN (SELECT id FROM billing.refund WHERE payment_id = p.id UNION ALL SELECT id FROM billing.dispute WHERE payment_id = p.id)))) AS here,
+               (SELECT coalesce(sum(counted_minor), 0) FROM billing.dispute WHERE payment_id = p.id AND state = 'open') AS disputed,
+               (SELECT coalesce(sum(amount_minor), 0) FROM billing.refund WHERE payment_id = p.id AND state IN ('sent', 'unknown')) AS going
+             FROM billing.payment p WHERE p.id IN (SELECT source_id FROM billing.settlement WHERE invoice_id = i.id AND kind = 'payment')) x) g
+         WHERE i.id = ANY($1)",
+    )
+    .bind(invoices)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|b| (b.id, b)).collect())
+}
+
+/// Writes a credit note for an invoice and posts it. What was written off was never paid, so that gets smaller first. What was
+/// paid becomes account credit.
 async fn take_off(tx: &mut PgConnection, club: &Club, payer: &Payer, off: Off<'_>, actor: &Value) -> Result<Uuid> {
     let Off { invoice, open_minor, lines, priced, reason } = off;
     let amount = priced.total();
+    if let Some(why) = behind(tx, &[invoice]).await?.remove(&invoice).and_then(|b| b.why_not_yet(amount, &payer.currency)) {
+        return Err(Error::conflict(why));
+    }
     let id = Uuid::now_v7();
     write(
         tx,
@@ -591,7 +702,13 @@ async fn take_off(tx: &mut PgConnection, club: &Club, payer: &Payer, off: Off<'_
     posted.extend(income.iter().map(|(code, net)| (*code, None, *net)));
     let p = |kind, source, memo| Post { club: club.id, kind, source, on: club.today, currency: &payer.currency, memo, actor };
     post(tx, p("credit_note", id, "Credit note"), &posted).await?;
-    let over = amount - open_minor;
+    let settled = (amount - open_minor).max(0);
+    let undone = undo_write_off(tx, invoice, settled).await?;
+    if undone > 0 {
+        let p = p("write_off", id, "Written off before, and taken off the bill now");
+        post(tx, p, &[("receivable", Some(payer.id), undone), ("write_offs", None, -undone)]).await?;
+    }
+    let over = settled - undone;
     if over > 0 {
         settle(tx, invoice, -over, "to_credit", Some(id)).await?;
         post(tx, p("overpaid", id, "Paid already, kept as account credit"), &[("receivable", Some(payer.id), over), ("credit", Some(payer.id), -over)]).await?;
@@ -688,14 +805,18 @@ const ROWS: &str = "
   SELECT i.id, i.kind, i.prefix || lpad(i.number::text, 5, '0') AS number, i.number AS raw, i.club_id, c.name AS club, i.account_id, a.person_id, i.bill_to ->> 'name' AS payer,
     i.issued_on, i.due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, i.currency::text AS currency,
     CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited' WHEN s.open_minor = 0 THEN 'paid'
-      WHEN billing.late(i.id, (now() AT TIME ZONE c.time_zone)::date) > 0 THEN 'overdue' ELSE 'open' END AS state
+      WHEN billing.late(i.id, platform.local(now(), c.zone_moments, c.zone_offsets)::date) > 0 THEN 'overdue' ELSE 'open' END AS state
   FROM billing.invoice i JOIN platform.club c ON c.id = i.club_id JOIN billing.account a ON a.id = i.account_id LEFT JOIN billing.invoice_standing s ON s.id = i.id
   WHERE ($1::uuid[] IS NULL OR i.club_id = ANY($1)) AND ($2::uuid IS NULL OR i.club_id = $2) AND ($3::uuid IS NULL OR i.account_id = $3)";
 
-/// Find invoices and credit notes, newest first.
+/// Find invoices and credit notes, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.
 #[utoipa::path(get, path = "/v1/invoices", operation_id = "findInvoices", tag = "Billing", params(InvoiceFind), responses((status = 200, body = InvoicePage)))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<InvoiceFind>) -> Result<Json<InvoicePage>> {
-    let clubs = caller.clubs("billing.read")?;
+    let right = match q.account_id {
+        Some(account) => accounts::shown_by(&mut *app.pool.acquire().await?, account).await?,
+        None => "billing.read",
+    };
+    let clubs = caller.clubs(right)?;
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let state = match q.state.as_deref() {
         None | Some("") => None,
@@ -782,6 +903,12 @@ pub struct Invoice {
     pub net_minor: i64,
     pub tax_minor: i64,
     pub credited_minor: i64,
+    /// The most that a credit note can take off now. Less than what is left of the invoice while some of what was paid may still go.
+    pub can_come_off_minor: i64,
+    /// Paid, and disputed by the payer. It can come off once the dispute has ended.
+    pub disputed_minor: i64,
+    /// Paid, and in a refund on its way. It can come off once the refund has gone out or has failed.
+    pub going_back_minor: i64,
     pub period_start: Option<NaiveDate>,
     pub period_end: Option<NaiveDate>,
     pub reason: Option<String>,
@@ -860,10 +987,14 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Invoice> {
     )
     .bind(id)
     .bind(row.open_minor)
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
+    let behind = behind(db, &[id]).await?.remove(&id);
     Ok(Invoice {
         row,
+        can_come_off_minor: behind.as_ref().map_or(0, Behind::can_come_off),
+        disputed_minor: behind.as_ref().map_or(0, |b| b.disputed_minor),
+        going_back_minor: behind.as_ref().map_or(0, |b| b.going_back_minor),
         club_id: rest.club_id,
         net_minor: rest.net_minor,
         tax_minor: rest.tax_minor,
@@ -886,9 +1017,10 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Invoice> {
 /// One invoice or credit note, with every line and everything put against it.
 #[utoipa::path(get, path = "/v1/invoices/{id}", operation_id = "readInvoice", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Invoice), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Invoice>> {
-    caller.need_any(&["billing.read"])?;
-    let invoice = one(&mut *app.pool.acquire().await?, id).await?;
-    caller.need_of("billing.read", invoice.club_id, "invoice")?;
+    caller.need_any(&["accounts.read"])?;
+    let mut db = app.pool.acquire().await?;
+    let invoice = one(&mut db, id).await?;
+    caller.need_of(accounts::shown_by(&mut db, invoice.row.account_id).await?, invoice.club_id, "invoice")?;
     Ok(Json(invoice))
 }
 
@@ -921,7 +1053,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
     caller.need_of("billing.write", payer.club_id, "account")?;
-    let club = settings::club(tx, payer.club_id).await?;
+    let club = settings::to_bill(tx, payer.club_id).await?;
     if body.due_on.is_some_and(|d| d < club.today) {
         return Err(Error::invalid("due_on", "This day has passed."));
     }
@@ -975,9 +1107,9 @@ pub fn reason(text: &str) -> Result<&str> {
     Ok(text)
 }
 
-/// Take an amount off an invoice with a credit note. What was already paid for it becomes account credit.
+/// Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended.
 #[utoipa::path(post, path = "/v1/invoices/{id}/credit", operation_id = "creditInvoice", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewCredit,
-    responses((status = 201, body = Invoice), (status = 422, body = Problem)))]
+    responses((status = 201, body = Invoice), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewCredit>) -> Result<Answer> {
     caller.need_any(&[caller.gives_back()])?;
     caller.just_proved()?;

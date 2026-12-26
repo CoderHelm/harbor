@@ -1,4 +1,4 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask } from "../../api";
 import { useClub } from "../../club";
@@ -7,6 +7,7 @@ import { Choose, DateField, Field, MoneyField, PersonField, type Someone, Tick }
 import { addDays, addMonths } from "../../ui/dates";
 import { Change, From, noPrice, NotForSale, OwnPrice, priced, type Wish } from "./ask";
 import { covered, type Held, holds, price, useChoices, useFamily, usePlansForSale } from "./data";
+import { useCan } from "../billing/shared";
 
 type Its = { held: Held; onClose: () => void };
 const first = (m: Held) => (m.today < m.starts_on ? m.starts_on : m.today);
@@ -21,7 +22,7 @@ export function Freeze({ held, onClose }: Its) {
   const [until, setUntil] = useState<string | null>(addDays(addMonths(first(held), 1), -1));
   const [open, setOpen] = useState(false);
   const [free, setFree] = useState(false);
-  const kind = kinds.find((k) => k.code === code) ?? kinds[0];
+  const kind = kinds.find((k) => k.code === code) ?? kinds[0], excepts = useCan(held.club_id)("memberships.except");
   const months = (n: number) => ({ name: n === 1 ? "1 month" : `${n} months`, day: addDays(addMonths(from ?? held.today, n), -1) });
   const wish: Wish | null = kind && from && (open || until) ? { on: from, change: { kind: "freeze", freeze_kind: kind.code, until: open ? null : until, fee_minor: free ? 0 : null } } : null;
   return (
@@ -38,7 +39,7 @@ export function Freeze({ held, onClose }: Its) {
               </div>
             )}
           </div>
-          {kind?.has_fee && <Tick label="Without the fee" checked={free} onChange={(e) => setFree(e.target.checked)} />}
+          {kind?.has_fee && excepts && <Tick label="Without the fee" checked={free} onChange={(e) => setFree(e.target.checked)} />}
         </>
       )}
     </Change>
@@ -194,7 +195,7 @@ export function GiveTo({ held, onClose }: Its) {
   const [from, setFrom] = useState<string | null>(nextTurn(held));
   const near = useNear(held.holder_id ?? "", [held.holder_id ?? ""]);
   return (
-    <Change held={held} title="Give to another person" button={who ? `Give to ${who.name}` : "Give"} wish={who && from ? { on: from, change: { kind: "transfer_person", person_id: who.id, payer_id: null } } : null} onClose={onClose} said={() => `${who!.name} holds it from ${date(from!)}.`}>
+    <Change held={held} title="Transfer membership" button={who ? `Transfer to ${who.name}` : "Transfer"} wish={who && from ? { on: from, change: { kind: "transfer_person", person_id: who.id, payer_id: null } } : null} onClose={onClose} said={() => `${who!.name} holds it from ${date(from!)}.`}>
       {(wrong) => <><PersonField label="Who takes it over" value={who} onChange={setWho} first={near} error={wrong("person_id")} /><From held={held} label="First day" value={from} onChange={setFrom} wrong={wrong} quick={startDays(held)} /></>}
     </Change>
   );
@@ -239,7 +240,7 @@ export function FreeDays({ held, onClose }: Its) {
   const [until, setUntil] = useState<string | null>(addDays(first(held), 6));
   const days = (n: number) => ({ name: `${n} days`, day: addDays(from ?? held.today, n - 1) });
   return (
-    <Change held={held} title="Give free days" button={until ? `Free until ${date(until)}` : "Give free days"} wish={from && until ? { on: from, change: { kind: "free_days", until } } : null} onClose={onClose} said={() => `Nothing to pay from ${date(from!)} to ${date(until!)}.`}>
+    <Change held={held} title="Add free days" button={until ? `Free until ${date(until)}` : "Add free days"} wish={from && until ? { on: from, change: { kind: "free_days", until } } : null} onClose={onClose} said={() => `Nothing to pay from ${date(from!)} to ${date(until!)}.`}>
       {(wrong) => <div className="two"><From held={held} label="First day" value={from} onChange={setFrom} wrong={wrong} /><DateField label="Last day" value={until} onChange={setUntil} from={held.today} min={from ?? held.today} quick={[7, 14, 30].map(days)} error={wrong("until")} /></div>}
     </Change>
   );
@@ -303,9 +304,8 @@ export function EndExtra({ held, onClose }: Its) {
 
 /** Agreements this person may use, through their own job or that of somebody at home. */
 export function useAgreements(person: string, plan: string, day: string) {
-  const mine = useQuery({ queryKey: ["companies", "of", person], queryFn: () => ask(api.GET("/v1/companies", { params: { query: { person_id: person } } })), enabled: person !== "" }).data ?? [];
-  const full = useQueries({ queries: mine.map((c) => ({ queryKey: ["companies", c.id], queryFn: () => ask(api.GET("/v1/companies/{id}", { params: { path: { id: c.id } } })) })) });
-  return full.flatMap((q) => (q.data ? q.data.agreements_list.filter((a) => (!a.plan_id || a.plan_id === plan) && a.starts_on <= day && (!a.ends_on || a.ends_on >= day)).map((a) => ({ id: a.id, name: `${q.data.name}, ${a.name}`, percent: a.basis_points / 100 })) : []));
+  const all = useQuery({ queryKey: ["companies", "of", person], queryFn: () => ask(api.GET("/v1/people/{id}/company-agreements", { params: { path: { id: person } } })), enabled: person !== "" }).data ?? [];
+  return all.filter((a) => (!a.plan_id || a.plan_id === plan) && a.starts_on <= day && (!a.ends_on || a.ends_on >= day)).map((a) => ({ id: a.id, name: `${a.company}, ${a.name}`, percent: a.basis_points / 100 }));
 }
 
 export function CompanyPays({ held, onClose }: Its) {

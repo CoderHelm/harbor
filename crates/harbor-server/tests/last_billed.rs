@@ -150,3 +150,105 @@ async fn that_somebody_was_never_billed_is_said_by_a_person_for_each(pool: PgPoo
     let other = load(&app, &two(long_ago - Days::new(3))).await;
     assert_eq!(refused(&pool, other.id).await.len(), 2);
 }
+
+/// Harbor's own files are believed, so they may not say of anybody that nothing was billed when nobody knows it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_export_says_never_only_where_harbor_knows_it(pool: PgPool) {
+    let app = app(pool.clone());
+    let first = day().with_day(1).unwrap();
+    load(&app, &files(&[("Ada", "active", first, None, "never", "129.00"), ("Ben", "active", first, None, "never", "129.00")])).await;
+    let days = async || {
+        let (out, _) = harbor::export::folder(&pool).await.unwrap();
+        let text = String::from_utf8(out["memberships.csv"].clone()).unwrap();
+        let mut rows = text.lines().map(|l| l.split(',').collect::<Vec<_>>());
+        let at = rows.next().unwrap().iter().position(|c| *c == "billed_through").unwrap();
+        let mut days: Vec<String> = rows.map(|r| r[at].to_string()).collect();
+        days.sort();
+        days
+    };
+    let before = (first - Days::new(1)).to_string();
+    assert_eq!(days().await, [before.clone(), before.clone()], "a person or the files said it");
+    // As an import left it before Harbor asked for the day in every file.
+    let one = "(SELECT target_id FROM platform.import_record WHERE file = 'memberships' AND source_key = 'M-Ben')";
+    let change = async |sql: String| {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
+        assert_eq!(sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&mut *tx).await.unwrap().rows_affected(), 1);
+        tx.commit().await.unwrap();
+    };
+    change(format!("UPDATE memberships.membership SET billed_through = NULL WHERE id = {one}")).await;
+    assert_eq!(days().await, [String::new(), before.clone()], "nobody said it");
+    // Loading Harbor's own files answers nothing, so it still waits for a person.
+    let (own, _) = harbor::export::folder(&pool).await.unwrap();
+    let waits = async |name: &str| {
+        let again = run_folder(&app, &own, name, false, &actor()).await.unwrap();
+        assert_eq!(again.state, "done", "{:?}", again.failure);
+        let refused = refused(&pool, again.id).await;
+        assert!(refused.len() == 1 && refused[0].1.starts_with("billed_through is empty"), "{refused:?}");
+        held(&pool).await
+    };
+    let ada = ("Ada".to_string(), Some(first - Days::new(1)));
+    assert_eq!(waits("own").await, [ada.clone(), ("Ben".to_string(), None)]);
+    assert_eq!(days().await, [String::new(), before.clone()]);
+    // Sold here, and not billed yet.
+    change("DELETE FROM platform.import_record WHERE file = 'memberships' AND source_key = 'M-Ben'".into()).await;
+    assert_eq!(days().await, [before, "never".to_string()]);
+    // On an empty install it stays out until somebody has said it.
+    sqlx::raw_sql(
+        "SET session_replication_role = replica;
+         TRUNCATE platform.club, people.person, catalog.plan, platform.import_batch, platform.audit_log CASCADE;
+         RESET session_replication_role;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(waits("empty").await, [ada]);
+}
+
+/// Billed as it stands, a wrong column would ask everybody for the right number in the wrong money.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn another_currency_than_the_clubs_is_loaded_only_after_a_person_said_so(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, &["imports.run"]).await;
+    let through = month().1.to_string();
+    let long_ago = day() - Months::new(5);
+    let in_euros = |who: &str| {
+        let mut all = files(&[("Ada", "active", long_ago, None, &through, "129.00"), ("Ben", "active", long_ago, None, &through, "129.00")]);
+        let text = String::from_utf8(all["memberships.csv"].clone()).unwrap();
+        let rows: Vec<String> = text.lines().map(|l| if l.starts_with(&format!("M-{who},")) { l.replace(",USD", ",EUR") } else { l.into() }).collect();
+        all.insert("memberships.csv".into(), (rows.join("\n") + "\n").into_bytes());
+        all
+    };
+    let batch = async || -> Uuid {
+        sqlx::query_scalar("SELECT id FROM platform.import_batch ORDER BY created_at DESC, id DESC LIMIT 1").fetch_one(&pool).await.unwrap()
+    };
+    let events = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'import.other_currency'").fetch_one(&pool).await.unwrap()
+    };
+
+    let no = run_folder(&app, &in_euros("Ben"), "files", false, &actor()).await.err().unwrap().to_string();
+    assert!(no.contains("EUR for Tidewater a, which charges in USD"), "{no}");
+    let id = batch().await;
+    let at = format!("/v1/imports/{id}/load");
+    let asked = boss.get(&format!("/v1/imports/{id}")).await.body;
+    let one = json!([{ "file": "memberships", "club": "Tidewater a", "club_currency": "USD", "currency": "EUR", "rows": 1 }]);
+    assert_eq!((&asked["state"], &asked["other_currency"]), (&json!("ready"), &one), "{asked}");
+    let no = boss.send("POST", &at, Some(json!({}))).await;
+    assert_eq!((no.status.as_u16(), &no.body["field"]), (409, &json!("currencies_right")), "{}", no.body);
+    assert_eq!((held(&pool).await.len(), events().await), (0, 0));
+
+    assert_eq!(boss.send("POST", &at, Some(json!({ "currencies_right": true }))).await.status, 202);
+    app.run(Job::Load(id), None).await.unwrap();
+    assert_eq!((held(&pool).await.len(), events().await), (2, 1));
+
+    // The same again is known, and so is a member who pays in the club's own.
+    load(&app, &in_euros("Ben")).await;
+
+    // The club itself may not change its currency unseen either.
+    let mut moved = files(&[]);
+    moved.insert("clubs.csv".into(), b"id,name,time_zone,currency,country\nCa,Tidewater a,America/New_York,EUR,US\n".to_vec());
+    let no = run_folder(&app, &moved, "files", false, &actor()).await.err().unwrap().to_string();
+    assert!(no.contains("EUR for Tidewater a, which charges in USD"), "{no}");
+    let now: String = sqlx::query_scalar("SELECT currency::text FROM platform.club").fetch_one(&pool).await.unwrap();
+    assert_eq!(now, "USD");
+}

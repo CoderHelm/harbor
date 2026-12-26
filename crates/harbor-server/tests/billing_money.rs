@@ -64,7 +64,7 @@ async fn a_refund_killed_at_any_step_is_given_once(pool: PgPool) {
         // The browser tries again with the same key, and the nightly work asks about what is open.
         let r = desk.send("POST", &path, Some(body)).await;
         assert!(r.status.is_success(), "stop {n}: {}", r.body);
-        payments::loose_ends(&app, w.club, None).await.unwrap();
+        payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
         assert_eq!(before - w.provider_took().await, 5_000, "stop {n}");
         assert_eq!(
             w.number("SELECT count(*) FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = $1 AND r.state <> 'done'").await,
@@ -242,6 +242,63 @@ async fn one_clubs_notice_cannot_speak_for_another(pool: PgPool) {
     );
 }
 
+/// The keys of a club were changed, so its news arrives where nobody can act on it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn news_about_a_payment_is_never_left_lying_quietly(pool: PgPool) {
+    use harbor::billing::payments::{left_unread, left_waiting};
+    let app = app(pool);
+    let a = billing_help::club(app.clone(), "a", &["good", "good"]).await;
+    let b = billing_help::club(app.clone(), "b", &["good"]).await;
+    let program = common::program(&app).await;
+    for n in 0..2 {
+        invoice(&a, n, 5_000).await;
+        charge(&a, n, 5_000).await;
+    }
+    let (payment, ..) = a.last(0).await;
+    left_unread(&program).await.unwrap();
+    let held = "SELECT f.kind || ' ' || f.next || CASE WHEN f.lifted_at IS NULL THEN '' ELSE ' over' END FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = $1";
+    let by_itself = "SELECT coalesce(billing.why_not(m.account_id, m.id, 'run'), '') FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 ORDER BY a.id = (SELECT account_id FROM billing.payment WHERE club_id = $1 ORDER BY created_at LIMIT 1) DESC";
+    // What Harbor has already holds nothing up.
+    assert_eq!(b.notice(paid(payment, 5_000), "known").await, StatusCode::OK);
+    assert_eq!(a.text(held).await, Vec::<String>::new());
+    for _ in 0..2 {
+        assert_eq!(b.notice(dispute(payment, 5_000, "open"), "gone").await, StatusCode::OK);
+    }
+    assert_eq!((a.text(held).await, b.text(held).await), (vec!["news person".to_string()], vec![]));
+    assert_eq!(a.text(by_itself).await, ["person", ""], "only the card of that payment is held");
+    left_unread(&program).await.unwrap_err();
+    let shown = a.get("/v1/billing/failures?held=true").await;
+    assert_eq!((shown.as_array().unwrap().len(), &shown[0]["kind"], &shown[0]["to_answer"]), (1, &json!("news"), &json!(false)), "{shown}");
+    assert_eq!(b.get(&format!("/v1/billing/failures?held=true&club_id={}", b.club)).await, json!([]));
+    assert_eq!(a.number("SELECT count(*) FROM billing.dispute WHERE $1::uuid IS NOT NULL").await, 0, "nobody's money moved because of it");
+
+    // Somebody has looked. The same news says nothing new, other news does.
+    let allow = json!({ "action": "allow", "reason": "Looked at it at the provider" });
+    a.done("POST", &format!("/v1/billing/failures/{payment}"), allow).await;
+    left_unread(&program).await.unwrap();
+    left_waiting(&program).await.unwrap();
+    assert_eq!(a.text(held).await, ["news person over"]);
+    let warned = About::Warned { payment_ref: payment.to_string(), kind: "fraud_report".into(), code: Some("fraudulent".into()), answer_by: None };
+    assert_eq!(b.notice(warned, "more").await, StatusCode::OK);
+    assert_eq!(a.text(held).await, ["news person"]);
+    left_unread(&program).await.unwrap_err();
+
+    // The accounts are one after all, so all of it is read and counts once.
+    for one in ["UPDATE billing.provider_account SET provider = 'stripe', key_name = 'one', settings = '{}'", "UPDATE billing.payment SET provider = 'stripe'"]
+    {
+        sqlx::query(one).execute(&a.pool).await.unwrap();
+    }
+    for _ in 0..2 {
+        left_waiting(&program).await.unwrap();
+    }
+    left_unread(&program).await.unwrap();
+    assert_eq!(a.text("SELECT d.state FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1").await, ["open"]);
+    assert_eq!(a.text(held).await, ["dispute person"]);
+    let look = a.text("SELECT look FROM billing.payment WHERE club_id = $1 AND look IS NOT NULL").await;
+    assert_eq!(look, ["The card holder disputes this payment."], "and nothing any more of news that could not be read");
+    a.sound().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_bank_payment_can_come_back_after_it_cleared(pool: PgPool) {
     let w = world(app(pool), &["pending"]).await;
@@ -357,11 +414,13 @@ async fn installments_are_charged_when_they_are_due(pool: PgPool) {
     assert_eq!(w.ask("POST", &path, parts(5_999)).await.status, StatusCode::UNPROCESSABLE_ENTITY);
     w.done("POST", &path, parts(6_000)).await;
     for _ in 0..2 {
-        debts::installments(&app, w.club).await.unwrap();
-        debts::daily(&app, w.club).await.unwrap();
+        debts::installments(&crate::common::program(&app).await, w.club).await.unwrap();
+        debts::daily(&crate::common::program(&app).await, w.club).await.unwrap();
     }
     assert_eq!((w.owes(0).await, w.provider_took().await), (6_000, 4_000));
-    assert_eq!(w.get("/v1/billing/debts").await["count"], 0, "the rest is not due yet");
+    let rest = w.get("/v1/billing/debts").await["debts"][0].clone();
+    assert_eq!((rest["id"].is_null(), rest["waits"].as_str(), rest["due_minor"].as_i64()), (true, Some("not_due"), Some(0)), "{rest}");
+    assert_eq!(rest["next_on"], json!(today + chrono::Days::new(30)));
     w.sound().await;
 }
 
@@ -382,7 +441,7 @@ async fn the_steps_of_a_debt_are_taken_once_each_and_end_with_the_debt(pool: PgP
             sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - $1::int").bind(days).execute(&pool).await.unwrap();
             sqlx::query("UPDATE billing.payment SET tried_on = tried_on - $1::int").bind(days).execute(&pool).await.unwrap();
             for _ in 0..2 {
-                debts::daily(&app, club).await.unwrap();
+                debts::daily(&crate::common::program(&app).await, club).await.unwrap();
             }
         }
     };
@@ -406,6 +465,43 @@ async fn the_steps_of_a_debt_are_taken_once_each_and_end_with_the_debt(pool: PgP
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_next_step_shown_is_one_that_can_do_something(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app.clone(), &["declined", "stolen", "declined"]).await;
+    w.billed().await;
+    debts::daily(&crate::common::program(&app).await, w.club).await.unwrap();
+    let gone = "UPDATE billing.payment_method SET is_default = false, ended_at = now() WHERE account_id = $1";
+    sqlx::query(gone).bind(w.accounts[2]).execute(&w.pool).await.unwrap();
+    let next = || async {
+        let page = w.get("/v1/billing/debts").await;
+        [0, 1, 2].map(|n| {
+            let debt = page["debts"].as_array().unwrap().iter().find(|d| d["account_id"] == json!(w.accounts[n])).unwrap();
+            (debt["ask_for_card"] == true, debt["next_action"].as_str().map(String::from), debt["next_on"].as_str().map(String::from))
+        })
+    };
+    let on = |days: u64| Some((harbor::billing::settings::today("America/New_York") + chrono::Days::new(days)).to_string());
+    let (retry, message) = ((false, Some("retry".to_string()), on(3)), (true, Some("message".to_string()), on(8)));
+    assert_eq!(next().await, [retry.clone(), message.clone(), message.clone()]);
+
+    // Another card than the stolen one is worth a try.
+    sqlx::query(gone).bind(w.accounts[1]).execute(&w.pool).await.unwrap();
+    sqlx::query("INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind, label, is_default) VALUES (gen_random_uuid(), $1, 'demo', 'tok_other', 'card', 'Visa ending 1881', true)")
+        .bind(w.accounts[1])
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(next().await, [retry.clone(), retry.clone(), message]);
+
+    // Where only tries are left, nothing is planned.
+    sqlx::query("UPDATE billing.debt_step SET ended_at = now() WHERE club_id = $1 AND action <> 'retry'").bind(w.club).execute(&w.pool).await.unwrap();
+    assert_eq!(next().await, [retry.clone(), retry, (true, None, None)]);
+
+    // A card is no use to who pays by invoice.
+    sqlx::query("UPDATE billing.account SET collect = 'invoice' WHERE id = $1").bind(w.accounts[2]).execute(&w.pool).await.unwrap();
+    assert!(!next().await[2].0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_promise_holds_the_steps_back_until_it_is_broken(pool: PgPool) {
     let app = app(pool);
     let w = world(app.clone(), &["declined"]).await;
@@ -417,12 +513,12 @@ async fn a_promise_holds_the_steps_back_until_it_is_broken(pool: PgPool) {
     w.done("POST", &path, json!({ "on": today + chrono::Days::new(5), "note": "After payday" })).await;
     sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - 30").execute(&w.pool).await.unwrap();
     sqlx::query("UPDATE billing.payment SET tried_on = tried_on - 30").execute(&w.pool).await.unwrap();
-    debts::daily(&app, w.club).await.unwrap();
+    debts::daily(&crate::common::program(&app).await, w.club).await.unwrap();
     assert_eq!(w.number("SELECT count(*) FROM billing.debt_step_done d JOIN billing.debt_case c ON c.id = d.case_id WHERE c.club_id = $1").await, 0);
     sqlx::query("UPDATE billing.debt_case SET promised_on = promised_on - 6").execute(&w.pool).await.unwrap();
     // What follows a try comes after its answer.
     for _ in 0..2 {
-        debts::daily(&app, w.club).await.unwrap();
+        debts::daily(&crate::common::program(&app).await, w.club).await.unwrap();
     }
     let debt = w.get("/v1/billing/debts?filter=person").await["debts"][0].clone();
     assert_eq!((debt["promises_broken"].as_i64(), debt["needs_person"].as_bool(), debt["promised_on"].is_null()), (Some(1), Some(true), true));
@@ -696,9 +792,9 @@ async fn a_removed_card_is_never_charged_again(pool: PgPool) {
     for days in [0, 3, 11] {
         sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
         sqlx::query("UPDATE billing.payment SET tried_on = tried_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
-        debts::installments(&app, w.club).await.unwrap();
-        debts::daily(&app, w.club).await.unwrap();
-        payments::loose_ends(&app, w.club, None).await.unwrap();
+        debts::installments(&crate::common::program(&app).await, w.club).await.unwrap();
+        debts::daily(&crate::common::program(&app).await, w.club).await.unwrap();
+        payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
     }
     for asked in [json!(null), json!(method)] {
         let r = w
@@ -748,9 +844,10 @@ async fn the_journal_is_even_every_day(pool: PgPool) {
         n += 1;
     }
     assert!(n >= 3 && d == c && d >= PRICE * 2, "{text}");
-    let overview = w.get(&format!("/v1/billing?club_id={}", w.club)).await;
+    let overview = w.get(&format!("/v1/billing?club_id={}&sums=true", w.club)).await;
+    let sums = &overview["sums"];
     assert_eq!(
-        (overview["debts"].as_i64(), overview["collected_minor"].as_i64(), overview["on_the_way_minor"].as_i64()),
+        (overview["debts"].as_i64(), sums["collected_minor"].as_i64(), sums["on_the_way_minor"].as_i64()),
         (Some(1), Some(PRICE), Some(PRICE)),
         "{overview}"
     );
@@ -785,11 +882,11 @@ async fn a_run_charges_what_a_failed_provider_call_left_behind(pool: PgPool) {
     let run = w.billed().await;
     assert_eq!(w.last(0).await.1, "unknown");
     assert_eq!(w.get(&format!("/v1/billing/runs/{run}")).await["state"], "done");
-    payments::loose_ends(&app, w.club, None).await.unwrap();
+    payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
     // The provider never had it, so it is given up and the member owes it.
     assert_eq!((w.last(0).await.1.as_str(), w.owes(0).await), ("missed", PRICE));
     assert_eq!(w.get("/v1/billing/debts").await["count"], 1);
-    assert!(runs::bill(&app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
     assert_eq!(w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1").await, 1);
 }
 
@@ -852,7 +949,7 @@ async fn an_old_charge_is_looked_up_and_never_sent_again(pool: PgPool) {
     tx.commit().await.unwrap();
     // Nobody comes back for two days, and by then the provider may have forgotten the key.
     sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '2 days'").execute(&w.pool).await.unwrap();
-    payments::loose_ends(&app, w.club, None).await.unwrap();
+    payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
     assert_eq!(w.provider_took().await, 0);
     assert_eq!(w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state = 'missed'").await, 1);
     assert_eq!(w.owes(0).await, 5_000);
@@ -885,8 +982,8 @@ async fn a_charge_asks_again_whether_it_may_be_sent(pool: PgPool) {
     }
     may_be_charged(&w.pool, false).await;
     // One is about to leave for the first time. The questions of the others may still be on their way.
-    payments::send(&app, asks.remove(0)).await.unwrap();
-    payments::loose_ends(&app, w.club, None).await.unwrap();
+    payments::send(&crate::common::program(&app).await, asks.remove(0)).await.unwrap();
+    payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
     assert_eq!((w.last(0).await.1.as_str(), w.last(1).await.1.as_str(), w.last(2).await.1.as_str()), ("missed", "unknown", "unknown"));
     assert_eq!(w.provider_took().await, 0);
     may_be_charged(&w.pool, true).await;
@@ -899,10 +996,10 @@ async fn a_charge_asks_again_whether_it_may_be_sent(pool: PgPool) {
     // The question of the last one arrives between two rounds. That of the other never left.
     may_be_charged(&w.pool, false).await;
     let ask = asks.pop().unwrap();
-    let said = provider::answer(&app.files, &HashMap::new(), &ask).await;
-    payments::heard(&app, &payments::Heard { ask, said }).await.unwrap();
+    let said = provider::answer(&crate::common::program(&app).await.files, &HashMap::new(), &ask, &provider::Gate::open()).await.unwrap();
+    payments::heard(&crate::common::program(&app).await, &payments::Heard { ask, said }).await.unwrap();
     for _ in 0..2 {
-        payments::loose_ends(&app, w.club, None).await.unwrap();
+        payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
         assert_eq!((w.last(1).await.1.as_str(), w.owes(1).await), ("missed", 5_000));
         assert_eq!((w.last(2).await.1.as_str(), w.owes(2).await), ("paid", 0));
         assert_eq!(w.provider_took().await, 5_000);
@@ -920,9 +1017,9 @@ async fn nobody_is_billed_charged_or_chased_who_may_not_be_charged(pool: PgPool)
     invoice(&w, 0, 5_000).await;
     may_be_charged(&w.pool, false).await;
     w.billed().await;
-    harbor::billing::debts::installments(&app, w.club).await.unwrap();
+    harbor::billing::debts::installments(&crate::common::program(&app).await, w.club).await.unwrap();
     sqlx::query("UPDATE billing.club_settings SET grace_days = 0").execute(&w.pool).await.unwrap();
-    harbor::billing::debts::daily(&app, w.club).await.unwrap();
+    harbor::billing::debts::daily(&crate::common::program(&app).await, w.club).await.unwrap();
     let r = w.ask("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "stored", "more_than_owed": true })).await;
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
     assert_eq!(w.provider_took().await, 0);
@@ -1095,7 +1192,7 @@ async fn the_regular_work_looks_again_and_leaves_what_a_person_settled(pool: PgP
         .await
         .unwrap();
     for _ in 0..2 {
-        matching::ask_payouts(&w.app, w.club).await.unwrap();
+        matching::ask_payouts(&crate::common::program(&w.app).await, w.club).await.unwrap();
         let notes: Vec<Option<String>> = sqlx::query_scalar(
             "SELECT l.settled_note FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id WHERE o.provider_ref = 'po_1' ORDER BY l.id",
         )
@@ -1132,4 +1229,220 @@ async fn a_payout_heard_of_before_a_refund_or_a_dispute_is_matched_when_they_are
     assert_eq!(w.notice(dispute(ids[1], PRICE, "open"), "dispute").await, StatusCode::OK);
     assert_eq!(open().await, 0);
     assert_eq!(w.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code = 'unmatched'").await, 0);
+}
+
+/// A dispute whose notice was lost still took money, and the payout names it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_dispute_that_only_a_payout_names_counts_like_its_notice(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    w.billed().await;
+    sqlx::query("UPDATE billing.payment SET how = 'bank' WHERE account_id = $1").bind(w.accounts[1]).execute(&w.pool).await.unwrap();
+    let ids = [w.last(0).await, w.last(1).await, w.last(2).await];
+    let line = |n: usize| PayoutLine {
+        line_ref: n.to_string(),
+        kind: "dispute".into(),
+        provider_ref: Some(format!("dp_{}", ids[n].0.simple())),
+        payment_ref: ids[n].2.clone(),
+        gross_minor: -PRICE,
+        fee_minor: 1_500,
+    };
+    let payout = |name: &str, currency: &str, lines: Vec<PayoutLine>| {
+        let net_minor = lines.iter().map(|l| l.gross_minor - l.fee_minor).sum();
+        About::Payouts(vec![Payout { provider_ref: name.into(), arrived_on: month().0, net_minor, currency: currency.into(), lines }])
+    };
+    for copy in ["one", "two"] {
+        assert_eq!(w.notice(payout("po_1", "USD", vec![line(0), line(1)]), copy).await, StatusCode::OK);
+    }
+    let states = "SELECT d.state FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1 ORDER BY 1";
+    assert_eq!(w.text(states).await, ["lost", "open"], "a bank has the last word, and a card is held");
+    let open = async || w.get(&format!("/v1/billing/matching?club_id={}", w.club)).await["problems"].as_array().unwrap().len();
+    assert_eq!(open().await, 0);
+    let held = "SELECT coalesce(billing.why_not(m.account_id, m.id, 'run'), '') FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 ORDER BY 1";
+    assert_eq!(w.text(held).await.iter().filter(|w| w.is_empty()).count(), 1, "only who disputed nothing is charged by itself");
+    // Its notice comes after all.
+    assert_eq!(w.notice(dispute(ids[0].0, PRICE, "open"), "late").await, StatusCode::OK);
+    assert_eq!(w.text(states).await, ["lost", "open"]);
+
+    // What was taken in another currency is left for a person.
+    assert_eq!(w.notice(payout("po_2", "EUR", vec![line(2)]), "euro").await, StatusCode::OK);
+    assert_eq!((w.text(states).await.len(), open().await), (2, 1));
+    w.sound().await;
+}
+
+/// The payout itself says that a debit was not collected and that a refund came back. No notice says so, or it comes later.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payout_alone_tells_what_did_not_come(pool: PgPool) {
+    for notice in ["none", "before", "after"] {
+        let w = billing_help::club(app(pool.clone()), notice, &["good", "good"]).await;
+        w.billed().await;
+        let ids = [w.last(0).await, w.last(1).await];
+        let refs = ids.clone().map(|i| i.2.unwrap());
+        w.done("POST", &format!("/v1/payments/{}/refunds", ids[1].0), json!({ "reason": "Moved away" })).await;
+        let (refund, refund_ref): (Uuid, String) =
+            sqlx::query_as("SELECT id, provider_ref FROM billing.refund WHERE payment_id = $1").bind(ids[1].0).fetch_one(&w.pool).await.unwrap();
+        let line = |line_ref: &str, kind: &str, provider_ref: &str, gross_minor| PayoutLine {
+            line_ref: line_ref.into(),
+            kind: kind.into(),
+            provider_ref: Some(provider_ref.into()),
+            payment_ref: None,
+            gross_minor,
+            fee_minor: 0,
+        };
+        let not_collected = format!("capture:{}", refs[0]);
+        let lines = vec![
+            line("1", "payment", &refs[0], PRICE),
+            line("2", "dispute", &not_collected, -PRICE),
+            line("3", "payment", &refs[1], PRICE),
+            line("4", "refund", &refund_ref, -PRICE),
+            line("5", "refund", &refund_ref, PRICE),
+        ];
+        let payout = Payout { provider_ref: format!("po_{notice}"), arrived_on: month().0, net_minor: PRICE, currency: "USD".into(), lines };
+        let notices = async || {
+            let not_come = About::Dispute {
+                payment_ref: refs[0].clone(),
+                provider_ref: not_collected.clone(),
+                amount_minor: PRICE,
+                state: "open".into(),
+                reason: None,
+                code: Some("capture_failed".into()),
+                answer_by: None,
+            };
+            assert_eq!(w.notice(not_come, "not come").await, StatusCode::OK);
+            let outcome = RefundOutcome::Failed { provider_ref: None, why: "The card is closed.".into() };
+            let came_back = About::Refund { reference: Some(refund), provider_ref: refund_ref.clone(), outcome };
+            assert_eq!(w.notice(came_back, "came back").await, StatusCode::OK);
+        };
+        if notice == "before" {
+            notices().await;
+        }
+        assert_eq!(w.notice(About::Payouts(vec![payout]), "payout").await, StatusCode::OK);
+        if notice == "after" {
+            notices().await;
+        }
+        for _ in 0..2 {
+            let disputes: Vec<(String, i64)> =
+                sqlx::query_as("SELECT d.state, d.counted_minor FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1")
+                    .bind(w.club)
+                    .fetch_all(&w.pool)
+                    .await
+                    .unwrap();
+            assert_eq!(disputes, [("open".to_string(), PRICE)], "{notice}");
+            assert_eq!(
+                w.text("SELECT r.state FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = $1").await,
+                ["failed"],
+                "{notice}"
+            );
+            let all = w.get(&format!("/v1/billing/matching?club_id={}", w.club)).await;
+            assert_eq!(all["problems"], json!([]), "{notice}");
+            assert_eq!(w.credit(1).await, PRICE, "{notice}: the club holds the money of the refund again");
+            matching::ask_payouts(&crate::common::program(&w.app).await, w.club).await.unwrap();
+        }
+        w.sound().await;
+    }
+}
+
+/// Money the provider paid out, took back, and got after all. The payout is the only word of all three.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn money_that_comes_after_all_counts_once(pool: PgPool) {
+    for meanwhile in ["nothing", "cash", "owed", "owed and cash", "owed and charged"] {
+        let w = billing_help::club(app(pool.clone()), &meanwhile.replace(' ', "-"), &["good"]).await;
+        w.billed().await;
+        let (payment, _, payment_ref) = w.last(0).await;
+        let payment_ref = payment_ref.unwrap();
+        let line = |kind: &str, provider_ref: String, gross_minor| PayoutLine {
+            line_ref: kind.into(),
+            kind: kind.into(),
+            provider_ref: Some(provider_ref),
+            payment_ref: None,
+            gross_minor,
+            fee_minor: 0,
+        };
+        let settled = |n: u8, provider_ref: &str| Payout {
+            provider_ref: format!("po_{n}"),
+            arrived_on: month().0,
+            net_minor: PRICE,
+            currency: "USD".into(),
+            lines: vec![line("payment", provider_ref.into(), PRICE)],
+        };
+        let reversed = Payout {
+            net_minor: -PRICE,
+            provider_ref: "po_2".into(),
+            lines: vec![line("dispute", format!("capture:{payment_ref}"), -PRICE)],
+            ..settled(2, &payment_ref)
+        };
+        let reads =
+            async |payouts: Vec<Payout>| assert_eq!(w.notice(About::Payouts(payouts), &Uuid::now_v7().to_string()).await, StatusCode::OK, "{meanwhile}");
+        let look = async || w.get(&format!("/v1/payments/{payment}")).await["look"].as_str().unwrap_or_default().to_string();
+        reads(vec![settled(1, &payment_ref)]).await;
+        reads(vec![reversed.clone()]).await;
+        // The same reports once more change nothing.
+        reads(vec![settled(1, &payment_ref), reversed]).await;
+        let words = look().await;
+        assert!(words.contains("missing since") && words.contains("can still arrive") && words.contains("pay twice"), "{meanwhile}: {words}");
+        assert_eq!(w.ask("POST", &format!("/v1/payments/{payment}/looked"), json!({})).await.status, StatusCode::CONFLICT, "{meanwhile}");
+        let took = w.provider_took().await;
+        for _ in 0..2 {
+            payments::loose_ends(&crate::common::program(&w.app).await, w.club, None).await.unwrap();
+            debts::daily(&crate::common::program(&w.app).await, w.club).await.unwrap();
+        }
+        let stored = json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "stored", "more_than_owed": true, "again": true });
+        let no = w.ask("POST", "/v1/payments", stored).await;
+        assert_eq!(no.status, StatusCode::CONFLICT, "{meanwhile}: somebody decides first");
+        assert!(no.body.to_string().contains("missing at the provider"), "{meanwhile}: {}", no.body);
+        assert_eq!((w.provider_took().await, w.owes(0).await), (took, 0), "{meanwhile}");
+
+        let decide = format!("/v1/billing/failures/{payment}");
+        if meanwhile.starts_with("owed") {
+            w.done("POST", &decide, json!({ "action": "not_collected", "reason": "The payer will bring cash" })).await;
+            assert_eq!(w.owes(0).await, PRICE, "{meanwhile}");
+            let kept = "SELECT after ->> 'reason' FROM platform.audit_log WHERE action = 'payment_failure.decided' AND subject_id = $1";
+            assert_eq!(sqlx::query_scalar::<_, String>(kept).bind(payment).fetch_one(&w.pool).await.unwrap(), "The payer will bring cash", "{meanwhile}");
+        }
+        let mut other = None;
+        if meanwhile.ends_with("cash") {
+            let cash = json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "cash", "more_than_owed": true, "again": true });
+            other = Some(id(&w.done("POST", "/v1/payments", cash).await));
+        }
+        if meanwhile.ends_with("charged") {
+            let stored = json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "stored" });
+            other = Some(id(&w.done("POST", "/v1/payments", stored).await));
+        }
+        let took = w.provider_took().await;
+        reads(vec![settled(3, &payment_ref)]).await;
+        reads(vec![settled(3, &payment_ref)]).await;
+
+        let twice = other.is_some();
+        assert_eq!((w.owes(0).await, w.credit(0).await), (0, if twice { PRICE } else { 0 }), "{meanwhile}");
+        let words = look().await;
+        assert!(!words.contains("missing"), "{meanwhile}: {words}");
+        assert_eq!(words.contains("came twice"), twice, "{meanwhile}: {words}");
+        if let Some(other) = &other {
+            assert!(words.contains(other) && words.contains(&payment.to_string()), "{meanwhile}: {words}");
+        }
+        let books = async |clearing: i64, placed: &[&str]| {
+            assert_eq!((w.owes(0).await, w.credit(0).await), (0, if twice { PRICE } else { 0 }), "{meanwhile}");
+            assert_eq!(w.provider_took().await, took, "{meanwhile}");
+            let refunds = "SELECT count(*) FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = $1";
+            assert_eq!(w.number(refunds).await, 0, "{meanwhile}: nothing goes back by itself");
+            assert_eq!(w.get(&format!("/v1/billing/matching?club_id={}", w.club)).await["problems"], json!([]), "{meanwhile}");
+            let left = "SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code = 'clearing'";
+            assert_eq!(w.number(left).await, clearing, "{meanwhile}");
+            let lines = "SELECT l.payment_id::text FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id
+                         WHERE v.club_id = $1 AND l.kind = 'payment' ORDER BY o.provider_ref";
+            assert_eq!(w.text(lines).await, placed, "{meanwhile}");
+        };
+        let first = payment.to_string();
+        if meanwhile.ends_with("charged") {
+            // The second charge is at the provider until a payout brings it.
+            books(PRICE, &[&first, &first]).await;
+            let (second, _, second_ref) = w.last(0).await;
+            assert_eq!(Some(second.to_string()), other, "{meanwhile}");
+            reads(vec![settled(4, &second_ref.unwrap())]).await;
+            books(0, &[&first, &first, &second.to_string()]).await;
+            assert_eq!(look().await, words, "{meanwhile}");
+        } else {
+            books(0, &[&first, &first]).await;
+        }
+        w.sound().await;
+    }
 }

@@ -20,11 +20,11 @@ This makes a record and sells nothing. To sell, see [Sell a membership](../membe
 
 ## Edit a member
 
-1. Open the person and press **Edit details**.
+1. Open the person. Beside **Details**, press **Edit**.
 2. Change the name, the name they go by, the birth date or the home club.
 3. Press **Save changes**.
 
-![The box for editing details, with name, birth date and home club](../images/edit-light.webp)
+![The box for editing details, with name, birth date and home club](../images/edit-wide-light.webp)
 
 An email and a phone number are given when somebody is added.
 

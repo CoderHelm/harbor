@@ -1,9 +1,9 @@
-import { useState } from "react";
-import { useParams } from "react-router";
+import { useMemo, useState } from "react";
+import { useParams, useSearchParams } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useClub } from "../../club";
-import { many } from "../../format";
-import { Area, Button, Choose, Dialog, Empty, Failed, Field, List, Loading, MoneyField, Page, Section, Tick, Views } from "../../ui";
+import { count, length, many } from "../../format";
+import { Area, Button, Choose, type Col, Dialog, Empty, Failed, Field, Loading, MoneyField, Page, Rows, Section, Tick, Views } from "../../ui";
 import { ask, loose, match, type Setup as Lists, useChange, useOneClub, useSetup, wrong } from "./data";
 import "../schedule.css";
 
@@ -20,41 +20,31 @@ const hours = (minutes: number) => (minutes === 0 ? "the start" : minutes % 1440
 export function ScheduleSetup() {
   const { "*": view = "" } = useParams();
   const { club, id } = useOneClub();
-  const { clubs } = useClub();
   const q = useSetup();
-  const [open, setOpen] = useState<{ what: string; id?: string }>();
-  const close = () => setOpen(undefined);
+  const [query, setQuery] = useSearchParams(), asked = query.get("edit"), [adds, setAdds] = useState(false);
+  const open = asked ? { what: view, id: asked === "new" ? undefined : asked } : adds ? { what: "qualification", id: undefined } : undefined;
+  const setOpen = (what: string) => (what === "qualification" ? setAdds(true) : setQuery((q) => { q.set("edit", "new"); return q; }));
+  const close = () => { setAdds(false); setQuery((q) => { q.delete("edit"); return q; }, { replace: true }); };
   const s = q.data;
   const buttons: Record<string, string> = { "": "Add a class", rooms: "Add a room", rules: "Add a rule", levels: "Add a level" };
-  const titles: Record<string, string> = { "": "What you teach", rooms: "Rooms", rules: "Booking rules", levels: "Levels and qualifications" };
+  const titles: Record<string, string> = { "": "Classes", rooms: "Rooms", rules: "Booking rules", levels: "Levels and qualifications" };
+  const lessons = useMemo((): Lesson[] => (s?.activities ?? []).filter((a) => !a.club_id || a.club_id === id).map((a) => { const h = here(a, id); return {
+    id: a.id, name: a.name, group: s!.groups.find((g) => g.id === a.group_id)?.name ?? "", minutes: h.minutes, places: h.capacity, wait: a.waitlist_size, needs: s!.qualifications.find((k) => k.id === a.qualification_id)?.name ?? null, state: a.state === "retired" ? "Retired" : !h.offered ? "Not here" : a.club_id ? "Only here" : null }; }), [s, id]);
   if (!(view in titles)) return <Page title="Not found"><Empty title="There is nothing at this address" /></Page>;
-  const groups = s?.groups.map((g) => ({ g, its: s.activities.filter((a) => a.group_id === g.id && (!a.club_id || a.club_id === id)) })) ?? [];
   return (
-    <Page title={titles[view]!} about={view === "rooms" && club ? `Where things take place at ${club.name}.` : undefined} actions={<Button kind="main" onClick={() => setOpen({ what: view })}>{buttons[view]}</Button>}>
+    <Page title={titles[view]!} about={view === "rooms" && club ? `Where things take place at ${club.name}.` : undefined} actions={<Button kind="main" onClick={() => setOpen(view)}>{buttons[view]}</Button>}>
       <Views label="Set up" items={[{ to: "/schedule-setup", name: "Classes", end: true }, { to: "/schedule-setup/rooms", name: "Rooms" }, { to: "/schedule-setup/rules", name: "Booking rules" }, { to: "/schedule-setup/levels", name: "Levels and qualifications" }]} />
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !s ? <Loading rows={8} /> : view === "" ? (
-        !s.activities.length ? <Empty title="Nothing to teach yet" action={<Button onClick={() => setOpen({ what: "" })}>Add a class</Button>}>Say once what a class is, how long it takes and who may come. Then put it on the schedule as often as you like.</Empty>
-          : <div className="even">{groups.filter((x) => x.its.length).map(({ g, its }) => (
-            <Section key={g.id} title={g.name}>
-              <List label={g.name} first="Class" rows={its} id={(a) => a.id} name={(a) => a.name} sub={(a) => a.description} open={(a) => setOpen({ what: "", id: a.id })} columns={[
-                { name: "Length", cell: (a) => `${here(a, id).minutes} min` },
-                { name: "Places", cell: (a) => <>{many(here(a, id).capacity, "place")}{a.waitlist_size > 0 && <small>{a.waitlist_size} can wait</small>}</> },
-                { name: "Needs", cell: (a) => s.qualifications.find((k) => k.id === a.qualification_id)?.name ?? <span className="quiet">Any coach</span> },
-                { name: "Offered", phone: true, right: true, cell: (a) => (a.state === "retired" ? "Retired" : !here(a, id).offered ? "Not here" : a.club_id ? "Only here" : clubs.length > 1 ? "Every club" : "Yes") },
-              ]} />
-            </Section>
-          ))}</div>
+        !s.activities.length ? <Empty title="Nothing to teach yet" action={<Button onClick={() => setOpen("")}>Add a class</Button>}>Say once what a class is, how long it takes and who may come. Then put it on the schedule as often as you like.</Empty>
+          : <Rows<Lesson> name="setup-classes" label="Classes" rows={lessons} first={{ name: "Class", width: 240, sort: "name", cell: (a) => a.name }} columns={lessonCols} by={lessonBy} sort="name" to={(a) => `/schedule-setup?edit=${a.id}`} hint="Find a class" words={(a) => `${a.name} ${a.group} ${a.needs ?? ""}`} />
       ) : view === "rooms" ? (
-        <Rooms rows={s.spaces.filter((r) => r.club_id === id)} kinds={s.space_kinds} onOpen={(r) => setOpen({ what: "rooms", id: r.id })} />
+        <Rooms rows={s.spaces.filter((r) => r.club_id === id)} kinds={s.space_kinds} />
       ) : view === "rules" ? (
-        <List label="Booking rules" first="Rule" rows={s.rules} id={(r) => r.id} name={(r) => r.name} sub={(r) => (r.is_default ? "Used when a class has no other" : undefined)} open={(r) => setOpen({ what: "rules", id: r.id })} columns={[
-          { name: "Who", cell: (r) => who[r.who] }, { name: "Opens", cell: (r) => `${many(r.opens_days, "day")} before` }, { name: "Free to cancel", phone: true, cell: (r) => `Until ${hours(r.cancel_minutes)}` },
-          { name: "Late or missed", cell: (r) => <>{cost[r.late_cancel]}{r.no_show !== r.late_cancel && <small>Missed: {cost[r.no_show]!.toLowerCase()}</small>}</> },
-        ]} />
+        <Rows<Rule> name="setup-rules" label="Booking rules" rows={s.rules} first={{ name: "Rule", width: 240, sort: "name", cell: (r) => r.name }} columns={ruleCols} by={ruleBy} sort="name" to={(r) => `/schedule-setup/rules?edit=${r.id}`} hint="Find a rule" words={(r) => r.name} />
       ) : (
         <>
           {s.groups.map((g) => { const its = s.levels.filter((l) => l.group_id === g.id); return its.length > 0 && <Section key={g.id} title={`${g.name} levels`}><ol className="plain-rows">{its.map((l) => <li key={l.id}><b>{l.name}</b><span>Level {l.rank}</span></li>)}</ol></Section>; })}
-          <Section title="Qualifications for coaches" aside={<button type="button" className="link" onClick={() => setOpen({ what: "qualification" })}>Add a qualification</button>}>{s.qualifications.length ? <ul className="plain-rows">{s.qualifications.map((k) => <li key={k.id}><b>{k.name}</b></li>)}</ul> : <p className="quiet">None yet, so anyone can teach anything.</p>}</Section>
+          <Section title="Qualifications for coaches" aside={<button type="button" className="link" onClick={() => setOpen("qualification")}>Add a qualification</button>}>{s.qualifications.length ? <ul className="plain-rows">{s.qualifications.map((k) => <li key={k.id}><b>{k.name}</b></li>)}</ul> : <p className="quiet">None yet, so anyone can teach anything.</p>}</Section>
         </>
       )}
       {s && open?.what === "" && <ActivityForm s={s} a={s.activities.find((a) => a.id === open.id)} club={id} onClose={close} />}
@@ -67,10 +57,33 @@ export function ScheduleSetup() {
 
 const here = (a: Activity, club: string) => { const d = a.clubs.find((c) => c.club_id === club); return { offered: d?.offered ?? true, minutes: d?.minutes ?? a.minutes, capacity: d?.capacity ?? a.capacity }; };
 
-function Rooms({ rows, kinds, onOpen }: { rows: Space[]; kinds: Lists["space_kinds"]; onOpen: (r: Space) => void }) {
+type Lesson = { id: string; name: string; group: string; minutes: number; places: number; wait: number; needs: string | null; state: string | null };
+const lessonCols: Col<Lesson>[] = [
+  { key: "group", name: "Group", width: 160, sort: "group", cell: (a) => a.group, phone: "below" },
+  { key: "minutes", name: "Length", width: 110, right: true, sort: "minutes", cell: (a) => length(a.minutes), phone: "right" },
+  { key: "places", name: "Places", width: 100, right: true, sort: "places", cell: (a) => count(a.places) },
+  { key: "wait", name: "Can wait", width: 110, right: true, sort: "wait", held: (a) => a.wait, cell: (a) => (a.wait ? count(a.wait) : null) },
+  { key: "needs", name: "The coach needs", width: 220, sort: "needs", held: (a) => a.needs, cell: (a) => a.needs },
+  { key: "state", name: "Offered", width: 130, sort: "state", held: (a) => a.state, cell: (a) => a.state },
+];
+const lessonBy = { name: (a: Lesson) => a.name, group: (a: Lesson) => a.group, minutes: (a: Lesson) => a.minutes, places: (a: Lesson) => a.places, wait: (a: Lesson) => a.wait, needs: (a: Lesson) => a.needs, state: (a: Lesson) => a.state };
+const ruleCols: Col<Rule>[] = [
+  { key: "default", name: "Used", width: 200, held: (r) => r.is_default, cell: (r) => (r.is_default ? <span className="quiet">When a class has no other</span> : null) },
+  { key: "who", name: "Who may book", width: 140, cell: (r) => who[r.who], phone: "below" },
+  { key: "opens", name: "Opens", width: 140, sort: "opens", cell: (r) => `${many(r.opens_days, "day")} before` },
+  { key: "cancel", name: "Free to cancel until", width: 180, sort: "cancel", cell: (r) => hours(r.cancel_minutes), phone: "right" },
+  { key: "late", name: "Cancelled late", width: 170, cell: (r) => cost[r.late_cancel] }, { key: "missed", name: "Missed", width: 170, cell: (r) => cost[r.no_show] },
+];
+const ruleBy = { name: (r: Rule) => r.name, opens: (r: Rule) => r.opens_days, cancel: (r: Rule) => r.cancel_minutes };
+const roomBy = { name: (r: Space) => r.name, holds: (r: Space) => r.holds ?? 0, kind: (r: Space) => r.kind, spots: (r: Space) => r.spots.filter((x) => x.open).length };
+
+function Rooms({ rows, kinds }: { rows: Space[]; kinds: Lists["space_kinds"] }) {
   if (!rows.length) return <Empty title="No rooms yet">Add the rooms, courts and pools, and nothing can be planned twice in one place.</Empty>;
-  return <List label="Rooms" first="Room" rows={rows} id={(r) => r.id} name={(r) => r.name} sub={(r) => kinds.find((k) => k.code === r.kind)?.name} open={onOpen} columns={[
-    { name: "Holds", phone: true, cell: (r) => (r.holds ? many(r.holds, "person", "people") : "") }, { name: "Spots to choose", cell: (r) => r.spots.filter((x) => x.open).length || <span className="quiet">None</span> }, { name: "Status", cell: (r) => (r.state === "open" ? "Open" : "Closed") },
+  const kind = (r: Space) => kinds.find((k) => k.code === r.kind)?.name;
+  return <Rows<Space> name="setup-rooms" label="Rooms" rows={rows} first={{ name: "Room", width: 240, sort: "name", cell: (r) => r.name }} by={roomBy} sort="name" to={(r) => `/schedule-setup/rooms?edit=${r.id}`} hint="Find a room" words={(r) => `${r.name} ${kind(r) ?? ""}`} columns={[
+    { key: "kind", name: "Kind", width: 160, sort: "kind", cell: kind, phone: "below" }, { key: "holds", name: "People", width: 100, right: true, sort: "holds", cell: (r) => (r.holds ? count(r.holds) : null), phone: "right", small: (r) => (r.holds ? many(r.holds, "person", "people") : null) },
+    { key: "spots", name: "Spots to choose", width: 150, right: true, sort: "spots", held: (r) => r.spots.some((x) => x.open), cell: (r) => count(r.spots.filter((x) => x.open).length) },
+    { key: "state", name: "Status", width: 110, held: (r) => r.state !== "open", cell: (r) => (r.state === "open" ? null : "Closed") },
   ]} />;
 }
 

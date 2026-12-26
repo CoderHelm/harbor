@@ -1,7 +1,8 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import api, { once, type Schemas, sure } from "../api";
+import api, { type Schemas, sure } from "../api";
 import { ago } from "../format";
+import { useKept } from "../kept";
 import { Button, Dialog, Failed, Field, Problem, Section } from "../ui";
 import { failure, other } from "./moving/use";
 
@@ -36,12 +37,8 @@ export function SharedBills({ import: i }: { import: Schemas["Import"] }) {
 
 function Say({ id, onClose }: { id: string; onClose: () => void }) {
   const client = useQueryClient();
-  const [key] = useState(once);
   const [name, setName] = useState("");
-  const say = useMutation({
-    mutationFn: () => sure(() => api.POST("/v1/imports/{id}/nobody-shares", { params: { path: { id } }, headers: key, body: { name: name.trim() } })),
-    onSuccess: (i) => { client.setQueryData(["import", id], i); for (const k of ["move", "moves"]) client.invalidateQueries({ queryKey: [k] }); onClose(); },
-  });
+  const say = useKept((_: void, key) => sure(() => api.POST("/v1/imports/{id}/nobody-shares", { params: { path: { id } }, headers: key, body: { name: name.trim() } })), (i) => { client.setQueryData(["import", id], i); for (const k of ["move", "moves"]) client.invalidateQueries({ queryKey: [k] }); onClose(); });
   const send = (e: FormEvent) => { e.preventDefault(); say.mutate(); };
   return (
     <Dialog title="Nobody shares a bill" onClose={onClose}>

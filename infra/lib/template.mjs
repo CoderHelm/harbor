@@ -17,6 +17,8 @@
  */
 import { allow, arn, assumedBy, att, bucketName, iam, NAME, policy, ref, s3, signInName, sub, tags, when } from "./names.mjs";
 import { conditions, metadata, parameters, rules } from "./parameters.mjs";
+import { alarms, GATEWAY } from "./alarms.mjs";
+import { dashboard } from "./dashboard.mjs";
 import { access, ifMany, makesPools, PEOPLE } from "./access.mjs";
 
 const POSTGRES = "16.8";
@@ -106,11 +108,6 @@ export function template({ version, files, source, helper, updater, mailer }) {
         Condition: { ArnEquals: { "aws:SourceArn": sub(s3("files")) }, StringEquals: { "aws:SourceAccount": ref("AWS::AccountId") } },
       }),
     }, rest);
-    add(`${id}Stuck`, "AWS::CloudWatch::Alarm", {
-      AlarmName: sub(`${NAME}-${name}-stuck`), AlarmDescription: `Harbor gave up on work in ${name}. It is kept for 14 days in the holding queue.`,
-      Namespace: "AWS/SQS", MetricName: "ApproximateNumberOfMessagesVisible", Dimensions: [{ Name: "QueueName", Value: att(`${id}Holding`, "QueueName") }],
-      Statistic: "Maximum", Period: 300, EvaluationPeriods: 1, Threshold: 0, ComparisonOperator: "GreaterThanThreshold", TreatMissingData: "notBreaching", AlarmActions: [ref("Alerts")],
-    }, rest);
   };
   queue("Jobs", "jobs", 960, 3);
   queue("Events", "events", 360, 5);
@@ -197,7 +194,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     ServerlessV2ScalingConfiguration: { MinCapacity: ref("DatabaseMin"), MaxCapacity: ref("DatabaseMax"), SecondsUntilAutoPause: when("Sleeps", when("IsDemo", 600, 1800)) },
     DBSubnetGroupName: ref("DatabaseSubnets"), VpcSecurityGroupIds: [att("DatabaseGroup", "GroupId")],
     BackupRetentionPeriod: 35, DeletionProtection: when("HoldsMany", true), CopyTagsToSnapshot: true, EnableCloudwatchLogsExports: ["postgresql"], Tags: tags,
-  }, { DeletionPolicy: "Snapshot", UpdateReplacePolicy: "Snapshot" });
+  }, { DependsOn: "Enough", DeletionPolicy: "Snapshot", UpdateReplacePolicy: "Snapshot" });
   const instance = (id, name, rest = {}) => add(id, "AWS::RDS::DBInstance", {
     DBInstanceIdentifier: sub(`${NAME}-${name}`), DBClusterIdentifier: ref("Database"), DBInstanceClass: "db.serverless", Engine: "aurora-postgresql", PubliclyAccessible: false, PromotionTier: 1, Tags: tags,
   }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete", ...rest });
@@ -235,7 +232,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   const rust = (role, environment = {}) => ({
     Runtime: "provided.al2023", Handler: "bootstrap", Code: { S3Bucket: sub(bucketName("release")), S3Key: programKey },
     Environment: { Variables: { HARBOR_ROLE: role, HARBOR_LOG: "info,sqlx=warn", HARBOR_BUCKET: sub(bucketName("files")), HARBOR_DEMO: ref("Demo"),
-      HARBOR_HOSTING: ref("Hosting"), HARBOR_HOSTNAME: when("HoldsMany", ref("Hostname")), HARBOR_INSTALL: when("HoldsMany", sub(NAME)), HARBOR_TEAM_FILES: when("HoldsMany", sub(TEAM_FILES)), ...environment } },
+      HARBOR_HOSTING: ref("Hosting"), HARBOR_HOSTNAME: when("HoldsMany", ref("Hostname")), HARBOR_INSTALL: when("HoldsMany", sub(NAME)), HARBOR_ALARMS: when("HoldsOne", sub(NAME)), HARBOR_TEAM_FILES: when("HoldsMany", sub(TEAM_FILES)), ...environment } },
   });
   // The door's own name, which AWS gives behind the id of a zone.
   const doorName = { "Fn::Select": [1, { "Fn::Split": [":", { "Fn::Select": [0, att("TeamDoor", "DnsEntries")] }] }] };
@@ -277,15 +274,23 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow(["s3:DeleteBucket"], s3("files")),
       allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-migrate`)),
       allow("rds-data:ExecuteStatement", arn("rds", `cluster:${NAME}`)),
-      allow("secretsmanager:GetSecretValue", att("Database", "MasterUserSecret.SecretArn")),
+      allow("lambda:GetAccountSettings", "*"),
+      allow(["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"], arn("lambda", `function:${NAME}-api`)),
       allow(["ssm:GetParametersByPath", "ssm:DeleteParameters"], [secrets, `${secrets}/*`, passwords, `${passwords}/*`]),
     ],
     forMany: [allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))],
   });
+  // Apart from the rest, so that the helper can already work before there is a database.
+  add("HelperSecret", "AWS::IAM::RolePolicy", { RoleName: ref("HelperRole"), PolicyName: "database", PolicyDocument: policy(allow("secretsmanager:GetSecretValue", att("Database", "MasterUserSecret.SecretArn"))) });
   const custom = (id, properties, rest = {}) => add(id, `Custom::Harbor${id}`, { ServiceToken: att("Helper"), ServiceTimeout: 890, ...properties }, rest);
   // The release's files, fetched into this account and refused unless each matches its fingerprint here.
   custom("Release", { Kind: "release", Version: version, Source: source, Files: Object.entries(files).map(([name, sha256]) => ({ name, sha256 })) }, { DependsOn: ["ReleaseBucket", "HelperRole"] });
-  custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo"), Hosting: ref("Hosting") }, { DependsOn: "DatabaseWriter" });
+  custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo"), Hosting: ref("Hosting") }, { DependsOn: ["DatabaseWriter", "HelperSecret"] });
+  // Before anything that takes long or costs money. Always there, since the database waits for it.
+  custom("Enough", { Kind: "enough", Hosting: ref("Hosting") }, { DependsOn: "HelperRole" });
+  // How many requests fit the database and the account. Looked at again with each release and each day.
+  const fit = { Kind: "room", Wanted: ref("RequestsAtOnce"), Hosting: ref("Hosting"), Demo: ref("Demo"), Min: ref("DatabaseMin"), Max: ref("DatabaseMax"), Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn") };
+  custom("Room", { ...fit, Version: version }, { DependsOn: ["Api", "DatabaseUsers"] });
   custom("FilesEnd", { Kind: "files", Keep: ref("KeepFilesOnDelete") }, { DependsOn: ["Files", "HelperRole"] });
   custom("DirectoryEnd", { Kind: "secrets", Path: sub(`/${NAME}/directory`) }, { DependsOn: "HelperRole" });
   custom("ConnectionsEnd", { Kind: "secrets", Path: sub(`/${NAME}/connections`) }, { DependsOn: "HelperRole" });
@@ -293,6 +298,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   // Copies of the demo are databases and files, so only a demo's owner may make and remove them.
   const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports", "exports", "jobs", "moves", "photos", "images", "payments/demo"].map((p) => s3("files", `/${p}/*`)))];
   const looksAfter = [canTellMissing, allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/jobs/*")), allow("s3:PutObject", s3("files", "/mail/requests/*"))];
+  // One side writes that a payment is stopped and reads whether it is being asked for, and the function that asks does the reverse.
+  const stops = [allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/stopped/*")), allow("s3:GetObject", ["asking", "asks", "answers"].map((p) => s3("files", `/payments/${p}/*`)))];
   // The books of the pretend payment provider. In a demo the copies keep them, and there is no other provider.
   const pretends = allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/demo/*"));
   fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], inDemo: keeps, forMany: [...asATeam, ...looksAfter], DependsOn: ["Release", "BucketDoor"] });
@@ -303,6 +310,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   fn("Api", "api", {
     ...rust("api", {
       ...database("harbor_app"), ...readsFrom,
+      // Seconds a page waits for a connection. A database that sleeps needs longer to wake.
+      HARBOR_PATIENCE: when("Sleeps", "25", "4"),
       HARBOR_EDGE_KEY: { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] },
       HARBOR_SIGN_UP: when("HoldsMany", ref("SignUp")), HARBOR_TERMS: when("HoldsMany", ref("Terms")),
       HARBOR_MAY_CALL: sub(`https://${bucketName("files")}.s3.\${AWS::Region}.amazonaws.com`),
@@ -311,13 +320,15 @@ export function template({ version, files, source, helper, updater, mailer }) {
         + `"sign_out_url":"${signInPage}/logout?client_id=\${SignInClient}&logout_uri=https%3A%2F%2F\${Address}%2Fsign-in",`
         + `"add_passkey_url":"${signInPage}/passkeys/add?client_id=\${SignInClient}&redirect_uri=https%3A%2F%2F\${Address}%2Fsign-in"},"first_admin":"\${AdminEmail}"}`)),
     }),
-    // Each holds a few connections for each of the teams it served last. This many can never use up what the database allows.
-    ReservedConcurrentExecutions: when("HoldsMany", 60),
+    // With many teams each holds 2 connections to the main database and 2 for each of the 8 teams it served last.
+    // 60 of them take 1,080 of the 1,669 that the database allows.
+    // For one organization the helper sets it, because AWS refuses a limit in an account that has too little to spare.
+    ReservedConcurrentExecutions: when("LimitsRequests", ref("RequestsAtOnce"), when("HoldsMany", 60)),
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends],
     statements: [connect("harbor_app"), canTellMissing],
     forOne: [allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "images"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/imports/images/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "reading/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
-      allow("s3:GetObject", [s3("files", "/directory/public.json"), s3("files", "/reading/public.json")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/directory/answers/*"), s3("files", "/reading/answers/*")])],
+      allow("s3:GetObject", [s3("files", "/directory/public.json"), s3("files", "/reading/public.json")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/directory/answers/*"), s3("files", "/reading/answers/*"), s3("files", "/payments/answers/*")]), ...stops],
     forMany: [...asATeam, allow("s3:PutObject", [s3("files", "/hosted/*"), s3("files", "/mail/requests/*")])],
   });
   // Who the emails of a server with many teams come from.
@@ -367,7 +378,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/jobs/*"))],
     forOne: [allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")), allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*")),
       // It asks for the next read, and has the address taken away when nothing needs it any more.
-      allow("s3:PutObject", [s3("files", "/reading/requests/*"), s3("files", "/updates/requests/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/reading/answers/*")), allow("s3:GetObject", s3("files", "/updates/status.json"))],
+      allow("s3:PutObject", [s3("files", "/reading/requests/*"), s3("files", "/updates/requests/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/reading/answers/*")), allow("s3:GetObject", s3("files", "/updates/status.json")), ...stops],
     forMany: asATeam,
   });
   // Reached only with a sign-in to this AWS account that may invoke it. There is no address for it.
@@ -396,7 +407,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
       inQueue("Payments"), canTellMissing, allow("secretsmanager:GetSecretValue", ref("PaymentKeys")), pretends,
       allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/asks/*")),
       // What it wrote down before it asked, so that a question that comes twice is known as one.
-      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/begun/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),
+      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/begun/*")), allow("s3:GetObject", s3("files", "/payments/stopped/*")),
+      allow(["s3:PutObject", "s3:DeleteObject"], s3("files", "/payments/asking/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),
     ],
   });
   fn("Updater", "updater", {
@@ -426,8 +438,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   feed("UpdaterFeed", "Updater", "UpdateRequests", 1, 2);
   feed("KeeperFeed", "Keeper", "Hosted", 10, 2, makesDatabases);
   feed("MailerFeed", "Mailer", "Mail", 1, 5, manyOnly);
-  const clock = (id, name, target, schedule, { State = "ENABLED", job, rest = {} } = {}) => {
-    const it = { Id: "it", Arn: att(target), ...(job ? { Input: JSON.stringify({ job }) } : {}) };
+  const clock = (id, name, target, schedule, { State = "ENABLED", job, input, rest = {} } = {}) => {
+    const it = { Id: "it", Arn: att(target), ...(job ? { Input: JSON.stringify({ job }) } : {}), ...(input ? { Input: input } : {}) };
     add(id, "AWS::Events::Rule", { Name: sub(`${NAME}-${name}`), ScheduleExpression: schedule, State, Targets: [it] }, rest);
     add(`${id}Allowed`, "AWS::Lambda::Permission", { FunctionName: ref(target), Action: "lambda:InvokeFunction", Principal: "events.amazonaws.com", SourceArn: att(id) }, rest);
   };
@@ -437,6 +449,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   clock("Tidy", "tidy", "Worker", "cron(4 * * * ? *)", { State });
   // On a server with many teams nobody can leave a delivery in the bucket, and the hourly clock looks at the rest.
   clock("Follow", "follow", "Worker", "rate(5 minutes)", { State: when("HoldsMany", "DISABLED", State), job: "follow" });
+  clock("RoomCheck", "room", "Helper", "rate(1 day)", { input: { "Fn::Sub": ['{"Wanted":"${RequestsAtOnce}","Hosting":"${Hosting}","Demo":"${Demo}","Min":"${DatabaseMin}","Max":"${DatabaseMax}","Cluster":"${Cluster}","Secret":"${Secret}"}', { Cluster: fit.Cluster, Secret: fit.Secret }] } });
   clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)", { State: when("UpdatesItself", State, "DISABLED") });
   clock("Keep", "keep", "Keeper", when("IsDemo", "rate(15 minutes)", "rate(1 minute)"), { rest: makesDatabases });
 
@@ -482,7 +495,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   add("Gateway", "AWS::ApiGatewayV2::Api", { Name: sub(NAME), ProtocolType: "HTTP", Tags: { "harbor:install": sub(NAME) } });
   add("GatewayLog", "AWS::Logs::LogGroup", { LogGroupName: sub(`/aws/apigateway/${NAME}`), RetentionInDays: 90, Tags: tags }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete" });
   add("GatewayStage", "AWS::ApiGatewayV2::Stage", {
-    ApiId: ref("Gateway"), StageName: "$default", AutoDeploy: true, DefaultRouteSettings: { ThrottlingBurstLimit: when("IsDemo", 100, 1000), ThrottlingRateLimit: when("IsDemo", 50, 500), DetailedMetricsEnabled: false },
+    ApiId: ref("Gateway"), StageName: "$default", AutoDeploy: true, DefaultRouteSettings: { ThrottlingBurstLimit: when("IsDemo", GATEWAY.demo.burst, GATEWAY.usual.burst), ThrottlingRateLimit: when("IsDemo", GATEWAY.demo.rate, GATEWAY.usual.rate), DetailedMetricsEnabled: false },
     AccessLogSettings: { DestinationArn: att("GatewayLog"), Format: '{"at":"$context.requestTime","id":"$context.requestId","method":"$context.httpMethod","status":"$context.status","ms":"$context.responseLatency","error":"$context.integrationErrorMessage"}' },
   });
   add("Integration", "AWS::ApiGatewayV2::Integration", { ApiId: ref("Gateway"), IntegrationType: "AWS_PROXY", IntegrationUri: att("Api"), PayloadFormatVersion: "2.0", TimeoutInMillis: 29500 });
@@ -553,21 +566,14 @@ export function template({ version, files, source, helper, updater, mailer }) {
   });
 
   // ------------------------------------------------------------------- alarms
-  const errors = (id, name, title, metric, periods, rest = {}) => add(id, "AWS::CloudWatch::Alarm", {
-    AlarmName: sub(`${NAME}-${name}`), AlarmDescription: title, ...metric, Statistic: "Sum", Period: 60, EvaluationPeriods: periods, DatapointsToAlarm: periods,
-    ComparisonOperator: "GreaterThanOrEqualToThreshold", TreatMissingData: "notBreaching", AlarmActions: [ref("Alerts")],
-  }, rest);
-  // An update that sets this off within ten minutes is taken back.
-  errors("Failing", "failing", "Harbor is failing requests.", { Namespace: "AWS/ApiGateway", MetricName: "5xx", Dimensions: [{ Name: "ApiId", Value: ref("Gateway") }], Threshold: 5 }, 2);
-  errors("WorkerFailing", "worker-failing", "Harbor's background work is failing.", { Namespace: "AWS/Lambda", MetricName: "Errors", Dimensions: [{ Name: "FunctionName", Value: ref("Worker") }], Threshold: 1 }, 1);
-
-  // What the program writes down as an alarm: a team whose update failed, a connection to the wrong database, no room for another team.
-  for (const id of ["Api", "Worker", "Keeper", "Directory", "Migrate"]) {
-    add(`${id}Alarms`, "AWS::Logs::MetricFilter", {
-      LogGroupName: ref(`${id}Log`), FilterPattern: '{ $.fields.alarm = "*" }', MetricTransformations: [{ MetricNamespace: sub(NAME), MetricName: "alarms", MetricValue: "1" }],
-    }, manyOnly);
-  }
-  errors("TeamTrouble", "team-trouble", "Something is wrong with a team. The logs of the functions say what, under alarm.", { Namespace: sub(NAME), MetricName: "alarms", Threshold: 1 }, 1, manyOnly);
+  alarms(add, out);
+  dashboard(add, out);
+  // What the program writes down as an alarm. For one organization it hands the number over itself (watch.rs).
+  const counted = (id, log, MetricName, FilterPattern) => add(id, "AWS::Logs::MetricFilter", {
+    LogGroupName: ref(log), FilterPattern, MetricTransformations: [{ MetricNamespace: sub(NAME), MetricName, MetricValue: "1" }],
+  }, manyOnly);
+  for (const id of ["Api", "Worker", "Keeper", "Directory", "Migrate"]) counted(`${id}Alarms`, `${id}Log`, "alarms", '{ ($.fields.alarm = "*") && ($.fields.alarm != "billing_work") }');
+  counted("BillingAlarms", "WorkerLog", "billing_work", '{ $.fields.alarm = "billing_work" }');
 
   Object.assign(out, access());
 
@@ -581,6 +587,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
       Version: { Value: version },
       EventBus: { Description: "Every change is an event here.", Value: ref("Bus") },
       FailingAlarm: { Value: att("Failing") },
+      Dashboard: { Condition: "RunsByTheClock", Description: "How Harbor is doing, on one page.", Value: sub("https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/" + NAME) },
+      Room: { Description: "How much Harbor does at once, and whether the database needs a restart for a new DatabaseMax.", Value: att("Room", "Says") },
     },
   };
 }

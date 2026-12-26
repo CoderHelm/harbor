@@ -83,26 +83,36 @@ If you move or split a page, add its old address to `MOVED` in that file. The ol
 - Talk to one person: "you". Say who the others are, such as "a member", "a colleague" or "a person", then "they", and never he or she.
 - Short sentences and plain words. If a word needs explaining, add it to the [Glossary](../start/words.md).
 - Use the words of the screen. If the screen says **Freeze**, the page does not say "suspend". Put "suspend" in `also`.
-- Say what Harbor does today. If a part is missing that people will expect, say so in one sentence where they would look for it.
+- Say what Harbor does. Leave out what is unfinished, untested or planned: add a part to the docs when it is there. A step the reader has to take, such as trying a test account first, is written as a step.
 - No praise, no "simply" and no "just".
 - Only the invented clubs Tidewater and Saltmarsh. Never the name of a real club, company or vendor. For the system somebody moves away from, say "your current system".
 - A note is for what somebody must not miss. More than one on a page is too many.
 
 ## Pictures
 
-They are taken from a running Harbor by a script, in light and dark, so that anybody can take them again when a screen changes.
+They are taken by a script from Harbor itself, in light and dark, for a wide screen and for a phone. Everybody in them is invented. When a screen changes, take them all again:
 
-1. Start Harbor with `./dev`, and copy the sign in link it prints.
-2. If you need a new picture, add a line to `SHOTS` in `site/shots/docs.mjs`: the page to open, what to press, and which part to show.
-3. Take it by its name:
+1. Start Harbor with `./dev` in the root of the repository, and leave it running.
+2. In `site`, run:
 
 ```sh
-HARBOR_LINK="http://127.0.0.1:4600/sign-in#..." node shots/docs.mjs freeze
+npm run pictures
 ```
 
-4. Put it on the page: `![What it shows](../images/freeze-light.webp)`. The dark one is found by itself.
+It starts a demo beside your Harbor and takes the pictures of the docs, of the front page and of the guide for moving. Then look at them. A screen that was renamed or moved is named by the command, and its old picture stays.
 
-Show the part the step is about, not the whole screen. The words in the brackets say what is on it, for somebody who cannot see it.
+To add one:
+
+1. Add a line to `SHOTS` in `site/shots/docs.mjs`: the page to open, what to press, and which part to show.
+2. Take it by its name, here from the public demo:
+
+```sh
+node shots/docs.mjs freeze
+```
+
+3. Put it on the page: `![What it shows](../images/freeze-wide-light.webp)`. The dark one and the one for a phone are found by themselves.
+
+Show the page the step is about, down to where the words beside it speak of, or only the box that opened. The words in the brackets say what is on it, for somebody who cannot see it.
 
 ## Drawings
 

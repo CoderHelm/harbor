@@ -28,6 +28,7 @@ use crate::{copy, db, demo};
 const NOW: &[&str] = &[
     "platform.api_key",
     "platform.audit_log",
+    "platform.emergency_use",
     "platform.group_rule",
     "platform.help_grant",
     "platform.outbox_event",
@@ -316,10 +317,10 @@ impl Teams {
             }
             Source::Invented => {
                 db::apply(&db::MIGRATIONS, into).await?;
-                // As far as this is concerned it is nobody's, so what it writes beside the database stays here.
+                // What it writes beside the database stays here.
                 let folder = std::env::temp_dir().join(format!("harbor-{}", asked.id));
-                let app =
-                    App { pool: into.clone(), files: Files::Folder(folder.clone()), work: Work::Caller, place: None, team: None, ..self.parts.main.clone() };
+                let team = Some(Arc::new(Team { invents: true, ..team.clone() }));
+                let app = App { pool: into.clone(), files: Files::Folder(folder.clone()), work: Work::Caller, place: None, team, ..self.parts.main.clone() };
                 let filled = Box::pin(demo::clubs(&app, INVENTED, false, false)).await;
                 tokio::fs::remove_dir_all(&folder).await.ok();
                 filled?;
@@ -359,6 +360,10 @@ impl Teams {
             }
         };
         db::apply(&db::MIGRATIONS, into).await?;
+        // Rows are put back without what their tables check, so a provider that was on would be on again.
+        sqlx::query("UPDATE billing.provider_account SET state = 'off', version = version + 1, updated_at = now() WHERE provider <> 'demo' AND state = 'on'")
+            .execute(into)
+            .await?;
         sqlx::query("ANALYZE").execute(into).await?;
         Ok(from)
     }

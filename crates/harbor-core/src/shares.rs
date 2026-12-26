@@ -261,6 +261,8 @@ pub(crate) struct Seen {
     pub covered: Vec<(String, String)>,
     /// Memberships that refused rows of price_changes.csv are about.
     pub priced: HashSet<String>,
+    /// Rows that could be read and are not loaded after all, by file.
+    pub dropped: Vec<(&'static str, Row)>,
 }
 
 pub fn payer_of(row: &Row) -> Option<Payer<'_>> {
@@ -527,7 +529,16 @@ fn judge(membership: &Row, rows: &[&Row], prices: &Prices, harbors: bool) -> Res
 }
 
 fn problem(severity: Severity, file: &str, row: Option<&Row>, column: Option<&str>, message: String) -> Problem {
-    Problem { severity, file: file.into(), line: row.map(|r| r.line), old_id: row.map(|r| r.id.clone()), column: column.map(Into::into), message }
+    Problem {
+        severity,
+        file: file.into(),
+        line: row.map(|r| r.line),
+        old_id: row.map(|r| r.id.clone()),
+        column: column.map(Into::into),
+        message,
+        kind: None,
+        value: None,
+    }
 }
 
 /// A membership that is not loaded because nobody can say who pays how much of it, or what was billed. Nobody bills it.
@@ -824,7 +835,7 @@ pub(crate) fn settle(
     }
     cover(&mut left, covered(files).chain(seen.covered.iter().map(|(membership, person)| (membership.as_str(), person.as_str()))));
     if !gone.is_empty() {
-        drop_with(files, &gone, known, &mut found);
+        drop_with(files, &gone, known, &mut found, &mut seen.dropped);
     }
     if let Some(f) = files.iter_mut().find(|f| f.spec.name == FILE) {
         f.rows.retain_mut(|r| {
@@ -834,6 +845,7 @@ pub(crate) fn settle(
                 return true;
             }
             found.push(problem(Severity::Refused, FILE, Some(&*r), Some("membership_id"), ALONE.into()));
+            seen.dropped.push((FILE, r.clone()));
             false
         });
     }
@@ -856,11 +868,17 @@ fn by_agreement(others: &[&Row]) -> bool {
 
 /// Takes these memberships out of the folder, and then every row that points at something taken out,
 /// file by file in loading order. What was loaded before can still be pointed at.
-fn drop_with(files: &mut [CheckedFile], memberships: &HashSet<&str>, known: &Known, found: &mut Vec<Problem>) {
+fn drop_with(files: &mut [CheckedFile], memberships: &HashSet<&str>, known: &Known, found: &mut Vec<Problem>, dropped: &mut Vec<(&'static str, Row)>) {
     let mut gone: HashMap<&'static str, HashSet<String>> = HashMap::from([("memberships", memberships.iter().map(|m| (*m).to_string()).collect())]);
     for f in files.iter_mut() {
         if f.spec.name == "memberships" {
-            f.rows.retain(|r| !memberships.contains(r.id.as_str()));
+            f.rows.retain(|r| {
+                let stays = !memberships.contains(r.id.as_str());
+                if !stays {
+                    dropped.push(("memberships", r.clone()));
+                }
+                stays
+            });
             continue;
         }
         if f.spec.name == FILE {
@@ -872,10 +890,19 @@ fn drop_with(files: &mut [CheckedFile], memberships: &HashSet<&str>, known: &Kno
                 let Kind::Ref(to) = c.kind else { return None };
                 let id = r.text(c.name)?;
                 let lost = gone.get(to).is_some_and(|g| g.contains(id)) && !known.get(to).is_some_and(|k| k.contains(id));
-                lost.then(|| (c.name, format!("{} points at \"{}\", which is not in {to}.csv or was refused there.", c.name, clip(id))))
+                lost.then(|| {
+                    (
+                        c.name,
+                        clip(id),
+                        format!("points at \"{}\", which is not in {to}.csv or was refused there.", clip(id)),
+                        format!("{} points at something that is not in {to}.csv or was refused there.", c.name),
+                    )
+                })
             });
-            let Some((column, message)) = lost else { return true };
-            found.push(problem(Severity::Refused, f.spec.name, Some(r), Some(column), message));
+            let Some((column, value, message, kind)) = lost else { return true };
+            let one = problem(Severity::Refused, f.spec.name, Some(r), Some(column), format!("{column} {message}"));
+            found.push(Problem { kind: Some(kind), value: Some(value), ..one });
+            dropped.push((f.spec.name, r.clone()));
             out.insert(r.id.clone());
             false
         });

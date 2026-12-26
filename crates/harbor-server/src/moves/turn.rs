@@ -722,7 +722,9 @@ fn bills(turn: &Turn) -> Result<()> {
 /// Say that the previous system bills none of these payers any more. Harbor charges nobody yet: first it compares an export made after this.
 #[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/off", operation_id = "sayBillingIsOff", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = AllOff, responses((status = 200, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn off(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<AllOff>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    for permission in caller.bills_a_club() {
+        caller.need(permission)?;
+    }
     caller.proved_person()?;
     let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/off"));
@@ -759,7 +761,9 @@ pub struct Confirm {
 /// Let Harbor charge these payers. Everything has to agree with an export made after the previous system was said to bill none of them.
 #[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/confirm", operation_id = "confirmOffBilling", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = Confirm, responses((status = 200, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<Confirm>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    for permission in caller.bills_a_club() {
+        caller.need(permission)?;
+    }
     caller.proved_person()?;
     let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/confirm"));
@@ -941,6 +945,29 @@ async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result
         });
     }
     out.retain(|u| u.amount_minor > 0);
+    // One that is paid by the year, or costs nothing just now, has no bill that fell due. What was billed for it has to be said all the same.
+    for u in joins::unsaid(db, club, Some(&payers.keys().copied().collect::<Vec<_>>())).await? {
+        if out.iter().any(|o| o.membership_id == u.membership_id) {
+            continue;
+        }
+        let Some((person_id, payer)) = payers.get(&u.membership_id).cloned() else { continue };
+        let reason = said.get(&due_key(u.membership_id, u.from)).cloned();
+        out.push(Unbilled {
+            membership_id: u.membership_id,
+            person_id,
+            payer,
+            plan: u.plan,
+            from: u.from,
+            to: u.to,
+            amount_minor: u.amount_minor,
+            parts: Vec::new(),
+            currency: u.currency,
+            gap: false,
+            there: None,
+            reason_by: reason.as_ref().and_then(|r| r.1.clone()),
+            reason: reason.map(|r| r.0),
+        });
+    }
     out.sort_by_key(|u| (u.reason.is_some(), u.payer.to_lowercase(), u.membership_id));
     Ok(out)
 }
@@ -966,7 +993,7 @@ fn due_key(membership: Uuid, from: NaiveDate) -> String {
 /// Bills that fell due around the switch, which neither system is known to have made.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/unbilled", operation_id = "listUnbilled", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, body = [Unbilled])))]
 pub async fn unbilled_now(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Json<Vec<Unbilled>>> {
-    let mut db = app.pool.acquire().await?;
+    let mut db = crate::db::one_moment(&app.pool).await?;
     let about = one(&mut db, &caller, "billing.read", id).await?;
     let at = turn(&mut db, id, at).await?;
     Ok(Json(if at.what == "classes" || at.rehearsal || !matches!(at.state.as_str(), "switched" | "closed") {
@@ -997,7 +1024,9 @@ pub async fn who_billed(
     headers: HeaderMap,
     body: Sent<WhoBilled>,
 ) -> Result<Answer> {
-    caller.need("billing.write")?;
+    for permission in caller.bills_a_club() {
+        caller.need(permission)?;
+    }
     caller.proved_person()?;
     let Json(body) = body?;
     let why = body.reason.trim();
@@ -1134,9 +1163,13 @@ pub struct ChangeBack {
 const CHANGES: &str = "SELECT c.id, c.turn_id, c.file, c.harbor_id, c.source_key, c.kind, c.person_id, p.first_name || ' ' || p.last_name AS person, c.before, c.after, c.state, c.actor ->> 'name' AS settled_by, c.version
     FROM platform.move_change c LEFT JOIN people.person p ON p.id = c.person_id WHERE c.move_id = $1";
 
-async fn changes_of(db: &mut PgConnection, move_id: Uuid, at: Uuid) -> Result<Vec<ChangeBack>> {
+/// What is owed on bills is about the money of a club, so it takes `billing.read`.
+async fn changes_of(db: &mut PgConnection, caller: &Caller, move_id: Uuid, at: Uuid) -> Result<Vec<ChangeBack>> {
     let sql = format!("{CHANGES} AND c.turn_id = $2 ORDER BY c.state <> 'open', lower(p.last_name), lower(p.first_name), c.person_id, c.file, c.id");
     let mut all: Vec<ChangeBack> = sqlx::query_as(crate::db::fixed(sql)).bind(move_id).bind(at).fetch_all(&mut *db).await?;
+    if caller.need("billing.read").is_err() {
+        all.retain(|c| c.file != handback::DEBTS);
+    }
     let values = all.iter().flat_map(|c| [&c.before, &c.after]).filter_map(Value::as_object).flat_map(|m| m.values());
     let ids: Vec<Uuid> = values.filter_map(|v| v.as_str()?.parse().ok()).collect();
     let names = classes::names(db, &ids).await?;
@@ -1146,13 +1179,13 @@ async fn changes_of(db: &mut PgConnection, move_id: Uuid, at: Uuid) -> Result<Ve
     Ok(all)
 }
 
-/// What changed in Harbor between the switch and going back.
+/// What changed in Harbor between the switch and going back. The bills somebody owes are left out without `billing.read`.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/changes", operation_id = "listChangesBack", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, body = [ChangeBack])))]
 pub async fn changes(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Json<Vec<ChangeBack>>> {
     let mut db = app.pool.acquire().await?;
     one(&mut db, &caller, "people.read", id).await?;
     turn(&mut db, id, at).await?;
-    Ok(Json(changes_of(&mut db, id, at).await?))
+    Ok(Json(changes_of(&mut db, &caller, id, at).await?))
 }
 
 fn shown(row: &Value, column: &str) -> String {
@@ -1200,7 +1233,7 @@ pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at))
         .await?
         .into_iter()
         .collect();
-    let mut all = changes_of(&mut db, id, at).await?;
+    let mut all = changes_of(&mut db, &caller, id, at).await?;
     // What stays owed to Harbor must not be typed in there as well.
     all.retain(|c| c.file != handback::DEBTS || c.state == "theirs");
     let rows = all.iter().flat_map(|c| {

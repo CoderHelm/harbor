@@ -107,14 +107,14 @@ function Deliveries({ source, feed }: { source: string; feed?: Feed }) {
 function Refusals({ move: m }: { move: Move }) {
   const q = useQuery({ queryKey: ["move", m.id, "refused"], queryFn: () => ask(api.GET("/v1/moves/{id}/refused", { params: { path: { id: m.id } } })) });
   const [about, setAbout] = useState<Refused>();
-  const say = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/reasons", { params: { path: { id: m.id } }, headers: key, body: { about: "refused", key: about!.key, reason } })), () => setAbout(undefined));
+  const say = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/reasons", { params: { path: { id: m.id } }, headers: key, body: { about: "refused", key: about!.key, rows: about!.rows, reason } })), () => setAbout(undefined));
   const nobody = m.steps.find((s) => s.key === "check")?.in_the_way.find((w) => w.step === "switch");
   return (
     <Section title="Refused rows">
       {nobody && <p><Problem>{nobody.message}</Problem> <Link className="link" to={viewOf(m.id, "switch")}>Go to Switch</Link></p>}
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.length ? <p className="quiet">{nobody ? "No other rows in the last complete import." : "None in the last complete import."}</p> : (
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.length ? <p className="quiet">{nobody ? "No other rows in the last complete import." : "None for this club in the last complete import."}</p> : (
         <List
-          headed label="Refused rows" first="What is wrong" rows={q.data} id={(r) => r.key} name={(r) => plainly(r.message)} sub={(r) => [`${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}`, columnOf(r.message)].filter(Boolean).join(", ")}
+          headed label="Refused rows" first="What is wrong" rows={q.data} id={(r) => `${r.file} ${r.key}`} name={(r) => plainly(r.message)} sub={(r) => [`${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}`, columnOf(r.message), r.everywhere > 0 && `${many(r.everywhere, "row")} without a club, so every club waits`].filter(Boolean).join(", ")}
           columns={[
             { name: "Rows", right: true, cell: (r) => count(r.rows) },
             { name: "Reason", phone: true, wraps: true, cell: (r) => (
@@ -128,8 +128,8 @@ function Refusals({ move: m }: { move: Move }) {
       )}
       {about && (
         <Why title={`Leave ${many(about.rows, "row")} out`} does="Leave out" busy={say.isPending} error={say.error} onClose={() => setAbout(undefined)} onSay={(r) => say.mutate(r)}>
-          <p>{plainly(about.message)}</p>
-          <p>If it can be corrected, correct it in your current system and export again. A reason is for what should stay out.</p>
+          <p>{plainly(about.message)}{about.values.length > 0 && ` Such as ${about.values.slice(0, 3).join(", ")}.`}</p>
+          <p>If it can be corrected, correct it in your current system and export again. A reason is for what should stay out. It counts for this club{about.everywhere > 0 && ", and for every club where a row names none"}.</p>
         </Why>
       )}
     </Section>

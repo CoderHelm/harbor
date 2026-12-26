@@ -17,10 +17,11 @@ use uuid::Uuid;
 use super::last_run;
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::accounts::{account_for, to_come};
 use crate::billing::invoices::reason;
 use crate::billing::ledger::PAYER;
 use crate::change::{Answer, audit, begin_change};
-use crate::db::fixed;
+use crate::db::{fixed, one_moment};
 use crate::error::{Error, Problem, Result};
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -119,15 +120,16 @@ struct Member {
     expired: bool,
     finished: bool,
     merchant_differs: bool,
+    /// The card is good at another club of the payer, which collects somewhere else.
+    not_here: bool,
     provider_on: bool,
 }
 
 const MEMBERS: &str = "SELECT m.id, m.account_id, w.method_id, w.rule, a.collect = 'invoice' AS invoice,
-    coalesce((SELECT bool_or(l.amount_minor > 0) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= $2)), false)
-      OR EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.membership_id = m.id AND b.amount_minor > 0 AND (b.ends_on IS NULL OR b.ends_on >= $2)) AS pays,
+    memberships.pays_from(m.id, $2) AS pays,
     -- one that runs out before the next run is no matter when the usual one can take over
     CASE WHEN x.proof = 'expiring' AND EXISTS (SELECT 1 FROM billing.payment_method u WHERE u.account_id = a.id AND u.id <> x.id AND u.is_default AND u.proof = 'matched' AND billing.usable(u, $2)) THEN 'matched' ELSE x.proof END AS proof, x.finished IS NOT NULL AS finished,
-    coalesce(x.expires_on < $2, false) AS expired, coalesce(x.merchant_account <> (v.settings ->> 'merchant_account'), false) AS merchant_differs, v.id IS NOT NULL AS provider_on
+    coalesce(x.expires_on < $2, false) AS expired, coalesce(x.merchant_account <> (v.settings ->> 'merchant_account'), false) AS merchant_differs, v.id IS NOT NULL AS provider_on, coalesce(billing.stored_elsewhere(x), false) AS not_here
   FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id CROSS JOIN LATERAL billing.pays_with(m.id) w
     LEFT JOIN billing.payment_method x ON x.id = w.method_id
     LEFT JOIN billing.provider_account v ON v.club_id = m.club_id AND v.state = 'on' AND v.provider = x.provider AND x.kind = ANY(v.kinds)
@@ -159,6 +161,7 @@ impl Member {
             Some("several_usual") => Some("several_usual"),
             Some("other_payer") => Some("other_payer"),
             _ if !self.provider_on => Some("no_provider"),
+            _ if self.not_here => Some("not_here"),
             _ if self.merchant_differs => Some("wrong_account"),
             _ if self.finished => Some("finished"),
             // It may have run out since it was looked up.
@@ -169,7 +172,7 @@ impl Member {
 }
 
 /// Problems that go away when the payer stores another card. For the others somebody has to decide.
-const NEEDS_ANOTHER: [&str; 6] = ["no_method", "expired", "finished", "expiring", "not_found", "not_for_subscriptions"];
+const NEEDS_ANOTHER: [&str; 7] = ["no_method", "not_here", "expired", "finished", "expiring", "not_found", "not_for_subscriptions"];
 
 /// The payers of a club who have to store a way to pay.
 pub(super) async fn need_another(db: &mut PgConnection, club: Uuid) -> Result<Vec<Uuid>> {
@@ -259,7 +262,10 @@ async fn look(db: &mut PgConnection, club: Uuid, payers: Option<&[Uuid]>) -> Res
     .fetch_all(&mut *db)
     .await?;
     found.extend(twice.into_iter().map(|(a, m)| Found::new("days_billed_twice", Some(a), Some(m))));
-    let accounts: HashSet<Uuid> = accounts.into_iter().collect();
+    let mut accounts: HashSet<Uuid> = accounts.into_iter().collect();
+    if payers.is_none() {
+        accounts.extend(to_come(db, club).await?.into_keys());
+    }
     found.retain(|f| f.account.is_none_or(|a| accounts.contains(&a)));
     // Rows of the last files that were not taken. Nobody can say what they would have changed.
     let refused: Vec<(String, i64, DateTime<Utc>)> = sqlx::query_as(
@@ -365,7 +371,7 @@ async fn of_turn(db: &mut PgConnection, club: Uuid, turn: Option<Uuid>) -> Resul
 #[utoipa::path(get, path = "/v1/clubs/{id}/moving/ready", operation_id = "readPaymentsReady", tag = "Moving payments", params(("id" = Uuid, Path), ReadyFind), responses((status = 200, body = PaymentsReady)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<ReadyFind>) -> Result<Json<PaymentsReady>> {
     caller.need_at("billing.read", id)?;
-    let mut db = app.pool.acquire().await?;
+    let mut db = one_moment(&app.pool).await?;
     let payers = of_turn(&mut db, id, q.turn).await?;
     Ok(Json(payments_ready(&mut db, id, payers.as_deref()).await?))
 }
@@ -396,13 +402,14 @@ pub struct OpenFind {
 #[utoipa::path(get, path = "/v1/clubs/{id}/moving/open", operation_id = "listOpenPayments", tag = "Moving payments", params(("id" = Uuid, Path), OpenFind), responses((status = 200, body = [Open])))]
 pub async fn open(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<OpenFind>) -> Result<Json<Vec<Open>>> {
     caller.need_at("billing.read", id)?;
-    let mut db = app.pool.acquire().await?;
+    let mut db = one_moment(&app.pool).await?;
     let payers = of_turn(&mut db, id, q.turn).await?;
     let (_, found) = look(&mut db, id, payers.as_deref()).await?;
     let taken = accepted(&mut db, id, payers.as_deref()).await?;
     let sql = format!("SELECT a.id, a.person_id, {PAYER} FROM billing.account a WHERE a.club_id = $1");
     let rows: Vec<(Uuid, Option<Uuid>, Option<String>)> = sqlx::query_as(fixed(sql)).bind(id).fetch_all(&mut *db).await?;
-    let names: HashMap<Uuid, (Option<Uuid>, Option<String>)> = rows.into_iter().map(|(a, p, n)| (a, (p, n))).collect();
+    let new = to_come(&mut db, id).await?.into_iter().map(|(a, c)| (a, (None, Some(c.name))));
+    let names: HashMap<Uuid, (Option<Uuid>, Option<String>)> = rows.into_iter().map(|(a, p, n)| (a, (p, n))).chain(new).collect();
     let plans: HashMap<Uuid, String> =
         sqlx::query_as("SELECT m.id, p.name FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE m.club_id = $1")
             .bind(id)
@@ -499,10 +506,15 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let (_, found) = look(tx, id, payers.as_deref()).await?;
     let actor = caller.actor();
     let part = (body.accept.len() > 1).then(Uuid::now_v7);
+    let new = to_come(tx, id).await?;
     for a in &body.accept {
         let Some(open) = found.iter().find(|f| key(f) == (a.account_id, a.membership_id, a.problem.clone())) else {
             return Err(Error::invalid("accept", "One of these is not on the list any more. Load it again."));
         };
+        // What is taken on about a company is kept with its account, so it needs one now.
+        if let Some(c) = a.account_id.and_then(|a| new.get(&a)) {
+            account_for(tx, (id, &c.currency), None, Some(c.company)).await?;
+        }
         let covers = if early && a.account_id.is_none() { "people" } else { "club" };
         sqlx::query(
             "INSERT INTO billing.switch_exception (id, club_id, account_id, membership_id, problem, note, accepted_by, said, covers, turn_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)

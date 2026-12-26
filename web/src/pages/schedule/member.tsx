@@ -15,6 +15,21 @@ import "../schedule.css";
 type Booking = Schemas["PersonBooking"];
 const states: Record<string, string> = { attended: "Came", no_show: "Did not come", cancelled: "Cancelled", booked: "Not checked in", waiting: "No place came free" };
 
+/** The next three, for the overview. */
+export function NextBookings({ person }: { person: string }) {
+  const q = useQuery({ queryKey: ["schedule", "person", person], queryFn: () => ask(api.GET("/v1/people/{id}/bookings", { params: { path: { id: person } } })) });
+  if (q.error) return <Section title="Next bookings"><Failed error={q.error} again={() => q.refetch()} /></Section>;
+  const next = q.data?.upcoming.slice(0, 3);
+  return (
+    <Section title="Next bookings" aside={<Link to={`/members/${person}/bookings`}>All bookings</Link>}>
+      {!next ? <Loading rows={2} /> : !next.length ? <p className="quiet">Nothing booked.</p> : <List label="Next bookings" first="Class" rows={next} id={(b) => b.id} name={(b) => b.name} to={(b) => `/schedule?day=${dayOf(b.starts_local)}&class=${b.session_id}`} sub={(b) => [b.instructor, b.space, b.club].filter(Boolean).join(", ")} columns={[
+        { name: "When", phone: true, cell: (b) => <>{longDay(dayOf(b.starts_local))}<small>{span(b)}</small></> },
+        { name: "Place", cell: (b) => (b.state === "waiting" ? `Number ${b.waitlist_position} on the waitlist` : b.spot ? `Spot ${b.spot}` : "Booked") },
+      ]} />}
+    </Section>
+  );
+}
+
 /** What a member has booked, what is left in their packs, and what they came to. */
 export function MemberBookings({ person }: { person: { id: string; first_name: string } }) {
   const q = useQuery({ queryKey: ["schedule", "person", person.id], queryFn: () => ask(api.GET("/v1/people/{id}/bookings", { params: { path: { id: person.id } } })) });
@@ -30,7 +45,10 @@ export function MemberBookings({ person }: { person: { id: string; first_name: s
   const when = (b: Booking) => <>{longDay(dayOf(b.starts_local))}<small>{span(b)}</small></>;
   const moment = (b: Booking) => <span className="on-phone">{longDay(dayOf(b.starts_local))}, {span(b)}</span>;
   const place = (b: Booking) => (b.state === "waiting" ? `Number ${b.waitlist_position} on the waitlist` : b.spot ? `Spot ${b.spot}` : "Booked");
-  const until = (b: Booking) => b.state !== "waiting" && !b.enrolment_id && `Free to cancel until ${clubMoment(b.free_until, clubs.find((c) => c.name === b.club)?.time_zone)}`;
+  const until = (b: Booking) => {
+    const zone = clubs.find((c) => c.name === b.club)?.time_zone;
+    return b.state !== "waiting" && !b.enrolment_id && zone && `Free to cancel until ${clubMoment(b.free_until, zone)}`;
+  };
   if (!upcoming.length && !past.length && !packs.length && !levels.length) return <><Empty title="Nothing booked yet" action={books && <Button onClick={() => setTiming(true)}>Book time with a coach</Button>}>To book {person.first_name} into a class, open it in the <Link className="link" to="/schedule">timetable</Link>.</Empty>{book}</>;
   return (
     <>

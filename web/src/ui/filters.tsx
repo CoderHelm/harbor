@@ -1,0 +1,122 @@
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { date } from "../format";
+import type { Find, Found } from "../lists";
+import { DateField } from "./date-field";
+import { Field, MoneyField } from "./field";
+import { Icon } from "./icon";
+import { PickerField } from "./picker";
+import { Pop } from "./pop";
+
+export type FilterField = { key: string; name: string } & (
+  | { kind: "choice"; options: { value: string; name: string }[] }
+  /** Chosen on the server, such as a club or a plan. */
+  | { kind: "pick"; find: Find }
+  | { kind: "number"; unit?: string }
+  | { kind: "money"; currency: string; say: (minor: number) => string }
+  | { kind: "day" }
+  | { kind: "yes" }
+);
+type Part = { key: string; op: string; value: string };
+const parse = (where: string): Part => { const [key = "", op = "", ...rest] = where.split(":"); return { key, op, value: rest.join(":") }; };
+const make = (key: string, op: string, value: string) => `${key}:${op}:${value}`;
+const values = (v: string) => v.split(",").filter(Boolean).map((x) => decodeURIComponent(x));
+const packed = (v: string[]) => v.map((x) => x.replaceAll("%", "%25").replaceAll(",", "%2C")).join(",");
+/** The names of what conditions hold, asked for once. */
+const known = new Map<string, string>();
+
+function says(f: FilterField, its: Part[]): string {
+  const one = its[0]!;
+  if (one.op === "empty") return one.value === "yes" ? "none" : "any";
+  if (f.kind === "yes") return one.value;
+  if (f.kind === "choice" || f.kind === "pick") {
+    const names = values(one.value).map((v) => (f.kind === "choice" ? f.options.find((o) => o.value === v)?.name : known.get(`${f.key}:${v}`)) ?? "\u2026");
+    return `${one.op === "none" ? "not " : ""}${names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(" or ")}`;
+  }
+  const said = (v: string) => (f.kind === "money" ? f.say(Number(v)) : f.kind === "day" ? date(v) : `${v}${f.unit ? ` ${f.unit}` : ""}`);
+  const low = its.find((p) => p.op === "over" || p.op === "from"), high = its.find((p) => p.op === "under" || p.op === "to");
+  return [low && `${f.kind === "day" ? "from" : "over"} ${said(low.value)}`, high && `${f.kind === "day" ? "to" : "under"} ${said(high.value)}`].filter(Boolean).join(", ");
+}
+
+/** The conditions of a list, each a word that can be changed or taken away, and a button to add one. Values of one field are "or", fields together are "and". */
+export function Conditions({ fields, value, onChange }: { fields: FilterField[]; value: string[]; onChange: (where: string[]) => void }) {
+  const [open, setOpen] = useState<string>();
+  const add = useRef<HTMLButtonElement>(null);
+  const parts = value.map(parse), used = [...new Set(parts.map((p) => p.key))].flatMap((k) => fields.find((f) => f.key === k) ?? []);
+  const set = (key: string, next: string[]) => {
+    // A condition that is changed keeps its place.
+    const at = value.findIndex((v) => parse(v).key === key), rest = value.filter((v) => parse(v).key !== key);
+    onChange(at < 0 ? [...rest, ...next] : [...rest.slice(0, at), ...next, ...rest.slice(at)]);
+  };
+  const back = () => { setOpen(undefined); add.current?.focus(); };
+  return (
+    <div className="conditions" role="group" aria-label="Filters">
+      {used.map((f) => <Word key={f.key} field={f} its={parts.filter((p) => p.key === f.key)} open={open === f.key} onOpen={(o) => setOpen(o ? f.key : undefined)} onSet={(next) => set(f.key, next)} />)}
+      <button type="button" ref={add} className="button plain" aria-haspopup="dialog" aria-expanded={open?.startsWith("+") ?? false} onClick={() => setOpen(open?.startsWith("+") ? undefined : "+")}><Icon name="filter" size={16} />Filter</button>
+      {open?.startsWith("+") && (
+        <Pop at={add} className="filter-of" role="dialog" aria-label="Add a filter" onClose={() => setOpen(undefined)} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); back(); } }}>
+          {open === "+" ? <Names fields={fields.filter((f) => !used.includes(f))} onChoose={(k) => setOpen(`+${k}`)} />
+            : <Editor key={open} field={fields.find((f) => `+${f.key}` === open)!} its={[]} onDone={(next) => { set(open.slice(1), next); back(); }} />}
+        </Pop>
+      )}
+      {used.length > 0 && <button type="button" className="link" onClick={() => { onChange(value.filter((v) => !fields.some((f) => f.key === parse(v).key))); add.current?.focus(); }}>Clear filters</button>}
+    </div>
+  );
+}
+
+function Names({ fields, onChoose }: { fields: FilterField[]; onChoose: (key: string) => void }) {
+  return (
+    <ul className="fields" onKeyDown={(e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!by) return; e.preventDefault(); const all = [...e.currentTarget.querySelectorAll("button")]; all[(all.indexOf(document.activeElement as HTMLButtonElement) + by + all.length) % all.length]?.focus(); }}>
+      {fields.map((f, n) => <li key={f.key}><button type="button" ref={(e) => { if (n === 0 && !document.activeElement?.closest(".fields")) e?.focus(); }} onClick={() => onChoose(f.key)}>{f.name}</button></li>)}
+    </ul>
+  );
+}
+
+function Word({ field, its, open, onOpen, onSet }: { field: FilterField; its: Part[]; open: boolean; onOpen: (open: boolean) => void; onSet: (next: string[]) => void }) {
+  const at = useRef<HTMLSpanElement>(null), button = useRef<HTMLButtonElement>(null);
+  const [, draw] = useState(0);
+  const missing = field.kind === "pick" ? values(its[0]!.value).filter((v) => !known.has(`${field.key}:${v}`)) : [];
+  useEffect(() => {
+    if (field.kind !== "pick" || !missing.length) return;
+    let gone = false;
+    field.find.get({ search: "", ids: missing.slice(0, 50) }).then((f) => { for (const m of missing) known.set(`${field.key}:${m}`, f.rows.find((r) => r.id === m)?.name ?? "No longer there"); if (!gone) draw((n) => n + 1); }, () => undefined);
+    return () => { gone = true; };
+  }, [missing.join()]);
+  return (
+    <span className="word" ref={at}>
+      <button type="button" ref={button} aria-haspopup="dialog" aria-expanded={open} onClick={() => onOpen(!open)}><span>{field.name}</span> <b>{says(field, its)}</b></button>
+      <button type="button" className="off" aria-label={`Remove ${field.name}`} onClick={() => onSet([])}><Icon name="close" size={14} /></button>
+      {open && <Pop at={at} className="filter-of" role="dialog" aria-label={field.name} onClose={() => onOpen(false)} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onOpen(false); button.current?.focus(); } }}><Editor field={field} its={its} onDone={(next) => { onSet(next); onOpen(false); button.current?.focus(); }} /></Pop>}
+    </span>
+  );
+}
+
+function Editor({ field: f, its, onDone }: { field: FilterField; its: Part[]; onDone: (next: string[]) => void }) {
+  const one = its[0];
+  const [ids, setIds] = useState(one && ["any", "none"].includes(one.op) ? values(one.value) : []);
+  const [not, setNot] = useState(one?.op === "none");
+  const [low, setLow] = useState(its.find((p) => p.op === "over" || p.op === "from")?.value ?? "");
+  const [high, setHigh] = useState(its.find((p) => p.op === "under" || p.op === "to")?.value ?? "");
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => form.current?.querySelector<HTMLElement>("input, .picker")?.focus(), []);
+  const day = f.kind === "day", several = f.kind === "choice" || f.kind === "pick";
+  const keep = (rows: Found[]) => { for (const r of rows) known.set(`${f.key}:${r.id}`, r.name); };
+  const done = () => onDone(several ? (ids.length ? [make(f.key, not ? "none" : "any", packed(ids))] : []) : [...(low ? [make(f.key, day ? "from" : "over", low)] : []), ...(high ? [make(f.key, day ? "to" : "under", high)] : [])]);
+  if (f.kind === "yes") return <ul className="fields">{["yes", "no"].map((v) => <li key={v}><button type="button" onClick={() => onDone([make(f.key, "is", v)])}>{v === "yes" ? "Yes" : "No"}</button></li>)}</ul>;
+  const digits = (v: string) => v.replace(/\D/g, "");
+  let inside: ReactNode;
+  if (f.kind === "choice") inside = <ul className="ticks">{f.options.map((o) => <li key={o.value}><label><input type="checkbox" checked={ids.includes(o.value)} onChange={() => setIds(ids.includes(o.value) ? ids.filter((x) => x !== o.value) : [...ids, o.value])} />{o.name}</label></li>)}</ul>;
+  else if (f.kind === "pick") inside = <PickerField label={f.name} quiet many find={f.find} value={ids} onChange={(next, rows) => { keep(rows); setIds(next); }} />;
+  else if (f.kind === "money") inside = <div className="two"><MoneyField label="Over" currency={f.currency} value={low ? Number(low) : null} onChange={(v) => setLow(v === null ? "" : String(v))} /><MoneyField label="Under" currency={f.currency} value={high ? Number(high) : null} onChange={(v) => setHigh(v === null ? "" : String(v))} /></div>;
+  else if (day) inside = <div className="two"><DateField label="From" value={low || null} onChange={(v) => setLow(v ?? "")} /><DateField label="To" value={high || null} onChange={(v) => setHigh(v ?? "")} /></div>;
+  else inside = <div className="two"><Field label="Over" inputMode="numeric" value={low} onChange={(e) => setLow(digits(e.target.value))} /><Field label="Under" inputMode="numeric" value={high} onChange={(e) => setHigh(digits(e.target.value))} /></div>;
+  return (
+    <form ref={form} onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); done(); }}>
+      <b>{f.name}</b>
+      {inside}
+      <footer>
+        {several && <label className="all-but"><input type="checkbox" checked={not} onChange={(e) => setNot(e.target.checked)} />All but these</label>}
+        <button type="submit" className="button main small">Show</button>
+      </footer>
+    </form>
+  );
+}

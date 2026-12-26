@@ -35,7 +35,7 @@ Open **Settings**, then **Move data**, and drop the files. They are read, and no
 
 Harbor guesses what each file holds and what each column is, from its heading. Beside every column are the first values found in it, so a wrong guess is easy to see.
 
-![Matching a file: each column of the export with its first values, and what Harbor thinks it is](images/match-light.webp)
+![Matching a file: each column of the export with its first values, and what Harbor thinks it is](images/match-wide-light.webp)
 
 - Put right what is wrong. Choose **Not brought over** for a column you do not need.
 - A file you do not want at all is set to **Do not bring over**.
@@ -61,7 +61,7 @@ Press **Load**. You can close the page while it works. If the check or the load 
 
 When it is done, Harbor compares what it holds with your files, row by row, and adds up the money by club and currency on both sides.
 
-![An import after loading: every row accounted for, and the money of each club in the files and in Harbor](images/proof-light.webp)
+![An import after loading: every row accounted for, and the money of each club in the files and in Harbor](images/proof-wide-light.webp)
 
 If anything is missing, this page says exactly what.
 
@@ -69,7 +69,7 @@ If anything is missing, this page says exactly what.
 
 A plan is sold at a published price and nothing else. So that you can sell on your first morning, the load writes a draft price for each plan at each club that has members and no published price.
 
-Open **Plans**, **Prices**, **Prices for new members**, or follow the link on the page of the import. For each plan you see
+Open **Products**, **Prices**, **New members**, or follow the link on the page of the import. For each plan you see
 
 - the price, and where it comes from. It is what at least two of the last five people to join in the last 180 days pay, or else what most members pay
 - how many members pay something else, and by how much.

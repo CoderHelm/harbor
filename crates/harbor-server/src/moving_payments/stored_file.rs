@@ -10,6 +10,7 @@ use axum::extract::{Path, Query, State};
 use harbor_core::paying::{Joined, Match, Payer, join, read_output};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sqlx::Connection;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -26,7 +27,9 @@ pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[utoipa::path(get, path = "/v1/clubs/{id}/moving/to-send.csv", operation_id = "downloadCardsToMove", tag = "Moving payments", params(("id" = Uuid, Path)),
     responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn to_send(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<axum::response::Response> {
-    caller.need_at("billing.write", id)?;
+    for permission in caller.bills_a_club() {
+        caller.need_at(permission, id)?;
+    }
     let rows: Vec<(String, String, String, String, String, String, String)> = sqlx::query_as(
         "SELECT a.id::text, coalesce((SELECT min(source_key) FROM platform.import_record WHERE file = 'payment_methods' AND target_id = m.id), m.id::text), coalesce(m.payer_ref, ''), m.token_ref, m.kind, coalesce(m.last_four, ''),
            coalesce(m.expires_on::text, '')
@@ -85,7 +88,9 @@ pub struct FileRead {
 #[utoipa::path(post, path = "/v1/clubs/{id}/moving/stored-file", operation_id = "readStoredFile", tag = "Moving payments", params(("id" = Uuid, Path), Reading), request_body(content = String, content_type = "text/csv"),
     responses((status = 200, body = FileRead), (status = 422, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, q: Asked, body: Bytes) -> Result<Json<FileRead>> {
-    caller.need_at("billing.write", id)?;
+    for permission in caller.bills_a_club() {
+        caller.need_at(permission, id)?;
+    }
     let Query(q) = q.map_err(|e| Error::invalid("provider", e.body_text()))?;
     if q.save {
         caller.proved_person()?;
@@ -183,14 +188,25 @@ fn label(j: &Joined<Uuid>) -> String {
 /// Puts the provider's reference in the place of the one it replaces, so that a membership that
 /// names it keeps doing so. False when somebody else has it.
 async fn store(tx: &mut sqlx::PgConnection, account: Uuid, provider: &str, j: &Joined<Uuid>) -> Result<bool> {
-    let holder: Option<(Uuid, Uuid)> = sqlx::query_as("SELECT id, account_id FROM billing.payment_method WHERE provider = $1 AND token_ref = $2")
+    let mut saving = Connection::begin(&mut *tx).await?;
+    match put(&mut saving, account, provider, j).await {
+        Ok(()) => saving.commit().await?,
+        Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => {
+            saving.rollback().await?;
+            return Ok(false);
+        }
+        Err(e) => return Err(e.into()),
+    }
+    Ok(true)
+}
+
+async fn put(tx: &mut sqlx::PgConnection, account: Uuid, provider: &str, j: &Joined<Uuid>) -> sqlx::Result<()> {
+    let holder: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.payment_method WHERE provider = $1 AND token_ref = $2 AND account_id = $3")
         .bind(provider)
         .bind(&j.row.token)
+        .bind(account)
         .fetch_optional(&mut *tx)
         .await?;
-    if holder.is_some_and(|h| h.1 != account) {
-        return Ok(false);
-    }
     // The one that was sent along, or the only one it could be.
     let old: Vec<Uuid> = sqlx::query_scalar(
         "SELECT m.id FROM billing.payment_method m WHERE m.account_id = $1 AND m.ended_at IS NULL AND m.proof IS DISTINCT FROM 'matched' AND (m.id::text = $2
@@ -215,7 +231,7 @@ async fn store(tx: &mut sqlx::PgConnection, account: Uuid, provider: &str, j: &J
     };
     let payer_ref = Some(&j.row.payer_ref).filter(|p| !p.is_empty());
     let merchant = Some(&j.row.account).filter(|a| !a.is_empty());
-    match holder.map(|h| h.0).or(old) {
+    match holder.or(old) {
         Some(method) => {
             sqlx::query(
                 "UPDATE billing.payment_method SET provider = $2, token_ref = $3, payer_ref = coalesce($4, payer_ref), label = coalesce(nullif($5, ''), label), last_four = coalesce($6, last_four), expires_on = coalesce($7, expires_on),
@@ -251,5 +267,5 @@ async fn store(tx: &mut sqlx::PgConnection, account: Uuid, provider: &str, j: &J
             .await?;
         }
     }
-    Ok(true)
+    Ok(())
 }

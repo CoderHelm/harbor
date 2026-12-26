@@ -102,7 +102,7 @@ async fn sample(db: &mut PgConnection, move_id: Uuid, only: Option<Uuid>) -> Res
              jsonb_build_array('Contact', (SELECT string_agg(coalesce(value, concat_ws(', ', line1, city)), '; ' ORDER BY kind, id) FROM people.person_contact WHERE person_id = p.id AND ended_at IS NULL)),
              jsonb_build_array('Family', (SELECT string_agg(o.first_name || ' ' || o.last_name, '; ' ORDER BY o.birth_date, o.id) FROM people.household_member h JOIN people.household_member x USING (household_id)
                JOIN people.person o ON o.id = x.person_id WHERE h.person_id = p.id AND x.person_id <> p.id AND h.left_on IS NULL AND x.left_on IS NULL)),
-             jsonb_build_array('Memberships', (SELECT string_agg(c.name || ', ' || s.state || ', from ' || s.starts_on || coalesce(' to ' || s.ends_on, '') || ', ' || '[' || coalesce((SELECT sum(amount_minor) FROM memberships.membership_price_line WHERE membership_id = s.id AND ends_on IS NULL), 0) || ' ' || a.currency || '] ' || c.billing_cadence
+             jsonb_build_array('Memberships', (SELECT string_agg(c.name || ', ' || s.state || ', from ' || s.starts_on || coalesce(' to ' || s.ends_on, '') || ', ' || '[' || coalesce((SELECT x.amount_minor FROM memberships.price_on(s.id, platform.today(m.club_id)) x), 0) || ' ' || a.currency || '] ' || c.billing_cadence
                  || coalesce((SELECT ', paid by ' || string_agg(w.name, ' and ' ORDER BY w.own DESC, w.sorted_by) FROM platform.who_pays(m.club_id) w WHERE w.membership_id = s.id AND (w.ends_on IS NULL OR w.ends_on >= platform.today(m.club_id)) HAVING bool_or(w.person_id IS DISTINCT FROM p.id)), ''), '; ' ORDER BY s.starts_on, s.id)
                FROM memberships.membership s JOIN catalog.plan c ON c.id = s.plan_id JOIN billing.account a ON a.id = s.account_id
                WHERE s.club_id = m.club_id AND (a.person_id = p.id OR EXISTS (SELECT 1 FROM billing.split x JOIN billing.account xa ON xa.id = x.account_id WHERE x.membership_id = s.id AND xa.person_id = p.id)
@@ -174,12 +174,21 @@ fn seen(facts: &[Fact]) -> String {
     hex::encode(&Sha256::digest(text)[..12])
 }
 
-/// The members staff compare by eye, with what Harbor holds on each.
+/// What somebody owes and pays with is left out for whoever may not see it.
+fn shown(caller: &Caller, mut member: SampleMember) -> SampleMember {
+    if caller.need("accounts.read").is_err() {
+        member.facts.retain(|f| !matches!(f.label.as_str(), "Owes" | "Pays with"));
+        member.why.retain(|w| !matches!(w.as_str(), "Owes money" | "Has a credit"));
+    }
+    member
+}
+
+/// The members staff compare by eye, with what Harbor holds on each. What they owe and pay with takes `accounts.read`.
 #[utoipa::path(get, path = "/v1/moves/{id}/sample", operation_id = "readSample", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = [SampleMember])))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<SampleMember>>> {
     let mut db = app.pool.acquire().await?;
     one(&mut db, &caller, "people.read", id).await?;
-    Ok(Json(sample(&mut db, id, None).await?))
+    Ok(Json(sample(&mut db, id, None).await?.into_iter().map(|m| shown(&caller, m)).collect()))
 }
 
 /// Pick the members to compare: two of every awkward kind, then others up to the number chosen.
@@ -224,7 +233,8 @@ pub async fn pick(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
             .await?;
     }
     noted(tx, &caller.actor(), "move.sample_picked", id, None, None, Some(json!({ "people": picked.len() }))).await?;
-    let answer = Answer::new(StatusCode::OK, 1, &sample(tx, id, None).await?)?;
+    let all: Vec<_> = sample(tx, id, None).await?.into_iter().map(|m| shown(&caller, m)).collect();
+    let answer = Answer::new(StatusCode::OK, 1, &all)?;
     change.finish(&app, answer).await
 }
 
@@ -268,6 +278,6 @@ pub async fn mark(State(app): State<App>, caller: Caller, Path((id, person)): Pa
         .await?;
     noted(tx, &caller.actor(), "move.looked", id, Some(person), None, Some(json!({ "state": body.state }))).await?;
     let now = sample(tx, id, Some(person)).await?.pop().ok_or_else(missing)?;
-    let answer = Answer::new(StatusCode::OK, now.version, &now)?;
+    let answer = Answer::new(StatusCode::OK, now.version, &shown(&caller, now))?;
     change.finish(&app, answer).await
 }

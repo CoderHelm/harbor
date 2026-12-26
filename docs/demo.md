@@ -42,7 +42,18 @@ The same can be done in the CloudFormation console with `Demo` set to `on`, and 
 
 ## What visitors can and cannot do
 
-They come in as the invented general manager, and can become a club manager, someone at the front desk or a coach to see what each role shows. They can do what those can, except these:
+A visitor chooses a role on the first page and can change it at any time in the bar at the top. Each role is one invented person with a sign-in of their own, so what a visitor does stands in **Activity** under that name.
+
+| Role | In the address | Person | Clubs |
+| --- | --- | --- | --- |
+| Administrator | `?as=administrator` | Grace Lin | All |
+| Regional manager | `?as=regional-manager` | Nora Whitfield | Harbour, Lakeside and North Shore |
+| Club manager | `?as=club-manager` | Maya Lund | Harbour |
+| Front desk | `?as=front-desk` | Jo Ek | Harbour |
+| Coach | `?as=coach` | Priya Santoro | Harbour |
+| Billing | `?as=billing` | Ines Duarte | All |
+
+They can do what that person can, except these:
 
 - Change who comes in. Users, roles, sign-in, API keys and updates can be looked at. Harbor refuses every change to them, and so does the database of the copy.
 - Sign in as anyone who is not invented.
@@ -77,7 +88,7 @@ AWS prices for `us-east-1`, read in December 2026. Taxes and free tiers are left
 | [Firewall](https://aws.amazon.com/waf/pricing/): $5 and four rules at $1. AWS changes this price in February 2027 | $9.00 |
 | [Route 53 zone](https://aws.amazon.com/route53/pricing/), which you may already have | $0.50 |
 | [The database's password](https://aws.amazon.com/secrets-manager/pricing/) in Secrets Manager | $0.40 |
-| [Seven alarms](https://aws.amazon.com/cloudwatch/pricing/). The first ten in an account are free | $0.70 |
+| [30 alarms](https://aws.amazon.com/cloudwatch/pricing/), which look at 36 numbers for $0.10 each. The first ten in an account are free | $3.60 |
 
 On top come the database, at [$0.12 for each unit and hour](https://aws.amazon.com/rds/aurora/pricing/) it is awake and $0.10 for each GB it stores, and what visitors use of [Lambda](https://aws.amazon.com/lambda/pricing/) and [CloudFront](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/). Set a budget with an alert.
 

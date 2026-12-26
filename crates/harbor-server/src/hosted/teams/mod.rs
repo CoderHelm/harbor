@@ -56,6 +56,14 @@ pub struct Team {
     /// The name of its database, and of the only user that can enter it.
     database: String,
     sign_in: Install,
+    /// Only while Harbor fills a new database with invented people, before the team has it.
+    invents: bool,
+}
+
+impl Team {
+    pub(crate) fn invents(&self) -> bool {
+        self.invents
+    }
 }
 
 pub type Later<T> = Pin<Box<dyn Future<Output = anyhow::Result<T>> + Send>>;
@@ -215,7 +223,7 @@ impl Teams {
         let Some(database) = row.database else { return Ok(None) };
         let origin = self.parts.base.of(&row.address);
         let sign_in = row.sign_in.map(|s| s.0).unwrap_or_default();
-        Ok(Some(Arc::new(Team { id: row.id, name: row.name, address: row.address, origin, database, sign_in })))
+        Ok(Some(Arc::new(Team { id: row.id, name: row.name, address: row.address, origin, database, sign_in, invents: false })))
     }
 
     /// Harbor for one team: its database, its files, its sign-in, its secrets.
@@ -266,7 +274,10 @@ impl Teams {
         // A function put to sleep between requests cannot close its connections, so the database does.
         let quiet = if self.parts.jobs { "20min" } else { "60s" };
         let options = self.parts.login.options(self.main(), &team.database).await?;
-        Ok(options.options([("statement_timeout", format!("{seconds}s")), ("idle_session_timeout", quiet.into())]).application_name("harbor"))
+        Ok(options
+            .options([("statement_timeout", format!("{seconds}s")), ("idle_session_timeout", quiet.into())])
+            .options(crate::db::FOR_LISTS)
+            .application_name("harbor"))
     }
 
     /// Writes down who can go to this team, so that the front door can show it to them. Kept as hashes.
@@ -312,6 +323,7 @@ fn checked(options: sqlx::postgres::PgPoolOptions, database: &str) -> sqlx::post
             let database = first.clone();
             Box::pin(async move {
                 if is_its_own(connection, &database).await? {
+                    crate::zones::take_newer(connection).await;
                     return Ok(());
                 }
                 tracing::error!(alarm = "wrong_database", "a connection led to the wrong database and was closed");

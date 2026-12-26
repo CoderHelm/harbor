@@ -3,10 +3,9 @@ import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { clock, count, date, dayOf, local, many, moment, money, today } from "../format";
 import { useAddress } from "./content/data";
-import { Addresses } from "./settings/email";
 import { moneyDetail, moneyWords } from "./billing/words";
 import { detail, done } from "./settings/words";
-import { Empty, Failed, Loading, More, Page } from "../ui";
+import { Addresses, Empty, Failed, Loading, More, Page } from "../ui";
 import { scheduleWords } from "./schedule/words";
 
 type AuditEntry = Schemas["AuditEntry"];
@@ -23,6 +22,8 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "note.added": return "Wrote a note about";
     case "session.started": return "Signed in";
     case "import.started": return "Sent files to move in";
+    case "import.same_membership": return `Said that memberships ${after.number} and ${after.other} are the same one`;
+    case "import.membership_allowed": return after.other ? `Let in membership ${after.number}, a second one beside ${after.other}` : `Let in membership ${after.number}, which Harbor charges for`;
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "import.balance_entered": return `Entered a balance by hand that did not come in: ${owing(after)}`;
     case "import.balance_left_out": return `Left out a balance that did not come in: ${owing(after)}`;
@@ -60,10 +61,13 @@ function sentence(e: AuditEntry, own?: boolean) {
       const said = done(e) ?? moneyWords(e, own);
       if (said) return said;
       const words = scheduleWords(e.action, after, (e.before ?? {}) as Record<string, unknown>, !!e.person_id && !own);
-      return words ? words[0]!.toUpperCase() + words.slice(1) : typeof after.title === "string" ? after.title : e.action;
+      return words ? words[0]!.toUpperCase() + words.slice(1) : typeof after.title === "string" ? after.title : plainly(e.action);
     }
   }
 }
+
+/** An action nobody has written words for yet: "machine.code_made" reads "Machine code made". */
+const plainly = (action: string) => { const words = action.replace(/[._]/g, " "); return words[0]!.toUpperCase() + words.slice(1); };
 
 /** What a change to a membership said it would do. */
 const says = (after: unknown) => (after && typeof after === "object" && "says" in after && typeof after.says === "string" ? after.says : undefined);

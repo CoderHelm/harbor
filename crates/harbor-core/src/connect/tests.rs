@@ -4,6 +4,11 @@ use chrono::TimeZone;
 
 use super::sql::FUNCTIONS;
 use super::*;
+use crate::zone::Zone;
+
+fn zone(name: &str) -> Zone {
+    name.parse().unwrap()
+}
 
 const DESK: &str = r#"
 version = 1
@@ -263,7 +268,7 @@ fn a_clock_can_be_in_the_row() {
 
 #[test]
 fn an_hour_that_comes_twice_or_never_is_still_a_time() {
-    let new_york = Some(chrono_tz::America::New_York);
+    let new_york = Some(zone("America/New_York"));
     let at = |t| moment(t, new_york).unwrap().to_rfc3339();
     assert_eq!(at("2030-11-03 01:30:00"), "2030-11-03T05:30:00+00:00");
     assert_eq!(at("2030-03-10 02:30:00"), "2030-03-10T07:30:00+00:00");
@@ -322,18 +327,18 @@ fn a_first_recipe_is_proposed_and_can_be_read() {
         ),
         found("wiring", &[("k", "text"), ("v", "text")], &[&["a", "b"]]),
     ];
-    let text = propose("front-desk", Engine::Postgres, chrono_tz::America::New_York, &tables).unwrap();
+    let text = propose("front-desk", Engine::Postgres, zone("America/New_York"), &tables).unwrap();
     let r = Recipe::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     assert_eq!(r.files.len(), 1, "{text}");
     let pull = &r.files[0];
     assert_eq!((pull.name.as_str(), pull.spec.is_none()), ("Members", true));
-    assert_eq!(pull.clocks["Birth Date"], Clock::Zone(chrono_tz::UTC));
+    assert_eq!(pull.clocks["Birth Date"], Clock::Zone(zone("UTC")));
     assert!(text.contains("# Not used: Shoe"), "{text}");
     let matching = r.matching.as_ref().unwrap();
     assert_eq!((matching.tables[0].name.as_str(), matching.tables[0].subject), ("Members.csv", crate::bring::Subject::People));
     let mut shape = Shape::new(pull, &headings(&["Member Number", "First Name", "Last Name", "Birth Date"])).unwrap();
     assert_eq!(shape.row(&cells(&["1", "Ada", "Moss", "1980-02-03 05:00:00"])).unwrap(), ["1", "Ada", "Moss", "1980-02-03"]);
-    assert!(propose("front-desk", Engine::Postgres, chrono_tz::UTC, &tables[1..]).is_none());
+    assert!(propose("front-desk", Engine::Postgres, zone("UTC"), &tables[1..]).is_none());
 }
 
 #[test]

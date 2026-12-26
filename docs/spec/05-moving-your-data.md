@@ -186,6 +186,17 @@ At the end, reconcile counts every one of them.
 - A row is recognized by the source name, the file and the old id. A fingerprint of its content says whether it changed.
 - A balance is a ledger transaction against an opening balance account. A changed balance posts the difference, because ledger lines are never edited.
 
+### Nobody is billed twice
+
+At a club that Harbor bills, a file cannot make days billable again:
+
+- The last billed day of a membership never goes back. Harbor knows the latest one from what it billed, what the old system's bills say and what earlier files said. A row with an earlier day, or with none, is refused. When days were given back, a person gives the member a credit in Harbor.
+- A new membership that costs something needs its last billed day, or `never` when nobody was billed for it yet.
+- A new membership that costs something waits until a person who signed in says that Harbor charges for it. The import lists each with its name and price.
+- When it covers somebody on the same plan and the same days as one with another number, both numbers are shown. The person says whether it is the same membership, which then takes the new number, or a second one. Two children on one bill are two people.
+
+Who charges a club is changed by a person and never by a load. The one exception is a club where nobody has said it yet and Harbor has nothing to charge: its old system goes on until the switch, and the import says so. Before Harbor may charge anybody there, every paid membership it holds without a last billed day is listed by name, and a person says who billed it and up to when.
+
 ## Commands
 
 | Command | What it does |

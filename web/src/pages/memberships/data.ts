@@ -1,8 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import api, { ask, once, type Schemas, sure } from "../../api";
+import api, { ask, onceFor, type Schemas, sure } from "../../api";
 import { date, every, money } from "../../format";
-import { toast } from "../../ui";
 
 export type Held = Schemas["HeldMembership"];
 export type Entry = Schemas["MembershipEntry"];
@@ -27,29 +26,19 @@ export const seen = (id: string, version: number) => ({ path: { id }, header: { 
 /** Everything that shows people or memberships is read again. */
 export function useFresh() {
   const client = useQueryClient();
-  return () => { for (const key of ["person", "people", "held", "family", "timeline", "coming", "audit", "overview", "increases", "companies", "preview", "plans-for-sale"]) void client.invalidateQueries({ queryKey: [key] }); };
+  return () => { for (const key of ["person", "people", "held", "family", "timeline", "coming", "audit", "overview", "increases", "companies", "preview", "list", "plans-for-sale"]) void client.invalidateQueries({ queryKey: [key] }); };
 }
 
 export function useUndo() {
   const fresh = useFresh();
   return async (entry: { id: string; version: number }) => {
-    await sure(() => api.POST("/v1/membership-changes/{id}/undo", { params: seen(entry.id, entry.version), headers: once() }));
+    await sure(() => api.POST("/v1/membership-changes/{id}/undo", { params: seen(entry.id, entry.version), headers: onceFor(entry.id, entry.version) }));
     fresh();
   };
 }
 
-/** Takes back a planned change from a list, and says so. */
-export function useTakeBack() {
-  const undo = useUndo();
-  return async (e: Entry) => {
-    try {
-      await undo({ id: e.id, version: e.version! });
-      toast(`${e.title} on ${date(e.on)} will not happen.`);
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "That could not be undone.");
-    }
-  };
-}
+/** What a change is called. Somebody who cancels is leaving. */
+export const nameOf = (e: { kind: string; title: string }) => ({ cancel: "Leaving", buy_out: "Leaving early" })[e.kind] ?? e.title;
 
 /** What was typed last, once it has been still for a moment. */
 export function useSettled<T>(value: T, wait = 250): T {
@@ -64,3 +53,6 @@ export const atFirst = (p: PlanPrice, cadence: string) => p.at_first.map((f) => 
 export const holds = (r: { from: string; to?: string | null }, day: string) => r.from <= day && (!r.to || r.to >= day);
 export const covered = (m: Held) => m.people.filter((p) => holds(p, m.today < m.starts_on ? m.starts_on : m.today));
 export const list = new Intl.ListFormat(undefined, { type: "conjunction" });
+
+/** What it takes to take a planned change back: the same as to make it. */
+export const rightToUndo = (kind: string) => (["freeze", "unfreeze"].includes(kind) ? "memberships.sell" : "memberships.write");

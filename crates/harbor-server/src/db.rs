@@ -12,11 +12,26 @@ use uuid::Uuid;
 pub static MIGRATIONS: Migrator = sqlx::migrate!();
 
 pub fn options(connections: u32) -> PgPoolOptions {
-    // Long enough for a database that was asleep to wake.
-    PgPoolOptions::new().max_connections(connections).acquire_timeout(std::time::Duration::from_secs(25)).before_acquire(|_, about| {
-        let young = young_enough(&about);
-        Box::pin(async move { Ok(young) })
-    })
+    PgPoolOptions::new()
+        .max_connections(connections)
+        .acquire_timeout(patience(std::env::var("HARBOR_PATIENCE").ok().as_deref()))
+        .before_acquire(|_, about| {
+            let young = young_enough(&about);
+            Box::pin(async move { Ok(young) })
+        })
+        // A database may have newer time zones than this program, after an update was taken back.
+        .after_connect(|db, _| {
+            Box::pin(async move {
+                crate::zones::take_newer(db).await;
+                Ok(())
+            })
+        })
+}
+
+/// How long to wait for a connection. The default is long enough for a database that was asleep to wake.
+/// Where it never sleeps, the pages wait a few seconds and then say that Harbor is busy.
+fn patience(seconds: Option<&str>) -> std::time::Duration {
+    std::time::Duration::from_secs(seconds.and_then(|s| s.parse().ok()).filter(|s| (1..=25).contains(s)).unwrap_or(25))
 }
 
 /// When a statement was last found to be older than a change of the database.
@@ -31,13 +46,32 @@ pub(crate) fn old_plan(e: &sqlx::Error) -> bool {
     old
 }
 
+/// Two transactions waited for each other, and the database ended this one. Nothing of it was written.
+pub(crate) fn gave_way(e: &sqlx::Error) -> bool {
+    e.as_database_error().is_some_and(|d| d.code().as_deref() == Some("40P01"))
+}
+
 /// Whether a connection was made after that. One that was not is closed, and a new one takes its place.
 pub(crate) fn young_enough(about: &PoolConnectionMetadata) -> bool {
     CHANGED.read().unwrap_or_else(PoisonError::into_inner).is_none_or(|at| about.age < at.elapsed())
 }
 
+/// How long one question of a function on AWS may take, by its `HARBOR_ROLE`. A request for a page ends after 29 seconds, and
+/// without this the database would go on with its question long after nobody waits for the answer.
+pub fn within(role: &str, options: PgConnectOptions) -> PgConnectOptions {
+    let options = options.options(FOR_LISTS);
+    match role {
+        // Imports, exports, billing runs and the regular work, changes of the database, and what looks after copies and teams.
+        "worker" | "migrate" | "keeper" | "operator" => options,
+        _ => options.options([("statement_timeout", "25s")]),
+    }
+}
+
+/// For questions over a great many rows. They are too short to be worth compiling, and a sort of 100,000 rows should not go to the disk.
+pub const FOR_LISTS: [(&str, &str); 2] = [("jit", "off"), ("work_mem", "16MB")];
+
 pub async fn connect(options: PgConnectOptions, connections: u32) -> anyhow::Result<PgPool> {
-    self::options(connections).connect_with(options.application_name("harbor")).await.context("could not connect to the database")
+    self::options(connections).connect_with(options.options(FOR_LISTS).application_name("harbor")).await.context("could not connect to the database")
 }
 
 pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
@@ -49,6 +83,7 @@ pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
 pub(crate) async fn apply(changes: &Migrator, pool: &PgPool) -> anyhow::Result<()> {
     let mut changes = Migrator::with_migrations(changes.iter().cloned().collect());
     changes.set_ignore_missing(true).run(pool).await.context("the database changes could not be applied")?;
+    crate::zones::settle(pool).await.context("the time zones could not be brought into the database")?;
     // The database charges none of them until they are read, and the daily work reads them as well.
     if let Err(e) = crate::billing::failures::read_earlier(pool).await {
         tracing::error!(error = %e, "the earlier payments that failed could not be read");
@@ -68,7 +103,12 @@ pub async fn grant(pool: &PgPool) -> anyhow::Result<()> {
 /// From here on this transaction waits at most ten seconds for what somebody else holds, and then
 /// refuses. A request on AWS ends after half a minute, so without this nobody would hear why.
 pub(crate) async fn not_long(tx: &mut sqlx::PgConnection) -> sqlx::Result<()> {
-    sqlx::query("SET LOCAL lock_timeout = '10s'").execute(tx).await.map(drop)
+    at_most(tx, std::time::Duration::from_secs(10)).await
+}
+
+/// The same with another wait.
+pub(crate) async fn at_most(tx: &mut sqlx::PgConnection, wait: std::time::Duration) -> sqlx::Result<()> {
+    sqlx::query("SELECT set_config('lock_timeout', $1, true)").bind(format!("{}ms", wait.as_millis())).execute(tx).await.map(drop)
 }
 
 /// The same for another user, such as the one that belongs to one team. The name comes from this program.
@@ -80,6 +120,13 @@ pub(crate) async fn grant_to(pool: &PgPool, user: &str) -> anyhow::Result<()> {
 /// The day it is at a club, by its own clock. Without one it is the earliest day at any club.
 pub async fn today(db: &mut PgConnection, club: Option<Uuid>) -> sqlx::Result<NaiveDate> {
     sqlx::query_scalar("SELECT platform.today($1)").bind(club).fetch_one(db).await
+}
+
+/// What is read in it is from one moment, however many reads it takes and whatever others change meanwhile.
+pub async fn one_moment(pool: &PgPool) -> sqlx::Result<sqlx::PgTransaction<'static>> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    Ok(tx)
 }
 
 /// The advisory lock that keeps two loads from one source apart.
@@ -105,6 +152,23 @@ pub(crate) fn fixed(sql: String) -> sqlx::AssertSqlSafe<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wait_for_a_connection_ends_before_the_request_does() {
+        for (said, seconds) in [(None, 25), (Some("4"), 4), (Some(""), 25), (Some("0"), 25), (Some("90"), 25), (Some("soon"), 25)] {
+            assert_eq!(patience(said).as_secs(), seconds, "{said:?}");
+        }
+    }
+
+    #[test]
+    fn no_function_has_its_questions_compiled() {
+        for role in ["api", "worker", "migrate", "keeper", "operator"] {
+            let asked = within(role, PgConnectOptions::new().options([("idle_session_timeout", "60s")]));
+            let said = asked.get_options().unwrap_or_default();
+            assert!(said.contains("jit=off") && said.contains("idle_session_timeout=60s"), "{role}: {said}");
+            assert_eq!(said.contains("statement_timeout=25s"), role == "api", "{role}: {said}");
+        }
+    }
 
     #[test]
     fn no_change_can_stop_halfway() {

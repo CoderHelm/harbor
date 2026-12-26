@@ -5,11 +5,12 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{World, dispute, paid, world};
+use billing_help::{THE_PAYMENT, World, dispute, month, paid, payer_first, world};
+use chrono::{DateTime, Duration, Utc};
 use common::app;
-use harbor::billing::provider::{About, Outcome, Payout, PayoutLine, RefundOutcome};
-use harbor::billing::{self, debts};
-use serde_json::json;
+use harbor::billing::provider::{About, NOT_COLLECTED, Outcome, Payout, PayoutLine, RefundOutcome};
+use harbor::billing::{self, debts, failures, matching};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -23,7 +24,7 @@ fn no(payment: Uuid, code: &str) -> About {
 
 fn returned(payment: Uuid, code: &str) -> About {
     let About::Dispute { payment_ref, provider_ref, amount_minor, reason, .. } = dispute(payment, PRICE, "lost") else { unreachable!() };
-    About::Dispute { payment_ref, provider_ref, amount_minor, state: "lost".into(), reason, code: Some(code.into()) }
+    About::Dispute { payment_ref, provider_ref, amount_minor, state: "lost".into(), reason, code: Some(code.into()), answer_by: None }
 }
 
 /// Lets days go by for every open debt, and does the daily work twice.
@@ -31,7 +32,7 @@ async fn pass(w: &World, days: i32) {
     sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
     sqlx::query("UPDATE billing.payment SET tried_on = tried_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
     for _ in 0..2 {
-        debts::daily(&w.app, w.club).await.unwrap();
+        debts::daily(&crate::common::program(&w.app).await, w.club).await.unwrap();
     }
 }
 
@@ -319,7 +320,7 @@ async fn what_waits_for_an_earlier_failure_to_be_read_goes_on_by_itself(pool: Pg
 
     // One of them cannot be read. The other is, and its bill is charged without anybody doing anything.
     harbor::db::migrate(&w.pool).await.unwrap();
-    harbor::billing::daily(&w.app).await;
+    harbor::billing::daily(&crate::common::program(&w.app).await).await;
     assert_eq!((tries(&w, 0).await, tries(&w, 1).await), (2, 1));
     w.notice(paid(w.last(0).await.0, PRICE), "paid").await;
     assert_eq!((w.owes(0).await, items().await[0].0.as_str()), (0, "paid"));
@@ -335,7 +336,7 @@ async fn what_waits_for_an_earlier_failure_to_be_read_goes_on_by_itself(pool: Pg
 
     // Once it can be read, it goes on by itself as well.
     sqlx::raw_sql("DROP TRIGGER cannot ON billing.payment_failure").execute(&w.pool).await.unwrap();
-    harbor::billing::daily(&w.app).await;
+    harbor::billing::daily(&crate::common::program(&w.app).await).await;
     assert_eq!(tries(&w, 1).await, 2);
     w.notice(paid(w.last(1).await.0, PRICE), "paid too").await;
     assert_eq!((w.owes(1).await, tries(&w, 1).await), (0, 2), "each month is charged once");
@@ -354,7 +355,7 @@ async fn a_debit_that_was_sent_again_twice_before_an_update_is_not_sent_after_it
     assert_eq!(tries(&w, 0).await, 3);
     as_before(&w).await;
     // The daily work reads it as well, for what the earlier version wrote while the database was changed.
-    harbor::billing::daily(&w.app).await;
+    harbor::billing::daily(&crate::common::program(&w.app).await).await;
     pass(&w, 14).await;
     assert_eq!((tries(&w, 0).await, staff_charge(&w, 0).await), (3, StatusCode::CONFLICT));
     w.sound().await;
@@ -384,8 +385,103 @@ async fn nothing_is_charged_by_itself_from_the_moment_a_payment_is_questioned(po
         pass(&w, 0).await;
         pass(&w, 3).await;
         assert_eq!(tries(&w, 0).await, if state == "won" { 2 } else { 1 }, "{state}");
+        // Whoever is held back until a person decides is counted once, in every place that counts them.
+        let held = usize::from(state != "won");
+        let (one, clubs, page) =
+            (w.get(&format!("/v1/billing?club_id={}", w.club)).await, w.get("/v1/billing/clubs").await, w.get("/v1/billing/clubs/page").await);
+        let at = |all: &Value, id: &str| all.as_array().unwrap().iter().find(|c| c[id] == json!(w.club)).unwrap()["needs_person"].clone();
+        let list = w.get(&format!("/v1/billing/debts?club_id={}&filter=person", w.club)).await["debts"].as_array().unwrap().len();
+        assert_eq!((&one["needs_person"], at(&clubs, "club_id"), at(&page["rows"], "id"), list), (&json!(held), json!(held), json!(held), held), "{state}");
         w.sound().await;
     }
+}
+
+/// A dispute that can be answered until `days` from now, if the provider says so.
+fn until(payment: Uuid, state: &str, days: Option<i64>) -> About {
+    let About::Dispute { payment_ref, provider_ref, amount_minor, state, reason, code, .. } = dispute(payment, PRICE, state) else { unreachable!() };
+    About::Dispute { payment_ref, provider_ref, amount_minor, state, reason, code, answer_by: days.map(in_days) }
+}
+
+/// Whole seconds, as providers write it.
+fn in_days(days: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp((Utc::now() + Duration::days(days)).timestamp(), 0).unwrap()
+}
+
+/// Until when a payment can be answered, whether the bank waits for it, and how many must be answered soon.
+async fn answer(w: &World, payment: Uuid) -> (Option<i64>, bool, i64) {
+    let list = w.get(&format!("/v1/billing/failures?payment_id={payment}")).await;
+    let days = list[0]["answer_by"].as_str().map(|t| (t.parse::<DateTime<Utc>>().unwrap() - Utc::now() + Duration::hours(1)).num_days());
+    let soon = w.get(&format!("/v1/billing?club_id={}", w.club)).await["answer_soon"].as_i64().unwrap();
+    assert_eq!(w.get("/v1/billing/clubs").await[0]["answer_soon"], soon);
+    (days, list[0]["to_answer"].as_bool().unwrap(), soon)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_last_day_to_answer_a_dispute_is_shown_and_counted_when_it_is_near(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    let payment = w.last(0).await.0;
+    // What came, and what is known after it.
+    for (n, (state, days, known)) in [
+        ("open", Some(9), (Some(9), true, 0)),
+        ("open", None, (Some(9), true, 0)),
+        ("open", Some(2), (Some(2), true, 1)),
+        ("open", Some(12), (Some(12), true, 0)),
+        ("open", Some(1), (Some(1), true, 1)),
+        ("lost", None, (None, false, 0)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(w.notice(until(payment, state, days), &format!("{n}")).await, StatusCode::OK);
+        assert_eq!(answer(&w, payment).await, known, "{n}");
+    }
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_hourly_work_reads_the_last_day_to_answer_a_dispute(pool: PgPool) {
+    let w = no_answer(pool, 2).await;
+    let provider = w.provider().await.0;
+    for (n, days) in [(0, Some(2)), (1, None)] {
+        let payment = w.last(n).await.0;
+        assert_eq!(w.notice(paid(payment, PRICE), &format!("paid {n}")).await, StatusCode::OK);
+        let mut about = serde_json::to_value(until(payment, "open", days)).unwrap();
+        // An earlier version kept notices without the day.
+        if days.is_none() {
+            about.as_object_mut().unwrap().values_mut().next().unwrap().as_object_mut().unwrap().remove("answer_by").unwrap();
+        }
+        sqlx::query("INSERT INTO billing.provider_notice (provider_account_id, notice_id, kind, outcome, about) VALUES ($1, $2, 'test', 'waiting', $3)")
+            .bind(provider)
+            .bind(format!("left {n}"))
+            .bind(about)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+    billing::daily(&crate::common::program(&w.app).await).await;
+    assert_eq!(answer(&w, w.last(0).await.0).await, (Some(2), true, 1));
+    assert_eq!(answer(&w, w.last(1).await.0).await, (None, true, 1));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_day_of_a_question_holds_for_the_dispute_that_follows_unless_it_is_over(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    w.billed().await;
+    for (n, asked, known) in [(0, 2, Some(2)), (1, -1, None)] {
+        let payment = w.last(n).await.0;
+        let ask =
+            |days: i64| About::Warned { payment_ref: format!("demo_{}", payment.simple()), kind: "inquiry".into(), code: None, answer_by: Some(in_days(days)) };
+        assert_eq!(w.notice(ask(8), &format!("asked {n}")).await, StatusCode::OK);
+        assert_eq!(answer(&w, payment).await.0, Some(8));
+        assert_eq!(w.notice(ask(asked), &format!("changed {n}")).await, StatusCode::OK);
+        assert_eq!(w.text("SELECT action FROM platform.audit_log WHERE action = 'payment.questioned' AND $1::uuid IS NOT NULL").await.len(), n + 1);
+        assert_eq!(w.notice(until(payment, "open", None), &format!("disputed {n}")).await, StatusCode::OK);
+        let (day, waits, _) = answer(&w, payment).await;
+        assert_eq!((day, waits), (known, true));
+    }
+    w.sound().await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -553,11 +649,11 @@ async fn a_debit_that_hangs_is_shown_once_and_charged_once(pool: PgPool) {
     let w = waiting(pool, 1, "bank").await;
     let payment = w.last(0).await.0;
     let look = async || w.get(&format!("/v1/payments/{payment}")).await["look"].as_str().map(String::from);
-    harbor::billing::daily(&w.app).await;
+    harbor::billing::daily(&crate::common::program(&w.app).await).await;
     assert_eq!(look().await, None);
     sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '11 days'").execute(&w.pool).await.unwrap();
     for _ in 0..2 {
-        harbor::billing::daily(&w.app).await;
+        harbor::billing::daily(&crate::common::program(&w.app).await).await;
     }
     assert!(look().await.unwrap().contains("longer than usual"));
     assert_eq!((tries(&w, 0).await, w.last(0).await.1.as_str()), (1, "pending"));
@@ -601,7 +697,7 @@ async fn a_run_stops_when_the_trouble_is_not_the_members(pool: PgPool) {
     for (name, behaves, least) in [("quiet", "timeout", 5), ("same", "stolen", 10)] {
         let w = billing_help::club(app(pool.clone()), name, &[behaves; 40]).await;
         let run = w.started().await;
-        harbor::billing::runs::bill(&w.app, run, None).await.unwrap();
+        harbor::billing::runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap();
         let paused = w.get(&format!("/v1/billing/runs/{run}")).await;
         assert_eq!((paused["state"].as_str(), paused["failure"].is_string()), (Some("paused"), true), "{name}: {paused}");
         let first = w.number(made).await;
@@ -610,7 +706,7 @@ async fn a_run_stops_when_the_trouble_is_not_the_members(pool: PgPool) {
         let on = json!({ "action": "resume" });
         let on = billing_help::send(&w.desk, "POST", &format!("/v1/billing/runs/{run}"), on, paused["version"].as_i64()).await;
         assert_eq!((on.status, on.body["failure"].is_null()), (StatusCode::OK, true), "{}", on.body);
-        harbor::billing::runs::bill(&w.app, run, None).await.unwrap();
+        harbor::billing::runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap();
         assert!(w.number(made).await > first, "{name}");
         let twice = "SELECT count(*) - count(DISTINCT account_id) FROM billing.payment WHERE club_id = $1";
         assert_eq!(w.number(twice).await, 0, "{name}: nobody is charged twice");
@@ -706,6 +802,188 @@ async fn one_try_a_day_also_holds_for_the_release_before_this_one(pool: PgPool) 
     assert_eq!(older_release_saves(&w, "staff").await, Some(None), "a person decides for themselves");
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_daily_work_takes_the_payer_before_a_payment_that_hangs(pool: PgPool) {
+    let w = waiting(pool, 1, "bank").await;
+    let payment = w.last(0).await.0;
+    sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '11 days'").execute(&w.pool).await.unwrap();
+    payer_first(&w.pool, w.accounts[0], THE_PAYMENT, payment, failures::daily(&crate::common::program(&w.app).await, w.club)).await.unwrap();
+    assert!(w.get(&format!("/v1/payments/{payment}")).await["look"].as_str().unwrap().contains("longer than usual"));
+    assert_eq!(w.number("SELECT count(*) FROM platform.outbox_event WHERE type = 'payment.pending_long' AND $1::uuid IS NOT NULL").await, 1);
+
+    // The answer came while the work waited, so nothing hangs any more.
+    sqlx::query("UPDATE billing.payment SET hangs_since = NULL").execute(&w.pool).await.unwrap();
+    let now_paid = "UPDATE billing.payment SET state = 'paid', taken_minor = amount_minor, settled_at = now() WHERE id = $1";
+    payer_first(&w.pool, w.accounts[0], now_paid, payment, failures::daily(&crate::common::program(&w.app).await, w.club)).await.unwrap();
+    assert_eq!(w.get(&format!("/v1/payments/{payment}")).await["look"], json!(null));
+    assert_eq!(w.number("SELECT count(*) FROM platform.outbox_event WHERE type = 'payment.pending_long' AND $1::uuid IS NOT NULL").await, 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_daily_work_takes_the_payer_before_a_refund_nobody_knows_of(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    let payment = w.last(0).await.0;
+    w.done("POST", &format!("/v1/payments/{payment}/refunds"), json!({ "reason": "Moved away" })).await;
+    sqlx::query("UPDATE billing.refund SET state = 'unknown', provider_ref = NULL, settled_at = NULL, created_at = created_at - interval '3 days'")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    payer_first(&w.pool, w.accounts[0], THE_PAYMENT, payment, failures::daily(&crate::common::program(&w.app).await, w.club)).await.unwrap();
+    assert!(w.get(&format!("/v1/payments/{payment}")).await["look"].as_str().unwrap().contains("whether a refund went out"));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_earlier_failure_is_read_later_when_its_payer_is_held(pool: PgPool) {
+    let w = waiting(pool, 2, "card").await;
+    for n in 0..2 {
+        assert_eq!(w.notice(no(w.last(n).await.0, "12 raw:51"), &format!("no {n}")).await, StatusCode::OK);
+    }
+    as_before(&w).await;
+    let written = "SELECT count(*) FROM billing.payment_failure WHERE $1::uuid IS NOT NULL";
+    let mut tx = w.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(w.accounts[0]).execute(&mut *tx).await.unwrap();
+    let update = harbor::db::migrate(&w.pool);
+    tokio::time::timeout(std::time::Duration::from_secs(20), update).await.expect("the update waits for nobody").unwrap();
+    assert_eq!(w.number(written).await, 1);
+    tx.commit().await.unwrap();
+    harbor::billing::daily(&crate::common::program(&w.app).await).await;
+    assert_eq!(w.number(written).await, 2);
+}
+
+/// The step that begins the list of what is not read, while the release before it goes on writing.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nothing_falls_between_an_update_and_the_release_before_it(pool: PgPool) {
+    let w = waiting(pool, 4, "card").await;
+    let step = include_str!("../migrations/0088_what_was_never_told.sql");
+    let step = &step[step.find("CREATE TABLE billing.unread (").unwrap()..];
+    let before = "DROP TABLE billing.unread CASCADE; DROP FUNCTION billing.to_read CASCADE; DROP FUNCTION billing.mend_unread";
+    sqlx::raw_sql(before).execute(&w.pool).await.unwrap();
+    let refused = "UPDATE billing.payment SET state = 'declined', decline_code = '12 raw:51', settled_at = now() WHERE id = $1";
+    let disputed = "INSERT INTO billing.dispute (id, payment_id, provider_ref, amount_minor, counted_minor, state) SELECT gen_random_uuid(), id, id::text, amount_minor, 0, 'open' FROM billing.payment WHERE id = $1";
+    let mut payments = vec![];
+    for n in 0..4 {
+        payments.push(w.last(n).await.0);
+    }
+    let somebody_waits = async || {
+        for n in 0.. {
+            if lock_waits(&w.pool).await > 0 {
+                break;
+            }
+            assert!(n < 200, "nobody waited");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+
+    // One is saved before, two are written and not saved when the step begins, and one comes before the step is saved.
+    sqlx::query(refused).bind(payments[0]).execute(&w.pool).await.unwrap();
+    let mut older = w.pool.begin().await.unwrap();
+    sqlx::query(refused).bind(payments[1]).execute(&mut *older).await.unwrap();
+    sqlx::query(disputed).bind(payments[2]).execute(&mut *older).await.unwrap();
+    let mut update = w.pool.begin().await.unwrap();
+    let saved = async {
+        somebody_waits().await;
+        older.commit().await.unwrap();
+    };
+    tokio::join!(sqlx::raw_sql(step).execute(&mut *update), saved).0.unwrap();
+    let saved = async {
+        somebody_waits().await;
+        update.commit().await.unwrap();
+    };
+    tokio::join!(sqlx::query(disputed).bind(payments[3]).execute(&w.pool), saved).0.unwrap();
+    payments.sort();
+    let listed = async || sqlx::query_scalar::<_, Uuid>("SELECT payment_id FROM billing.unread_failure ORDER BY 1").fetch_all(&w.pool).await.unwrap();
+    assert_eq!(listed().await, payments);
+
+    // The look goes through all of them, however few it takes at a time.
+    sqlx::query("DELETE FROM billing.unread").execute(&w.pool).await.unwrap();
+    let (mut after, mut found) = (Uuid::nil(), vec![]);
+    loop {
+        let (upto, missing): (Option<Uuid>, Vec<Uuid>) =
+            sqlx::query_as("SELECT upto, missing FROM billing.mend_unread($1, 1)").bind(after).fetch_one(&w.pool).await.unwrap();
+        found.extend(missing);
+        let Some(upto) = upto else { break };
+        after = upto;
+    }
+    assert_eq!((found, listed().await), (payments.clone(), payments));
+}
+
+/// One payout of these lines, each with its kind, its reference and its amount.
+fn payout(lines: &[(&str, String, i64)]) -> About {
+    let lines: Vec<PayoutLine> = lines
+        .iter()
+        .enumerate()
+        .map(|(n, (kind, provider_ref, gross_minor))| PayoutLine {
+            line_ref: n.to_string(),
+            kind: (*kind).into(),
+            provider_ref: Some(provider_ref.clone()),
+            payment_ref: None,
+            gross_minor: *gross_minor,
+            fee_minor: 0,
+        })
+        .collect();
+    let net_minor = lines.iter().map(|l| l.gross_minor).sum();
+    About::Payouts(vec![Payout { provider_ref: "po_1".into(), arrived_on: month().0, net_minor, currency: "USD".into(), lines }])
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payout_takes_its_payers_in_the_order_everybody_does(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    w.billed().await;
+    let mut payers = vec![];
+    for (n, account) in w.accounts.iter().enumerate() {
+        payers.push((*account, w.last(n).await.2.unwrap()));
+    }
+    payers.sort();
+    let [(first, _), (second, _)] = &payers[..] else { unreachable!() };
+    let lines: Vec<_> = payers.iter().rev().map(|(_, r)| ("dispute", format!("{NOT_COLLECTED}{r}"), -PRICE)).collect();
+    let the_other = "SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE NOWAIT";
+    assert_eq!(payer_first(&w.pool, *first, the_other, *second, w.notice(payout(&lines), "payout")).await, StatusCode::OK);
+    assert_eq!(w.number("SELECT count(*) FROM billing.dispute WHERE $1::uuid IS NOT NULL").await, 2);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_line_of_a_payout_that_waits_is_taken_after_its_payer(pool: PgPool) {
+    let w = waiting(pool, 1, "bank").await;
+    let payment = w.last(0).await.0;
+    let provider_ref = format!("demo_{}", payment.simple());
+    sqlx::query("UPDATE billing.payment SET provider_ref = $1").bind(&provider_ref).execute(&w.pool).await.unwrap();
+    assert_eq!(w.notice(payout(&[("payment", provider_ref, PRICE)]), "payout").await, StatusCode::OK);
+    let line: Uuid = sqlx::query_scalar("SELECT id FROM billing.payout_line WHERE problem = 'not_paid_here'").fetch_one(&w.pool).await.unwrap();
+    let the_line = "SELECT 1 FROM billing.payout_line WHERE id = $1 FOR UPDATE NOWAIT";
+    payer_first(&w.pool, w.accounts[0], the_line, line, matching::ask_payouts(&crate::common::program(&w.app).await, w.club)).await.unwrap();
+    assert_eq!(w.notice(paid(payment, PRICE), "paid").await, StatusCode::OK);
+    assert_eq!(w.get(&format!("/v1/billing/matching?club_id={}", w.club)).await["problems"], json!([]));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_dispute_about_an_old_payment_takes_the_payer_first(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let old: Uuid = sqlx::query_scalar(
+        "INSERT INTO billing.old_payment (id, account_id, paid_on, kind, cause, result, amount_minor, provider, payment_ref)
+         VALUES (gen_random_uuid(), $1, current_date - 30, 'card', 'recurring', 'paid', $2, 'demo', 'old_1') RETURNING id",
+    )
+    .bind(w.accounts[0])
+    .bind(PRICE)
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    let about = About::Dispute {
+        payment_ref: "old_1".into(),
+        provider_ref: "dp_old".into(),
+        amount_minor: PRICE,
+        state: "open".into(),
+        reason: None,
+        code: None,
+        answer_by: None,
+    };
+    let the_old_one = "SELECT 1 FROM billing.old_payment WHERE id = $1 FOR UPDATE NOWAIT";
+    assert_eq!(payer_first(&w.pool, w.accounts[0], the_old_one, old, w.notice(about, "disputed")).await, StatusCode::OK);
+    assert_eq!(w.text("SELECT d.state FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1").await, ["open"]);
+}
+
 /// What can be heard of a payment before it is known to be paid.
 fn news(payment: Uuid, what: &str, by_our_name: bool) -> About {
     let provider_ref = format!("demo_{}", payment.simple());
@@ -719,10 +997,11 @@ fn news(payment: Uuid, what: &str, by_our_name: bool) -> About {
             state: "open".into(),
             reason: None,
             code: Some("capture_failed".into()),
+            answer_by: None,
         },
         _ => {
-            let About::Dispute { provider_ref, amount_minor, state, reason, code, .. } = dispute(payment, PRICE, "open") else { unreachable!() };
-            About::Dispute { payment_ref, provider_ref, amount_minor, state, reason, code }
+            let About::Dispute { provider_ref, amount_minor, state, reason, code, answer_by, .. } = dispute(payment, PRICE, "open") else { unreachable!() };
+            About::Dispute { payment_ref, provider_ref, amount_minor, state, reason, code, answer_by }
         }
     }
 }
@@ -832,17 +1111,33 @@ async fn the_daily_work_hears_what_was_left_waiting_and_counts_it_once(pool: PgP
     // This one is not paid, so it goes on waiting.
     let open = w.last(3).await.0;
     assert_eq!(w.notice(news(open, "disputed", false), "early").await, StatusCode::OK);
+    // This one names only the dispute it goes on with.
+    let dispute_ref = format!("dp_{}", w.last(1).await.0.simple());
+    let won = About::Dispute {
+        payment_ref: dispute_ref.clone(),
+        provider_ref: dispute_ref,
+        amount_minor: PRICE,
+        state: "won".into(),
+        reason: None,
+        code: None,
+        answer_by: None,
+    };
+    sqlx::query(keep).bind(provider).bind("won").bind(serde_json::to_value(won).unwrap()).execute(&w.pool).await.unwrap();
     // An earlier system took this one, and may have settled it since. A person decides.
     let theirs = w.last(4).await.0;
     assert_eq!(w.notice(paid(theirs, PRICE), "theirs").await, StatusCode::OK);
     sqlx::query("UPDATE billing.payment SET cause = 'history' WHERE id = $1").bind(theirs).execute(&w.pool).await.unwrap();
     let about = serde_json::to_value(news(theirs, "disputed", false)).unwrap();
     sqlx::query(keep).bind(provider).bind("of theirs").bind(about).execute(&w.pool).await.unwrap();
-    tokio::join!(billing::daily(&w.app), billing::daily(&w.app));
-    billing::daily(&w.app).await;
+    tokio::join!(async { billing::daily(&crate::common::program(&w.app).await).await }, async { billing::daily(&crate::common::program(&w.app).await).await });
+    billing::daily(&crate::common::program(&w.app).await).await;
     for (n, what) in NEWS.into_iter().enumerate() {
         assert_eq!(not_heard(&w, w.last(n).await.0, what).await, None);
     }
+    assert_eq!(
+        w.text("SELECT d.state FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1 ORDER BY 1").await,
+        ["open", "won"]
+    );
     assert_eq!(w.number("SELECT sum(counted_minor)::bigint FROM billing.dispute WHERE $1::uuid IS NOT NULL").await, 2 * PRICE);
     assert_eq!(
         w.text("SELECT notice_id FROM billing.provider_notice WHERE outcome = 'waiting' AND $1::uuid IS NOT NULL ORDER BY 1").await,
@@ -887,5 +1182,16 @@ async fn a_debit_that_was_not_collected_is_not_paid_because_it_had_been_allowed(
         assert_eq!(w.last(n).await.1, "paid");
     }
     assert_eq!(w.number("SELECT count(*) FROM billing.payment WHERE look IS NOT NULL AND club_id = $1").await, 2);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payout_that_says_not_collected_first_is_heard_once_the_payment_is_known(pool: PgPool) {
+    let w = no_answer(pool, 1).await;
+    let payment = w.last(0).await.0;
+    let lines = [("dispute", format!("{NOT_COLLECTED}demo_{}", payment.simple()), -PRICE)];
+    assert_eq!(w.notice(payout(&lines), "payout").await, StatusCode::OK);
+    assert_eq!(w.notice(paid(payment, PRICE), "paid").await, StatusCode::OK);
+    assert_eq!(not_heard(&w, payment, "not collected").await, None);
     w.sound().await;
 }

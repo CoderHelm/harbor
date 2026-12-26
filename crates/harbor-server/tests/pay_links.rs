@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use adyen_help::{ACCOUNT, Fake, Mover, files, item, moved};
 use axum::http::StatusCode;
-use billing_help::{World, club, paid, world};
+use billing_help::{THE_PAYMENT, World, club, paid, payer_first, world};
 use common::{Client, with_person};
 use harbor::app::App;
 use harbor::billing::provider::{About, Outcome};
@@ -71,7 +71,7 @@ async fn tries(w: &World) -> i64 {
 async fn pass(w: &World, days: i32) {
     sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
     sqlx::query("UPDATE billing.payment SET tried_on = tried_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
-    debts::daily(&w.app, w.club).await.unwrap();
+    debts::daily(&crate::common::program(&w.app).await, w.club).await.unwrap();
 }
 
 /// Lets time go by for the open page, and does what Harbor does every few minutes.
@@ -88,7 +88,7 @@ async fn later(app: &App, minutes: i32) {
     let ago = "UPDATE billing.method_link SET asked_at = asked_at - make_interval(mins => $1), closing_at = closing_at - make_interval(mins => $1),
       gone_at = gone_at - make_interval(mins => $1), listed_at = listed_at - make_interval(mins => $1)";
     sqlx::query(ago).bind(minutes).execute(&app.pool).await.unwrap();
-    pay_links::follow(app).await.unwrap();
+    pay_links::follow(&crate::common::program(app).await).await.unwrap();
 }
 
 /// The same club with its page at Adyen, opened and not paid yet.
@@ -122,7 +122,7 @@ async fn nobody_charges(w: &World) {
     let before = tries(w).await;
     let run = w.looked(false).await;
     w.say_start(run).await;
-    runs::bill(&w.app, run, None).await.unwrap();
+    runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap();
     pass(w, 3).await;
     let staff = w.ask("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "stored" })).await;
     assert_eq!(staff.status, StatusCode::CONFLICT, "{}", staff.body);
@@ -276,7 +276,7 @@ async fn no_answer_for_hours_lets_go_of_nobody_until_a_person_has_looked(pool: P
     let before = tries(&w).await;
     let run = w.looked(false).await;
     w.say_start(run).await;
-    runs::bill(&w.app, run, None).await.unwrap();
+    runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap();
     pass(&w, 3).await;
     assert_eq!((tries(&w).await, w.provider_took().await), (before, 0));
     w.done("POST", &format!("/v1/billing/failures/{page}"), json!({ "action": "allow", "reason": "It was never paid" })).await;
@@ -284,6 +284,16 @@ async fn no_answer_for_hours_lets_go_of_nobody_until_a_person_has_looked(pool: P
     let kept = w.number("SELECT count(*) FROM platform.audit_log WHERE action = 'payment.let_go' AND $1::uuid IS NOT NULL AND after ->> 'reason' IS NOT NULL AND (after ->> 'amount_minor')::bigint > 0").await;
     assert_eq!(kept, 1);
     w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_page_nobody_hears_of_is_listed_after_its_payer_is_taken(pool: PgPool) {
+    let (w, _m, _secret, page) = at_adyen(pool).await;
+    sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '25 hours' WHERE id = $1").bind(page).execute(&w.pool).await.unwrap();
+    // It was asked about just now, so only the list is left to do.
+    sqlx::query("UPDATE billing.method_link SET asked_at = now() WHERE payment_id = $1").bind(page).execute(&w.pool).await.unwrap();
+    payer_first(&w.pool, w.accounts[0], THE_PAYMENT, page, pay_links::follow(&crate::common::program(&w.app).await)).await.unwrap();
+    assert!(w.get(&format!("/v1/payments/{page}")).await["look"].as_str().unwrap().contains("for a day"));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -362,7 +372,7 @@ async fn a_page_beside_the_run(pool: PgPool) -> (World, String) {
     assert_eq!(w.text("SELECT state FROM billing.run WHERE club_id = $1").await, ["done"]);
     assert_eq!(payments_of(&w).await, ["link sent 5000", "run paid 12900"], "everybody else is charged");
     assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, 3);
-    harbor::billing::daily(&w.app).await;
+    harbor::billing::daily(&crate::common::program(&w.app).await).await;
     assert_eq!(w.number("SELECT count(*) FROM billing.debt_case WHERE club_id = $1").await, 0, "nobody turned them down");
     (w, secret)
 }
@@ -375,11 +385,11 @@ async fn payments_of(w: &World) -> Vec<String> {
 async fn dues_that_met_an_open_page_are_charged_once_it_is_let_go(pool: PgPool) {
     let (w, _) = a_page_beside_the_run(pool).await;
     minutes_later(&w, 61).await;
-    harbor::billing::daily(&w.app).await;
+    harbor::billing::daily(&crate::common::program(&w.app).await).await;
     assert_eq!(payments_of(&w).await, ["link sent 5000", "run paid 12900"], "closed, and not certain yet");
     minutes_later(&w, 31).await;
     for _ in 0..3 {
-        harbor::billing::daily(&w.app).await;
+        harbor::billing::daily(&crate::common::program(&w.app).await).await;
     }
     assert_eq!(payments_of(&w).await, ["link missed 5000", "run paid 12900", "run paid 12900"]);
     assert_eq!((w.owes(0).await, w.provider_took().await), (5_000, 2 * PRICE));
@@ -394,7 +404,7 @@ async fn paying_the_older_debt_on_the_page_leaves_the_new_dues_to_be_charged(poo
     w.notice(paid(page, 5_000), "locker").await;
     assert_eq!(w.owes(0).await, PRICE);
     for _ in 0..3 {
-        harbor::billing::daily(&w.app).await;
+        harbor::billing::daily(&crate::common::program(&w.app).await).await;
     }
     assert_eq!(payments_of(&w).await, ["link paid 5000", "run paid 12900", "run paid 12900"]);
     assert_eq!((w.owes(0).await, w.credit(0).await), (0, 0));
@@ -449,7 +459,7 @@ async fn nobody_goes_back_to_the_old_system_with_a_page_open(options: PgPoolOpti
         assert_eq!(m.chargeable().await, ["P1 at C1"], "nothing changed hands");
     }
 
-    pay_links::close_all(&m.app, m.club).await.unwrap();
+    pay_links::close_all(&crate::common::program(&m.app).await, m.club).await.unwrap();
     assert_eq!(m.fake.books.lock().unwrap().pages[0].status, "expired");
     assert_eq!(back().await.status, StatusCode::CONFLICT, "it is not certain yet");
     later(&m.app, 31).await;
@@ -458,7 +468,7 @@ async fn nobody_goes_back_to_the_old_system_with_a_page_open(options: PgPoolOpti
     assert_eq!(m.chargeable().await, [""; 0]);
     sqlx::query("DELETE FROM billing.pages_stopped").execute(&m.pool).await.unwrap();
     assert_eq!(open().await.status, StatusCode::CONFLICT, "the old system charges now");
-    harbor::billing::daily(&m.app).await;
+    harbor::billing::daily(&crate::common::program(&m.app).await).await;
     let pages = m.fake.books.lock().unwrap().pages.len();
     assert_eq!((pages, m.fake.taken().len()), (1, 0));
 }
@@ -532,9 +542,9 @@ async fn a_page_a_company_has_open_holds_up_everybody_it_pays_for(pool: PgPool) 
     assert!(waits(&some), "{}", some.body);
     let other = back(&turns[2]).await;
     assert_eq!(other.status, StatusCode::ACCEPTED, "the company pays nothing for them: {}", other.body);
-    m.app.run(harbor::app::Job::Turn(turns[2].rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
+    crate::common::program(&m.app).await.run(harbor::app::Job::Turn(turns[2].rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
 
-    pay_links::close_all(&m.app, m.club).await.unwrap();
+    pay_links::close_all(&crate::common::program(&m.app).await, m.club).await.unwrap();
     let closing = back(&turns[0]).await;
     assert!(waits(&closing), "it may be paid until it is known to be closed: {}", closing.body);
     let who_pays = format!("{}/who-pays", turns[0].split_once("/turns/").unwrap().0);
@@ -565,7 +575,7 @@ async fn days_after(w: &World, days: usize) -> Vec<Vec<String>> {
     for day in 0..=days {
         pass(w, i32::from(day > 0)).await;
         for _ in 0..2 {
-            harbor::billing::daily(&w.app).await;
+            harbor::billing::daily(&crate::common::program(&w.app).await).await;
         }
         let today = "SELECT cause || ' ' || amount_minor FROM billing.payment WHERE club_id = $1 AND tried_on = billing.today($1) ORDER BY id";
         out.push(w.text(today).await);
@@ -637,9 +647,9 @@ async fn a_run_charges_first_on_the_day_a_step_is_due(pool: PgPool) {
     sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - 3").execute(&w.pool).await.unwrap();
     let run = w.started().await;
     // The hourly work comes while the run has not reached them yet.
-    harbor::billing::daily(&w.app).await;
+    harbor::billing::daily(&crate::common::program(&w.app).await).await;
     assert_eq!(w.number(TRIES).await, 0);
-    runs::bill(&w.app, run, None).await.unwrap();
+    runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap();
     let went = days_after(&w, 7).await;
     let none: Vec<String> = vec![];
     assert_eq!(went[0], ["run 12900"]);
@@ -768,7 +778,7 @@ async fn whoever_presses_at_once_takes_the_money_for_a_bill_once(pool: PgPool) {
         };
         let bills = async {
             turn(1).await;
-            runs::bill(&w.app, run, None).await.unwrap()
+            runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap()
         };
         let presses = async |place| {
             turn(place).await;

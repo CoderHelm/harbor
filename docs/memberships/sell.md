@@ -1,7 +1,7 @@
 ---
 description: Start a membership for a person, and see the first payment before you do.
 order: 10
-who: Any role that can change memberships, such as Member services or Club manager
+who: Any role that can sell memberships, such as Front desk or Member services
 also: join buy signup new membership start plan contract
 ---
 
@@ -9,7 +9,7 @@ also: join buy signup new membership start plan contract
 
 The membership starts on the day you choose, and you see the first payment before you confirm the sale.
 
-1. Open the person and choose **More**, **Sell a membership**. Or press **Sell a membership** on **Members**, and find or add the person there.
+1. Open the person and press **Sell a membership**, or **Renew** if they had one before. If they have one now, press the three dots at the top, then **Sell a membership**. Or press **Sell a membership** on **Members**, and find or add the person there.
 2. Choose the club and the plan. Under each plan is how many people it covers and for how long they agree to stay.
 3. Choose the first day, and who pays. If they have the code of an offer, type it.
 4. If the plan covers more than one person, add the others.
@@ -17,7 +17,7 @@ The membership starts on the day you choose, and you see the first payment befor
 6. Write why they join, such as a visit or a friend.
 7. Read **What it costs**, and press **Start the membership**.
 
-![Selling a membership: the member, the club and the plans with their prices](../images/sell-light.webp)
+![Selling a membership: the member, the club and the plans with their prices](../images/sell-wide-light.webp)
 
 The price is the one published for that club on the first day. The member keeps it when a newer one is published.
 

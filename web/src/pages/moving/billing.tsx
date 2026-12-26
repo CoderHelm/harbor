@@ -126,7 +126,7 @@ function Payers({ move: m }: { move: Move }) {
   const all = q.data ?? [], excused = all.filter((p) => p.reason), invoiced = all.filter((p) => !p.reason && p.state === "invoice"), open = all.filter((p) => !p.reason && !["matched", "invoice"].includes(p.state));
   const words: Record<string, string> = { unproven: "Not checked with the payment provider", missing: "No way to pay", matched: "Matched", invoice: "By invoice" };
   const rows = [...open, ...excused, ...invoiced];
-  const lost = open.filter((p) => p.state === "missing").length;
+  const lost = open.filter((p) => p.state === "missing").length, unsaid = all.filter((p) => p.no_last_day.length), [more, setMore] = useState(10);
   return (
     <>
       <Section title="Payment methods">
@@ -134,6 +134,16 @@ function Payers({ move: m }: { move: Move }) {
           <Sum lines={[["Matched with the payment provider", count(q.data.length - rows.length)], ["By invoice", count(invoiced.length)], ["Exempt, each by name", count(excused.length)], ["To settle", open.length ? <Problem>{count(open.length)}</Problem> : "0"]]} total={["People who pay", count(q.data.length)]} />
         )}
       </Section>
+      {unsaid.length > 0 && (
+        <Section title="Who has no last billed day">
+          <p>Nobody has said how far these are paid. Add the day in your current system and send the files again. After the switch Harbor asks about each that is left, and charges nobody here until all have an answer.</p>
+          <List
+            label="Who has no last billed day" first="Payer" rows={unsaid.slice(0, more)} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.name}</Link> : p.name)}
+            columns={[{ name: "Plan", phone: true, wraps: true, cell: (p) => p.no_last_day.join(", ") }]}
+          />
+          {unsaid.length > more && <More busy={false} load={() => setMore(more + 100)} />}
+        </Section>
+      )}
       {rows.length > 0 && (
         <Section title="Unmatched payers">
           {lost > 0 && <p>{many(lost, "payer")} {lost === 1 ? "has" : "have"} no way to pay. The payment references from your payment provider settle most of them at once. <Link className="link" to={viewOf(m.id, "collect")}>Ask for the references</Link></p>}
@@ -143,7 +153,7 @@ function Payers({ move: m }: { move: Move }) {
               { name: "Status", phone: true, wraps: true, cell: (p) => (p.reason ? <>Exempt<small>{p.reason}, {p.reason_by}</small></> : p.state === "invoice" ? words.invoice : (
                 <>
                   <Problem>{words[p.state] ?? p.state}</Problem>
-                  <span className="line choices">
+                  <span className="line in-a-row">
                     {p.person_id && <Link className="link" to={`/members/${p.person_id}/payments`}>{p.state === "missing" ? "Add a way to pay" : "See how they pay"}<span className="hidden"> for {p.name}</span></Link>}
                     {!p.person_id && p.state === "missing" && <span>Ask them for a bank account or send invoices.</span>}
                     <TextButton onClick={() => setAbout(p)}>Exempt from needing a card<span className="hidden"> {p.name}</span></TextButton>

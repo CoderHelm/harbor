@@ -1,9 +1,10 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import api, { ask, Failure, once, type Schemas } from "../../api";
+import api, { ask, Failure, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { count, every, many, money } from "../../format";
+import { useKept } from "../../kept";
 import { useMay } from "../../session";
 import { Button, Empty, Failed, Finish, LinkButton, List, Loading, MoneyField, Page, Section, TextButton, toast } from "../../ui";
 import { draftWord, useKinds } from "./data";
@@ -76,10 +77,11 @@ export function NewMembers() {
   const toAsk = prices.filter((p) => p.not_publish && p.may_change && p.status === "writing");
   const asking = useMutation({
     mutationFn: async () => { for (const p of toAsk) await act.ask(p.id, p.version, "A price for new members after the move."); },
-    onSuccess: () => toast(`${many(toAsk.length, "price")} ${toAsk.length === 1 ? "waits" : "wait"} for somebody else under Changes.`),
+    onSuccess: () => toast(`${many(toAsk.length, "price")} ${toAsk.length === 1 ? "waits" : "wait"} for somebody else under Approvals.`),
     onSettled: fresh,
   });
   const drop = useMutation({ mutationFn: (p: Price) => act.drop(p.id, p.version), onSuccess: (_, p) => toast(`${p.plan} at ${p.club} has no price, so nobody can join on it.`), onSettled: fresh });
+  const publish = useKept((_: void, key) => ask(api.POST("/v1/prices-for-new-members/publish", { headers: key, body: { prices: mine.map((p) => ({ id: p.id, version: p.version })) } })));
   const title = "Prices for new members";
   const about = "What somebody who joins now would pay. Members who came along keep the price they pay, whatever you publish here.";
   if (q.error) return <Page title={title}><Failed error={q.error} again={() => q.refetch()} /></Page>;
@@ -125,7 +127,7 @@ export function NewMembers() {
       {sure && (
         <Sure title={`Publish ${many(mine.length, "price")}`} button="Publish" onClose={() => setSure(false)} run={async () => {
           try {
-            await ask(api.POST("/v1/prices-for-new-members/publish", { headers: once(), body: { prices: mine.map((p) => ({ id: p.id, version: p.version })) } }));
+            await publish.mutateAsync();
             toast(`${many(mine.length, "price")} published.`);
           } finally { await fresh(); }
         }}>

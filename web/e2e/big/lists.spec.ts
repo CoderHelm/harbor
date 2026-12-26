@@ -1,0 +1,651 @@
+import { readFileSync } from "node:fs";
+import { expect as soon, type Page, test } from "@playwright/test";
+import { problems } from "../readable";
+import { world } from "./open";
+import { answer } from "./world";
+
+// The app with an organization of 250 clubs and a million members. The answers are invented, so only the pages are tried here.
+test.setTimeout(150_000);
+const expect = soon.configure({ timeout: 30_000 });
+const grid = (page: Page) => page.getByRole("grid");
+const row = (page: Page, n: number) => page.locator(`[aria-rowindex="${n + 1}"]`);
+const panel = (page: Page) => page.locator("#beside .panel");
+
+test("the keys walk through the list and the panel follows", async ({ page }) => {
+  await world(page);
+  await page.goto("/members");
+  const names = page.locator(".row .lead a");
+  await expect(names.first()).toBeVisible();
+  await page.keyboard.press("/");
+  await expect(page.getByRole("searchbox", { name: "Search people" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(grid(page)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Space");
+  await expect(panel(page).getByRole("heading").first()).toHaveText((await names.nth(0).textContent())!);
+  await page.keyboard.press("ArrowDown");
+  await expect(panel(page).getByRole("heading").first()).toHaveText((await names.nth(1).textContent())!);
+  await expect(grid(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/members\/p\d+$/);
+});
+
+test("rows are chosen one by one, by a range and all that match", async ({ page }) => {
+  await world(page);
+  await page.goto("/owed?view=late");
+  await expect(row(page, 1).locator("input")).toBeVisible();
+  await row(page, 1).locator(".pick").click();
+  await row(page, 5).locator(".pick").click({ modifiers: ["Shift"] });
+  await expect(page.getByText("5 chosen")).toBeVisible();
+  await page.getByRole("button", { name: /^Choose all/ }).click();
+  await page.getByRole("button", { name: "Send a reminder" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Send a reminder" });
+  await expect(dialog.getByRole("button", { name: /^Send to [\d,]+$/ })).toBeEnabled();
+  // The button, the list and the sum speak of the same people, and whoever is left out can be looked at.
+  const n = (await dialog.getByRole("button", { name: /^Send to/ }).textContent())!.replace("Send to ", "");
+  await dialog.getByRole("button", { name: `Show all ${n}` }).click();
+  await expect(dialog.getByRole("region", { name: "The people" }).locator("li")).toHaveCount(200);
+  await dialog.getByRole("button", { name: /Reminded in the last 3 days/ }).click();
+  await expect(dialog.getByRole("list", { name: "Left out" }).locator(".who-of li")).not.toHaveCount(0);
+  await expect(dialog.getByText("No email, and no phone")).toBeVisible();
+});
+
+test("a press after a lost answer reminds nobody twice", async ({ page }) => {
+  await world(page);
+  const keys: (string | undefined)[] = [];
+  await page.route("**/v1/bulk/unpaid.remind", async (r) => {
+    if (r.request().postDataJSON().dry_run) return r.fallback();
+    keys.push(r.request().headers()["idempotency-key"]);
+    return keys.length === 1 ? r.abort() : r.fulfill({ status: 202, contentType: "application/json", body: "{}" });
+  });
+  await page.goto("/owed?view=late");
+  await row(page, 1).locator(".pick").click();
+  await row(page, 5).locator(".pick").click({ modifiers: ["Shift"] });
+  await page.getByRole("button", { name: "Send a reminder" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Send a reminder" }), send = dialog.getByRole("button", { name: /^Send to/ });
+  await send.click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await send.click();
+  await expect(dialog).toHaveCount(0);
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(keys[1]).toBe(keys[0]);
+});
+
+test("a million rows scroll to the last, and a letter is found", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/members");
+  await expect(page.getByText("About 1,000,000 people")).toBeVisible();
+  await grid(page).focus();
+  await page.keyboard.press("End");
+  await expect(row(page, 1_000_000).locator(".lead a")).toContainText("Ziegler");
+  await page.getByRole("button", { name: "Go to" }).click();
+  await page.getByRole("button", { name: "M", exact: true }).click();
+  await expect(page.locator(".row.hand .lead a")).toContainText(/ M\w+/);
+  expect(await page.locator(".row").count()).toBeLessThan(120);
+});
+
+test("a server that cannot do things to many shows no button for it", async ({ page }) => {
+  await world(page);
+  // One that says nothing of them is not asked for them either.
+  const asked: string[] = [];
+  page.on("request", (r) => { if (/\/v1\/(bulk|views)/.test(r.url())) asked.push(r.url()); });
+  await page.route("**/v1/session", (r) => { const { has: _, ...body } = answer("GET", r.request().url(), null).body as { has: unknown }; return r.fulfill({ json: body }); });
+  await page.goto("/owed?own=1&search=mateo");
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await expect(page.locator(".pick")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save as a view" })).toHaveCount(0);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Print these rows" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(0);
+  expect(asked).toEqual([]);
+});
+
+test("one of 6,000 staff is found by name, and who waits for a role is one view", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/settings/staff");
+  await expect(row(page, 1).locator(".lead a")).toBeVisible();
+  await expect(grid(page)).toHaveAttribute("aria-rowcount", "6001");
+  await page.getByRole("link", { name: "No role yet" }).click();
+  await expect(row(page, 1)).toContainText("No role yet");
+  const name = (await row(page, 1).locator(".lead a").textContent())!;
+  await row(page, 1).locator(".lead a").click();
+  await expect(panel(page)).toContainText("so they see nothing");
+  await page.goto("/settings/staff");
+  await page.getByRole("searchbox", { name: "Search people" }).fill(name);
+  await expect(row(page, 1).locator(".lead a")).toHaveText(name);
+});
+
+test("coaches open on those who teach, with cover and hours beside them", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/coaches");
+  await expect(row(page, 1).locator(".lead a")).toBeVisible();
+  const views = page.getByRole("navigation", { name: "Views" });
+  await expect(views.getByRole("link")).toHaveText(["Everyone", /^Cover/, "Hours and pay"]);
+  await views.getByRole("button", { name: "Views" }).click();
+  const before = (await grid(page).getAttribute("aria-rowcount"))!;
+  await page.getByRole("option", { name: "No longer teach" }).click();
+  await expect(grid(page)).not.toHaveAttribute("aria-rowcount", before);
+  await row(page, 1).locator(".lead a").click();
+  await expect(panel(page)).toContainText("No longer teaches");
+});
+
+const seen: [string, string, ((page: Page) => Promise<unknown>)?][] = [
+  ["products", "/plans"], ["prices with a panel", "/prices", (p) => p.locator(".row .lead a").first().click()], ["club hours", "/settings/club-hours"],
+  ["staff", "/settings/staff"], ["staff with a panel", "/settings/staff?view=waiting", (p) => p.locator(".row .lead a").first().click()], ["coaches", "/coaches"], ["coaches with a panel", "/coaches?view=runs_out", (p) => p.locator(".row .lead a").first().click()],
+  ["members", "/members"], ["members with a panel", "/members?own=1&search=mateo+abara+north+shore", (p) => p.locator(".row .lead a").first().click()], ["unpaid", "/owed"],
+  ["unpaid with a panel", "/owed?own=1&search=mateo+abara+north+shore", async (p) => { await p.locator(".row .lead a").first().click(); await p.getByRole("button", { name: "Take payment" }).waitFor(); }], ["who to call", "/owed?filter=person"],
+];
+for (const [name, path, go] of seen) for (const colorScheme of ["light", "dark"] as const) test(`${name} can be read by everybody, ${colorScheme}`, async ({ page }) => {
+  await page.emulateMedia({ colorScheme });
+  await world(page);
+  await page.goto(path);
+  await expect(page.locator(".wait, .shape")).toHaveCount(0);
+  await go?.(page);
+  await page.waitForTimeout(300);
+  expect(await problems(page)).toEqual([]);
+});
+
+for (const path of ["/members", "/owed", "/owed?filter=person", "/plans"]) test(`nothing moves while ${path} is on its way`, async ({ page }) => {
+  await page.addInitScript(() => { const w = window as unknown as { moved: number }; w.moved = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) w.moved += (e as unknown as { value: number }).value; }).observe({ type: "layout-shift", buffered: true }); });
+  await world(page, { hold: 1500 });
+  await page.goto(path);
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(1800);
+  expect(await page.evaluate(() => (window as unknown as { moved: number }).moved)).toBeLessThan(0.02);
+});
+
+test("a page that was seen comes back at once", async ({ page }) => {
+  await world(page, { hold: 1500 });
+  await page.goto("/members");
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible({ timeout: 20_000 });
+  await page.locator(".side").getByRole("button", { name: "Billing" }).click();
+  await page.locator(".side").getByRole("link", { name: "Unpaid" }).click();
+  await expect(page.getByRole("heading", { name: "Unpaid" })).toBeVisible();
+  const took = await page.evaluate(() => new Promise<number>((done) => {
+    const from = performance.now(), look = () => (document.querySelector('[role="grid"][aria-label="Members"] .row:not(.wait)') ? done(performance.now() - from) : requestAnimationFrame(look));
+    history.back();
+    look();
+  }));
+  // Every answer is held for 1500 ms here, so what comes sooner was kept.
+  expect(took).toBeLessThan(500);
+});
+
+test("the search of the top bar has a name on a phone too", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await world(page);
+  await page.goto("/members");
+  await expect(page.getByRole("button", { name: "Search members and pages" })).toBeVisible();
+  await expect(grid(page)).toBeVisible();
+  expect(await problems(page)).toEqual([]);
+});
+
+test("links from before and from the overview open the same people", async ({ page }) => {
+  await world(page);
+  for (const [from, to] of [["/members?standing=owes", /\/members\?view=owing$/], ["/members?standing=endless_freeze", /where=needs:any:no_end$/], ["/members?search=mateo%20abara", /own=1&search=mateo\+abara$/], ["/members?club=club-0-3", /\/members$/], ["/owed?filter=declined", /\/owed\?view=refused$/]] as const) {
+    await page.goto(from);
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    await expect(page).toHaveURL(to);
+  }
+  await expect(page.getByRole("button", { name: "Shown: Tidewater North Shore. Change" })).toBeVisible();
+});
+
+test("a row is one line, with the club in a column of its own", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await world(page);
+  for (const path of ["/members", "/owed", "/owed?filter=person", "/settings/club-hours"]) {
+    await page.goto(path);
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Club" })).toBeVisible();
+    const rows = await page.locator(".row:not(.wait)").evaluateAll((all) => all.map((r) => [r.getBoundingClientRect().height, ...[...r.querySelectorAll("[role=gridcell]")].map((c) => (c.scrollHeight > r.clientHeight ? 1 : 0))]));
+    expect(rows.length).toBeGreaterThanOrEqual(20);
+    // Nothing that has to be read out is cut off.
+    expect(await page.locator(".row:not(.wait) [role=gridcell]").evaluateAll((all) => all.filter((c) => /^[+$]/.test(c.textContent!) && c.scrollWidth > c.clientWidth).length)).toBe(0);
+    expect(await page.locator(".table-head span span").evaluateAll((all) => all.filter((c) => c.scrollWidth > c.clientWidth).map((c) => c.textContent))).toEqual([]);
+    for (const [high, ...more] of rows) expect([high, ...more.filter(Boolean)]).toEqual([36]);
+  }
+});
+
+test("what a list is filtered by is seen in it", async ({ page }) => {
+  await world(page);
+  await page.goto("/members");
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Missing" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Views" }).click();
+  await page.getByRole("option", { name: "Something missing" }).click();
+  await expect(page.getByRole("columnheader", { name: "Missing" })).toBeVisible();
+});
+
+test("four views stand in the line, and the others are found by name", async ({ page }) => {
+  await world(page);
+  await page.goto("/owed");
+  const line = page.getByRole("navigation", { name: "Views" }), views = line.getByRole("button");
+  await expect(line.getByRole("link")).toHaveText(["All", "Card declined", "No payment method", "To decide"]);
+  await views.click();
+  await page.getByRole("combobox", { name: "Find a view" }).fill("call");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/filter=person$/);
+  // The button says where one is, also on the page of another kind.
+  await expect(views).toHaveText("Views, now To call");
+  await expect(views).toHaveAttribute("aria-current", "page");
+  await expect(line.getByRole("link")).toHaveText(["All", "Card declined", "No payment method", "To decide"]);
+  await page.goto("/members");
+  await expect(line.getByRole("link")).toHaveText(["All", "Owing", "Frozen", "Leaving soon"]);
+});
+
+test("everybody has a status, and what somebody owes has a column only where one asks", async ({ page }) => {
+  await world(page);
+  await page.goto("/members");
+  const rows = page.locator(".row:not(.wait)");
+  await expect(rows.first()).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Owes" })).toHaveCount(0);
+  await expect(rows.locator(".quiet", { hasText: /^Active$/ }).first()).toBeVisible();
+  for (const at of ["/members?view=owing", "/members?own=1&where=owes:over:5000", "/members?sort=-owes"]) {
+    await page.goto(at);
+    await expect(page.getByRole("columnheader", { name: "Owes" })).toBeVisible();
+    await expect(rows.locator(".late", { hasText: /^Owes$/ }).first()).toBeVisible();
+  }
+});
+
+test("the panel says what is owed at which club, and takes the payment", async ({ page }) => {
+  await world(page);
+  await page.goto("/owed?own=1&search=mateo+abara+north+shore");
+  const pages = await page.evaluate(() => history.length);
+  await page.locator(".row .lead a").first().click();
+  await expect(panel(page).getByText(/^Owes \$/)).toBeVisible();
+  await expect(panel(page).getByText("Ask for a card")).toHaveCount(1);
+  // Back leaves the list, and does not go to a page nobody saw.
+  expect(await page.evaluate(() => history.length)).toBe(pages);
+  await panel(page).getByRole("button", { name: "Take payment" }).click();
+  await expect(page.getByRole("dialog", { name: "Take payment" })).toBeVisible();
+});
+
+test("those to call come by the hundreds as one looks further", async ({ page }) => {
+  await world(page);
+  await page.goto("/owed?filter=person");
+  await expect(page.getByRole("status").filter({ hasText: /^[\d,]+ people$/ })).toBeVisible();
+  await page.locator(".row .lead a").first().click();
+  await expect(panel(page).locator('a[href^="tel:"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+  await grid(page).focus();
+  await page.keyboard.press("End");
+  await expect(page.locator(".row:not(.wait)").last()).toBeVisible();
+  await expect(page.locator(".row.wait")).toHaveCount(0);
+});
+
+test("a product, its price and its clubs are columns, and each kind is a view", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await world(page);
+  await page.goto("/plans/pack");
+  await expect(page).toHaveURL(/\/plans\?view=pack$/);
+  await expect(page.getByRole("button", { name: "New session pack" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Views" }).getByRole("link")).toHaveText(["Plans", "Session packs", "Services", "All"]);
+  for (const [path, heads] of [["/plans", ["Name", "Price", "Clubs", "Members", "Billed a month"]], ["/plans?view=all", ["Name", "Type", "Price", "Clubs", "Last change"]], ["/prices/all", ["Product", "Price", "Clubs", "Status"]]] as const) {
+    await page.goto(path);
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    for (const name of heads) await expect(page.getByRole("columnheader", { name, exact: true })).toBeVisible();
+    expect(await page.locator(".row:not(.wait)").count()).toBeGreaterThanOrEqual(20);
+  }
+  await page.goto("/plans");
+  await expect(page.locator(".how-many")).toHaveText(/ plans$/);
+  await page.goto("/plans?view=all");
+  await expect(page.locator(".how-many")).toHaveText(/ products$/);
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Members", exact: true })).toHaveCount(0);
+  await page.goto("/prices/all");
+  // What is over is only there for somebody who asks for it.
+  await expect(page.getByRole("status").filter({ hasText: /prices$/ })).toBeVisible();
+  const usual = await page.getByRole("status").filter({ hasText: /prices$/ }).textContent();
+  await page.goto("/prices/all?own=1&where=state:any:gone");
+  await expect(page.locator(".row:not(.wait)").first()).toContainText("Not offered any more");
+  expect(await page.getByRole("status").filter({ hasText: /prices$/ }).textContent()).not.toBe(usual);
+});
+
+test("one holiday is set for several clubs at once", async ({ page }) => {
+  await world(page);
+  const sent: Record<string, unknown>[] = [];
+  await page.route("**/v1/bulk/club-hours.day", (r) => { const body = r.request().postDataJSON(); if (!body.dry_run) sent.push(body); return r.fallback(); });
+  await page.goto("/settings/club-hours");
+  await expect(row(page, 1).locator("input")).toBeVisible();
+  await row(page, 1).locator(".pick").click();
+  await row(page, 12).locator(".pick").click({ modifiers: ["Shift"] });
+  await page.getByRole("button", { name: "Set a different day" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Set a different day" });
+  await dialog.getByLabel("Day", { exact: true }).fill("1/1/2027");
+  await dialog.getByLabel("Day", { exact: true }).press("Tab");
+  // The club without hours is left out, and the button counts the others.
+  await expect(dialog.getByText("No hours yet")).toBeVisible();
+  await dialog.getByRole("button", { name: "Set for 11 clubs" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent.map((s) => s.set)).toEqual([{ on: "2027-01-01", closed: true, why: null }]);
+});
+
+test("prices are one row a product, and the clubs without one are named", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await world(page);
+  await page.goto("/prices");
+  for (const name of ["Product", "Lowest", "Highest", "Prices", "Clubs", "Clubs without a price", "Next change"]) await expect(page.getByRole("columnheader", { name, exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Without a price", exact: true }).click();
+  const first = page.locator(".row:not(.wait)").first();
+  await expect(first.locator(".problem")).toBeVisible();
+  // The view says it already, so no filter stands there, and its column is in sight beside the panel.
+  await expect(page.getByRole("button", { name: "Remove Clubs without a price" })).toHaveCount(0);
+  const heads = (await page.getByRole("columnheader").allTextContents()).map((t) => t.trim());
+  expect(heads.slice(0, 3)).toEqual([expect.stringMatching(/^Product/), "Sold at", expect.stringMatching(/^Clubs without a price/)]);
+  const missing = Number(await first.locator(".problem").textContent());
+  await first.locator(".lead a").click();
+  const panel = page.locator(".panel"), clubs = panel.locator(".at-clubs li");
+  await expect(clubs.filter({ hasText: "No price" })).toHaveCount(missing);
+  await expect(clubs.first()).toContainText("No price");
+  expect(await panel.locator(".at-clubs li > :first-child").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1).length)).toBe(0);
+  const all = await clubs.count();
+  await panel.getByLabel("Find a club").fill("lakeside");
+  await expect(clubs).not.toHaveCount(all);
+  for (const c of await clubs.allTextContents()) expect(c).toContain("Lakeside");
+  await panel.getByLabel("Find a club").fill("");
+  await panel.getByRole("button", { name: /^Add a price for / }).first().click();
+  await expect(page.getByRole("dialog", { name: "New price" })).toBeVisible();
+  await expect(page.getByRole("dialog").getByLabel("Price")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "All prices" }).click();
+  await expect(page.getByRole("columnheader", { name: "Status", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "By product" }).click();
+  await expect(page.getByRole("columnheader", { name: "Lowest", exact: true })).toBeVisible();
+});
+
+test("what is for every club stands above what is for some of them", async ({ page }) => {
+  await world(page);
+  for (const path of ["/rules", "/paperwork"]) {
+    await page.goto(path);
+    await expect(page.locator(".row:not(.wait)").first()).toContainText("Every club");
+  }
+});
+
+test("the panel of a club shows its whole week, and sets hours where there are none", async ({ page }) => {
+  await world(page);
+  await page.goto("/settings/club-hours");
+  await expect(page.getByRole("button", { name: "New club hours" })).toHaveCount(0);
+  await row(page, 1).locator(".lead a").click();
+  const panel = page.locator(".panel");
+  for (const day of ["Monday", "Sunday"]) await expect(panel.getByText(day, { exact: true }).first()).toBeVisible();
+  await expect(panel.getByText("New Year's Day")).toBeVisible();
+  await expect(panel.getByRole("link", { name: "Edit hours" })).toBeVisible();
+  await page.getByRole("link", { name: "Not set", exact: true }).click();
+  await expect(row(page, 1)).toContainText("Not set");
+  await row(page, 1).locator(".lead a").click();
+  await panel.getByRole("button", { name: "Set hours" }).click();
+  await expect(page.getByRole("dialog", { name: "New club hours" })).toBeVisible();
+});
+
+test("every line of the overview leads to the list with its filter on, and to as many people as it says", async ({ page }) => {
+  for (const at of [undefined, "club-0-3"]) {
+    await world(page, { role: "administrator", at });
+    await page.goto("/");
+    const lines = page.getByRole("list", { name: "Needs attention" }).getByRole("link");
+    await expect(lines.first()).toContainText(at ? /(person owes|people owe) money/ : "people owe money");
+    const said = await lines.evaluateAll((all) => all.map((a) => ({ to: a.getAttribute("href")!, n: a.querySelector("b")!.textContent! })));
+    expect(said.length).toBeGreaterThan(at ? 2 : 5);
+    for (const { to, n } of said) {
+      expect(n).not.toBe("0");
+      await page.goto(to);
+      await expect(page.locator(".how-many"), to).toHaveText(new RegExp(`^${n} (person|people)$`));
+    }
+  }
+});
+
+test("every table of the overview has rows of one height", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.route("**/v1/audit-log*", (route) => route.fulfill({ json: { next: null, entries: ["Ada Voss", "Linus Marsh", "Ola Fenn"].map((name, n) => ({ id: `e${n}`, action: "person.created", actor: { name: "Grace Lin" }, person_id: `p${n}`, person_name: name, subject_id: `p${n}`, subject_type: "person", occurred_at: `2026-12-2${n}T10:00:00Z` })) } }));
+  for (const width of [1440, 1728, 2560]) {
+    await page.setViewportSize({ width, height: 1100 });
+    await page.goto("/");
+    await expect(page.locator(".log tbody tr")).toHaveCount(3);
+    const high = await page.locator(".with-clubs :is(.row, tbody tr)").evaluateAll((all) => [...new Set(all.map((r) => Math.round(r.getBoundingClientRect().height)))]);
+    expect(high, `at ${width}`).toEqual([36]);
+  }
+  // The view of one club has the changes alone.
+  await page.evaluate(() => localStorage.setItem("harbor-club", "club-0-3"));
+  await page.reload();
+  await expect(page.locator(".log tbody tr")).toHaveCount(3);
+  await expect(page.getByRole("grid", { name: "Clubs" })).toHaveCount(0);
+  expect(await page.locator(".log tbody tr").evaluateAll((all) => [...new Set(all.map((r) => Math.round(r.getBoundingClientRect().height)))])).toEqual([36]);
+});
+
+test("the overview says what is overdue at each club, and each row opens that club", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/");
+  const table = page.getByRole("grid", { name: "Clubs" });
+  await expect(table.getByRole("columnheader", { name: "Overdue" })).toContainText("USD first");
+  const amounts = await table.locator('.row [data-col="overdue"] span').evaluateAll((all) => all.map((a) => [a.textContent!, a.getAttribute("title")!]));
+  expect(amounts).toHaveLength(25);
+  const minor = amounts.map(([, full]) => Number(full!.replace(/[^\d]/g, "")));
+  expect(minor).toEqual([...minor].sort((a, b) => b - a));
+  for (const [short, full] of amounts) { expect(short).toMatch(/^\$[\d,]+$/); expect(full).toMatch(/^\$[\d,]+\.\d\d$/); }
+  // The last page has the currency that few clubs use.
+  await page.goto("/?page=10");
+  await expect(table.locator('.row [data-col="overdue"]').last()).toContainText("€");
+  await page.goto("/");
+  const first = table.locator(".row").first(), club = (await first.locator(".lead a").textContent())!, frozen = (await first.locator('[data-col="frozen"]').textContent())!;
+  await first.locator('[data-col="frozen"] a').click();
+  await expect(page).toHaveURL(/\/members\?view=frozen$/);
+  await expect(page.locator(".how-many")).toHaveText(`${frozen} people`);
+  await page.goto("/");
+  await page.getByRole("button", { name: /^Shown: / }).click();
+  await page.getByRole("option", { name: /^All/ }).first().click();
+  await first.locator(".lead a").click();
+  await expect(page.getByRole("button", { name: `Shown: ${club}. Change` })).toBeVisible();
+  await expect(table).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
+});
+
+test("an overdue invoice says for how long, and the foot what is not paid", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/invoices?view=overdue");
+  await expect(row(page, 1)).toContainText(/\d+ days overdue/);
+  const days = await page.locator('.row [data-col="status"]').evaluateAll((all) => all.map((c) => parseInt(c.textContent!, 10)));
+  expect(days).toEqual([...days].sort((a, b) => b - a));
+  await expect(page.getByRole("columnheader", { name: "Due" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Date" })).toHaveCount(0);
+  const foot = page.locator(".table-foot");
+  await expect(foot).toContainText(/^[\d,]+ invoices, not paid:\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
+  await page.goto("/invoices?view=paid");
+  await expect(foot).toContainText(/^[\d,]+ invoices, total:\$/);
+  await page.goto("/invoices");
+  await expect(foot).toContainText(/^200,000 invoices, not paid:\$/);
+  await expect(page.locator(".how-many")).toHaveText("200,000 invoices");
+  const numbers = await page.locator(".row .lead a").allTextContents();
+  expect(numbers).toEqual([...numbers].sort().reverse());
+  // Pressing a row opens the invoice, and pressing who pays opens them.
+  await row(page, 1).locator("a.who").click();
+  await expect(page).toHaveURL(/\/members\/p\d+\/payments$/);
+});
+
+test("nothing in a column is cut, and every table ends at its right edge", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  for (const path of ["/", "/members", "/owed", "/invoices?view=overdue", "/companies", "/settings/clubs", "/settings/roles", "/coaches/pay", "/billing"]) for (const width of [1440, 2560]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(path);
+    await expect(page.locator(".row:not(.wait)").nth(5)).toBeVisible();
+    await page.waitForTimeout(200);
+    expect(await page.locator(".row:not(.wait)").first().evaluate((r) => r.closest(".table")!.getBoundingClientRect().right - Math.max(...[...r.children].map((c) => c.getBoundingClientRect().right))), `${path} at ${width}`).toBeLessThanOrEqual(width === 1440 ? 20 : 17);
+    expect(await page.locator(".row:not(.wait) > span, .row:not(.wait) .lead a").evaluateAll((all) => all.filter((c) => c.scrollWidth > c.clientWidth + 1).map((c) => c.textContent)), `${path} at ${width}`).toEqual([]);
+    expect(await page.locator(".row:not(.wait) .lead").first().evaluate((c) => c.clientWidth / c.closest(".table")!.clientWidth), path).toBeLessThan(0.3);
+  }
+});
+
+test("without the billing nobody is told what is missing about money", async ({ page }) => {
+  await world(page, { role: "front-desk" });
+  await page.goto("/members?view=missing");
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await expect(page.getByText("Payment method", { exact: true })).toHaveCount(0);
+});
+
+test("who owes stands by currency, with the sums in one line below", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/owed");
+  await expect(page.getByRole("columnheader", { name: "Owes" })).toContainText("USD first");
+  const foot = page.locator(".table-foot"), many = page.locator(".how-many");
+  await expect(foot).toContainText(/^[\d,]+ people owe:\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
+  // The same number above and below.
+  expect(await many.textContent()).toBe((await foot.textContent())!.split(" owe:")[0]);
+  expect((await foot.boundingBox())!.height).toBeLessThan(48);
+  expect(await page.locator('.row [data-col="owes"]').evaluateAll((all) => all.every((c) => c.textContent!.startsWith("$")))).toBe(true);
+  await expect(page.getByRole("button", { name: "Go to" })).toHaveCount(0);
+  await page.getByRole("columnheader", { name: "Owes" }).getByRole("button").click();
+  await expect(page.getByRole("columnheader", { name: "Owes" })).toContainText("EUR first");
+  await expect(row(page, 1).locator('[data-col="owes"]')).toContainText("€");
+});
+
+test("what a role can do is on one screen", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/settings/roles/role-finance");
+  await expect(page.getByRole("heading", { name: "Can do 7 of 31" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save role" })).toBeInViewport({ ratio: 1 });
+  expect(await problems(page)).toEqual([]);
+  await page.getByRole("group", { name: "Members", exact: true }).getByRole("checkbox", { name: "Edit" }).check();
+  await expect(page.getByRole("heading", { name: "Can do 8 of 31" })).toBeVisible();
+  await expect(page.getByText("Edit members")).toBeVisible();
+  await page.goto("/settings/roles/compare?roles=role-manager,role-desk,role-finance,role-sales");
+  await expect(page.getByRole("table").getByRole("columnheader")).toHaveCount(4);
+  await expect(page.getByRole("row", { name: /^See members and contact details/ })).toHaveCount(0);
+  await page.getByRole("checkbox", { name: "Also show what they have in common" }).check();
+  await expect(page.getByRole("row", { name: /^See members and contact details/ })).toBeVisible();
+});
+
+test("a tick stands on the middle of the first line of its words", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  for (const width of [1440, 390]) for (const path of ["/settings/roles/role-finance", "/settings/keys/new"]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(path);
+    await expect(page.locator("label > input[type=checkbox]").nth(9)).toBeVisible();
+    const off = await page.locator("label > input[type=checkbox]").evaluateAll((all) => all.map((tick) => {
+      const box = tick.getBoundingClientRect(), words = document.createRange(), text = document.createTreeWalker(tick.parentElement!, NodeFilter.SHOW_TEXT);
+      words.selectNodeContents(text.nextNode()!);
+      const line = [...words.getClientRects()].find((r) => r.width > 0)!;
+      return Math.abs(box.top + box.height / 2 - line.top - line.height / 2);
+    }));
+    expect(Math.max(...off), `${path} at ${width}`).toBeLessThanOrEqual(1);
+  }
+});
+
+test("at 1024 a class without a coach says who is free, and its buttons are in view", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await world(page);
+  await page.goto("/coaches/cover");
+  const first = page.getByRole("row").filter({ has: page.getByRole("button", { name: "Choose coach" }) }).first();
+  const button = (await first.getByRole("button", { name: "Not needed" }).boundingBox())!, last = (await first.getByRole("button", { name: "Choose coach" }).boundingBox())!, free = (await first.locator("[data-col=candidates]").boundingBox())!;
+  expect(last.x + last.width).toBeLessThanOrEqual(1024);
+  expect(free.x + free.width).toBeLessThanOrEqual(button.x + 1);
+  // All clubs have the same first word. It is left out, and the whole name shows on hover.
+  const club = first.locator("[data-col=club]"), at = (await club.boundingBox())!;
+  await expect(club).not.toContainText("Tidewater");
+  await expect(club.locator("[title^='Tidewater ']")).toBeVisible();
+  expect(at.x + at.width).toBeLessThanOrEqual(button.x + 1);
+});
+
+test("four roles are compared side by side at 1024", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await world(page, { role: "administrator" });
+  await page.goto("/settings/roles/compare?roles=role-manager,role-desk,role-finance,role-sales");
+  await expect(page.getByRole("columnheader", { name: "Membership adviser" })).toBeInViewport({ ratio: 1 });
+});
+
+for (const width of [1440, 900]) test(`the columns of a list are chosen in short rows, ${width} wide`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await world(page);
+  await page.goto("/members");
+  await page.getByRole("button", { name: "Columns" }).click();
+  const rows = page.getByRole("dialog", { name: "Columns" }).getByRole("listitem");
+  await expect(rows.first()).toBeVisible();
+  const seen = await rows.evaluateAll((all) => all.map((li) => {
+    const middle = (e: Element) => { const box = e.getBoundingClientRect(); return box.top + box.height / 2; };
+    return { name: li.textContent, high: li.getBoundingClientRect().height, off: Math.max(...[...li.querySelectorAll("button")].map((b) => Math.abs(middle(b) - middle(li.querySelector("label")!)))) };
+  }));
+  expect(seen.length).toBeGreaterThan(5);
+  for (const li of seen) {
+    expect(li.high, `the height of ${li.name}`).toBeLessThanOrEqual(40);
+    expect(li.off, `the buttons beside ${li.name}`).toBeLessThanOrEqual(2);
+  }
+});
+
+test("a phone, which shows a list without columns, offers none to choose", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await world(page);
+  await page.goto("/members");
+  await expect(row(page, 1).locator(".lead a")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Columns" })).toBeHidden();
+});
+
+test("at 1024 the money is in view, and a column that had no room comes back when it is chosen", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await world(page, { role: "administrator" });
+  const beyond = () => page.locator(".table").first().evaluate((t) => t.scrollWidth - t.clientWidth);
+  for (const [path, name, gone] of [["/", "Billed a month", "Frozen"], ["/billing", "Total", "Payers"], ["/companies", "Memberships paid for", "Email"], ["/owed", "Owes", "Phone"]] as const) {
+    await page.goto(path);
+    await expect(row(page, 1).locator(".lead a")).toBeVisible();
+    await expect(page.getByRole("columnheader", { name }), path).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("columnheader", { name: gone }), path).toHaveCount(0);
+    await expect.poll(beyond, path).toBeLessThanOrEqual(0);
+    await expect(page.getByRole("button", { name: "Columns" }), path).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Columns" }).click();
+  const box = page.getByRole("dialog", { name: "Columns" }).getByRole("checkbox", { name: "Phone" });
+  await expect(box).not.toBeChecked();
+  await box.check();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("columnheader", { name: "Phone" })).toHaveCount(1);
+  // The name stays where it is while the rest goes by.
+  await page.setViewportSize({ width: 900, height: 900 });
+  await expect.poll(beyond).toBeGreaterThan(50);
+  const lead = page.locator(".row:not(.wait) .lead").first(), left = (await lead.boundingBox())!.x;
+  await page.locator(".table").first().evaluate((t) => { t.scrollLeft = 150; });
+  await expect.poll(() => page.locator(".table").first().evaluate((t) => t.scrollLeft)).toBeGreaterThan(50);
+  expect((await lead.boundingBox())!.x).toBe(left);
+  await page.reload();
+  await expect(page.getByRole("columnheader", { name: "Phone" })).toHaveCount(1);
+});
+
+test("the billing runs show the number they are ordered by", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/billing");
+  await expect(row(page, 1).locator(".lead a")).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Waiting" })).toHaveAttribute("aria-sort", "descending");
+  const seen = await page.locator('.row:not(.wait) [data-col="waits"]').evaluateAll((all) => all.map((c) => Number(c.textContent!.replace(/\D/g, ""))));
+  expect(seen.length).toBeGreaterThan(10);
+  expect(seen).toEqual([...seen].sort((a, b) => b - a));
+});
+
+test("whatever a club waits for has its words, also where only that waits", async ({ page }) => {
+  // What the server adds up, so that a kind it learns later is missed here first.
+  const sum = readFileSync(new URL("../../../crates/harbor-server/src/billing/overview.rs", import.meta.url), "utf8").match(/const WAITS: &str = "(.+)";/)![1]!;
+  const kinds = [...sum.matchAll(/w\.(\w+)/g)].map((m) => m[1]!), none = Object.fromEntries(kinds.map((k) => [k, 0]));
+  expect(kinds.length).toBeGreaterThan(7);
+  await world(page, { role: "administrator" });
+  await page.route((url) => url.pathname === "/v1/billing/clubs/page", (route) => {
+    const run = { id: "run-1", kind: "bill", period_start: "2026-12-01", period_end: "2026-12-31", state: "done", currency: "USD", total_minor: 90_000, payers: 12, left_over: 0 };
+    const rows = kinds.map((kind, n) => ({ id: `club-${n}`, name: `Only ${kind}`, currency: "USD", ...none, [kind]: 2, waits: 2, missing: [], left_out: [], run: { ...run, club_id: `club-${n}`, left_over: kind === "left_over" ? 2 : 0 } }));
+    return route.fulfill({ json: { rows, total: { count: rows.length, exact: true }, next: null } });
+  });
+  await page.goto("/billing");
+  await expect(row(page, kinds.length).locator(".lead a")).toBeVisible();
+  const says = await page.locator('.row:not(.wait) [data-col="first"]').allTextContents();
+  expect(kinds.filter((_, n) => !says[n]!.startsWith("2 "))).toEqual([]);
+  expect(new Set(says).size).toBe(kinds.length);
+});
+
+test("an amount is asked for in the currency its filter names", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  const asked: string[][] = [];
+  page.on("request", (r) => { const u = new URL(r.url()); if (/\/(people|invoices)\/page$/.test(u.pathname)) asked.push(u.searchParams.getAll("where")); });
+  for (const [at, where] of [["/members?own=1&where=owes:over:5000", "owes:over:5000"], ["/invoices?own=1&where=total:under:9000", "total:under:9000"]] as const) {
+    await page.goto(at);
+    await expect(page.locator(".row .lead a").first()).toBeVisible();
+    expect(asked.at(-1)).toEqual([where, "currency:any:USD"]);
+  }
+  await page.goto("/invoices?view=overdue");
+  await expect(page.locator(".row .lead a").first()).toBeVisible();
+  expect(asked.at(-1)!.join()).not.toContain("currency");
+});

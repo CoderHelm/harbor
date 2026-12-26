@@ -6,6 +6,7 @@ mod common;
 
 use chrono::{Months, NaiveDate, Utc};
 use common::club::{ADA, BEN, CAM, Club, DOT, FAMILY, NORTH, SOLO, SOUTH, STAFF, day, open};
+use harbor_core::zone::Zone;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -104,8 +105,8 @@ async fn a_price_begins_at_midnight_where_the_club_is(pool: PgPool) {
     for (club, zone) in [(NORTH, "Pacific/Kiritimati"), (SOUTH, "Pacific/Pago_Pago")] {
         sqlx::query("UPDATE platform.club SET time_zone = $2 WHERE id = $1::uuid").bind(club).bind(zone).execute(&c.pool).await.unwrap();
     }
-    let today = |zone: chrono_tz::Tz| Utc::now().with_timezone(&zone).date_naive();
-    let (ahead, behind) = (today(chrono_tz::Pacific::Kiritimati), today(chrono_tz::Pacific::Pago_Pago));
+    let today = |zone: &str| Utc::now().with_timezone(&zone.parse::<Zone>().unwrap()).date_naive();
+    let (ahead, behind) = (today("Pacific/Kiritimati"), today("Pacific/Pago_Pago"));
     assert!(ahead > behind);
     let name = format!("Price of {SOLO} at []");
     c.publish("price", &name, &[], &ahead.to_string(), json!({ "product": SOLO, "amount": amount(5900) })).await;

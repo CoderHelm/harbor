@@ -4,15 +4,15 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use chrono::{Months, NaiveDate, SecondsFormat, Utc};
+use chrono::{DateTime, Months, NaiveDate, SecondsFormat, Utc};
 use harbor_core::money;
 use harbor_core::paying::Listed;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    About, Answer, AtDesk, CAPTURE_FAILED, Charge, Held, Keys, Look, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome,
-    Reply, Seen, StorePage, account_print, hmac_sha256, same, send, text,
+    About, Answer, AtDesk, CAPTURE_FAILED, Charge, Held, Keys, Look, MISSING, NOT_COLLECTED, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider,
+    Refund, RefundOutcome, Reply, Seen, StorePage, account_print, hmac_sha256, same, send, text,
 };
 
 const VERSION: &str = "v72";
@@ -155,7 +155,7 @@ fn trouble(reply: &Reply) -> Answer {
     let why = text(&reply.body, "/message").unwrap_or_else(|| format!("Adyen answered {}.", reply.status));
     let code = text(&reply.body, "/errorCode").unwrap_or_default();
     match reply.status {
-        // The same key is still being worked on.
+        // A request with this key was handled before, or still is.
         _ if reply.retry || code == "704" => Answer::Unknown { why },
         400 | 401 | 403 | 404 | 422 => Answer::Refused { why },
         _ => Answer::Unknown { why },
@@ -164,6 +164,20 @@ fn trouble(reply: &Reply) -> Answer {
 
 fn read_charge(reply: &Reply) -> Answer {
     if (200..300).contains(&reply.status) { paid(&reply.body) } else { trouble(reply) }
+}
+
+fn read_refund(reply: &Reply) -> Answer {
+    if (200..300).contains(&reply.status) {
+        return match text(&reply.body, "/pspReference") {
+            Some(provider_ref) => Answer::Refund(RefundOutcome::Accepted { provider_ref }),
+            None => Answer::Unknown { why: "Adyen's answer could not be read.".into() },
+        };
+    }
+    match trouble(reply) {
+        // More than what is left of the payment, or one that cannot be given back.
+        Answer::Refused { why } if reply.status == 422 => Answer::Refund(RefundOutcome::Failed { provider_ref: None, why }),
+        other => other,
+    }
 }
 
 fn stored_method(v: &Value) -> Option<Listed> {
@@ -216,7 +230,7 @@ fn seen(item: &Value) -> Seen {
         kind: Some(if debit { "bank" } else { "card" }.into()),
         payment_ref: text(item, "/originalReference"),
         amount_minor: item.pointer("/amount/value").and_then(Value::as_i64),
-        at: text(item, "/eventDate").and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
+        at: text(item, "/eventDate").and_then(|t| DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
         on_file: extra(item, "shopperInteraction").map(|i| i == "ContAuth"),
     }
 }
@@ -228,13 +242,18 @@ fn payment_of(item: &Value, provider_ref: &str) -> String {
 }
 
 fn dispute(item: &Value, second: bool, state: &str) -> About {
-    let Some(provider_ref) = text(item, "/pspReference") else { return About::Other };
+    let Some(provider_ref) = text(item, "/pspReference") else { return About::Unknown };
     let payment_ref = payment_of(item, &provider_ref);
     // Without an amount nothing can be counted, and a person has to look.
     let amount_minor = item.pointer("/amount/value").and_then(Value::as_i64).unwrap_or(0);
     // The money can leave a second time after a dispute was won, so that is a dispute of its own.
     let provider_ref = if second { format!("{provider_ref}-second") } else { provider_ref };
-    About::Dispute { payment_ref, provider_ref, amount_minor, state: state.into(), reason: text(item, "/reason"), code: extra(item, "chargebackReasonCode") }
+    let (reason, code) = (text(item, "/reason"), extra(item, "chargebackReasonCode"));
+    About::Dispute { payment_ref, provider_ref, amount_minor, state: state.into(), reason, code, answer_by: answer_by(item) }
+}
+
+fn answer_by(item: &Value) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(&extra(item, "defensePeriodEndsAt")?).ok().map(Into::into)
 }
 
 /// What a notice is about, when the notice itself says it all.
@@ -243,7 +262,7 @@ fn about(item: &Value) -> About {
     let yes = item.get("success").is_some_and(|v| v == "true" || v == &json!(true));
     // A cancel is named after the payment it stops.
     let reference = text(item, "/merchantReference").and_then(|t| t.strip_prefix("cancel-").unwrap_or(&t).parse::<Uuid>().ok());
-    let Some(provider_ref) = text(item, "/pspReference") else { return About::Other };
+    let Some(provider_ref) = text(item, "/pspReference") else { return About::Unknown };
     let original = text(item, "/originalReference").unwrap_or_else(|| provider_ref.clone());
     let amount = item.pointer("/amount/value").and_then(Value::as_i64).zip(text(item, "/amount/currency"));
     let reason = || text(item, "/reason").unwrap_or_else(|| "Adyen gave no reason.".into());
@@ -287,23 +306,27 @@ fn about(item: &Value) -> About {
                     outcome: Outcome::Declined { provider_ref: Some(provider_ref), code, text: reason() },
                 }
             }
-            _ => About::Other,
+            _ => About::Unknown,
         },
+        "PENDING" if yes => About::Charge { reference, provider_ref: provider_ref.clone(), outcome: Outcome::Pending { provider_ref } },
         // A bank debit is over. For a card, Adyen can try again by itself for ten days.
         "CAPTURE_FAILED" if debit => {
             let own = Some(codes(item)).filter(|c| c != "refused");
             failed(&own.into_iter().chain([CAPTURE_FAILED.into()]).collect::<Vec<_>>().join(" "), original)
         }
-        "CAPTURE_FAILED" | "CAPTURE" => match amount.filter(|_| yes || kind == "CAPTURE_FAILED") {
-            Some((amount_minor, _)) if !debit => About::Dispute {
-                provider_ref: format!("capture:{}", payment_of(item, &provider_ref)),
+        // The money can still come after this one, also for a bank debit.
+        "CAPTURE_FAILED" | "SETTLED_REVERSED" | "CAPTURE" => match amount.filter(|_| yes || kind != "CAPTURE") {
+            Some((amount_minor, _)) if !debit || kind == "SETTLED_REVERSED" => About::Dispute {
+                provider_ref: format!("{NOT_COLLECTED}{}", payment_of(item, &provider_ref)),
                 payment_ref: payment_of(item, &provider_ref),
                 amount_minor,
                 state: if kind == "CAPTURE" { "won" } else { "open" }.into(),
-                reason: Some(reason()),
+                reason: Some(if kind == "SETTLED_REVERSED" { MISSING.into() } else { reason() }),
                 code: Some("capture_failed".into()),
+                answer_by: None,
             },
-            _ => About::Other,
+            _ if kind == "CAPTURE" => About::Other,
+            _ => About::Unknown,
         },
         "CANCELLATION" | "TECHNICAL_CANCEL" if yes => failed("cancelled", original),
         "REFUND" | "REFUND_FAILED" | "REFUNDED_REVERSED" => {
@@ -329,14 +352,20 @@ fn about(item: &Value) -> About {
                 "REQUEST_FOR_INFORMATION" => ("inquiry", "rfiReasonCode"),
                 _ => ("incoming", "chargebackReasonCode"),
             };
-            About::Warned {
-                payment_ref: payment_of(item, &provider_ref),
-                kind: kind.into(),
-                code: extra(item, code),
-                answer_by: extra(item, "defensePeriodEndsAt").and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
-            }
+            About::Warned { payment_ref: payment_of(item, &provider_ref), kind: kind.into(), code: extra(item, code), answer_by: answer_by(item) }
         }
-        _ => About::Other,
+        "CANCELLATION"
+        | "TECHNICAL_CANCEL"
+        | "RECURRING_CONTRACT"
+        | "OFFER_CLOSED"
+        | "ORDER_OPENED"
+        | "ORDER_CLOSED"
+        | "EXPIRE"
+        | "INFORMATION_SUPPLIED"
+        | "ISSUER_COMMENTS"
+        | "PREARBITRATION_OPEN"
+        | "SCHEME_ARBITRATION" => About::Other,
+        _ => About::Unknown,
     }
 }
 
@@ -344,16 +373,76 @@ fn cell(row: &csv::StringRecord, at: &HashMap<String, usize>, name: &str) -> Str
     at.get(name).and_then(|n| row.get(*n)).unwrap_or_default().trim().to_string()
 }
 
+/// The kind of a notice that brought a dispute report.
+const DISPUTE_REPORT: &str = "DISPUTE_REPORT";
+
+/// What a row of a dispute report is called in a notice. None for one that moves no money and asks for nothing.
+fn event_of(record: &str) -> Option<&str> {
+    Some(match record {
+        "RequestForInformation" => "REQUEST_FOR_INFORMATION",
+        "NotificationOfFraud" => "NOTIFICATION_OF_FRAUD",
+        "NotificationOfChargeback" => "NOTIFICATION_OF_CHARGEBACK",
+        "Chargeback" => "CHARGEBACK",
+        "SecondChargeback" => "SECOND_CHARGEBACK",
+        "ChargebackReversed" => "CHARGEBACK_REVERSED",
+        "PreArbitrationWon" => "PREARBITRATION_WON",
+        "PreArbitrationLost" => "PREARBITRATION_LOST",
+        "InformationSupplied" | "AcquirerPreArbitrationUploaded" => return None,
+        other => other,
+    })
+}
+
+/// Reads a dispute report. Each row becomes the notice Adyen sends of the same thing, with the same id, so whichever is
+/// read first counts.
+pub fn disputes(bytes: &[u8], account: &str) -> Result<Vec<Notice>, String> {
+    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(bytes);
+    let at = columns(&mut reader, &["Psp Reference", "Record Type", "Dispute PSP Reference", "Dispute Currency", "Dispute Amount"], "dispute")?;
+    let mut out = Vec::new();
+    for (n, row) in reader.records().enumerate() {
+        let row = row.map_err(|e| e.to_string())?;
+        let get = |name: &str| cell(&row, &at, name);
+        let theirs = get("Merchant Account");
+        if !theirs.is_empty() && theirs != account {
+            return Err(format!("Line {} is about the merchant account {theirs}.", n + 2));
+        }
+        let (record, dispute_ref, payment_ref) = (get("Record Type"), get("Dispute PSP Reference"), get("Psp Reference"));
+        let Some(event) = event_of(&record) else { continue };
+        if dispute_ref.is_empty() || payment_ref.is_empty() {
+            return Err(format!("Line {} does not say which dispute or which payment it is about.", n + 2));
+        }
+        let (currency, paid_in, amount) = (get("Dispute Currency"), get("Payment Currency"), get("Dispute Amount"));
+        let mut item = json!({
+            "eventCode": event, "success": "true", "pspReference": dispute_ref, "originalReference": payment_ref, "merchantReference": get("Merchant Reference"),
+            "paymentMethod": get("Payment Method"), "reason": get("Dispute Reason"),
+            "additionalData": {
+                "disputeStatus": get("Status"), "chargebackReasonCode": get("CB Reason Code"), "nofReasonCode": get("NoF Reason Code"), "rfiReasonCode": get("RFI Reason Code"),
+            },
+        });
+        // In another currency than the payment it cannot be counted against it.
+        if !amount.is_empty() && (paid_in.is_empty() || paid_in == currency) {
+            let value = money::parse(amount.trim_start_matches('-'), &currency).map_err(|e| format!("Line {}: Dispute Amount {e}.", n + 2))?;
+            item["amount"] = json!({ "value": value, "currency": currency });
+        }
+        out.push(Notice { id: format!("{event}:{dispute_ref}:true"), kind: event.into(), about: about(&item), seen: seen(&item) });
+    }
+    Ok(out)
+}
+
+/// Where each column of a report is, by its heading.
+fn columns(reader: &mut csv::Reader<&[u8]>, needed: &[&str], report: &str) -> Result<HashMap<String, usize>, String> {
+    let headings = reader.headers().map_err(|e| e.to_string())?;
+    let at: HashMap<String, usize> = headings.iter().enumerate().map(|(n, h)| (h.trim_start_matches('\u{feff}').trim().to_string(), n)).collect();
+    match needed.iter().find(|name| !at.contains_key(**name)) {
+        Some(name) => Err(format!("The column {name} is missing from the {report} report.")),
+        None => Ok(at),
+    }
+}
+
 /// Reads a settlement details report. Each batch in it is one payout.
 pub fn settlement(bytes: &[u8], account: &str) -> Result<Vec<Payout>, String> {
     let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(bytes);
-    let headings = reader.headers().map_err(|e| e.to_string())?.clone();
-    let at: HashMap<String, usize> = headings.iter().enumerate().map(|(n, h)| (h.trim_start_matches('\u{feff}').trim().to_string(), n)).collect();
-    for needed in ["Psp Reference", "Type", "Batch Number", "Net Currency", "Net Debit (NC)", "Net Credit (NC)", "Creation Date"] {
-        if !at.contains_key(needed) {
-            return Err(format!("The column {needed} is missing from the settlement report."));
-        }
-    }
+    let needed = ["Psp Reference", "Type", "Batch Number", "Net Currency", "Net Debit (NC)", "Net Credit (NC)", "Creation Date"];
+    let at = columns(&mut reader, &needed, "settlement")?;
     let mut out: Vec<Payout> = Vec::new();
     for (n, row) in reader.records().enumerate() {
         let row = row.map_err(|e| e.to_string())?;
@@ -391,7 +480,8 @@ pub fn settlement(bytes: &[u8], account: &str) -> Result<Vec<Payout>, String> {
         let gross = if gross_in == net_in { amount("Gross Credit (GC)", "Gross Debit (GC)", &gross_in)? } else { net };
         let (kind, provider_ref) = match kind.as_str() {
             "Settled" | "SettledBulk" => ("payment", get("Psp Reference")),
-            "Refunded" | "RefundedReversed" => ("refund", get("Modification Reference")),
+            "CaptureFailed" | "SettledReversed" => ("dispute", format!("{NOT_COLLECTED}{}", get("Psp Reference"))),
+            "Refunded" | "RefundedReversed" | "RefundFailed" => ("refund", get("Modification Reference")),
             "Chargeback" | "ChargebackReversed" => ("dispute", get("Modification Reference")),
             "SecondChargeback" => ("dispute", format!("{}-second", get("Modification Reference"))),
             "Fee" | "MiscCosts" | "InvoiceDeduction" => ("fee", String::new()),
@@ -498,22 +588,20 @@ impl Adyen {
     }
 
     /// Fetches a report a notice named, from Adyen's own address and for this account only.
-    async fn report(&self, url: &str) -> Answer {
+    async fn report(&self, url: &str) -> Result<About, Answer> {
         let folder = format!("{}/reports/download/MerchantAccount/{}/", self.place.reports, self.place.merchant_account);
         let named =
             url.strip_prefix(&folder).filter(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)) && !f.contains(".."));
-        let Some(named) = named else { return Answer::Refused { why: "The report is not at Adyen's address for this account.".into() } };
-        if !named.starts_with("settlement_detail_report") || !named.ends_with(".csv") {
-            return Answer::Notices(Vec::new());
-        }
+        let Some(named) = named else { return Err(Answer::Refused { why: "The report is not at Adyen's address for this account.".into() }) };
+        let read: fn(&[u8], &str) -> Result<About, String> = match named {
+            _ if !named.ends_with(".csv") => return Ok(About::Other),
+            _ if named.starts_with("settlement_detail_report") => |bytes, account| settlement(bytes, account).map(About::Payouts),
+            _ if named.starts_with("dispute_report") => |bytes, account| disputes(bytes, account).map(About::Disputes),
+            _ => return Ok(About::Other),
+        };
         let key = if self.keys.report_key.is_empty() { &self.keys.api_key } else { &self.keys.report_key };
-        match super::fetch(self.http.get(url).header("x-api-key", key)).await {
-            Ok(bytes) => match settlement(&bytes, &self.place.merchant_account) {
-                Ok(payouts) => Answer::Payouts(payouts),
-                Err(why) => Answer::Refused { why },
-            },
-            Err(answer) => answer,
-        }
+        let bytes = super::fetch(self.http.get(url).header("x-api-key", key)).await?;
+        read(&bytes, &self.place.merchant_account).map_err(|why| Answer::Refused { why })
     }
 
     async fn item(&self, item: &Value) -> Result<Notice, Answer> {
@@ -533,11 +621,7 @@ impl Adyen {
             item.get("success").map(|v| v.to_string().replace('"', "")).unwrap_or_default()
         );
         let about = match kind.as_str() {
-            "REPORT_AVAILABLE" => match self.report(&text(item, "/reason").unwrap_or_default()).await {
-                Answer::Payouts(payouts) => About::Payouts(payouts),
-                Answer::Notices(_) => About::Other,
-                other => return Err(other),
-            },
+            "REPORT_AVAILABLE" => self.report(&text(item, "/reason").unwrap_or_default()).await?,
             _ => about(item),
         };
         // Without the details in the notice, what was stored is asked for.
@@ -552,6 +636,7 @@ impl Adyen {
             }
             other => other,
         };
+        let kind = if matches!(about, About::Disputes(_)) { DISPUTE_REPORT.into() } else { kind };
         Ok(Notice { id, kind, about, seen: seen(item) })
     }
 
@@ -606,9 +691,10 @@ impl Adyen {
                     },
                     Err(answer) => return answer,
                 },
-                None => About::Other,
+                None => About::Unknown,
             },
-            _ => About::Other,
+            ("recurring.token.created" | "recurring.token.alreadyExisting", _) => About::Other,
+            _ => About::Unknown,
         };
         Answer::Notices(vec![Notice { id, kind, about, seen: Seen::default() }])
     }
@@ -647,15 +733,7 @@ impl Provider for Adyen {
         let body =
             json!({ "merchantAccount": self.place.merchant_account, "amount": { "value": r.amount_minor, "currency": r.currency }, "reference": r.reference });
         match self.post(url, &body, Some(r.reference.to_string()), None).await {
-            Ok(reply) if (200..300).contains(&reply.status) => match text(&reply.body, "/pspReference") {
-                Some(provider_ref) => Answer::Refund(RefundOutcome::Accepted { provider_ref }),
-                None => Answer::Unknown { why: "Adyen's answer could not be read.".into() },
-            },
-            Ok(reply) => match trouble(&reply) {
-                // More than what is left of the payment, or one that cannot be given back.
-                Answer::Refused { why } if reply.status == 422 => Answer::Refund(RefundOutcome::Failed { provider_ref: None, why }),
-                other => other,
-            },
+            Ok(reply) => read_refund(&reply),
             Err(answer) => answer,
         }
     }
@@ -868,7 +946,14 @@ mod tests {
         {
             assert!(matches!(read_charge(&unclear), Answer::Unknown { .. }));
         }
-        assert!(matches!(read_charge(&reply(422, json!({ "errorCode": "704", "message": "x" }))), Answer::Unknown { .. }));
+        // Adyen knows the key already, which says nothing about what became of the first request.
+        for status in [400, 409, 422] {
+            let known = reply(status, json!({ "errorCode": "704", "message": "request already processed or in progress" }));
+            for answer in [read_charge(&known), read_refund(&known), trouble(&known)] {
+                assert!(matches!(answer, Answer::Unknown { .. }), "{status}: {answer:?}");
+            }
+        }
+        assert!(matches!(read_refund(&reply(422, json!({ "errorCode": "137" }))), Answer::Refund(RefundOutcome::Failed { .. })));
         assert!(matches!(read_charge(&Reply { status: 422, body: json!({ "errorCode": "14_030" }), retry: true }), Answer::Unknown { .. }));
         assert!(matches!(read_charge(&reply(401, json!({ "errorCode": "000" }))), Answer::Refused { .. }));
     }
@@ -972,6 +1057,42 @@ mod tests {
         let ask = json!({ "eventCode": "REQUEST_FOR_INFORMATION", "pspReference": "D1", "originalReference": "R1", "paymentMethod": "visa", "amount": { "value": 100, "currency": "USD" },
             "success": "true", "additionalData": { "rfiReasonCode": "28", "defensePeriodEndsAt": "2026-05-06T22:09:50+02:00" } });
         assert!(matches!(about(&ask), About::Warned { answer_by: Some(at), .. } if at.to_rfc3339() == "2026-05-06T20:09:50+00:00"));
+        let disputed = |ends: &str| {
+            json!({ "eventCode": "CHARGEBACK", "pspReference": "D1", "originalReference": "R1", "paymentMethod": "visa", "amount": { "value": 100, "currency": "USD" }, "success": "true",
+                "additionalData": { "chargebackReasonCode": "10.4", "defensePeriodEndsAt": ends } })
+        };
+        assert!(
+            matches!(about(&disputed("2026-05-06T22:09:50+02:00")), About::Dispute { answer_by: Some(at), .. } if at.to_rfc3339() == "2026-05-06T20:09:50+00:00")
+        );
+        assert!(matches!(about(&disputed("")), About::Dispute { answer_by: None, .. }));
+        assert!(matches!(about(&back), About::Dispute { answer_by: None, .. }));
+    }
+
+    #[test]
+    fn a_row_of_a_dispute_report_is_the_notice_of_it() {
+        let read = |rows: &str| {
+            let head = "Merchant Account,Record Type,Psp Reference,Dispute PSP Reference,Dispute Currency,Dispute Amount,Payment Currency,Payment Method,CB Reason Code,Status";
+            disputes(format!("\u{feff}{head}\n{rows}").as_bytes(), "TidewaterCards")
+        };
+        let rows = read(
+            "TidewaterCards,Chargeback,P1,D1,USD,129.00,USD,visa,10.4,\nTidewaterCards,Chargeback,P2,D2,USD,40.00,USD,ach,R10,\n\
+             TidewaterCards,ChargebackReversed,P1,D1,USD,129.00,USD,visa,,Won\nTidewaterCards,SecondChargeback,P1,D1,EUR,120.00,USD,visa,,\n\
+             TidewaterCards,InformationSupplied,P1,D1,USD,0.00,USD,visa,,\nTidewaterCards,SomethingNew,P1,D1,USD,0.00,USD,visa,,\n",
+        )
+        .unwrap();
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["CHARGEBACK:D1:true", "CHARGEBACK:D2:true", "CHARGEBACK_REVERSED:D1:true", "SECOND_CHARGEBACK:D1:true", "SomethingNew:D1:true"]);
+        let said: Vec<(&str, i64)> = rows
+            .iter()
+            .filter_map(|r| match &r.about {
+                About::Dispute { state, amount_minor, .. } => Some((state.as_str(), *amount_minor)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, [("open", 12_900), ("lost", 4_000), ("won", 12_900), ("lost", 0)], "no amount in another currency");
+        assert_eq!((&rows[4].about, rows[4].seen.payment_ref.as_deref()), (&About::Unknown, Some("P1")));
+        assert!(read("AnotherAccount,Chargeback,P1,D1,USD,129.00,USD,visa,,\n").is_err());
+        assert!(disputes(b"Merchant Account,Record Type\n", "TidewaterCards").is_err());
     }
 
     #[test]
@@ -992,5 +1113,25 @@ mod tests {
         );
         assert_eq!(p.lines.iter().map(|l| l.gross_minor - l.fee_minor).sum::<i64>(), p.net_minor);
         assert!(settlement(report.as_bytes(), "AnotherAccount").is_err());
+
+        let report = "Merchant Account,Psp Reference,Creation Date,Type,Modification Reference,Net Currency,Net Debit (NC),Net Credit (NC),Batch Number\n\
+            TidewaterCards,R1,2030-04-02 01:00:00,CaptureFailed,M1,USD,129.00,,8\n\
+            TidewaterCards,R2,2030-04-02 01:00:00,SettledReversed,M2,USD,129.00,,8\n\
+            TidewaterCards,R3,2030-04-02 01:00:00,RefundFailed,F3,USD,,29.00,8\n\
+            TidewaterCards,R4,2030-04-02 01:00:00,RefundNotCleared,F4,USD,,29.00,8\n\
+            TidewaterCards,R5,2030-04-02 01:00:00,SomethingNew,X5,USD,,300.00,8\n\
+            TidewaterCards,,2030-04-03 02:00:00,MerchantPayout,x,USD,100.00,,8\n";
+        let payouts = settlement(report.as_bytes(), "TidewaterCards").unwrap();
+        let lines: Vec<_> = payouts[0].lines.iter().map(|l| (l.kind.as_str(), l.provider_ref.as_deref(), l.gross_minor)).collect();
+        assert_eq!(
+            lines,
+            [
+                ("dispute", Some("capture:R1"), -12_900),
+                ("dispute", Some("capture:R2"), -12_900),
+                ("refund", Some("F3"), 2_900),
+                ("other", Some("R4"), 2_900),
+                ("other", Some("R5"), 30_000)
+            ]
+        );
     }
 }

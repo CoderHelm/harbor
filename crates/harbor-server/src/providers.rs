@@ -312,6 +312,11 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     params(("id" = Uuid, Path), ("If-Match" = String, Header)), responses((status = 200, body = Provider), (status = 412, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ProviderChange>) -> Result<Answer> {
     admin(&caller)?;
+    // Anything else could point the directory at people of someone else's choosing.
+    let more = [&body.name, &body.issuer, &body.client_id, &body.address, &body.groups_claim].iter().any(|f| f.is_some());
+    if caller.in_an_emergency() && (more || body.domains.is_some() || body.proof.is_some()) {
+        return Err(Error::because(403, "emergency", "The emergency sign in can only paste a new client secret here."));
+    }
     settle(&app).await?;
     let expected = change::expected_version(&headers)?;
     let sealed = match body.client_secret.as_deref().filter(|s| !s.trim().is_empty()) {

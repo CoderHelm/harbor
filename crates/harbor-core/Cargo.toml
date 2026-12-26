@@ -13,7 +13,6 @@ workspace = true
 [dependencies]
 calamine = { version = "0.40", features = ["dates"] }
 chrono = { version = "0.4.46", features = ["serde"] }
-chrono-tz = "0.10.4"
 csv = "1.4.0"
 hex = "0.4.3"
 serde = { version = "1.0.230", features = ["derive"] }

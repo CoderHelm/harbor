@@ -14,7 +14,7 @@ The membership ends on the day you choose. Harbor fills in the first day the ter
 3. Write the reason.
 4. Read **What changes**, and press **End the membership**.
 
-![Ending a membership: the last day by the terms, the reason, the next payment and the notice](../images/end-light.webp)
+![Ending a membership: the last day by the terms, the reason, the next payment and the notice](../images/end-wide-light.webp)
 
 Until the last day comes, press **Undo** beside it on the person's page to take it back.
 
@@ -31,6 +31,6 @@ A membership that has not started yet can be called off. Nothing is owed.
 
 | What it says | What to do |
 | --- | --- |
-| 30 days of notice, so not before Jan 21, 2027. | The day you chose is too early. Choose **By the terms**, or tick **Do it anyway, against the terms**. |
+| 30 days of notice, so not before Jan 21, 2027. | The day you chose is too early. Choose **By the terms**, or tick **Do it anyway, against the terms**, which takes a role that can make exceptions. |
 | The commitment is over by then. Cancel it instead, which costs nothing. | Under **How**, choose **Cancel with notice**. |
 | It has not started. Cancel it instead, which costs nothing. | Choose **Cancel with notice**. |

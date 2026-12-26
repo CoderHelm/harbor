@@ -12,7 +12,7 @@ use sqlx::types::Json as Stored;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::changes::{SetPrice, account, agreement, by_hand, named, person_name, reason};
+use super::changes::{SELL, SetPrice, WRITE, account, agreement, by_hand, named, person_name, reason};
 use super::effect::{Outlook, outlook};
 use super::terms::{self, PlanPrice};
 use super::{Known, store};
@@ -83,10 +83,10 @@ struct Ready {
 }
 
 async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) -> Result<Ready> {
-    named(db, caller, "holder_id", ask.holder_id).await?;
-    named(db, caller, "payer_id", ask.payer_id).await?;
+    named(db, caller, SELL, "holder_id", ask.holder_id).await?;
+    named(db, caller, SELL, "payer_id", ask.payer_id).await?;
     for p in &ask.covers {
-        named(db, caller, "covers", *p).await?;
+        named(db, caller, SELL, "covers", *p).await?;
     }
     let today = store::club_today(db, ask.club_id).await?;
     let starts_on = ask.starts_on.unwrap_or(today);
@@ -150,13 +150,14 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
         .fetch_one(&mut *db)
         .await?;
     let (price, extras) = match &ask.price {
-        Some(p) => {
+        Some(p) if p.price_minor != list.price_minor || p.price_reason != "list_price" => {
+            caller.need_at(WRITE, ask.club_id)?;
             by_hand(db, p).await?;
             let note = Some(ask.reason.trim().to_string());
             let reason = p.price_reason.clone();
             (Price { from: starts_on, to: None, amount_minor: p.price_minor, reason, note, approved_by: p.approved_by, versions: vec![] }, vec![])
         }
-        None => {
+        _ => {
             let Published { versions, at_first } = list.published();
             let reason = list.reason().into();
             (Price { from: starts_on, to: None, amount_minor: list.price_minor, reason, note: list.note(), approved_by: None, versions }, at_first)
@@ -233,7 +234,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
 #[utoipa::path(post, path = "/v1/memberships/preview", operation_id = "previewMembership", tag = "Memberships", request_body = NewMembership,
     responses((status = 200, body = Quote), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<NewMembership>) -> Result<Json<Quote>> {
-    caller.need_at("memberships.write", body.club_id)?;
+    caller.need_at(SELL, body.club_id)?;
     let mut tx = app.pool.begin().await?;
     Ok(Json(prepare(&mut tx, &caller, &body).await?.quote))
 }
@@ -253,11 +254,11 @@ pub struct Joined {
     pub starts_on: NaiveDate,
 }
 
-/// Sell a membership. A key can name somebody else as the payer only when they pay for a membership of the holder already.
+/// Sell a membership. A price other than the plan's own needs `memberships.write` as well. A key can name somebody else as the payer only when they pay for a membership of the holder already.
 #[utoipa::path(post, path = "/v1/memberships", operation_id = "joinMembership", tag = "Memberships", request_body = NewMembership,
     responses((status = 201, body = Joined), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewMembership>) -> Result<Answer> {
-    caller.need_at("memberships.write", body.club_id)?;
+    caller.need_at(SELL, body.club_id)?;
     body.reason = reason(&body.reason)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/memberships").await? {
         Begin::New(change) => change,
@@ -295,7 +296,7 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let version = store::write(tx, id, &built.life, None, ready.today).await?;
     let q = &ready.quote;
     let mut after = json!({ "state": state, "plan": q.plan, "price_minor": q.price_minor, "currency": q.currency, "on": q.starts_on, "reason": body.reason });
-    if body.price.is_none() {
+    if built.life.prices.iter().any(|p| !p.versions.is_empty()) {
         after["price_versions"] = json!(q.plan_price.versions);
     }
     audit(tx, &actor, "membership.joined", ("membership", id), Some(body.holder_id), None, Some(after)).await?;

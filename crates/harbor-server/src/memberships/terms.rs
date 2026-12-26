@@ -10,6 +10,7 @@ use sqlx::PgConnection;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::changes::{SELL, WRITE};
 use super::words::amount;
 use crate::app::App;
 use crate::auth::Caller;
@@ -299,7 +300,9 @@ pub struct PlanForSale {
 #[utoipa::path(get, path = "/v1/plans-for-sale", operation_id = "listPlansForSale", tag = "Memberships", params(SaleAt),
     responses((status = 200, body = [PlanForSale]), (status = 422, body = Problem)))]
 pub async fn for_sale(State(app): State<App>, caller: Caller, Query(q): Query<SaleAt>) -> Result<Json<Vec<PlanForSale>>> {
-    caller.need_at("memberships.write", q.club_id)?;
+    if caller.clubs_of(&["memberships.read", SELL, WRITE])?.is_some_and(|mine| !mine.contains(&q.club_id)) {
+        return Err(Error::not_found("club"));
+    }
     let mut db = app.pool.acquire().await?;
     let on = match q.on {
         Some(day) => day,

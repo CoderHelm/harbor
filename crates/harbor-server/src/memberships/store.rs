@@ -1,9 +1,11 @@
 //! Reading a membership as dates, and writing what holds now back to its rows.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::membership::{Built, Cadence, Change, Cover, Freeze, Life, Price, Share, State, Term, What, build, within};
+use harbor_core::zone::Zone;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::types::Json;
@@ -69,11 +71,12 @@ pub struct Record {
     undated: Option<NaiveDate>,
     /// Records of people and accounts that were made one with another. What was written
     /// before keeps its old id, and is read as the new one.
-    now_known_as: HashMap<Uuid, Uuid>,
+    now_known_as: Arc<HashMap<Uuid, Uuid>>,
 }
 
+/// The day it is at a club with this zone.
 pub fn today_in(zone: &str, now: DateTime<Utc>) -> NaiveDate {
-    zone.parse::<chrono_tz::Tz>().map_or(now.date_naive(), |z| now.with_timezone(&z).date_naive())
+    now.with_timezone(&Zone::of_club(zone)).date_naive()
 }
 
 pub async fn club_today(db: &mut PgConnection, club: Uuid) -> Result<NaiveDate> {
@@ -94,17 +97,20 @@ pub async fn open_at(db: &mut PgConnection, id: Uuid, now: DateTime<Utc>) -> Res
 }
 
 pub async fn load(db: &mut PgConnection, ids: &[Uuid], now: DateTime<Utc>) -> Result<Vec<Record>> {
-    let rows: Vec<Row> = sqlx::query_as(
+    let mut rows: Vec<Row> = sqlx::query_as(
         "SELECT m.id, m.account_id, m.plan_id, m.club_id, m.state, m.starts_on, m.ends_on, m.void_from, m.commitment_ends_on, m.billed_through, m.next_on, m.version,
            a.currency::text AS currency, c.time_zone, p.name AS plan, p.billing_cadence, p.people_covered, p.notice_days,
            s.life, s.how, s.reason AS began_reason, s.made_by AS began_by, s.made_at AS began_at
          FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN platform.club c ON c.id = m.club_id JOIN catalog.plan p ON p.id = m.plan_id
          LEFT JOIN memberships.membership_start s ON s.membership_id = m.id
-         WHERE m.id = ANY($1) ORDER BY array_position($1, m.id)",
+         WHERE m.id = ANY($1)",
     )
     .bind(ids)
     .fetch_all(&mut *db)
     .await?;
+    // In the order they were asked for. An id that stands there twice counts where it comes first.
+    let place: HashMap<Uuid, usize> = ids.iter().enumerate().rev().map(|(n, id)| (*id, n)).collect();
+    rows.sort_by_key(|r| place.get(&r.id).copied());
     let mut changes: HashMap<Uuid, Vec<Stored>> = HashMap::new();
     for c in sqlx::query_as::<_, Stored>(
         "SELECT id, membership_id, number, effective_on, details, reason, waived, state, increase_id, made_by, made_at, undone_by, undone_at
@@ -128,6 +134,7 @@ pub async fn load(db: &mut PgConnection, ids: &[Uuid], now: DateTime<Utc>) -> Re
     .await?
     .into_iter()
     .collect();
+    let now_known_as = Arc::new(now_known_as);
     Ok(rows
         .into_iter()
         .map(|mut row| {
@@ -525,3 +532,86 @@ const SHARES: &[&str] = &[
      SELECT $1, agreement_id, company_id, basis_points, starts_on, ends_on
      FROM jsonb_to_recordset($2) r(agreement_id uuid, company_id uuid, basis_points int, starts_on date, ends_on date) ON CONFLICT (membership_id, starts_on) DO NOTHING",
 ];
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use sqlx::{AssertSqlSafe, PgPool, Row as _, query_scalar, raw_sql};
+
+    use super::*;
+
+    const ADA: Uuid = Uuid::from_u128(1);
+    const BEN: Uuid = Uuid::from_u128(2);
+
+    /// Forty memberships of Ada. Half of them cover Ben, whose record was made one with Ada's.
+    async fn forty(db: &mut PgConnection) {
+        raw_sql(AssertSqlSafe(format!(
+            "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ('{ADA}', 'Tidewater North', 'America/New_York', 'USD', 'US');
+             INSERT INTO catalog.plan (id, name, billing_cadence) VALUES ('{ADA}', 'Solo', 'monthly');
+             INSERT INTO people.person (id, first_name, last_name) VALUES ('{ADA}', 'Ada', 'Moss'), ('{BEN}', 'Ada', 'Mos');
+             UPDATE people.person SET merged_into = '{ADA}', status = 'closed' WHERE id = '{BEN}';
+             INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ('{ADA}', '{ADA}', '{ADA}', 'USD');
+             INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on)
+               SELECT gen_random_uuid(), '{ADA}', '{ADA}', '{ADA}', 'active', date '2024-01-01' + n FROM generate_series(1, 40) n;
+             INSERT INTO memberships.membership_price_line (id, membership_id, amount_minor, currency, reason, starts_on)
+               SELECT gen_random_uuid(), id, 4900, 'USD', 'imported', starts_on FROM memberships.membership;
+             INSERT INTO memberships.membership_person (id, membership_id, person_id, role, starts_on)
+               SELECT gen_random_uuid(), id, CASE WHEN extract(day FROM starts_on)::int % 2 = 0 THEN '{BEN}'::uuid ELSE '{ADA}' END, 'holder', starts_on FROM memberships.membership;"
+        )))
+        .execute(db)
+        .await
+        .unwrap();
+    }
+
+    fn told(r: &Record) -> String {
+        format!("{:?} {} {:?} {:?} {:?} {:?} {:?}", r.row, r.today, r.start, r.undated, r.changes, r.now_known_as, r.current(r.start.clone()))
+    }
+
+    #[sqlx::test(migrator = "crate::db::MIGRATIONS")]
+    async fn many_are_read_in_the_order_they_were_asked_for(pool: PgPool) {
+        let mut db = pool.acquire().await.unwrap();
+        forty(&mut db).await;
+        let now = Utc::now();
+        assert!(load(&mut db, &[], now).await.unwrap().is_empty());
+        assert!(load(&mut db, &[ADA], now).await.unwrap().is_empty(), "there is no such membership");
+
+        let mut ids: Vec<Uuid> = query_scalar("SELECT id FROM memberships.membership ORDER BY md5(id::text)").fetch_all(&mut *db).await.unwrap();
+        // Some twice, and some that do not exist.
+        ids.splice(7..7, [ids[30], ADA, ids[2]]);
+        ids.push(ids[0]);
+        ids.push(BEN);
+        let order: Vec<Uuid> = query_scalar("SELECT id FROM memberships.membership WHERE id = ANY($1) ORDER BY array_position($1, id)")
+            .bind(&ids)
+            .fetch_all(&mut *db)
+            .await
+            .unwrap();
+        let read = load(&mut db, &ids, now).await.unwrap();
+        assert_eq!(read.len(), 40);
+        assert_eq!(read.iter().map(|r| r.row.id).collect::<Vec<_>>(), order);
+        for r in &read {
+            assert_eq!(told(r), told(&load(&mut db, &[r.row.id], now).await.unwrap()[0]), "alone or with others, it is the same");
+            assert_eq!(r.known(BEN), ADA);
+            assert_eq!(r.current(r.start.clone()).people[0].person_id, ADA);
+        }
+        assert_eq!(read.iter().filter(|r| r.start.people[0].person_id == BEN).count(), 20);
+    }
+
+    /// What is done once for each membership must not go through all the others.
+    #[sqlx::test(migrator = "crate::db::MIGRATIONS")]
+    async fn a_large_club_is_read_without_searching_the_list_for_each(pool: PgPool) {
+        let mut db = pool.acquire().await.unwrap();
+        forty(&mut db).await;
+        let ids: Vec<Uuid> = query_scalar("SELECT id FROM memberships.membership").fetch_all(&mut *db).await.unwrap();
+        let read = load(&mut db, &ids, Utc::now()).await.unwrap();
+        assert!(read.iter().all(|r| Arc::ptr_eq(&r.now_known_as, &read[0].now_known_as)), "one list of merged records for all");
+
+        let asked: Vec<String> =
+            query_scalar("SELECT statement FROM pg_prepared_statements WHERE statement LIKE '%ANY($1)%'").fetch_all(&mut *db).await.unwrap();
+        assert!(asked.iter().any(|q| q.contains("FROM memberships.membership m JOIN")), "{asked:?}");
+        for q in asked {
+            let plan = raw_sql(AssertSqlSafe(format!("EXPLAIN (GENERIC_PLAN, VERBOSE) {q}"))).fetch_all(&mut *db).await.unwrap();
+            let plan: Vec<String> = plan.iter().map(|line| line.get(0)).collect();
+            assert!(!plan.iter().any(|line| line.contains("array_position")), "{plan:?}");
+        }
+    }
+}

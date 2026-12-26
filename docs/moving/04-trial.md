@@ -26,6 +26,7 @@ The step is done when every row that came in is accounted for and its money is t
 | It says that memberships **did not come in**. | Harbor bills nobody for them. Their price, and what is owed by whoever pays, stand beside it, and they are in no sum on the page. Put the rows right in your current system's export and send the files again, or press **Decide** and say why nobody pays. The club cannot switch before each has an answer. |
 | It says that a **balance did not come in**. | The club cannot switch before somebody decides about each one, and Harbor charges nobody whose credit may be missing. [Decide about it](#a-balance-that-did-not-come-in). |
 | The money is off by a round factor. | A price a year was read as a price a month. Look at how often it is billed under [Match](02-match.md). |
+| It says that rows are in **another currency** than the club charges in. | Nothing is loaded yet. Look one of them up in your current system. If the currency is right, tick it and load. If not, put the column right under [Match](02-match.md), or send other files. Harbor asks once for each club and currency. |
 | The balances have the wrong sign. | Owed and in credit were swapped. Change the answer under Match, and load again. |
 | Memberships are refused because of the last billed day. | Harbor bills nobody whose last billed day it does not know. Ask for [that column](matching.md#the-last-day-already-billed), and send the files again. |
 | There is a list called **Never billed**. | These began long ago, and your files say that nobody was ever billed for them. Look each one up in your current system. If it is right, tick it and sign. If not, send the last billed day. |
@@ -47,6 +48,8 @@ Press **Decide** beside it, choose one and say why. It is kept with your name, a
 | **Leave out** | The money is not owed, or was settled elsewhere. |
 
 If the next export says another amount for it, Harbor asks again.
+
+At a club Harbor charges already, nothing waits for this. The import still names the payer and the amount. Give a credit to the member in Harbor, or they pay too much.
 
 ## Next steps
 

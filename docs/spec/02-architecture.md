@@ -90,4 +90,4 @@ Settings are the parameters of the stack. Database changes are written so that t
 - An import of 100,000 people with their memberships finishes within ten minutes, and a repeat with no changes within two.
 - A function that is stopped halfway through a run or an import loses nothing. The next one carries on.
 
-These are targets to measure against.
+These are targets. [Speed and scaling](../speed.md) says which of them were measured, where, and which were not.

@@ -4,25 +4,37 @@ import { useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { date, many, money } from "../../format";
-import { Area, Button, Choose, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, MoneyField, Page, type Someone, PersonField, Problem, Section, Sum, Tick, toast } from "../../ui";
-import { how, OneClub, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { Area, Button, Choose, type Col, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, MoneyField, Page, type Someone, PersonField, Problem, Section, Sum, Tick, toast } from "../../ui";
+import { type ClubLine, how, OneClub, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Line = Schemas["PayoutLine"];
 type Deposit = Schemas["DepositRow"];
 const what: Record<string, string> = { payment: "Payment", refund: "Refund", dispute: "Dispute", fee: "Fee", other: "Other" };
 const problem: Record<string, string> = { unknown: "Harbor does not know this payment", amount: "Another amount than Harbor recorded", again: "Paid out before", not_paid_here: "Not paid in Harbor", sum: "The lines do not add up to the payout" };
 
+/** With all clubs chosen: what is not matched yet at each. */
+const say = (c: ClubLine) => [c.unmatched > 0 && `${many(c.unmatched, "line")} that ${c.unmatched === 1 ? "does" : "do"} not match`, c.late > 0 && `${many(c.late, "payment")} in no payout yet`].filter(Boolean).join(", ");
+const unmatched = {
+  sort: "-to_match,name",
+  views: [{ id: "all", name: "All" }, { id: "look", name: "To look at", where: ["to_match:empty:no"] }],
+  columns: [
+    { key: "to_match", name: "To look at", width: 360, sort: "to_match", cell: (c) => say(c) || <span className="quiet">Nothing</span>, phone: "below" },
+    { key: "last_payout", name: "Last payout", width: 140, sort: "last_payout", held: (c) => c.last_payout_on, cell: (c) => c.last_payout_on && date(c.last_payout_on) },
+    { key: "to_deposit", name: "To deposit", width: 140, right: true, held: (c) => c.to_deposit, cell: (c) => (c.to_deposit ? money(c.to_deposit_minor, c.currency) : null), phone: "right" },
+  ] satisfies Col<ClubLine>[],
+};
+
 /** What the bank got, held against what Harbor recorded. */
-export const Matching = () => <OneClub title="Matching">{(club) => <Those key={club.id} club={club} />}</OneClub>;
+export const Matching = () => <OneClub title="Payouts" every={unmatched}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
 
 function Those({ club }: { club: Schemas["Club"] }) {
   const [line, setLine] = useState<Line>(), [wire, setWire] = useState<Deposit>(), [adding, setAdding] = useState(false), writes = useCan(club.id)("billing.write");
   const q = useQuery({ queryKey: ["billing", "matching", club.id], queryFn: () => ask(api.GET("/v1/billing/matching", { params: { query: { club_id: club.id } } })) });
-  if (q.error) return <Page title="Matching"><Failed error={q.error} again={() => q.refetch()} /></Page>;
-  if (!q.data) return <Page title="Matching"><Loading rows={8} /></Page>;
+  if (q.error) return <Page title="Payouts"><Failed error={q.error} again={() => q.refetch()} /></Page>;
+  if (!q.data) return <Page title="Payouts"><Loading rows={8} /></Page>;
   const m = q.data, waiting = m.deposits.filter((d) => d.state === "waiting"), open = m.problems.length + m.late.length + waiting.length;
   return (
-    <Page title="Matching" about={open ? `${many(open, "thing")} to look at.` : "Everything the bank got is accounted for."} actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Record a deposit</Button>}>
+    <Page title="Payouts" about={open ? `${many(open, "thing")} to look at.` : "Everything the bank got is accounted for."} actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Record a deposit</Button>}>
       <WhoCan to={open ? "settle these or record a deposit" : "record a deposit"} needs={["billing.write"]} club={club.id} />
       {m.problems.length > 0 && (
         <Section title="Does not match">
@@ -32,7 +44,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
         </Section>
       )}
       {waiting.length > 0 && <Section title="Whose money is this?"><List label="Whose money is this?" rows={waiting} id={(d) => d.id} name={(d) => d.reference ?? how[d.kind]} sub={(d) => how[d.kind]} open={writes ? setWire : undefined} columns={[{ name: "Received", cell: (d) => date(d.received_on) }, { name: "Amount", right: true, phone: true, cell: (d) => money(d.amount_minor, d.currency) }]} /></Section>}
-      {m.late.length > 0 && <Section title="Paid, and not in the bank yet"><List label="Paid, and not in the bank yet" rows={m.late} id={(p) => p.payment_id} name={(p) => p.payer ?? "Unknown"} sub={(p) => date(p.taken_on)} to={(p) => `/payments?open=${p.payment_id}`} columns={[{ name: "Waiting", cell: (p) => <Problem>{many(p.days, "day")}</Problem> }, { name: "Amount", right: true, phone: true, cell: (p) => money(p.amount_minor, p.currency) }]} /></Section>}
+      <Section title="Paid, and in no payout yet">{!m.reports ? <p className="quiet">No payout reports have come from the payment provider, so nobody can say yet which payments are missing.</p> : !m.late.length ? <p className="quiet">None.</p> : <List label="Paid, and in no payout yet" rows={m.late} id={(p) => p.payment_id} name={(p) => p.payer ?? "Unknown"} sub={(p) => date(p.taken_on)} to={(p) => `/payments?open=${p.payment_id}`} columns={[{ name: "Waiting", cell: (p) => <>{many(p.days, "day")}{p.usual_days != null && <small>Usually {many(p.usual_days, "day")} here</small>}</> }, { name: "Amount", right: true, phone: true, cell: (p) => money(p.amount_minor, p.currency) }]} />}</Section>
       <Section title="Cash and checks to deposit">{m.by_hand.length ? <List label="Cash and checks to deposit" rows={m.by_hand} id={(p) => p.payment_id} name={(p) => p.payer ?? "Unknown"} sub={(p) => [how[p.how], p.reference].filter(Boolean).join(", ")} to={(p) => `/payments?open=${p.payment_id}`} columns={[{ name: "Taken", cell: (p) => date(p.taken_on) }, { name: "Amount", right: true, phone: true, cell: (p) => money(p.amount_minor, p.currency) }]} /> : <p className="quiet">None.</p>}</Section>
       <Section title="Payouts">{m.payouts.length ? (
         <div className="listed"><List label="Payouts" first="Arrived" rows={m.payouts} id={(p) => p.id} name={(p) => date(p.arrived_on)} sub={(p) => p.provider_ref} to={(p) => `/matching/${p.id}`} columns={[
@@ -58,7 +70,7 @@ export function PayoutPage() {
   return (
     <Page title={money(net, first.currency)} about={`Reached the bank on ${date(first.arrived_on)}. ${first.payout_ref}`}>
       <Section title="What it is made of"><div className="half"><Sum lines={[...by.map((x): [string, string] => [`${what[x.k]}s`, money(x.sum, first.currency)]), ["Kept by the provider", money(-fees, first.currency)]]} total={["In the bank", money(net, first.currency)]} /></div></Section>
-      <Section title="Lines"><List label="Lines" rows={rows} id={(r) => r.id} name={(r) => r.payer ?? what[r.kind] ?? r.kind} sub={(r) => r.provider_ref} to={(r) => (r.payment_id ? `/payments?open=${r.payment_id}` : "/matching")} columns={[
+      <Section title="Lines"><List headed first="Payer" short={(r) => r.problem && !r.settled_note && <Problem>{problem[r.problem]}</Problem>} label="Lines" rows={rows} id={(r) => r.id} name={(r) => r.payer ?? what[r.kind] ?? r.kind} sub={(r) => r.provider_ref} to={(r) => (r.payment_id ? `/payments?open=${r.payment_id}` : "/matching")} columns={[
         { name: "What", cell: (r) => <>{what[r.kind]}{r.problem && <small>{r.settled_note ? r.settled_note : <Problem>{problem[r.problem]}</Problem>}</small>}</> }, { name: "Fee", right: true, cell: (r) => (r.fee_minor ? money(-r.fee_minor, r.currency) : null) }, { name: "Amount", right: true, phone: true, cell: (r) => money(r.gross_minor, r.currency) },
       ]} /></Section>
     </Page>
@@ -87,7 +99,7 @@ function Whose({ deposit: d, onClose }: { deposit: Deposit; onClose: () => void 
   const query = company ? { company_id: company } : { person_id: who?.id };
   const accounts = useQuery({ queryKey: ["billing", "accounts", query], enabled: Boolean(who || company), queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query } })) });
   const [chosen, setChosen] = useState(""), account = accounts.data?.find((a) => a.id === chosen) ?? accounts.data?.[0];
-  const save = useDo((_: void, key) => ask(api.POST("/v1/billing/deposits/{id}/match", { params: { path: { id: d.id } }, headers: key, body: { account_id: account!.id, invoice_id: null } })), () => { toast("Put on the account."); onClose(); });
+  const save = useDo((_: void, key) => ask(api.POST("/v1/billing/deposits/{id}/match", { params: { path: { id: d.id } }, headers: key, body: { account_id: account!.id, invoice_id: null } })), (d) => { toast(d.note ?? "Put on the account."); onClose(); });
   return (
     <Dialog title={`Whose is ${money(d.amount_minor, d.currency)}?`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!save.isPending && account) save.mutate(); }}>
