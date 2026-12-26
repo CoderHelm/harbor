@@ -77,21 +77,21 @@ export function ClubPicker({ clubs, at, onChange, all = true, error }: { clubs: 
 export const canGive = (session: Session | undefined, role: Role, every: string[]) =>
   Boolean(session) && (role.everything ? every : role.permissions).every((p) => p in session!.permissions && (!role.everything || !session!.permissions[p]));
 
-export const complete = (grants: Grant[]) => grants.every((g) => !g.clubs || g.clubs.length);
+export const complete = (grants: Grant[]) => grants.every((g) => !g.clubs || g.clubs.length || g.regions?.length);
 
 export function GrantEditor({ grants, onChange, roles, clubs, session, every, checked }: { grants: Grant[]; onChange: (g: Grant[]) => void; roles: Role[]; clubs: Club[]; session?: Session; every: string[]; /** Says what is missing. */ checked?: boolean }) {
   const everywhere = !session?.permissions["staff.manage"];
   const mine = everywhere ? clubs : clubs.filter((c) => session?.permissions["staff.manage"]?.includes(c.id));
   const free = roles.filter((r) => canGive(session, r, every) && !grants.some((g) => g.role_id === r.id));
   const set = (n: number, g: Grant) => onChange(grants.map((old, i) => (i === n ? g : old)));
-  const add = () => { const next = free.find((r) => !r.everything) ?? free[0]!; onChange([...grants, { role_id: next.id, clubs: everywhere ? null : mine.slice(0, 1).map((c) => c.id) }]); };
+  const add = () => { const next = free.find((r) => !r.everything) ?? free[0]!; onChange([...grants, { role_id: next.id, clubs: everywhere ? null : mine.slice(0, 1).map((c) => c.id), regions: [] }]); };
   return (
     <div className="grants">
       {grants.map((g, n) => {
         const role = roles.find((r) => r.id === g.role_id);
         return (
           <div key={g.role_id} className="grant">
-            <Choose label="Role" value={g.role_id} hint={role?.about} onChange={(e) => { const next = roles.find((r) => r.id === e.target.value); set(n, { role_id: e.target.value, clubs: next?.everything ? null : g.clubs }); }}>
+            <Choose label="Role" value={g.role_id} hint={role?.about} onChange={(e) => { const next = roles.find((r) => r.id === e.target.value); set(n, { role_id: e.target.value, clubs: next?.everything ? null : g.clubs, regions: next?.everything ? [] : g.regions }); }}>
               {roles.filter((r) => r.id === g.role_id || free.includes(r)).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </Choose>
             {role?.everything ? <p className="quiet">This role is always for all clubs.</p> : <ClubPicker clubs={mine} at={g.clubs} all={everywhere} error={checked && g.clubs && !g.clubs.length ? "Choose at least one club." : undefined} onChange={(at) => set(n, { ...g, clubs: at })} />}

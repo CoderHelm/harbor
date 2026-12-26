@@ -57,6 +57,7 @@ An event has ids and says which fields changed. It has no name, email, address o
 | Programs | `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` |
 | Cover | `cover.asked`, `cover.taken`, `cover.withdrawn` |
 | Bills and payments | `invoice.issued`, `invoice.credited`, `payment.paid`, `payment.declined`, `payment.refunded`, `debt.opened` |
+| Clubs | `club.added`, `region.added`, `region.changed`, `region.removed` |
 | Moving in | `import.finished` |
 
 If you keep your own copy of members, listen for `person.merged` too. [API and events](spec/04-api-and-events.md#events) says what is in `data` for each, and names the rarer ones.
