@@ -33,9 +33,9 @@ async fn by_older_rules(t: &Town) {
     t.sql(
         "INSERT INTO platform.zone_known SELECT name, '2000a', moments, ARRAY(SELECT o + 3600 FROM unnest(offsets) WITH ORDINALITY x(o, n) ORDER BY n) FROM platform.zone WHERE name = 'America/New_York';
          SELECT set_config('harbor.clock', '2000a', false);
-         DO $$ DECLARE s record; BEGIN
-           FOR s IN SELECT s.id FROM bookings.session s JOIN platform.club c ON c.id = s.club_id WHERE c.time_zone = 'America/New_York' AND s.starts_at > now() ORDER BY s.starts_at LOOP
-             UPDATE bookings.session SET starts_at = starts_at - interval '1 hour', ends_at = ends_at - interval '1 hour' WHERE id = s.id;
+         DO $$ DECLARE one record; BEGIN
+           FOR one IN SELECT s.id FROM bookings.session s JOIN platform.club c ON c.id = s.club_id WHERE c.time_zone = 'America/New_York' AND s.starts_at > now() ORDER BY s.starts_at LOOP
+             UPDATE bookings.session SET starts_at = starts_at - interval '1 hour', ends_at = ends_at - interval '1 hour' WHERE id = one.id;
            END LOOP;
          END $$;
          UPDATE bookings.space_hold SET starts_at = starts_at - interval '1 hour', ends_at = ends_at - interval '1 hour';

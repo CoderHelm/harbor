@@ -445,6 +445,7 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/reports/sums.rs", &["let today = now.date_naive();", "Duration::days(OVER + now.timestamp()", "(now.date_naive() - once_more(now))"]),
     ("src/schedule/demo.rs", &[]),
     ("src/schedule/instructors.rs", &["SET warned_at = now()"]),
+    ("migrations/0096_clocks_put_right.sql", &["s.on_date >= current_date - 2"]),
     ("migrations/0026_club_day.sql", &["platform.club c WHERE at_club IS NULL"]),
     ("migrations/0028_one_home.sql", &["current_date) FROM platform.club c"]),
 ];

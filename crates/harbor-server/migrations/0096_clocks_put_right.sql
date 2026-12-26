@@ -144,6 +144,18 @@ BEGIN
   RETURN listed;
 END $$;
 
+-- Whoever runs the classes of a club, each stays at the hour it has. So this work is let through where another system runs them.
+CREATE OR REPLACE FUNCTION platform.guard(runner text, what text) RETURNS void LANGUAGE plpgsql STABLE AS $$
+DECLARE follows boolean := coalesce(current_setting('harbor.follows', true), '') = 'on';
+BEGIN
+  IF coalesce(current_setting('harbor.puts_right', true), '') = 'on' THEN RETURN; END IF;
+  IF runner = 'there' AND NOT follows THEN
+    RAISE EXCEPTION 'the current system still runs %', what USING ERRCODE = 'HB012', DETAIL = what;
+  ELSIF runner = 'here' AND follows THEN
+    RAISE EXCEPTION 'Harbor runs % now', what USING ERRCODE = 'HB013', DETAIL = what;
+  END IF;
+END $$;
+
 -- Holds one of them, and says whether it is still as it was listed.
 CREATE FUNCTION platform.hold_clock(r platform.clock_mended) RETURNS boolean LANGUAGE plpgsql AS $$
 BEGIN
@@ -206,7 +218,7 @@ BEGIN
   picked := cardinality(ids);
   done := 0;
   IF picked = 0 THEN RETURN; END IF;
-  PERFORM set_config('lock_timeout', '500ms', true), set_config('harbor.clock', (SELECT max(release) FROM platform.clock_mended WHERE id = ANY(ids)), true);
+  PERFORM set_config('lock_timeout', '500ms', true), set_config('harbor.puts_right', 'on', true), set_config('harbor.clock', (SELECT max(release) FROM platform.clock_mended WHERE id = ANY(ids)), true);
 
   -- All classes at once, which nearly always goes well and is much quicker.
   held := ARRAY(SELECT m.id FROM platform.clock_mended m JOIN bookings.session s ON s.id = m.record_id
@@ -282,4 +294,5 @@ BEGIN
       jsonb_build_object('club_id', s.club_id, 'changed', CASE WHEN m.coach_id IS NULL THEN '["time"]' ELSE '["time", "instructor"]' END::jsonb)
     FROM platform.clock_mended m JOIN bookings.session s ON s.id = m.record_id WHERE m.id = ANY(ids) AND m.state = 'moved' AND m.kind = 'session' AND NOT m.copied;
   done := (SELECT count(*) FROM platform.clock_mended WHERE id = ANY(ids) AND state <> 'due');
+  PERFORM set_config('harbor.puts_right', '', true);
 END $$;
