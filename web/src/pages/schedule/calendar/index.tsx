@@ -147,6 +147,8 @@ export function Calendar() {
   const inView = view === "month" ? ofMonth.filter((s) => s.starts_local.startsWith(day.slice(0, 7))) : inWeek ? found : inDay, on = inView.filter((s) => s.state !== "cancelled"), ahead = inView.filter((s) => startOf(s) > at), planned = span.data?.planned ?? 0;
   const toggle = (name: "kind" | "show", its: string[], one: string) => set({ [name]: its.includes(one) ? its.filter((x) => x !== one) : [...its, one] });
   const number = (t: Trouble) => ahead.filter((s) => has(s, t)).length, open1 = number("cover") + number("coach");
+  // Whoever only looks at the schedule sees which classes they are. The list with who is free is for whoever may give them.
+  const toCover = () => set(writes ? { cover: "yes", class: undefined } : { show: ["cover", "coach"] });
   const title = inWeek ? daySpan(from, to) : view === "month" ? monthName.format(new Date(`${day}T00:00:00Z`)) : phone || slim ? `${dayName(day, true)}, ${shortDay(day)}` : longDay(day);
   const clearFilters = () => set({ kind: "", show: undefined, q: undefined, room: undefined, coach: undefined, free: undefined });
   const chips: [string, string, () => void][] = [
@@ -199,7 +201,7 @@ export function Calendar() {
           {chips.map(([key, name, off]) => <button type="button" key={key} className="cal-chip" aria-label={`Remove ${name}`} onClick={off}>{name}<Icon name="close" size={14} /></button>)}
           {v.by === "club" && <p className="cal-facts"><span>Classes in each hour</span><span className="cal-shade">Empty<i aria-hidden="true" />Full</span></p>}
           {v.by !== "club" && (view === "month" ? month.weeks.some((w) => w.data) : span.data && !span.isPlaceholderData) && <p className="cal-facts" role="status">
-            {open1 > 0 && <button type="button" className="bad" onClick={() => set({ cover: "yes", class: undefined })}>{slim ? `${count(open1)} no coach` : [number("cover") && `${count(number("cover"))} ${counted("cover", number("cover"))}`, number("coach") && `${count(number("coach"))} no coach`].filter(Boolean).join(", ")}</button>}
+            {open1 > 0 && <button type="button" className="bad" onClick={toCover}>{slim ? `${count(open1)} no coach` : [number("cover") && `${count(number("cover"))} ${counted("cover", number("cover"))}`, number("coach") && `${count(number("coach"))} no coach`].filter(Boolean).join(", ")}</button>}
             {number("closed") > 0 && <button type="button" className="bad" aria-pressed={v.shows.includes("closed")} onClick={() => toggle("show", v.shows, "closed")}>{count(number("closed"))} {slim ? "closed" : counted("closed", number("closed"))}</button>}
             {number("planned") > 0 && <span className="cal-extra">{count(number("planned"))} not published</span>}
             <span className="cal-extra">{many(on.length, "class", "classes")}</span><span className="cal-extra">{count(on.reduce((n, s) => n + s.taken, 0))} booked</span>
@@ -220,7 +222,7 @@ export function Calendar() {
       </div>
       {v.open && <SessionPanel key={v.open} id={v.open} guest={guest} onClose={() => set({ class: undefined })} />}
       {away && !v.open && !v.covers && <AwayPanel key={away.id} coach={away} day={day < today ? today : day} onClose={() => setAway(undefined)} />}
-      {v.covers && !v.open && span.data && <CoverPanel club={id} title={title} from={view === "month" ? `${day.slice(0, 7)}-01` : inWeek ? from : day} to={view === "month" ? shift(turnMonth(day, 1), -1) : inWeek ? to : day} sessions={inView} today={today} coaches={lists.coaches} setup={lists.setup} writes={writes} onOpen={(x) => set({ class: x })} onClose={() => set({ cover: undefined })} />}
+      {v.covers && writes && !v.open && span.data && <CoverPanel club={id} title={title} from={view === "month" ? `${day.slice(0, 7)}-01` : inWeek ? from : day} to={view === "month" ? shift(turnMonth(day, 1), -1) : inWeek ? to : day} sessions={inView} today={today} coaches={lists.coaches} setup={lists.setup} writes={writes} onOpen={(x) => set({ class: x })} onClose={() => set({ cover: undefined })} />}
       {adding && <ClassForm club={id} start={adding} onClose={() => setAdding(undefined)} />}
       {publishing && club && <Publish club={club} from={today} onClose={() => setPublishing(false)} />}
       {making && <PublishChosen club={id} its={chosen} sessions={all ?? []} now={now} onClose={() => setMaking(false)} onDone={() => { setMaking(false); clear(); }} />}
@@ -230,7 +232,7 @@ export function Calendar() {
         <Choose label="Class type" value={v.kinds[0] ?? ""} onChange={(e) => set({ kind: e.target.value })}><option value="">Every type</option>{[...kinds].map(([key, k]) => <option key={key} value={key}>{k.name}</option>)}</Choose>
         <Choose label="Status" value={v.shows[0] ?? ""} onChange={(e) => set({ show: e.target.value || undefined })}><option value="">Every status</option>{statuses.map(([key, name]) => <option key={key} value={key}>{name}</option>)}</Choose>
         <DateField label="Date" value={day} onChange={(d) => { if (d) set({ day: d }); }} />
-        {(open1 > 0 || number("closed") > 0 || (writes && planned > 0)) && <p className="cal-also">{open1 > 0 && <Button onClick={() => { setAsking(undefined); set({ cover: "yes", class: undefined }); }}>{many(open1, "class", "classes")} without a coach</Button>}{number("closed") > 0 && <Button onClick={() => { setAsking(undefined); set({ show: "closed" }); }}>{many(number("closed"), "class", "classes")} in a closed room</Button>}{writes && planned > 0 && <Button onClick={() => { setAsking(undefined); setPublishing(true); }}>Publish</Button>}</p>}
+        {(open1 > 0 || number("closed") > 0 || (writes && planned > 0)) && <p className="cal-also">{open1 > 0 && <Button onClick={() => { setAsking(undefined); toCover(); }}>{many(open1, "class", "classes")} without a coach</Button>}{number("closed") > 0 && <Button onClick={() => { setAsking(undefined); set({ show: "closed" }); }}>{many(number("closed"), "class", "classes")} in a closed room</Button>}{writes && planned > 0 && <Button onClick={() => { setAsking(undefined); setPublishing(true); }}>Publish</Button>}</p>}
         <footer>{chips.length > 0 && <Button onClick={clearFilters}>Clear</Button>}<Button type="submit" kind="main">Show {many(inDay.length, "class", "classes")}</Button></footer></form>
       </Dialog>}
     </Page>
