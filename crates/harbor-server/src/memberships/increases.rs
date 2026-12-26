@@ -88,7 +88,7 @@ pub struct IncreaseRow {
     pub more_minor: i64,
 }
 
-const ROWS: &str = "SELECT r.id, r.version, r.state, p.name AS plan, p.billing_cadence AS cadence, c.name AS club, r.effective_on, r.how, r.amount, r.own_prices, r.reason,
+pub(super) const ROWS: &str = "SELECT r.id, r.version, r.state, p.name AS plan, p.billing_cadence AS cadence, c.name AS club, r.effective_on, r.how, r.amount, r.own_prices, r.reason,
     coalesce(r.made_by->>'name', '') AS by, r.created_at, i.currency, coalesce(i.waiting, 0) AS waiting, coalesce(i.left_out, 0) AS left_out, coalesce(i.done, 0) AS done,
     coalesce(i.refused, 0) AS refused, coalesce(i.more_minor, 0) AS more_minor
   FROM memberships.price_increase r JOIN catalog.plan p ON p.id = r.plan_id LEFT JOIN platform.club c ON c.id = r.club_id
@@ -244,7 +244,7 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Inc
 }
 
 /// Who sees what the members of a club will pay: whoever changes prices, and whoever sees its billing.
-fn seen(caller: &Caller) -> Result<Option<Vec<Uuid>>> {
+pub(super) fn seen(caller: &Caller) -> Result<Option<Vec<Uuid>>> {
     Ok(overlap(caller.clubs("memberships.read")?, caller.clubs_of(&["memberships.write", "billing.read"])?))
 }
 

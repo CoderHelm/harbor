@@ -16,7 +16,7 @@ const givens = "Ada,Aisha,Alba,Amara,Amira,Ana,Anton,Ari,Astrid,Ben,Bianca,Bruno
 const firsts = givens.flatMap((g) => [g, `${g} J.`, `${g} M.`, `${g} R.`]);
 const perLast = PEOPLE / lasts.length;
 
-export const regions = [["Northeast", "US", "America/New_York", 32], ["Mid Atlantic", "US", "America/New_York", 24], ["Southeast", "US", "America/New_York", 26], ["Midwest", "US", "America/Chicago", 24], ["Mountain", "US", "America/Denver", 16], ["Pacific", "US", "America/Los_Angeles", 28], ["Ontario", "CA", "America/Toronto", 20], ["Western Canada", "CA", "America/Vancouver", 14], ["London", "GB", "Europe/London", 24], ["North of England", "GB", "Europe/London", 16], ["Scotland", "GB", "Europe/London", 12], ["Ireland", "IE", "Europe/Dublin", 14]] as const;
+export const regions = [["Northeast", "US", "America/New_York", 32], ["Mid Atlantic", "US", "America/New_York", 24], ["Southeast", "US", "America/New_York", 26], ["Midwest", "US", "America/Chicago", 24], ["Mountain", "US", "America/Denver", 16], ["Pacific", "US", "America/Los_Angeles", 28], ["Ontario", "CA", "America/Toronto", 20], ["Western Canada", "CA", "America/Edmonton", 14], ["London", "GB", "Europe/London", 24], ["North of England", "GB", "Europe/London", 16], ["Scotland", "GB", "Europe/London", 12], ["Ireland", "IE", "Europe/Dublin", 14]] as const;
 const places = "Harbour,Foundry,Lakeside,North Shore,Riverside,Old Mill,Market Hall,Westgate,Station Yard,Orchard,Quayside,Hillcrest,Parkway,Canal Street,Bridge Street,Union Square,Brickworks,Garden Row,Eastfield,Southbank,Stonegate,Elm Court,Tannery,Observatory,Meadow Lane,Glassworks,King Street,Beacon Hill,Ferry Point,Cedar Grove,Ropewalk,Kingfisher".split(",");
 const cities = ["", "Baltimore", "Tampa", "Chicago", "Denver", "Portland", "Toronto", "Calgary", "London", "Leeds", "Glasgow", "Cork"];
 const money: Record<string, string> = { US: "USD", CA: "CAD", GB: "GBP", IE: "EUR" };
@@ -189,12 +189,31 @@ const companies = byName(Array.from({ length: 3000 }, (_, n): Row & { name: stri
   return { id: `company-${n}`, name, contact_name: n % 11 ? who : null, contact_email: n % 11 ? `${who.replaceAll(" ", ".").toLowerCase()}@${name.replaceAll(" ", "").toLowerCase()}.example.com` : null, agreement, until: agreement === "ends_soon" ? day(-(h(n, 126) % 60)) : agreement === "current" && n % 4 ? day(-90 - (h(n, 126) % 700)) : null, starts_on: agreement === "starts" ? day(-9) : null, people, memberships: agreement === "none" || agreement === "starts" ? 0 : Math.round((people * (h(n, 127) % 80)) / 100) };
 }));
 
+/** What is planned for memberships: one kind, one member and one day each. */
+const planned: [string, string, string, string][] = [
+  ["cancel", "Cancel", "Asked for on 2026-12-11.", "Moving away"], ["freeze", "Freeze", "Medical freeze until 2027-03-31, no fee.", "Knee operation"], ["change_plan", "Change plan", "To Peak at 129.00 USD a month, list price.", "Asked for more classes"], ["price", "Price", "118.00 USD. Yearly review.", "Yearly review"],
+  ["unfreeze", "End of freeze", "Active again.", "Back from a trip"], ["transfer_club", "Move club", "From Tidewater Foundry to Tidewater Lakeside at 109.00 USD.", "New job in town"], ["add_person", "Add a person", "Iris Moran is covered.", "New in the household"], ["buy_out", "Buy out", "Leaves early for 240.00 USD.", "Moving abroad"],
+  ["free_days", "Free days", "Nothing to pay until 2027-01-31.", "Pool was closed"], ["end_addon", "End an extra", "Towel service ends.", "Not used"],
+];
+const desks = ["Jo Ek", "Petra Moss", "Sami Falk", "Noel Hassan"];
+const changes = Array.from({ length: 41_260 }, (_, n): Row => {
+  const p = person(h(n, 131) % PEOPLE), [kind, title, text, reason] = of(planned, h(n, 132)), never = n % 97 === 5;
+  return { id: `change-${n}`, membership_id: `m-${n}`, version: 4, kind, title, text, reason, on: day(-Math.floor(n / 230)), by: n % 5 ? of(desks, h(n, 133)) : "Harbor", at: `${day(1 + (h(n, 134) % 60))}T15:00:00Z`, state: never ? "passed_over" : "scheduled", why_not: never ? "The membership ends before that day." : null, undone_by: null, can_undo: kind !== "price", waived: false, plan: p.plan, person_id: p.id, person: p.name, name: p.name, club: p.club, club_id: p.club_id };
+});
+
+/** New prices for everyone on a plan, the newest first. */
+const increases = Array.from({ length: 320 }, (_, n): Row => {
+  const at = n % 6 ? of(clubs, h(n, 141)) : null, status = n < 7 ? "draft" : n === 7 ? "scheduling" : n < 40 ? "planned" : "in_effect", members = 40 + (h(n, 142) % (at ? 900 : 90_000)), how = of(["percent", "to", "by"], h(n, 143)), draft = status === "draft";
+  const plan = of(plans, h(n, 144)), more = how === "percent" ? 450 : 500 + (h(n, 145) % 6) * 100;
+  return { id: `rise-${n}`, version: 1, state: draft ? "draft" : status === "scheduling" ? status : "done", status, plan: plan.name, plan_id: plan.id, name: plan.name, cadence: "monthly", club: at?.name.replace("Tidewater ", "") ?? null, club_id: at?.id ?? null, effective_on: n < 40 ? day(-9 - (h(n, 146) % 90)) : day(n), how, amount: how === "percent" ? 400 + (h(n, 147) % 5) * 50 : how === "to" ? 11_900 : more, own_prices: false, reason: of(["Yearly review", "New pool", "Longer opening hours", "Same price in every club"], h(n, 148)), by: of(desks, h(n, 149)), created_at: `${day(1 + n * 3)}T15:00:00Z`, created: day(1 + n * 3), currency: at?.currency ?? "USD", waiting: draft ? members : 0, left_out: h(n, 150) % 20, done: draft ? 0 : members, refused: 0, more_minor: members * more };
+});
+
 /** What the billing of each club waits for, and its last run. */
 const billing = clubs.map((c, n): Row => {
   const needs_person = h(n, 101) % 3 ? 0 : 1 + (h(n, 102) % 60), decide = h(n, 103) % 7 ? 0 : 1 + (h(n, 104) % 9), unmatched = h(n, 105) % 9 ? 0 : 1 + (h(n, 106) % 4), late = h(n, 107) % 11 ? 0 : 1 + (h(n, 108) % 6), held = h(n, 109) % 13 ? 0 : 2 + (h(n, 110) % 30);
   const payers = 700 + (h(n, 111) % 4200), state = n % 41 === 6 ? "running" : n % 53 === 9 ? "failed" : n % 29 === 4 ? "ready" : "done";
   return {
-    id: c.id, club_id: c.id, name: c.name, currency: c.currency, waits: needs_person + decide + unmatched + late + held, needs_person, write_offs: 0, unanswered: 0, look: 0, decide, answer_soon: 0, unmatched, late, to_match: unmatched + late, to_deposit: n % 3 ? 0 : 1 + (n % 5),
+    id: c.id, club_id: c.id, name: c.name, currency: c.currency, waits: needs_person + decide + unmatched + late + held, needs_person, write_offs: 0, unanswered: 0, look: 0, decide, answer_soon: 0, waits_long: 0, unmatched, late, to_match: unmatched + late, to_deposit: n % 3 ? 0 : 1 + (n % 5),
     to_deposit_minor: n % 3 ? 0 : 4200 + (h(n, 112) % 90_000), last_payout_on: day(h(n, 113) % 6), last_payout: day(h(n, 113) % 6), missing: n % 83 === 11 ? ["provider", "address"] : n % 47 === 8 ? ["address"] : [], left_out: held ? [{ run_id: `run-${n}`, month: "2026-12-01", payers: held }] : [],
     run: { id: `run-${n}`, club_id: c.id, club: c.name, kind: "bill", period_start: "2026-12-01", period_end: "2026-12-31", state, failure: null, currency: c.currency, total_minor: payers * (7400 + (h(n, 114) % 2600)), payers, left_over: held, finished_at: null },
   };
@@ -211,12 +230,38 @@ function invoice(i: number): Row {
   };
 }
 
+/** Three days at every door and desk, newest first. */
+const ENTRIES = 180_000, SALES = 90_000;
+const clock = (i: number, every: number) => new Date(Date.parse(`${NOW}T22:50:00Z`) - i * every * 1000).toISOString();
+const refusals = [["owes", "Overdue: 89.00 USD."], ["ended", "One Club ended on 2026-11-30."], ["frozen", "One Club is frozen until 2027-01-31."], ["unsigned", "The waiver must be signed first."], ["other_club", "One Club does not open this club."], ["outside_hours", "Off Peak opens at 10:00."]] as const;
+const gates = ["Front desk", "Turnstile 1", "Turnstile 2", "Pool door"], names = ["Jo Ek", "Ola Fenn", "Sam Rowe", "Mina Toure"];
+const guest = (i: number) => person((h(i, 131) * 7) % PEOPLE);
+function entry(i: number): Row {
+  const p = guest(i), club = clubs[h(i, 132) % clubs.length]!, n = h(i, 133) % 40, [reason, words] = refusals[h(i, 134) % refusals.length]!, lost = n === 7, no = n < 3, anyway = n === 3, point = gates[h(i, 135) % gates.length]!, desk = point === "Front desk";
+  return {
+    id: `entry-${i}`, happened_at: clock(i, 1.4), person_id: lost ? null : p.id, name: lost ? null : p.name, number: lost ? null : p.number, club_id: club.id, club: club.name, time_zone: club.time_zone, point, answer: lost ? "not_read" : no ? "refused" : anyway ? "anyway" : "in", reason: lost ? "not_read" : no || anyway ? reason : "ok",
+    words: lost ? "This card was not read completely. Scan it again." : no || anyway ? words : "One Club", note: anyway ? of(["Pays on Friday", "Trial day", "Agreed with the manager"], i) : null, how: h(i, 136) % 3 ? "card" : "code", by: desk ? of(names, h(i, 137)) : null, offline: false,
+  };
+}
+const goods = [["Water", "Drinks", 250], ["Cold brew", "Drinks", 450], ["Recovery shake", "Drinks", 850], ["Oat bar", "Snacks", 375], ["Towel", "Rental", 300], ["Padlock", "Accessories", 1200], ["Swim goggles", "Accessories", 2400], ["Swim cap", "Accessories", 900], ["Resistance band", "Accessories", 1500], ["Yoga mat", "Accessories", 4800], ["Racket grip", "Racket", 700], ["Tennis balls, 3", "Racket", 850], ["Club shirt", "Clothing", 3200], ["Club cap", "Clothing", 2600], ["Chalk", "Climbing", 1100], ["Climbing shoe rental", "Rental", 600]] as const;
+function sale(i: number): Row {
+  const p = guest(i + 9), club = clubs[h(i, 141) % clubs.length]!, n = h(i, 142) % 25, kind = n === 0 ? "return" : n < 3 ? "payment" : "sale", lines = kind === "payment" ? 0 : 1 + (h(i, 143) % 4), items = Array.from({ length: Math.min(3, lines) }, (_, k) => goods[h(i * 5 + k, 144) % goods.length]!), way = kind === "payment" ? ["Cash", "cash"] : of([["Card", "card_terminal"], ["Card", "card_terminal"], ["Cash", "cash"], ["On account", "on_account"], ["Check", "check"]], h(i, 145));
+  const amount_minor = kind === "payment" ? 8900 : items.reduce((sum, [, , c]) => sum + c, 0) * (kind === "return" ? -1 : 1);
+  return { id: `sale-${i}`, number: 412_880 - i, created_at: clock(i, 3), club_id: club.id, club: club.name, time_zone: club.time_zone, kind, person_id: n % 4 === 3 ? null : p.id, person: n % 4 === 3 ? null : p.name, items: items.map(([name]) => name), lines, methods: [way[0]], method: way[1], amount_minor, currency: club.currency, by: of(names, h(i, 146)), reason: kind === "return" ? of(["Wrong size", "Damaged", "Bought twice"], i) : null };
+}
+function shelf(i: number): Row {
+  const club = clubs[i % clubs.length]!, [name, category, price] = goods[Math.floor(i / clubs.length)]!, counted = category !== "Rental", on_hand = counted ? h(i, 151) % 60 : 0, low_at = counted ? 6 : null, low = counted && on_hand <= 6, missing = counted ? 6 - on_hand : -(2 ** 31);
+  return { id: `shelf-${i}`, club: club.name, club_id: club.id, time_zone: club.time_zone, name, category, on_hand: counted ? on_hand : 2 ** 31, amount_minor: price, currency: club.currency, low, missing, counted, item: { id: `item-${Math.floor(i / clubs.length)}`, club_id: club.id, name, category, barcodes: [`08500010${String(10_000 + Math.floor(i / clubs.length) * 17)}`], price_minor: price, currency: club.currency, tax_rate: 0, counted, on_hand, low_at, version: 1, rates: [], sold_lately: 0 } };
+}
+
 /** One list: how many there are, the row of a number, and the words that are looked in. */
 const lists: Record<string, { n: number; row: (i: number) => Row; sorted?: string; words: (r: Row) => string; sums?: string[] }> = {
   people: { n: PEOPLE, row: person, sorted: "name", words: (r) => `${r.name} ${r.number} ${r.phone} ${r.email} ${r.club}` },
   unpaid: { n: PEOPLE, row: person, sorted: "name", words: (r) => `${r.name} ${r.number} ${r.club}`, sums: ["owes_minor"] },
   invoices: { n: INVOICES, row: invoice, words: (r) => `${r.payer} ${r.number}`, sums: ["open_minor", "total_minor"] },
   companies: { n: companies.length, row: (i) => companies[i]!, words: (r) => `${r.name} ${r.contact_name} ${r.contact_email}` },
+  "membership-changes": { n: changes.length, row: (i) => changes[i]!, words: (r) => `${r.name} ${r.person_id}` },
+  "price-increases": { n: increases.length, row: (i) => increases[i]!, words: (r) => `${r.name} ${r.club} ${r.reason}` },
   "billing/clubs": { n: billing.length, row: (i) => billing[i]!, words: (r) => String(r.name) },
   clubs: { n: clubs.length, row: (i) => standing().get(clubs[i]!.id)!, words: (r) => String(r.name) },
   "signature-rules": { n: rules.length, row: (i) => rules[i]!, words: (r) => `${r.document} ${r.where ?? "all clubs"}` },
@@ -225,9 +270,12 @@ const lists: Record<string, { n: number; row: (i: number) => Row; sorted?: strin
   prices: { n: priced.length, row: (i) => priced[i]!, words: (r) => String(r.name) },
   staff: { n: staff.length, row: (i) => staff[i]!, sorted: "name", words: (r) => `${r.name} ${r.email} ${r.number}` },
   instructors: { n: teachers.length, row: (i) => teachers[i]!, sorted: "name", words: (r) => `${r.name} ${r.number}` },
+  "desk/entries": { n: ENTRIES, row: entry, words: (r) => `${r.name} ${r.number}` },
+  "desk/sales": { n: SALES, row: sale, words: (r) => `${r.number} ${r.person} ${(r.items as string[]).join(" ")}` },
+  stock: { n: goods.length * clubs.length, row: shelf, words: (r) => `${r.name} ${r.category} ${(r.item as { barcodes: string[] }).barcodes.join(" ")}` },
   "club-hours": { n: hours.length, row: (i) => hours[i]!, words: (r) => String(r.name) },
 };
-const fieldOf: Record<string, string> = { lowest: "lowest_minor", highest: "highest_minor", owes: "owes_minor", price: "amount_minor", last_visit: "visit", billed: "billed_minor", open: "open_minor", total: "total_minor" };
+const fieldOf: Record<string, string> = { lowest: "lowest_minor", highest: "highest_minor", owes: "owes_minor", price: "amount_minor", last_visit: "visit", billed: "billed_minor", open: "open_minor", total: "total_minor", amount: "amount_minor" };
 const kept = new Map<string, Int32Array>();
 
 function test(where: string) {
@@ -238,8 +286,8 @@ function test(where: string) {
     if (op === "none") return !all.some((y) => any.has(String(y)));
     if (op === "over") return Number(x) > Number(v);
     if (op === "under") return Number(x) < Number(v);
-    if (op === "from") return x != null && String(x) >= v;
-    if (op === "to") return x != null && String(x) <= v;
+    if (op === "from") return x != null && String(x).slice(0, v.length) >= v;
+    if (op === "to") return x != null && String(x).slice(0, v.length) <= v;
     if (op === "empty") return (x == null || x === 0) === (v === "yes");
     return Boolean(x) === (v === "yes");
   };
@@ -262,7 +310,7 @@ function fits(name: string, q: URLSearchParams, may: Set<string> | null): Int32A
   }
   for (const by of sort.split(",").filter(Boolean).reverse()) {
     const down = by.startsWith("-"), f = by.replace("-", ""), field = fieldOf[f] ?? f;
-    const amount = { overdue: "overdue_minor", owes: "owes_minor", open: "open_minor", price: "amount_minor", billed: "billed_minor", lowest: "lowest_minor", highest: "highest_minor" }[f];
+    const amount = { overdue: "overdue_minor", owes: "owes_minor", open: "open_minor", price: "amount_minor", billed: "billed_minor", lowest: "lowest_minor", highest: "highest_minor", amount: "amount_minor" }[f];
     // The rows of one currency stand together.
     if (amount && amount in list.row(0)) { const value = (i: number) => { const r = list.row(i); return (r[amount] || f === "overdue" ? (usual.length - usual.indexOf(String(r.currency))) * 1e12 : 0) + Number(r[amount] ?? 0); }; out.sort((a, b) => (value(a) - value(b)) * (down ? -1 : 1)); continue; }
     if (f === list.sorted) { out.sort((a, b) => (down ? b - a : a - b)); continue; }
@@ -406,7 +454,7 @@ function bulk(action: string, said: Record<string, unknown>, may: Set<string> | 
 export function answer(method: string, address: string, body: string | null, role: Role = "regional-manager"): Said {
   const url = new URL(address, "http://x"), q = url.searchParams, path = url.pathname.replace("/v1/", ""), who = roles[role], may = who.at && new Set(who.at);
   const seen = clubs.filter((c) => !may || may.has(c.id)), sent = () => JSON.parse(body ?? "{}") as Record<string, unknown>, desk = role === "front-desk";
-  if (path === "session") return ok({ id: `staff-${role}`, kind: "staff", name: who.name, email: `${who.name.split(" ")[0]!.toLowerCase()}@example.com`, expires_at: null, idle_minutes: null, proved_until: null, team: null, way: null, permissions: Object.fromEntries(who.permissions.map((p) => [p, who.at])) });
+  if (path === "session") return ok({ id: `staff-${role}`, kind: "staff", name: who.name, email: `${who.name.split(" ")[0]!.toLowerCase()}@example.com`, expires_at: null, idle_minutes: null, proved_until: null, team: null, way: null, has: ["bulk", "views"], permissions: Object.fromEntries(who.permissions.map((p) => [p, who.at])) });
   if (path === "clubs") return ok(seen.map(({ region: _, ...c }) => c));
   if (path === "regions") return ok(regionRows.map((r) => ({ ...r, clubs: r.clubs.filter((c) => !may || may.has(c)) })).filter((r) => r.clubs.length));
   if (path === "overview") {
@@ -440,6 +488,7 @@ export function answer(method: string, address: string, body: string | null, rol
     if (what_ === "timeline") return ok({ ahead: held(n)[0]!.ahead, past: [{ id: "t1", kind: "start", title: "Membership started", text: "", on: person(n).joined, at: `${person(n).joined}T15:00:00Z`, by: "Jo Ek", can_undo: false, state: "done", waived: false }] });
     if (what_ === "bookings") return ok({ levels: [], packs: [], past: [], upcoming: person(n).status !== "active" ? [] : ["Spin", "Yoga flow", "Swim technique", "Strength"].map((name, k) => ({ id: `b${k}`, session_id: `s${k}`, group_id: `g${k}`, enrolment_id: null, name, club: placeOf(person(n).club_id).name, instructor: "Ola Fenn", space: "Studio 2", spot: k ? null : "14", minutes: 45, state: k === 2 ? "waiting" : "booked", waitlist_position: k === 2 ? 3 : null, late: false, penalty: null, starts_at: `${day(-1 - k * 2)}T23:00:00Z`, starts_local: `${day(-1 - k * 2)}T18:00`, free_until: `${day(-k * 2)}T23:00:00Z` })) });
   }
+  if (/^membership-changes\/change-\d+\/undo$/.test(path)) return ok(method === "GET" ? { currency: "USD", outlook: { moments: [], commitment_ends_on: null, ends_on: null, next_payment: { on: "2027-01-01", amount_minor: 12_900, parts: [] } } } : {});
   if (path.startsWith("find/")) return found(path.slice(5), q, seen, may);
   if (path === "roles") return ok({ roles: roleRows, permissions: every_ });
   const one_ = path.match(/^staff\/(staff-\d+)$/) && staff.find((s) => s.id === path.slice(6));

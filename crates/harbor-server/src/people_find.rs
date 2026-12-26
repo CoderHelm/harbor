@@ -12,7 +12,7 @@ use crate::app::App;
 use crate::auth::{Caller, overlap};
 use crate::db::fixed;
 use crate::error::{Problem, Result};
-use crate::lists::{Adds, Ask, Asked, Choice, ChoiceList, Field, Holds, List, ListMarks, ListPlace, Seek};
+use crate::lists::{self, Adds, Ask, Asked, Choice, ChoiceList, Field, Holds, List, ListMarks, ListPlace, Seek};
 
 const STATUSES: &[&str] = &["active", "leaving", "frozen", "starts", "ended", "none"];
 const WHY: &[&str] = &["no_method", "closed", "expired", "funds", "declined", "invoice"];
@@ -33,6 +33,17 @@ macro_rules! looked_after_by {
 }
 pub(crate) use looked_after_by;
 const MINE: &str = looked_after_by!("{}");
+/// The same without an index on the clubs. Nearly everybody is at home at one of them, which is seen at once.
+macro_rules! at_many {
+    () => {
+        "(r.home_club_id = ANY({})) IS TRUE OR (r.clubs && {}) IS TRUE"
+    };
+}
+const MINE_OF_MANY: &str = concat!(
+    at_many!(),
+    " OR (r.plan_ids && ARRAY(SELECT plan_id FROM catalog.plan_reach WHERE cardinality(clubs) = 0 OR clubs && {})
+  AND (NOT r.leaves_one OR people.at_clubs(r.id, {}))) IS TRUE"
+);
 const SEARCH: &str = "r.words LIKE {}";
 const SHORT: &str = "r.last_name LIKE {} OR r.first_name LIKE {}";
 
@@ -40,6 +51,7 @@ const NAME: Field = Field::new("name", Holds::Text).sort(&["r.last_name", "r.fir
 const NUMBER: Field = Field::new("number", Holds::Text).empty("r.number = ''").sort(&["r.number"]);
 const PLAN: Field = Field::new("plan_id", Holds::Id).is("r.plan_ids && {}");
 const CLUB: Field = Field::new("club_id", Holds::Id).is("r.home_club_id = ANY({})");
+const REGION: Field = Field::new("region_id", Holds::Region).is("r.home_club_id = ANY({})");
 const COMPANY: Field = Field::new("company_id", Holds::Id).is("r.company_ids && {}").empty("cardinality(r.company_ids) = 0");
 const JOINED: Field =
     Field::new("joined", Holds::Day).is("r.joined_on").some("r.joined_on > '-infinity'").empty("r.joined_on = '-infinity'").sort(&["r.joined_on"]);
@@ -48,10 +60,17 @@ const STATUS: Field = Field::new("status", Holds::OneOf(STATUSES))
     .is("(r.state = ANY({}) AND NOT (r.state = 'active' AND coalesce(r.ends_on <= {today} + 30, false)))
       OR ('leaving' = ANY({}) AND r.state = 'active' AND r.ends_on <= {today} + 30)");
 const WAY: Field = Field::new("way_to_pay", Holds::OneOf(&["card", "bank", "invoice", "none"])).is("r.way_to_pay = ANY({})");
-/// A child nobody may sign for.
+/// A child nobody may sign for. Without a birth date `people.adult_now` says who is one, and that is worked out once, not for each person.
 macro_rules! no_guardian {
     ($today:literal) => {
-        concat!("r.signed_until < ", $today, " AND r.born_on > ", $today, " - interval '18 years' AND r.born_on < 'infinity'")
+        concat!(
+            "(r.signed_until < ",
+            $today,
+            " AND (r.born_on < 'infinity' AND r.born_on > ",
+            $today,
+            " - interval '18 years' OR r.born_on = 'infinity' AND r.id = ANY (ARRAY(
+               SELECT p.id FROM people.person p JOIN people.adult_now a ON a.person_id = p.id WHERE p.birth_date IS NULL AND NOT a.adult))))"
+        )
     };
 }
 /// Somebody frozen until nobody knows when. It is worked out once, not for each person.
@@ -68,7 +87,7 @@ pub(crate) const NO_GUARDIAN: &str = no_guardian!("(SELECT platform.today(NULL))
 /// Leaves only those of `people.listed r` whom these clubs look after.
 pub(crate) fn looked_after(q: &mut QueryBuilder<Postgres>, clubs: &[Uuid]) {
     q.push("(");
-    for (n, part) in MINE.split("{}").enumerate() {
+    for (n, part) in (if clubs.len() > lists::MANY { MINE_OF_MANY } else { MINE }).split("{}").enumerate() {
         if n > 0 {
             q.push_bind(clubs.to_vec());
         }
@@ -85,14 +104,15 @@ const NEEDS: Field = Field::new("needs", Holds::OneOf(&["guardian", "way_to_pay"
         no_end!(),
         ")"
     ))
-    .empty(concat!("NOT (", no_guardian!("{today}"), ") AND NOT r.lacks_way AND NOT r.pays_for_nobody AND NOT ", no_end!()))
-    .some(concat!("r.lacks_way OR r.pays_for_nobody OR (", no_guardian!("{today}"), ") OR ", no_end!()));
+    .empty(concat!("NOT ", no_guardian!("{today}"), " AND NOT r.lacks_way AND NOT r.pays_for_nobody AND NOT ", no_end!()))
+    .some(concat!("r.lacks_way OR r.pays_for_nobody OR ", no_guardian!("{today}"), " OR ", no_end!()));
 
 const PEOPLE: List = List {
     name: "people",
     from: "people.listed r {sample}",
     mine: MINE,
     at: "r.clubs && {}",
+    many: Some((MINE_OF_MANY, at_many!())),
     search: SEARCH,
     short: SHORT,
     fields: &[
@@ -101,6 +121,7 @@ const PEOPLE: List = List {
         STATUS,
         PLAN,
         CLUB,
+        REGION,
         COMPANY,
         // What they owe in one currency. For whoever owes in several it is the one most clubs use.
         Field::new("owes", Holds::Money)
@@ -132,8 +153,8 @@ const NEEDS_BUT_A_WAY: Field = Field::new("needs", Holds::OneOf(&["guardian", "n
         no_end!(),
         ")"
     ))
-    .empty(concat!("NOT (", no_guardian!("{today}"), ") AND NOT r.pays_for_nobody AND NOT ", no_end!()))
-    .some(concat!("r.pays_for_nobody OR (", no_guardian!("{today}"), ") OR ", no_end!()));
+    .empty(concat!("NOT ", no_guardian!("{today}"), " AND NOT r.pays_for_nobody AND NOT ", no_end!()))
+    .some(concat!("r.pays_for_nobody OR ", no_guardian!("{today}"), " OR ", no_end!()));
 
 /// For whoever may not read the bills of all the clubs they ask for.
 const WITHOUT_MONEY: List = List { fields: &[NAME, NUMBER, STATUS, PLAN, CLUB, COMPANY, JOINED, AGE, NEEDS_BUT_A_WAY], ..PEOPLE };
@@ -151,6 +172,7 @@ const UNPAID: List = List {
     // The clubs are asked where the money is owed.
     mine: "true",
     at: "true",
+    many: None,
     search: SEARCH,
     short: SHORT,
     fields: &[
@@ -159,6 +181,7 @@ const UNPAID: List = List {
         STATUS,
         PLAN,
         CLUB,
+        REGION,
         COMPANY,
         Field::new("owes", Holds::Money).is("d.owes").empty("false").of("d.currency").sort(&["d.owes"]),
         Field::new("late_days", Holds::Number).is("coalesce(d.late_days, 0)").sort(&["coalesce(d.late_days, 0)"]),

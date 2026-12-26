@@ -259,7 +259,8 @@ impl World {
         assert_eq!(
             self.number(
                 "SELECT count(*) FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id WHERE m.club_id = $1 AND d.billed_by = 'harbor'
-                   AND d.amount_minor <> (SELECT coalesce(sum(l.net_minor), 0) FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.billed_days_id = d.id AND i.kind = 'invoice')"
+                   AND d.amount_minor <> (SELECT coalesce(sum(l.net_minor + CASE WHEN d.prices_include_tax THEN l.tax_minor ELSE 0 END), 0) FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
+                     WHERE l.billed_days_id = d.id AND i.kind = 'invoice')"
             )
             .await,
             0,
@@ -267,6 +268,16 @@ impl World {
         );
         assert_eq!(self.unnamed().await, 0, "everybody is billed, excused or listed");
         assert_eq!(self.number("SELECT count(*) FROM billing.owing_off($1)").await, 0, "the list of who owes is what the ledger says");
+        assert_eq!(
+            self.number(
+                "SELECT count(*) FROM billing.payment p WHERE p.club_id = $1 AND p.cause <> 'history' AND NOT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id)
+                   AND ((p.state = 'declined' AND p.method_id IS NOT NULL) OR EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state <> 'won'))
+                   AND NOT EXISTS (SELECT 1 FROM billing.unread_failure u WHERE u.payment_id = p.id)"
+            )
+            .await,
+            0,
+            "a failure that nobody read is on the list"
+        );
         // Invoice numbers run from one without a hole.
         assert_eq!(
             self.number("SELECT coalesce(max(number) - count(*), 0)::bigint FROM billing.invoice WHERE club_id = $1 AND kind = 'invoice'").await,

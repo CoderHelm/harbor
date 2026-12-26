@@ -440,8 +440,8 @@ struct Credit {
 const CREDITS: &str = "WITH off AS (
     SELECT n.id, n.account_id, n.credits_id AS invoice_id, n.total_minor, n.issued_on AS given_on, n.created_at, n.reason FROM billing.invoice n WHERE n.kind = 'credit_note' AND n.credits_id IS NOT NULL AND n.account_id = ANY($1)
     UNION ALL
-    SELECT w.id, i.account_id, i.id, sum(s.amount_minor)::bigint, (min(s.created_at) AT TIME ZONE c.time_zone)::date, min(s.created_at), w.reason
-    FROM billing.write_off w JOIN billing.settlement s ON s.source_id = w.id AND s.kind = 'write_off' JOIN billing.invoice i ON i.id = s.invoice_id JOIN billing.account a ON a.id = i.account_id JOIN platform.club c ON c.id = a.club_id WHERE i.account_id = ANY($1) GROUP BY w.id, i.account_id, i.id, c.time_zone HAVING sum(s.amount_minor) > 0
+    SELECT w.id, i.account_id, i.id, sum(s.amount_minor)::bigint, platform.local(min(s.created_at), c.zone_moments, c.zone_offsets)::date, min(s.created_at), w.reason
+    FROM billing.write_off w JOIN billing.settlement s ON s.source_id = w.id AND s.kind = 'write_off' JOIN billing.invoice i ON i.id = s.invoice_id JOIN billing.account a ON a.id = i.account_id JOIN platform.club c ON c.id = a.club_id WHERE i.account_id = ANY($1) GROUP BY w.id, i.account_id, i.id, c.id HAVING sum(s.amount_minor) > 0
   ), gone AS (
     SELECT invoice_id, sum(total_minor) AS gone FROM off GROUP BY 1
   ), on_it AS (

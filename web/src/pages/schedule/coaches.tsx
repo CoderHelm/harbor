@@ -31,15 +31,15 @@ const when: Col<Cover> = { key: "when", name: "When", width: 180, sort: "when", 
 const club = (lead: string): Col<Cover> => ({ key: "club", name: "Club", width: 170, sort: "club", cell: (c) => <span title={c.club}>{c.club.slice(lead.length)}</span> });
 const needs = (lead: string): Col<Cover>[] => [
   when,
-  { key: "asked_by", name: "Cannot teach", width: 150, spare: 2, sort: "asked_by", cell: (c) => c.asked_by },
+  { key: "asked_by", name: "Cannot teach", width: 150, spare: 2, sort: "asked_by", cell: (c) => c.asked_by ?? <span className="quiet">No coach yet</span> },
   { key: "candidates", name: "Free and qualified", width: 170, sort: "candidates", cell: (c) => (c.candidates.length ? <span title={c.candidates.map((x) => x.name).join(", ")}>{c.candidates[0]!.name}{c.candidates.length > 1 && <span className="quiet"> and {c.candidates.length - 1} more</span>}</span> : <Problem>Nobody</Problem>) },
   club(lead),
   { key: "space", name: "Room", width: 100, spare: 1, held: (c) => c.space, cell: (c) => c.space },
 ];
 const settled = (lead: string): Col<Cover>[] => [
   when, club(lead),
-  { key: "teaches", name: "Teaches it", width: 180, cell: (c) => (c.state === "taken" ? c.taken_by : c.asked_by), phone: "right" },
-  { key: "instead", name: "In place of", width: 180, held: (c) => c.state === "taken", cell: (c) => (c.state === "taken" ? c.asked_by : null) },
+  { key: "teaches", name: "Teaches it", width: 180, cell: (c) => (c.state === "taken" ? c.taken_by : c.asked_by) ?? <span className="quiet">Nobody</span>, phone: "right" },
+  { key: "instead", name: "In place of", width: 180, held: (c) => c.state === "taken" && !!c.asked_by, cell: (c) => (c.state === "taken" ? c.asked_by : null) },
 ];
 /** The words that all of these names begin with. None when there is only one name. */
 function leadOf(names: string[]) {
@@ -50,7 +50,7 @@ function leadOf(names: string[]) {
   return one.slice(0, n).map((w) => `${w} `).join("");
 }
 const by = { name: (c: Cover) => c.name, when: (c: Cover) => c.starts_local, club: (c: Cover) => c.club, asked_by: (c: Cover) => c.asked_by, candidates: (c: Cover) => c.candidates.length };
-const wordsOf = (c: Cover) => `${c.name} ${c.club} ${c.asked_by} ${c.taken_by ?? ""}`;
+const wordsOf = (c: Cover) => `${c.name} ${c.club} ${c.asked_by ?? ""} ${c.taken_by ?? ""}`;
 const toClass = (c: Cover) => `/schedule?day=${c.on_date}&class=${c.session_id}`;
 
 /** Classes that need someone else, and who could take them. */
@@ -58,7 +58,7 @@ export function CoverBoard() {
   const q = useCovers();
   const [giving, setGiving] = useState<Cover>();
   const writes = useMay("schedule.write");
-  const back = useChange((c: Cover, key) => ask(api.POST("/v1/cover/{id}/withdraw", { params: { path: { id: c.id } }, headers: key })), (c) => `${c.asked_by} teaches ${c.name} after all.`);
+  const back = useChange((c: Cover, key) => ask(api.POST("/v1/cover/{id}/withdraw", { params: { path: { id: c.id } }, headers: key })), (c) => (c.asked_by ? `${c.asked_by} teaches ${c.name} after all.` : `Nobody is asked to take ${c.name} any more.`));
   const act: Col<Cover> = { key: "do", name: "What to do", width: 236, right: true, phone: "right", cell: (c) => <span className="row-actions"><Button small onClick={() => back.mutate(c)}>Not needed</Button><Button small onClick={() => setGiving(c)}>Choose coach</Button></span>, small: (c) => <Button small onClick={() => setGiving(c)}>Choose</Button> };
   const open = q.data?.filter((c) => c.state === "open") ?? [], done = q.data?.filter((c) => c.state !== "open") ?? [], lead = leadOf(q.data?.map((c) => c.club) ?? []);
   return (
@@ -89,7 +89,7 @@ function Give({ c, onClose }: { c: Cover; onClose: () => void }) {
   const [who, setWho] = useState(c.candidates[0]?.id ?? "");
   const take = useChange((_: void, key) => ask(api.POST("/v1/cover/{id}/take", { params: { path: { id: c.id } }, headers: key, body: { instructor_id: who } })), (now) => { onClose(); return `${now.taken_by} teaches ${c.name}.`; });
   return (
-    <Dialog title={`Cover for ${c.asked_by}`} onClose={onClose}>
+    <Dialog title={c.asked_by ? `Cover for ${c.asked_by}` : `A coach for ${c.name}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!take.isPending) take.mutate(); }}>
         {take.error && <Failed error={take.error} />}
         <p>{c.name} at {c.club}, {longDay(c.on_date)}, {span(c)}.</p>

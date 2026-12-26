@@ -8,7 +8,7 @@ use tracing_subscriber::layer::{Context, Layer};
 
 use crate::app::App;
 use crate::error::Result;
-use crate::memberships;
+use crate::{memberships, zones};
 
 /// Looks once an hour, after the regular work. It only reads, and a failure stops nothing.
 pub async fn look(app: &App) {
@@ -34,11 +34,17 @@ pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
                AND NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND updated_at > now() - interval '2 hours')))"
                 .to_owned(),
         ),
+        // Nobody at these clubs is charged until a person says that the provider accepts them again.
+        (
+            "charging_refused",
+            "SELECT count(DISTINCT o.club_id) FROM billing.provider_refusal r JOIN billing.provider_account o ON o.id = r.provider_account_id WHERE r.ended_at IS NULL AND o.state = 'on'"
+                .to_owned(),
+        ),
         (
             "memberships_late",
             format!(
                 "SELECT count(*) FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id
-                 WHERE m.state <> 'ended' AND m.next_on < (now() AT TIME ZONE c.time_zone)::date AND {here}"
+                 WHERE m.state <> 'ended' AND m.next_on < platform.local(now(), c.zone_moments, c.zone_offsets)::date AND {here}"
             ),
         ),
     ];
@@ -50,6 +56,10 @@ pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
         ));
     }
     let mut found = Vec::new();
+    let unsure = zones::unsure(&mut *app.pool.acquire().await?).await?;
+    if !unsure.is_empty() {
+        found.push((zones::UNSURE, unsure.len() as i64));
+    }
     for (what, sql) in asked {
         let how_many: i64 = sqlx::query_scalar(crate::db::fixed(sql)).fetch_one(&app.pool).await?;
         if how_many > 0 {

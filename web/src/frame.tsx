@@ -139,11 +139,11 @@ const LATEST = "harbor-scopes";
 function ScopeSwitch() {
   const scope = useScope();
   const { regions, all: clubs } = scope;
-  const shown = useShown(), only = shown.one ? shown.club : undefined, name = only?.name ?? scope.name;
+  const shown = useShown(), only = shown.one ? shown.club : undefined, whole = shown.every !== undefined && scope.kind === "club", everyClub = clubs.length > 1 ? `All ${count(clubs.length)} clubs` : "All clubs", name = only?.name ?? (whole ? everyClub : scope.name);
   const rows = useMemo(() => {
     const zone = (z: string) => z.split("/").at(-1)!.replaceAll("_", " ");
     const all: Found[] = [
-      { id: "all", name: clubs.length > 1 ? `All ${count(clubs.length)} clubs` : "All clubs" },
+      { id: "all", name: everyClub },
       ...regions.map((r) => ({ id: `region:${r.id}`, name: r.name, detail: many(r.clubs.length, "club"), group: "regions" })),
       ...clubs.map((c) => ({ id: `club:${c.id}`, name: c.name, detail: [regions.find((r) => r.clubs.includes(c.id))?.name ?? zone(c.time_zone), c.currency].join(", "), group: "clubs" })),
     ];
@@ -151,7 +151,7 @@ function ScopeSwitch() {
     const first = clubs.length > 8 ? last.flatMap((id) => all.find((r) => r.id === id) ?? []).map((r) => ({ ...r, group: "recent" })) : [];
     return [...first, ...all.filter((r) => !first.some((f) => f.id === r.id))].filter((r) => !only || r.id.startsWith("club:"));
   }, [clubs, regions, scope.param, only?.id]);
-  const now = only ? `club:${only.id}` : scope.kind === "all" ? "all" : `${scope.kind}:${scope.id}`;
+  const now = only ? `club:${only.id}` : scope.kind === "all" || whole ? "all" : `${scope.kind}:${scope.id}`;
   const words = <span className="scope-name">{name || "\u00a0"}</span>;
   if (clubs.length < 2) return <span className="scope">{words}</span>;
   return (
@@ -163,6 +163,7 @@ function ScopeSwitch() {
         const [kind, of] = id.split(":") as ["region" | "club", string];
         if (only) return shown.choose(of);
         scope.choose(id === "all" ? "all" : kind, of);
+        if (kind === "club") shown.every?.(of);
       }}
     />
   );

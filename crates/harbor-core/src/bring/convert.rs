@@ -10,6 +10,7 @@ use super::{BalanceMeans, DateOrder, FieldKind, Recipe, SKIP, Subject, Table, Ta
 use crate::check::Folder;
 use crate::format::{self, FILES};
 use crate::paying;
+use crate::zone::Zone;
 
 /// Where a row came from: the table and the line in it.
 type Place = (String, u64);
@@ -94,7 +95,10 @@ impl Their<'_> {
     /// day is passed on as it is and refused, because a guess could be a day off.
     fn day(&self, field: &str, zone: &str, exact: bool) -> String {
         let v = self.get(field);
-        let zone: chrono_tz::Tz = zone.parse().unwrap_or(chrono_tz::UTC);
+        // Without its zone a moment is no day. It is passed on as it is and refused.
+        let Ok(zone) = zone.parse::<Zone>() else {
+            return if DateTime::parse_from_rfc3339(&v.replacen(' ', "T", 1)).is_ok() { v.into() } else { self.date(field) };
+        };
         match paying::day(v, zone) {
             Some(Ok(d)) if (1800..2999).contains(&d.year()) => d.to_string(),
             Some(Err(_)) if exact => v.into(),
@@ -930,7 +934,7 @@ fn read_time(text: &str, order: DateOrder, zone: &str) -> String {
     let clock = clock.split('.').next().unwrap_or_default();
     let time =
         ["%H:%M:%S", "%H:%M", "%I:%M:%S %p", "%I:%M %p", "%I:%M%p"].iter().find_map(|f| NaiveTime::parse_from_str(clock, f).ok()).unwrap_or(NaiveTime::MIN);
-    let zone: chrono_tz::Tz = zone.parse().unwrap_or(chrono_tz::UTC);
+    let Ok(zone) = zone.parse::<Zone>() else { return text.into() };
     zone.from_local_datetime(&day.and_time(time)).earliest().map_or_else(|| text.into(), |t| out(t.with_timezone(&Utc)))
 }
 
@@ -1135,7 +1139,7 @@ pub fn review(sketches: &[Sketch], recipe: &Recipe, today: NaiveDate) -> Review 
         if d.club.is_empty() && !clubs_named && !any(Subject::Clubs) {
             need("", "club", true, "What is your club called?");
         }
-        if !lists("time_zone") && d.time_zone.parse::<chrono_tz::Tz>().is_err() {
+        if !lists("time_zone") && d.time_zone.parse::<Zone>().is_err() {
             need("", "time_zone", true, "Which time zone are you in?");
         }
         if !lists("currency") && !(d.currency.len() == 3 && d.currency.bytes().all(|b| b.is_ascii_alphabetic())) {

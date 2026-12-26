@@ -20,12 +20,14 @@ A list with `/page` in its address takes the same questions, whatever is in it.
 | Coaches | `/v1/instructors/page` |
 | Clubs | `/v1/clubs/page` |
 | Companies | `/v1/companies/page` |
+| Planned changes of memberships | `/v1/membership-changes/page` |
+| Price increases | `/v1/price-increases/page` |
 | Invoices and credit notes | `/v1/invoices/page` |
 | Billing of each club | `/v1/billing/clubs/page` |
 
 | Parameter | What it does | Example |
 | --- | --- | --- |
-| `scope` | Only what belongs to one club | `scope=club:0190a000-0000-7000-8000-000000000001` |
+| `scope` | Only what belongs to one `club:`, [`region:`](regions.md) or `set:` of clubs | `scope=club:0190a000-0000-7000-8000-000000000001` |
 | `search` | Rows that hold every word | `search=ada moss` |
 | `where` | One condition. Send it again for more, and all have to hold | `where=status:any:active,invited` |
 | `sort` | One field or two. `-` turns the order round | `sort=-last_seen,name` |
@@ -65,7 +67,7 @@ A field in bold can also be used in `sort`.
 | **`number`** | `empty`: the number they had in an earlier system |
 | `status` | `any`, `none`: `active`, `leaving` in the next 30 days, `frozen`, `starts` later, `ended`, `none` |
 | `plan_id` | `any`, `none`: a membership that has not ended |
-| `club_id` | `any`, `none`: the home club |
+| `club_id`, `region_id` | `any`, `none`: the home club, or the region it is in |
 | `company_id` | `any`, `none`, `empty` |
 | **`owes`** | `over`, `under`, `empty`: owed at the clubs you look at. It needs the permission `billing.read` |
 | `way_to_pay` | `any`, `none`: `card`, `bank`, `invoice`, `none`. It needs the permission `billing.read` |
@@ -143,7 +145,7 @@ One row for each club that is not closed.
 | --- | --- |
 | **`name`** | Only to sort by |
 | **`number`** | `empty` |
-| `role_id`, `club_id` | `any`, `none` |
+| `role_id`, `club_id`, `region_id` | `any`, `none` |
 | `every_club` | `is`: has a role that counts at every club |
 | `can` | `any`, `none`, with a [permission](keys-and-rules.md) such as `can:any:billing.refund`. With `scope` it asks about that club |
 | `status` | `any`, `none`: `active`, `invited`, `waiting` for a role, `off` |
@@ -160,7 +162,7 @@ One row for each club that is not closed.
 | --- | --- |
 | **`name`** | Only to sort by |
 | `status` | `any`, `none`: `active`, `left` |
-| `club_id`, `qualification_id` | `any`, `none` |
+| `club_id`, `region_id`, `qualification_id` | `any`, `none` |
 | `activity_id` | `any`, `none`: holds what this class asks for |
 | **`runs_out`** | `from`, `to`, `empty`: the first day one of their qualifications ends |
 | **`next_week`** | `over`, `under`: classes in the next seven days |
@@ -187,6 +189,31 @@ One row for each club that is not closed.
 | **`until`** | `from`, `to`, `empty`: the last day of its agreement |
 | **`people`** | `over`, `under`: people on its list |
 | **`memberships`** | `over`, `under`: memberships it helps to pay for |
+
+### Planned changes of memberships
+
+`search` finds the people on the membership.
+
+| Field | Operators |
+| --- | --- |
+| **`on`** | `from`, `to`: the day it takes effect. For somebody who leaves it is their last day |
+| **`name`**, **`club`** | Only to sort by |
+| `kind` | `any`, `none`: `freeze`, `unfreeze`, `cancel`, `buy_out`, `cool_off`, `change_plan`, `transfer_club`, `transfer_person`, `change_payer`, `extend`, `free_days`, `price`, `add_person`, `remove_person`, `add_addon`, `end_addon`, `start_share`, `end_share` |
+| `club_id` | `any`, `none` |
+| `person_id` | `any`, `none`: somebody on the membership |
+
+### Price increases
+
+`search` finds the plan, the club or the reason. The list has none that was dropped. One for every club is only there for those who look after them all.
+
+| Field | Operators |
+| --- | --- |
+| **`created`** | `from`, `to` |
+| **`name`**, **`club`** | Only to sort by |
+| **`effective_on`** | `from`, `to` |
+| `status` | `any`, `none`: `draft`, `scheduling`, `planned`, and `in_effect` from its day on |
+| `club_id` | `any`, `none`, `empty`: it is for every club |
+| `plan_id` | `any`, `none` |
 
 ### Invoices and credit notes
 
@@ -229,7 +256,7 @@ To draw a scroll bar, ask the same question at the address that ends in `/marks`
 
 ## Find one while somebody types
 
-An address that begins with `/v1/find/` gives the few rows that fit what was typed: `/v1/find/people?search=ada`. There is one for `people`, `plans`, `clubs`, `companies`, `staff` and `coaches`. Companies need `billing.read` or `memberships.write` as well as `people.read`. Each row says what to show beside the name.
+An address that begins with `/v1/find/` gives the few rows that fit what was typed: `/v1/find/people?search=ada`. There is one for `people`, `plans`, `clubs`, `regions`, `companies`, `staff` and `coaches`. Companies need `billing.read` or `memberships.write` as well as `people.read`. Each row says what to show beside the name.
 
 - `can` is `false` when Harbor would refuse the choice. `problem` says why.
 - `asks_reason` is `true` when the choice needs a reason.

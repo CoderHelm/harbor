@@ -14,6 +14,7 @@ use chrono::{DateTime, Utc};
 use harbor_core::bring::{self, Converted};
 use harbor_core::check::{self, Checked, Folder, Known, Row, Severity};
 use harbor_core::format::{self, FILES, File, HARBOR_SOURCE, Kind};
+use harbor_core::zone::day_of_import;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, Row as _};
@@ -27,7 +28,6 @@ use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::files::Upload;
 use crate::hosted;
-use crate::memberships::today_in;
 use crate::moves::choose::Chosen;
 use crate::moves::classes;
 use crate::moves::handback::{Merge, Open, entered};
@@ -106,7 +106,7 @@ pub fn read_own(path: &std::path::Path) -> anyhow::Result<(Folder, Vec<String>)>
     let mut folder = read_folder(path)?;
     let Some(recipe) = folder.get(bring::RECIPE_FILE).filter(|_| !folder.contains_key(format::MANIFEST)) else { return Ok((folder, Vec::new())) };
     let recipe: bring::Recipe = serde_json::from_slice(recipe).with_context(|| format!("{} could not be read", bring::RECIPE_FILE))?;
-    let day = today_in(&recipe.defaults.time_zone, Utc::now());
+    let day = day_of_import(&recipe.defaults.time_zone, Utc::now());
     let own = bring::own(&mut folder);
     let mut made = bring::convert(&bring::read(&folder)?, &recipe, day);
     made.folder.extend(own);
@@ -459,11 +459,12 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             SELECT id, name, time_zone, currency, country FROM jsonb_to_recordset($1) r(id uuid, name text, time_zone text, currency text, country text)
             ON CONFLICT (id) DO UPDATE SET name = excluded.name, time_zone = excluded.time_zone, currency = excluded.currency, country = excluded.country,
               version = t.version + 1, updated_at = now() RETURNING id, version"],
-        "people" => &["INSERT INTO people.person AS t (id, first_name, last_name, preferred_name, birth_date, category, home_club_id, status, joined_on)
-            SELECT id, first_name, last_name, preferred_name, birth_date, category, home_club_id, coalesce(status, 'active'), joined_on
-            FROM jsonb_to_recordset($1) r(id uuid, first_name text, last_name text, preferred_name text, birth_date date, category text, home_club_id uuid, status text, joined_on date)
+        "people" => &["INSERT INTO people.person AS t (id, first_name, last_name, preferred_name, birth_date, adult_said, category, home_club_id, status, joined_on)
+            SELECT id, first_name, last_name, preferred_name, birth_date, adult_said, category, home_club_id, coalesce(status, 'active'), joined_on
+            FROM jsonb_to_recordset($1) r(id uuid, first_name text, last_name text, preferred_name text, birth_date date, adult_said boolean, category text, home_club_id uuid, status text, joined_on date)
             ON CONFLICT (id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, preferred_name = excluded.preferred_name,
-              birth_date = excluded.birth_date, category = excluded.category, home_club_id = excluded.home_club_id, status = excluded.status, joined_on = excluded.joined_on,
+              -- files that do not have it take nothing back
+              birth_date = excluded.birth_date, adult_said = coalesce(excluded.adult_said, t.adult_said), category = excluded.category, home_club_id = excluded.home_club_id, status = excluded.status, joined_on = excluded.joined_on,
               version = t.version + 1, updated_at = now() RETURNING id, version"],
         "old_ids" => &["INSERT INTO people.person_external_ref AS t (id, person_id, system, value)
             SELECT id, person_id, system, value FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, system text, value text)
@@ -1087,7 +1088,7 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
             let tables = bring::read(&folder)?;
             Ok(match recipe {
                 Some(r) => {
-                    let day = today_in(&r.defaults.time_zone, made_at);
+                    let day = day_of_import(&r.defaults.time_zone, made_at);
                     Ok(bring::convert(&tables, &r, day))
                 }
                 None => Err(tables.iter().map(bring::sketch).collect()),

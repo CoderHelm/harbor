@@ -365,6 +365,44 @@ async fn somebody_with_one_club_sees_its_members_and_what_they_owe_there(pool: P
     )
     .await;
     assert_eq!(all(&manager, "people", "").await, theirs);
+    // Many clubs are asked for in another way, with the same answer. The others have nobody.
+    let mut clubs: Vec<Uuid> = sqlx::query_scalar(
+        "INSERT INTO platform.club (id, name, time_zone, currency, country)
+         SELECT gen_random_uuid(), 'Empty ' || n, time_zone, currency, country FROM platform.club, generate_series(1, 60) n WHERE id = $1 RETURNING id",
+    )
+    .bind(club)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    clubs.push(club);
+    let region: Uuid =
+        sqlx::query_scalar("INSERT INTO platform.region (id, name) VALUES (gen_random_uuid(), 'Everywhere here') RETURNING id").fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO platform.club_region (club_id, region_id) SELECT unnest($1::uuid[]), $2 ON CONFLICT (club_id) DO UPDATE SET region_id = excluded.region_id")
+        .bind(&clubs)
+        .bind(region)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let of_many = Browser::staff(&app, "of.many@example.com", &[("Club manager", Some(clubs))]).await;
+    assert_eq!(all(&of_many, "people", "").await, theirs);
+    for query in ["search=mo", "sort=-owes", "sort=-joined", "where=status:any:active", "where=needs:empty:no"] {
+        assert_eq!(all(&of_many, "people", query).await, all(&manager, "people", query).await, "{query}");
+        let (many, one) = (format!("scope=region:{region}&{query}"), format!("scope=club:{club}&{query}"));
+        assert_eq!(all(&boss, "people", &many).await, all(&boss, "people", &one).await, "{query}");
+        let marks = async |who: &Browser| {
+            who.get(&format!("/v1/people/marks?{query}")).await.body["marks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| (m["position"].clone(), m["value"].clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(marks(&of_many).await, marks(&manager).await, "{query}");
+    }
+    for standing in ["active", "ended", "none", "no_guardian", "no_payment_method"] {
+        let path = format!("/v1/people?standing={standing}");
+        assert_eq!(of_many.get(&path).await.body, manager.get(&path).await.body, "{standing}");
+    }
     let everyone = all(&boss, "people", "").await;
     assert!(theirs.len() < everyone.len(), "somebody has nothing to do with this club");
     let other = everyone.iter().find(|p| !theirs.contains(p)).unwrap();
@@ -718,6 +756,12 @@ async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
     assert!(!days.is_empty() && days.iter().all(|d| *d > 0) && days.is_sorted_by(|a, b| a >= b), "{days:?}");
     let same_day = asked(&pool, "SELECT id FROM billing.invoice ORDER BY issued_on DESC, id DESC").await;
     assert_eq!(all(&boss, "invoices", "").await, same_day, "the newest first, also within a day");
+    for field in ["total", "open"] {
+        let count =
+            async |currency: &str| page(&boss, "invoices", &format!("where={field}:over:0&where=currency:any:{currency}")).await["total"]["count"].as_i64();
+        assert!(count("USD").await > Some(0), "{field}");
+        assert_eq!(count("GBP").await, Some(0), "{field}: no invoice is in this currency");
+    }
     let one = &overdue["rows"][0];
     for by in ["number", "payer"] {
         let word = one[by].as_str().unwrap().replace(' ', "%20");

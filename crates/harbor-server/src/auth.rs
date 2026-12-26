@@ -41,6 +41,7 @@ pub const PERMISSIONS: &[&str] = &[
     "billing.write",
     "billing.refund",
     "schedule.own",
+    "schedule.away",
     "schedule.read",
     "schedule.write",
     "bookings.write",
@@ -53,7 +54,7 @@ pub const PERMISSIONS: &[&str] = &[
     "webhooks.manage",
 ];
 /// What is decided by a person every time, so no key is ever given it.
-pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.except"];
+pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.except", "schedule.away"];
 /// How long after proving who they are someone can do the most serious things.
 pub const PROOF_LASTS: Duration = Duration::minutes(10);
 /// A header another site's page cannot send, asked for on every change made with a session.
@@ -91,6 +92,10 @@ impl Access {
     }
 
     fn role(&mut self, everything: bool, permissions: &[String], clubs: Option<&[Uuid]>) {
+        // A role at no club gives nothing. Its permissions would otherwise count as held at some club.
+        if clubs.is_some_and(<[Uuid]>::is_empty) {
+            return;
+        }
         self.everything |= everything && clubs.is_none();
         if everything {
             PERMISSIONS.iter().for_each(|p| self.add(p, clubs));
@@ -101,7 +106,7 @@ impl Access {
     fn holds(&self, permission: &str, clubs: Option<&[Uuid]>) -> bool {
         match (self.held.get(permission), clubs) {
             (Some(Reach::Everywhere), _) => true,
-            (Some(Reach::At(at)), Some(clubs)) => clubs.iter().all(|c| at.contains(c)),
+            (Some(Reach::At(at)), Some(clubs)) => !clubs.is_empty() && clubs.iter().all(|c| at.contains(c)),
             _ => false,
         }
     }
@@ -462,12 +467,8 @@ pub async fn access_of(db: &mut PgConnection, staff: Uuid, identity: Option<Uuid
         return Ok(Access::emergency());
     }
     let held: Vec<Held> = sqlx::query_as(
-        "SELECT r.name AS role, r.everything, r.permissions, g.clubs, r.needs_directory AND NOT $3 AS waits FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1
-         UNION ALL
-         SELECT r.name, r.everything, r.permissions, g.clubs, r.needs_directory AND NOT $3 FROM platform.staff_identity i
-         JOIN platform.sign_in_provider p ON p.id = i.provider_id AND p.on_at IS NOT NULL
-         JOIN platform.group_rule g ON g.provider_id = p.id AND g.group_value = ANY(i.groups) JOIN platform.role r ON r.id = g.role_id
-         WHERE i.id = $2 AND i.staff_user_id = $1
+        "SELECT r.name AS role, r.everything, r.permissions, h.clubs, r.needs_directory AND NOT $3 AS waits
+         FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id WHERE h.staff_user_id = $1 AND (h.identity_id IS NULL OR h.identity_id = $2)
          UNION ALL
          SELECT '', false, permissions, NULL, false FROM platform.help_grant WHERE staff_user_id = $1 AND ended_at IS NULL AND until > now()",
     )
@@ -536,6 +537,20 @@ pub async fn hold_administrators(db: &mut PgConnection) -> Result<()> {
     Ok(())
 }
 
+/// The lock clubs move between regions under, taken after the one above. Whoever gives a role over a region shares it, so that
+/// no club comes in between their right being checked and the role being given.
+pub async fn hold_regions(db: &mut PgConnection, alone: bool) -> Result<()> {
+    sqlx::query(if alone { "SELECT pg_advisory_xact_lock(4611002)" } else { "SELECT pg_advisory_xact_lock_shared(4611002)" }).execute(db).await?;
+    Ok(())
+}
+
+/// Tells the database that this program shows roles over a region, before it changes any roles. An older one does not, and
+/// the database then takes those roles away with the change.
+pub async fn knows_regions(db: &mut PgConnection) -> Result<()> {
+    sqlx::query("SELECT set_config('harbor.regions', 'known', true)").execute(db).await?;
+    Ok(())
+}
+
 /// Makes this person an administrator when there is none at all. Says whether it did.
 pub async fn first_administrator(db: &mut PgConnection, staff: Uuid) -> Result<bool> {
     hold_administrators(db).await?;
@@ -590,7 +605,10 @@ pub async fn make_key(
 ) -> Result<(Uuid, String)> {
     known(permissions)?;
     if permissions.iter().any(|p| NEVER_FOR_A_KEY.contains(&p.as_str())) {
-        return Err(Error::invalid("permissions", "Only a person can make an exception to the rules, so a key cannot be given that."));
+        return Err(Error::invalid(
+            "permissions",
+            "Only a person can make an exception to the rules, or say that they are away, so a key cannot be given that.",
+        ));
     }
     let (id, key) = (Uuid::now_v7(), format!("hbr_{}", secret()));
     sqlx::query(
@@ -648,6 +666,30 @@ mod tests {
         assert!(caller.may_give(false, &["people.read".into()], Some(&[north, south])).is_err());
         assert!(caller.may_give(false, &["people.read".into()], None).is_err());
         assert!(caller.may_give(true, &[], Some(&[north])).is_err());
+    }
+
+    #[test]
+    fn a_role_at_no_club_gives_nothing() {
+        let mut access = Access::default();
+        access.role(false, &["people.read".into()], Some(&[]));
+        access.role(true, &[], Some(&[]));
+        assert!(access.is_empty());
+        let caller = staff(access);
+        assert!(caller.need_any(&["people.read", "audit.read"]).is_err());
+        assert!(caller.clubs("people.read").is_err());
+        assert_eq!(caller.any_clubs(), Some(vec![]));
+    }
+
+    #[test]
+    fn holding_something_at_one_club_is_not_holding_it_for_no_club() {
+        let mut access = Access::default();
+        access.role(false, &["people.read".into()], Some(&[Uuid::from_u128(1)]));
+        let caller = staff(access);
+        assert!(caller.may_give(false, &["people.read".into()], Some(&[])).is_err());
+        // Someone who runs every club holds it wherever it is asked for.
+        let mut access = Access::default();
+        access.role(true, &[], None);
+        assert!(staff(access).may_give(false, &["people.read".into()], Some(&[])).is_ok());
     }
 
     #[test]
