@@ -301,8 +301,7 @@ async fn migrate() -> Result<(), lambda_runtime::Error> {
         let time = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default().saturating_sub(RESERVE);
         let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
         let database = Database::open(config, 1).await?;
-        db::migrate(&database.pool).await?;
-        db::grant(&database.pool).await?;
+        db::update(&db::MIGRATIONS, &database.pool).await?;
         if is_demo() {
             // Refuses when there is a real club here, and with it the change that turned the demo on.
             let app = app_of(&database, Files::Bucket { client: aws_sdk_s3::Client::new(&database.config), bucket: var("HARBOR_BUCKET")?, lists: true })?;
