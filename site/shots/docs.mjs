@@ -48,6 +48,8 @@ const company = (await get("/v1/companies")), firm = (Array.isArray(company) ? c
 const membership = (await get(`/v1/people/${single.id}/memberships`))[0].id;
 
 const button = (p, name, n = 0) => p.getByRole("button", { name }).nth(n);
+/** The day from the afternoon on, when most rooms have something. */
+const evening = (p) => p.evaluate(() => { const its = [...document.querySelectorAll(".cal-block")].filter((e) => /[4-9]:\d\dp/.test(e.textContent)).toSorted((a, b) => a.offsetTop - b.offsetTop); let box = its[0]?.parentElement; while (box && box.scrollHeight <= box.clientHeight + 2) box = box.parentElement; if (box) box.scrollTop = its[0].offsetTop - 40; });
 const more = async (p, name, which = 0) => { await button(p, /^More/, which).click(); await p.getByRole("menuitem", { name }).or(p.getByRole("button", { name })).first().click(); };
 const box = (p) => p.locator("dialog[open]").last();
 const pick = async (p, label, text) => { const f = box(p).getByLabel(label); await f.fill(text); await p.locator(".people-found [role=option]").first().click(); };
@@ -122,12 +124,12 @@ const SHOTS = {
   increase: { at: "/price-increases", go: async (p) => { await button(p, "New price increase").click(); await box(p).getByLabel("Plan").selectOption({ index: 1 }); await box(p).getByLabel("New price").fill("139"); await box(p).getByRole("button", { name: /^Feb|^Mar/ }).first().click(); await box(p).getByLabel("Reason").fill("Yearly change"); }, show: box },
   prices: { at: "/prices", every: true, high: 560, phone: 560 },
   unpaid: { at: "/owed", high: 620, phone: 620 },
-  schedule: { at: `/schedule?day=${day(0)}`, high: 700, phone: 760 },
+  schedule: { at: `/schedule?view=day&day=${day(0)}`, go: evening, high: 700, phone: 760 },
   week: { at: `/schedule?view=week&day=${day(0)}`, wide: 1180, high: 700, phone: 700 },
-  class: { at: opened, show: (p) => p.locator(".drawer"), small: 860 },
+  class: { at: opened, show: (p) => p.locator(".panel"), small: 860 },
   book: { at: opened, go: async (p) => { await button(p, "Book someone").click(); await pick(p, "Person", free[0]); }, show: box },
   cover: { at: "/coaches/cover", wide: 1000, high: 420, phone: 480 },
-  publish: { at: `/schedule?day=${day(0)}`, go: (p) => button(p, "Publish").click(), show: box },
+  publish: { at: `/schedule?day=${day(0)}`, go: async (p) => { if (p.viewportSize().width < 800) await button(p, "Filters").click(); await button(p, /^Publish/).click(); }, show: box },
   weekly: { at: "/weekly", high: 560, phone: 600 },
   closures: { at: "/closures", high: 420, phone: 480 },
   programs: { at: "/programs", high: 520, phone: 520 },
@@ -149,7 +151,7 @@ const below = (p) => p.evaluate(() => Math.round(document.querySelector("main").
 
 /** How far a list that scrolls by itself goes into its next row. */
 const half = (p) => p.evaluate(() => {
-  const root = document.querySelector("dialog[open]") ?? document.querySelector(".drawer") ?? document.querySelector("main");
+  const root = document.querySelector("dialog[open]") ?? document.querySelector(".drawer, .panel") ?? document.querySelector("main");
   for (const box of root.querySelectorAll("*")) {
     if (!/auto|scroll/.test(getComputedStyle(box).overflowY) || box.scrollHeight < box.clientHeight + 3) continue;
     const foot = box.querySelector(".table-foot"), end = foot ? foot.getBoundingClientRect().top : box.getBoundingClientRect().bottom;

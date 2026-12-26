@@ -5,9 +5,10 @@ import api, { Failure, type Schemas } from "../../api";
 import { useZone } from "../../club";
 import { count, many } from "../../format";
 import { useMay } from "../../session";
-import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, SidePanel, type Someone, TextButton, toast } from "../../ui";
+import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, Panel, type Someone, TextButton, toast } from "../../ui";
 import { ChangeForm } from "./class-form";
 import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, wrong } from "./data";
+import type { Guest } from "./calendar/guest";
 import { dayOf, span } from "./plan";
 
 type Detail = Schemas["SessionDetail"];
@@ -15,17 +16,17 @@ const roles: Record<string, string> = { assistant: "assists", cover: "covers" };
 const said: Record<string, string> = { attended: "Here", no_show: "Did not come" };
 
 /** One class beside the timetable: who teaches it, who comes, and everything that can be done with it. */
-export function SessionPanel({ id, own, onClose }: { id: string; /** It is taught by whoever looks at it. */ own?: boolean; onClose: () => void }) {
+export function SessionPanel({ id, own, guest, onClose }: { id: string; /** The class is looked for to book this person. */ guest?: Pick<Guest, "id" | "person" | "done">; /** It is taught by whoever looks at it. */ own?: boolean; onClose: () => void }) {
   const q = useQuery({ queryKey: ["schedule", "session", id], queryFn: () => ask(api.GET("/v1/schedule/sessions/{id}", { params: { path: { id } } })) });
-  const [doing, setDoing] = useState<"change" | "cancel" | "cover">();
-  const writes = useMay("schedule.write"), looks = useMay("schedule.read");
+  const [doing, setDoing] = useState<"change" | "cancel" | "cover" | "book">();
+  const who = guest?.person, writes = useMay("schedule.write") && !guest?.id, looks = useMay("schedule.read");
   const s = q.data, zone = useZone(s?.club_id);
-  if (!s) return <SidePanel title="Class" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={5} />}</SidePanel>;
+  if (!s) return <Panel title="Class" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={5} />}</Panel>;
   const over = new Date(s.ends_at) <= new Date(), live = s.state !== "cancelled";
   return (
-    <SidePanel
+    <Panel
       title={s.name} about={`${longDay(dayOf(s.starts_local))}, ${span(s)}`} onClose={onClose}
-      foot={writes && live && !over && <><Button onClick={() => setDoing("cancel")}>Cancel class</Button><Button onClick={() => setDoing("change")}>Change</Button>{s.state === "planned" && <PublishOne s={s} />}</>}
+      foot={who ? <BookThem s={s} who={who} over={over} onBook={() => setDoing("book")} /> : writes && live && !over && <><Button onClick={() => setDoing("cancel")}>Cancel class</Button><Button onClick={() => setDoing("change")}>Change</Button>{s.state === "planned" && <PublishOne s={s} />}</>}
     >
       <Facts rows={[
         ["Coach", s.staff.length ? <>{s.staff.map((x) => <span className="line" key={x.instructor_id}>{looks ? <Link className="link" to={`/coaches/${x.instructor_id}`}>{x.name}</Link> : x.name}{roles[x.role] && ` ${roles[x.role]}`}{x.cover_id && <small><Problem>Needs cover</Problem></small>}{x.reason && <small>No current qualification. {x.reason}</small>}</span>)}{writes && live && !over && s.staff.some((x) => !x.cover_id) && <TextButton onClick={() => setDoing("cover")}>Ask for cover</TextButton>}</> : live && s.needs_coach ? <><Problem>No coach</Problem>{writes && !over && <small><TextButton onClick={() => setDoing("change")}>Choose a coach</TextButton></small>}</> : null],
@@ -34,12 +35,19 @@ export function SessionPanel({ id, own, onClose }: { id: string; /** It is taugh
         ["Free to cancel", live && s.state === "published" && !over && zone && `Until ${clubMoment(s.free_until, zone)}`],
         ["Note", s.note],
       ]} />
-      {live && <People s={s} own={own} over={over} zone={zone} />}
+      {live && <People s={s} own={own} guest={guest?.id !== undefined} over={over} zone={zone} />}
       {doing === "change" && <ChangeForm s={s} onClose={() => setDoing(undefined)} />}
+      {doing === "book" && who && <BookForm s={s} whom={{ id: who.id, name: `${who.first_name} ${who.last_name}` }} first={who.first_name} onClose={() => setDoing(undefined)} onBooked={guest!.done} />}
       {doing === "cancel" && <CancelForm s={s} onClose={() => setDoing(undefined)} />}
       {doing === "cover" && <CoverForm s={s} onClose={() => setDoing(undefined)} />}
-    </SidePanel>
+    </Panel>
   );
+}
+
+function BookThem({ s, who, over, onBook }: { s: Detail; who: Schemas["Person"]; over: boolean; onBook: () => void }) {
+  const has = s.roster.some((p) => p.person_id === who.id) ? "is booked" : s.waitlist.some((p) => p.person_id === who.id) ? "is on the waitlist" : undefined;
+  const not = s.state === "cancelled" ? "This class is cancelled." : over ? "This class is over." : has ? `${who.first_name} ${has}.` : s.state === "planned" ? "This class is not published." : s.offering_id ? "This class is booked with its whole program." : undefined;
+  return not ? <p className="quiet">{not}</p> : <Button kind="main" onClick={onBook}>Book {who.first_name}</Button>;
 }
 
 function PublishOne({ s }: { s: Detail }) {
@@ -54,7 +62,7 @@ function PublishOne({ s }: { s: Detail }) {
   return <>{send.error && <Failed error={send.error} />}<Button kind="main" busy={send.isPending} onClick={() => send.mutate()}>Publish</Button></>;
 }
 
-function People({ s, own, over, zone }: { s: Detail; own?: boolean; over: boolean; zone?: string }) {
+function People({ s, own, guest, over, zone }: { s: Detail; own?: boolean; guest?: boolean; over: boolean; zone?: string }) {
   const books = useMay("bookings.write"), checks = books || own;
   const known = useMay("people.read");
   const who = (p: Place) => (known ? <Link to={`/members/${p.person_id}`}>{p.first_name} {p.last_name}</Link> : <b>{p.first_name} {p.last_name}</b>);
@@ -80,7 +88,7 @@ function People({ s, own, over, zone }: { s: Detail; own?: boolean; over: boolea
   return (
     <>
       <div className="roster-head">
-        <Section title={`${count(s.taken)} of ${count(s.capacity)} booked`} aside={books && s.state === "published" && !over && !s.offering_id && <TextButton onClick={() => setAdding(true)}>Book someone</TextButton>}>
+        <Section title={`${count(s.taken)} of ${count(s.capacity)} booked`} aside={books && !guest && s.state === "published" && !over && !s.offering_id && <TextButton onClick={() => setAdding(true)}>Book someone</TextButton>}>
           {failed !== undefined && <Failed error={failed} />}
           {!s.roster.length ? <p className="quiet">Nobody yet.</p> : (
             <ul className="roster">{s.roster.map((p) => (
@@ -164,21 +172,21 @@ export function CancelBooking({ p, s, late, onClose }: { p: { id: string; first_
 }
 
 /** Finds a person, says at once whether they may come, and books them. */
-export function BookForm({ s, onClose }: { s: Detail; onClose: () => void }) {
-  const [who, setWho] = useState<Someone | null>(null);
+export function BookForm({ s, whom, first, onClose, onBooked }: { s: Detail; /** Known already, so nobody is looked for. */ whom?: Someone; first?: string; onClose: () => void; onBooked?: () => void }) {
+  const [who, setWho] = useState<Someone | null>(whom ?? null);
   const [reason, setReason] = useState("");
   const [spot, setSpot] = useState<string>();
   const check = useQuery({ queryKey: ["schedule", "check", s.id, who?.id], enabled: who !== null, queryFn: () => ask(api.GET("/v1/bookings/check", { params: { query: { session_id: s.id, person_id: who!.id } } })), staleTime: 0 });
   const c = who ? check.data : undefined;
   const hard = c?.refusals.some((r) => !r.staff_may) || Boolean(c?.already);
   const wait = c !== undefined && c.places_left <= 0, full = wait && c.waitlist_left <= 0;
-  const book = useChange((_: void, key) => ask(api.POST("/v1/bookings", { headers: key, body: { session_id: s.id, person_id: who!.id, spot_id: spot ?? null, or_wait: wait, reason: c?.refusals.length ? reason : null } })), (b) => { onClose(); return b.state === "waiting" ? `${b.first_name} is on the waitlist.` : `${b.first_name} is booked${b.spot ? `, spot ${b.spot}` : ""}.`; });
+  const book = useChange((_: void, key) => ask(api.POST("/v1/bookings", { headers: key, body: { session_id: s.id, person_id: who!.id, spot_id: spot ?? null, or_wait: wait, reason: c?.refusals.length ? reason : null } })), (b) => { onClose(); onBooked?.(); return b.state === "waiting" ? `${b.first_name} is on the waitlist.` : `${b.first_name} is booked${b.spot ? `, spot ${b.spot}` : ""}.`; });
   const free = s.spots.filter((x) => x.open && !s.roster.some((r) => r.spot_id === x.id));
   return (
-    <Dialog title={`Book ${s.name}`} onClose={onClose}>
+    <Dialog title={first ? `Book ${s.name} for ${first}` : `Book ${s.name}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!book.isPending && c && !hard && !full) book.mutate(); }}>
         {book.error && <Failed error={book.error} />}
-        <PersonField label="Person" value={who} onChange={(p) => { setWho(p); setSpot(undefined); }} />
+        {whom ? <p><b>{longDay(dayOf(s.starts_local))}, {span(s)}</b></p> : <PersonField label="Person" value={who} onChange={(p) => { setWho(p); setSpot(undefined); }} />}
         {who && check.error && <Failed error={check.error} again={() => check.refetch()} />}
         {c && (
           <div role="status" className="standing">

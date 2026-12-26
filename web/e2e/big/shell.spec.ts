@@ -8,7 +8,7 @@ const expect = soon.configure({ timeout: 30_000 });
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 
 async function chooseCoach(page: Page) {
-  await page.getByRole("button", { name: "Add a class" }).first().click();
+  await page.getByRole("button", { name: "New class" }).first().click();
   const form = page.locator("dialog");
   await form.getByLabel("Class", { exact: true }).click();
   await page.keyboard.type("ride 45");

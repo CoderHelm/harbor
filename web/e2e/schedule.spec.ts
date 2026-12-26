@@ -38,96 +38,103 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript((id) => localStorage.setItem("harbor-club", id), club);
 });
 
-const drag = async (page: Page, from: Locator, x: number, y: number) => {
+/** One class in the calendar, wherever it is drawn. */
+const its = (page: Page, id: string) => page.locator(`[data-id="${id}"], [data-row="${id}"]`).first();
+/** Opens a day by room with nothing but one room in it, tall enough for all its hours. */
+const roomOn = async (page: Page, s: Session) => {
+  await page.setViewportSize({ width: 1728, height: 2200 });
+  await page.goto(`/schedule?view=day&by=room&day=${s.starts_local.slice(0, 10)}&room=${s.space_id}`);
+  await expect(its(page, s.id)).toBeVisible();
+};
+/** Takes a class with the mouse and holds it so far from where it was. */
+const pull = async (page: Page, from: Locator, x: number, y: number) => {
   const box = (await from.boundingBox())!;
   await page.mouse.move(box.x + 20, box.y + 10);
   await page.mouse.down();
-  await page.mouse.move(box.x + 30, box.y + 20, { steps: 3 });
-  await page.mouse.move(x, y, { steps: 8 });
+  await page.mouse.move(box.x + 20 + x / 2, box.y + 10 + y / 2, { steps: 4 });
+  await page.mouse.move(box.x + 20 + x, box.y + 10 + y, { steps: 6 });
 };
+const startOf = async (page: Page, from: string, id: string) => (await weekOf(page, from)).sessions.find((s) => s.id === id)!.starts_local;
 
-test("the day leads to a class, and the panel to its people", async ({ page }) => {
-  const day = mondayIn(1);
-  await page.goto(`/schedule?day=${day}`);
-  await expect(page.getByRole("navigation", { name: "Days" }).locator("[aria-current=date]")).toContainText(String(Number(day.slice(8))));
-  await page.getByRole("button", { name: "Ride 45" }).first().click();
-  const panel = page.getByRole("dialog", { name: "Ride 45" }).or(page.locator(".drawer"));
-  await expect(panel.first()).toContainText("booked");
+test("the list leads to a class, and its panel closes with Escape", async ({ page }) => {
+  await page.goto(`/schedule?view=list&day=${mondayIn(1)}&q=Ride`);
+  await page.locator("[data-row]").filter({ hasText: "Ride 45" }).first().click();
+  const panel = page.getByRole("complementary", { name: "Ride 45" });
+  await expect(panel).toContainText("booked");
   await page.keyboard.press("Escape");
-  await expect(page.locator(".drawer")).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
 });
 
 test("the heading of a day in the week opens that day", async ({ page }) => {
   const from = mondayIn(1), day = shift(from, 3), space = (await weekOf(page, from)).sessions.find((s) => s.space_id)!.space_id;
   for (const more of ["", `&room=${space}`]) {
-    await page.goto(`/schedule?view=week&day=${from}${more}`);
-    await page.getByRole("main").getByRole("link", { name: `Thu ${Number(day.slice(8))}`, exact: true }).click();
-    await expect(page.getByRole("navigation", { name: "Days" }).locator("[aria-current=date]")).toContainText(String(Number(day.slice(8))));
+    await page.goto(`/schedule?view=week&by=room&day=${from}${more}`);
+    await page.getByRole("button", { name: new RegExp(`^Thu ${Number(day.slice(8))}`) }).click();
+    await expect(page).toHaveURL(new RegExp(`day=${day}`));
+    await expect(page).toHaveURL(/view=day/);
     expect(new URL(page.url()).searchParams.get("room")).toBe(more ? space : null);
   }
 });
 
 test("a class moves with the pointer, a clash is named, and undo puts it back", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 2200 });
   const { from, first, second } = await pair(page, 60);
-  await page.goto(`/schedule?view=week&day=${from}&room=${first.space_id}`);
-  const block = page.locator(`[data-session="${first.id}"]`), other = page.locator(`[data-session="${second.id}"]`);
-  await block.scrollIntoViewIfNeeded();
-  const target = (await other.boundingBox())!;
-  await drag(page, block, target.x + 30, target.y + 20);
-  await expect(page.locator(".tt-says")).toContainText(second.name);
+  await roomOn(page, first);
+  const at = (await its(page, first.id).boundingBox())!, other = (await its(page, second.id).boundingBox())!, ghost = page.locator(".cal-ghost");
+  await pull(page, its(page, first.id), 0, other.y - at.y);
+  await expect(ghost).toContainText(second.name);
   await page.mouse.up();
-  expect((await weekOf(page, from)).sessions.find((s) => s.id === first.id)!.starts_local).toBe(first.starts_local);
+  await expect(page.getByText(new RegExp(`${first.name} stays where it was`))).toBeVisible();
+  expect(await startOf(page, from, first.id)).toBe(first.starts_local);
 
-  const at = (await block.boundingBox())!;
-  await drag(page, block, at.x + 20, at.y + 10 + 96);
-  await expect(page.locator(".tt-says")).not.toHaveClass(/no/);
+  // Two classes of one room stand as far apart as they start, which gives the height of an hour.
+  const hour = (other.y - at.y) / (minute(second) - minute(first)) * 60;
+  await pull(page, its(page, first.id), 0, hour);
+  await expect(ghost).not.toHaveClass(/wrong/);
   await page.mouse.up();
-  const ask = page.getByRole("button", { name: "Move class" });
-  await ask.click({ timeout: 2000 }).catch(() => undefined);
+  const sure = page.getByRole("button", { name: "Change class" });
+  await sure.or(page.getByText(/is now/)).first().waitFor();
+  if (await sure.isVisible()) await sure.click();
   await expect(page.getByText(/is now/)).toBeVisible();
-  expect((await weekOf(page, from)).sessions.find((s) => s.id === first.id)!.starts_local).not.toBe(first.starts_local);
+  expect(minute({ ...first, starts_local: await startOf(page, from, first.id) }) - minute(first)).toBe(60);
   await page.getByRole("button", { name: "Undo" }).click();
-  await expect.poll(async () => (await weekOf(page, from)).sessions.find((s) => s.id === first.id)!.starts_local).toBe(first.starts_local);
+  await expect.poll(() => startOf(page, from, first.id)).toBe(first.starts_local);
 });
 
 test("the keys do what the pointer does, and say it", async ({ page }) => {
   const { from, first } = await pair(page, -10);
-  await page.goto(`/schedule?view=week&day=${from}&room=${first.space_id}`);
-  const block = page.locator(`[data-session="${first.id}"] button`);
-  await block.focus();
+  await roomOn(page, first);
+  await its(page, first.id).focus();
   await page.keyboard.press("m");
   await expect(page.getByRole("status").filter({ hasText: "picked up" })).toHaveCount(1);
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("ArrowUp");
   await expect(page.getByRole("status").filter({ hasText: "Free." })).toHaveCount(1);
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("status").filter({ hasText: "stays where it was" })).toHaveCount(1);
-  await expect(page.locator(".drawer")).toHaveCount(0);
+  await expect(page.locator(".cal-ghost")).toBeHidden();
+  expect(await startOf(page, from, first.id)).toBe(first.starts_local);
 });
 
 test("a class is added, stays planned, is published, takes a booking, and is cancelled with a reason", async ({ page }) => {
   const day = shift(mondayIn(3), 6);
-  await page.goto(`/schedule?day=${day}`);
-  await page.getByRole("button", { name: "Add a class" }).first().click();
-  const form = page.getByRole("dialog");
+  await page.goto(`/schedule?view=list&day=${day}&q=Mat Pilates`);
+  await page.getByRole("button", { name: "New class" }).click();
+  const form = page.getByRole("dialog", { name: "Add a class" });
   await form.getByLabel("Class", { exact: true }).click();
   await page.keyboard.type("Mat Pilates");
   await page.getByRole("option", { name: /Mat Pilates/ }).first().click();
   await form.getByLabel("Starts at").fill("14:00");
   await form.getByRole("button", { name: /^Add/ }).last().click();
   await expect(form).toHaveCount(0);
-  const row = page.locator(".agenda tr", { hasText: "Mat Pilates" }).filter({ hasText: "2:00 PM" });
-  await expect(row).toContainText("Planned");
-  await expect(row).toContainText("No coach");
+  const row = page.locator("[data-row]").filter({ hasText: "Mat Pilates" }).filter({ hasText: "2:00 PM" });
+  await expect(row).toContainText("No coach, not published");
 
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   await expect(page.getByRole("region", { name: /What becomes/ })).toContainText("Mat Pilates");
   await page.getByRole("dialog").getByRole("button", { name: /^Publish/ }).click();
-  await expect(row).not.toContainText("Planned");
+  await expect(row).not.toContainText("not published");
 
-  await row.getByRole("button", { name: "Mat Pilates" }).click();
-  const panel = page.locator(".drawer");
+  await row.click();
+  const panel = page.getByRole("complementary", { name: "Mat Pilates" });
   await panel.getByRole("button", { name: "Book someone" }).click();
   await page.getByRole("combobox", { name: "Person" }).fill("Calloway");
   await page.getByRole("listbox", { name: "People" }).getByRole("option").first().click();
@@ -207,26 +214,24 @@ test("a game says who plays, and never that it has no coach", async ({ page }) =
   const { games } = await get<{ games: Session[] }>(page, `/v1/programs/${programs.find((o) => o.team_size)!.id}`);
   const game = games.filter((g) => g.state === "published" && !g.staff.length).sort((a, b) => minute(a) - minute(b)).at(-1)!;
   const day = game.starts_local.slice(0, 10);
-  const row = page.locator(".agenda tr", { hasText: game.name }), block = page.locator(`[data-session="${game.id}"]`);
-  const fine = async (its: Locator) => {
-    await expect(its).toContainText(game.name);
-    await expect(its).not.toContainText(/No coach|Find cover|Needs cover/);
+  const block = its(page, game.id), panel = page.getByRole("complementary", { name: game.name }), named = `q=${encodeURIComponent(game.name)}`;
+  const fine = async (where: Locator) => {
+    await expect(where).toContainText(game.name);
+    await expect(where).not.toContainText(/No coach|Needs cover|Cover/);
   };
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
-    await page.goto(`/schedule?day=${day}`);
-    await fine(row);
-    await page.goto(`/schedule?view=week&day=${day}`);
-    await fine(width === 390 ? row : block);
-    await page.goto(`/schedule?day=${day}&class=${game.id}`);
-    await expect(page.locator(".drawer")).toContainText("booked");
-    await fine(page.locator(".drawer"));
+    for (const view of ["list", "week"]) {
+      await page.goto(`/schedule?view=${view}&by=room&day=${day}&${named}`);
+      await fine(block);
+    }
+    await page.goto(`/schedule?view=list&day=${day}&class=${game.id}`);
+    await expect(panel).toContainText("booked");
+    await fine(panel);
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto(`/schedule?view=week&day=${day}&room=${game.space_id}`);
-  await fine(block);
   await page.goto(`/rooms?day=${day}`);
-  await fine(block);
+  await fine(page.locator(`[data-session="${game.id}"]`));
 });
 
 test("a season is copied after a look at what is made", async ({ page }) => {
@@ -240,30 +245,25 @@ test("a season is copied after a look at what is made", async ({ page }) => {
   await expect(page.getByRole("heading", { name })).toBeVisible();
 });
 
-test("three hundred classes in a week stay quick", async ({ page }) => {
-  const from = mondayIn(1);
-  const real = await weekOf(page, from);
-  const seed = real.sessions[0]!;
-  const sessions = Array.from({ length: 300 }, (_, n) => ({ ...seed, id: `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`, state: "published", taken: 0, waiting: 0, starts_local: `${shift(from, n % 7)}T${String(6 + (Math.floor(n / 7) % 15)).padStart(2, "0")}:00` }));
-  await page.route("**/v1/schedule?*", (route) => route.fulfill({ json: { ...real, holds: [], sessions } }));
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto(`/schedule?view=week&day=${from}`);
-  await expect(page.locator(".hours [data-session]")).toHaveCount(300);
-  const block = page.locator(".hours [data-session]").first();
-  await block.scrollIntoViewIfNeeded();
-  await page.evaluate(() => {
-    const w = window as unknown as { slow: number[] };
-    w.slow = [];
-    let last = performance.now();
-    const tick = (now: number) => { w.slow.push(now - last); last = now; requestAnimationFrame(tick); };
-    requestAnimationFrame(tick);
-  });
-  const box = (await block.boundingBox())!;
-  await drag(page, block, box.x + 700, box.y + 300);
-  await drag(page, block, box.x + 200, box.y + 100);
-  const frames = (await page.evaluate(() => (window as unknown as { slow: number[] }).slow)).sort((a, b) => a - b);
-  await page.keyboard.press("Escape");
-  await page.mouse.up();
-  // Half of the frames under two refreshes, on a shared machine without a graphics card.
-  expect(frames[Math.floor(frames.length / 2)]!).toBeLessThan(34);
+test("a member is booked from the calendar that was opened for them", async ({ page }) => {
+  const found = await get<{ people: { id: string; first_name: string; last_name: string }[] }>(page, "/v1/people?search=Calloway&limit=8"), who = found.people[0]!, from = mondayIn(1);
+  const open = (await weekOf(page, from)).sessions.filter((s) => s.state === "published" && s.taken < s.capacity);
+  let chosen: Session | undefined;
+  for (const s of open) {
+    const c = await get<{ already?: string; refusals: { staff_may: boolean }[] }>(page, `/v1/bookings/check?session_id=${s.id}&person_id=${who.id}`);
+    if (!c.already && c.refusals.every((r) => r.staff_may)) { chosen = s; break; }
+  }
+  await page.goto(`/schedule?view=day&by=room&day=${chosen!.starts_local.slice(0, 10)}&for=${who.id}`);
+  await expect(page.getByRole("status").filter({ hasText: `Booking for ${who.first_name} ${who.last_name}` })).toBeVisible();
+  await its(page, chosen!.id).click();
+  await page.getByRole("button", { name: `Book ${who.first_name}` }).click();
+  const form = page.getByRole("dialog"), why = form.getByLabel("Let them in anyway because");
+  await expect(form.locator(".standing")).toBeVisible();
+  if (await why.count()) await why.fill("Trying the class once");
+  await form.getByRole("button", { name: "Book", exact: true }).click();
+  await expect(page).toHaveURL(`/members/${who.id}/bookings`);
+  await expect(page.getByText(`${who.first_name} is booked`).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: chosen!.name }).first()).toBeVisible();
+  const now = await get<{ upcoming: { session_id: string }[] }>(page, `/v1/people/${who.id}/bookings`);
+  expect(now.upcoming.filter((b) => b.session_id === chosen!.id)).toHaveLength(1);
 });

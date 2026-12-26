@@ -121,7 +121,8 @@ fn taught() -> String {
     format!(
         "WITH t AS (SELECT s.club_id, st.instructor_id, s.on_date, s.on_date >= $2 AS now, st.role, st.pay_currency, st.pay_basis, m.minutes, {PAY} AS pay
              FROM bookings.session s JOIN bookings.session_staff st ON st.session_id = s.id AND st.removed_at IS NULL {MINUTES}
-             WHERE s.club_id = ANY($1) AND s.state = 'published' AND s.ends_at <= now() AND (s.on_date BETWEEN $2 AND $3 OR s.on_date BETWEEN $2::date - $4::int AND $3::date - $4::int))
+             WHERE s.club_id = ANY($1) AND s.state = 'published' AND s.ends_at <= now() AND NOT bookings.is_away(st.instructor_id, s.starts_at, s.ends_at)
+               AND (s.on_date BETWEEN $2 AND $3 OR s.on_date BETWEEN $2::date - $4::int AND $3::date - $4::int))
          SELECT club_id, instructor_id, pay_currency::text AS currency, count(*) FILTER (WHERE now AND role = 'lead') AS led, count(*) FILTER (WHERE now AND role = 'assistant') AS assisted,
            count(*) FILTER (WHERE now AND role = 'cover') AS covered, coalesce(sum(minutes) FILTER (WHERE now), 0)::bigint AS minutes,
            coalesce(sum(minutes) FILTER (WHERE NOT now), 0)::bigint AS before, count(*) FILTER (WHERE now AND pay_basis IS NULL) AS no_rate,

@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { type Key, once, spent } from "./api";
 
 /**
@@ -14,4 +14,21 @@ export function useKept<A = void, R = unknown>(send: (what: A, key: Key) => Prom
     onSuccess: (made, what) => { Object.assign(key, once()); return done?.(made, what); },
     onError: (e) => { if (spent(e)) Object.assign(key, once()); failed?.(e); },
   });
+}
+
+/** The same for many changes that go one after another. Each has a key of its own under its id, and keeps it until Harbor has answered that one. */
+export function useKeptEach() {
+  const keys = useRef(new Map<string, Key>());
+  return useCallback(async <R,>(id: string, send: (key: Key) => Promise<R>): Promise<R> => {
+    const key = keys.current.get(id) ?? once();
+    keys.current.set(id, key);
+    try {
+      const made = await send(key);
+      keys.current.delete(id);
+      return made;
+    } catch (e) {
+      if (spent(e)) keys.current.delete(id);
+      throw e;
+    }
+  }, []);
 }

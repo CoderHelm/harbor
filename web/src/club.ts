@@ -10,6 +10,8 @@ const listen = (f: () => void) => { hearing.add(f); return () => { hearing.delet
 const tell = () => { for (const f of hearing) f(); };
 /** The club of an open page that can only show one, while all clubs are chosen. */
 let only = "", leave: ((id: string) => void) | undefined;
+/** On a page that lists every club whichever is chosen: what choosing one in the bar does there. */
+let every: ((id: string) => void) | undefined;
 
 export function choose(id: string) {
   const last = id || localStorage.getItem(KEY);
@@ -17,8 +19,10 @@ export function choose(id: string) {
   if (id) localStorage.setItem(KEY, id); else localStorage.removeItem(KEY);
   tell();
 }
+/** The club that pages for one club open at while all are chosen. */
+export const remember = (id: string) => { localStorage.setItem(LAST, id); tell(); };
 /** On a page that shows one club, another one is only for such pages. The rest go on with all clubs. */
-const turnTo = (id: string) => { const go = id === only ? undefined : leave; if (localStorage.getItem(KEY)) choose(id); else { localStorage.setItem(LAST, id); tell(); } go?.(id); };
+const turnTo = (id: string) => { const go = id === only ? undefined : leave; if (localStorage.getItem(KEY)) choose(id); else remember(id); go?.(id); };
 
 /** For a page that can only show one club: the bar says its name for as long as the page is open. A page about one thing of that club says with `other` where another club leads. */
 export function useOnly(id: string, other?: (id: string) => void) {
@@ -26,10 +30,17 @@ export function useOnly(id: string, other?: (id: string) => void) {
   go.current = other;
   useEffect(() => { only = id; leave = (to) => go.current?.(to); tell(); return () => { only = ""; leave = undefined; tell(); }; }, [id]);
 }
+/** For a page that lists every club, or those of the region, also while one is chosen. The bar says so for as long as it does, and the chosen club stays as it is for the other pages. */
+export function useEvery(on: boolean, open: (id: string) => void) {
+  const go = useRef(open);
+  go.current = open;
+  useEffect(() => { if (!on) return; every = (id) => go.current(id); tell(); return () => { every = undefined; tell(); }; }, [on]);
+}
 /** The club the bar names, and what choosing another one there does. */
 export function useShown() {
   const { clubs, club, id, choose: all } = useClub();
-  const one = useSyncExternalStore(listen, () => only);
+  const one = useSyncExternalStore(listen, () => only), wide = useSyncExternalStore(listen, () => every);
+  if (wide) return { clubs, one: false, club, id, choose: all, every: wide };
   return { clubs, one: one !== "", club: clubs.find((c) => c.id === one) ?? club, id: one || id, choose: one ? turnTo : all };
 }
 

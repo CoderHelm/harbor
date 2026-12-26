@@ -73,21 +73,22 @@ test("the schedule opens on a club with classes, whatever day it is", async () =
   // The top is the one place that says the club, and this page shows one club only.
   const at = page.getByRole("button", { name: /^Shown: / });
   await expect(at).toHaveAccessibleName(/Tidewater Harbour/);
-  const days = page.getByRole("navigation", { name: "Days" }).getByRole("listitem").getByRole("link");
+  // A whole week by room, and each day of it opens from its head.
+  const days = page.locator(".cal-week-heads").getByRole("button");
   await expect(days).toHaveCount(7);
-  const classes = page.getByRole("main").getByRole("table").getByRole("rowheader");
-  await expect(classes.first()).toBeVisible();
+  await expect(page.locator(".cal-week [data-id]").first()).toBeVisible();
   await works("schedule-first");
   for (const club of ["Tidewater Harbour", "Tidewater North Shore", "Tidewater Lakeside", "Tidewater Foundry"]) {
     await page.evaluate(async (name) => {
       const clubs = (await (await fetch("/v1/clubs")).json()) as { id: string; name: string }[];
       localStorage.setItem("harbor-club", clubs.find((c) => c.name === name)!.id);
     }, club);
-    await page.goto("/schedule");
     for (let n = 0; n < 7; n++) {
+      await page.goto("/schedule?view=week");
+      const day = (await days.nth(n).locator("b").textContent())!;
       await days.nth(n).click();
-      await expect(days.nth(n)).toHaveAttribute("aria-current", "date");
-      await expect(classes.first(), `${club}, day ${n + 1}`).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(new RegExp(` ${day}$`));
+      await expect(page.locator(".cal-grid [data-id]").first(), `${club}, day ${n + 1}`).toBeVisible();
     }
   }
   // Elsewhere all clubs can be chosen again, and the schedule stays with the one used last.
@@ -113,12 +114,12 @@ test("the invented clubs have a week of classes, and a change is only in the cop
   await expect(bar()).toBeVisible();
   const before = await timetable(page);
   const its = before.find((s) => s.state === "published")!;
-  await page.goto(`/schedule?day=${its.starts_local.slice(0, 10)}`);
-  await expect(page.getByRole("button", { name: its.name, exact: true }).first()).toBeVisible();
+  await page.goto(`/schedule?view=day&by=room&day=${its.starts_local.slice(0, 10)}`);
+  await expect(page.locator(".cal-grid [data-id]").first()).toBeVisible();
   await expect(page.locator(".loading")).toHaveCount(0);
   await works("schedule");
   await page.goto(`/schedule?view=week&day=${its.starts_local.slice(0, 10)}`);
-  await expect(page.getByRole("table", { name: "Week" })).toBeVisible();
+  await expect(page.locator(".cal-week [data-id]").first()).toBeVisible();
   await works("schedule-week");
   const status = await page.evaluate(async (id) => (await fetch(`/v1/schedule/sessions/${id}/cancel`, { method: "POST", headers: { "content-type": "application/json", "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ reason: "The room is being painted." }) })).status, its.id);
   expect(status).toBe(200);
@@ -334,6 +335,46 @@ test("a change of role keeps the page if the new role may see it, and a link can
   await page.goto("/?as=administrator");
   await expect(page.getByRole("button", { name: "Viewing as Administrator. Change" })).toBeVisible();
   await expect(page).toHaveURL("/");
+});
+
+test("a club manager marks a coach as away, and every class of that day is settled", async () => {
+  type Class = { id: string; state: string; starts_local: string; staff: { name: string }[] };
+  await page.goto("/?as=administrator");
+  await become("Administrator", "Club manager");
+  const club = await page.evaluate(async () => ((await (await fetch("/v1/clubs")).json()) as { id: string; name: string }[]).find((c) => c.name === "Tidewater Harbour")!.id);
+  const day = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
+  const classes = async () => page.evaluate(async ([club, day]) => ((await (await fetch(`/v1/schedule?club_id=${club}&from=${day}&to=${day}`)).json()) as { sessions: Class[] }).sessions, [club, day] as const);
+  const hers = (await classes()).filter((s) => s.state !== "cancelled" && s.staff.some((x) => x.name === "Priya Santoro"));
+  expect(hers.length).toBeGreaterThan(1);
+
+  await page.goto(`/schedule?view=day&by=coach&day=${day}`);
+  await page.getByRole("button", { name: "Priya Santoro", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Mark as away" }).click();
+  const panel = page.getByRole("complementary").filter({ hasText: "Priya Santoro is away" });
+  await expect(panel.getByRole("heading", { name: `${hers.length} classes need someone else` })).toBeVisible();
+  const choices = panel.getByRole("button", { name: /^What happens with/ });
+  await expect(choices).toHaveCount(hers.length);
+  await choices.last().click();
+  await page.getByRole("menuitemradio", { name: "Cancel the class" }).click();
+  await panel.getByLabel("Why classes are cancelled").fill("The coach is ill");
+  await choices.first().click();
+  await page.getByRole("menuitem", { name: "Another coach" }).click();
+  const others = page.getByRole("dialog", { name: /^A coach for/ });
+  await others.getByRole("button", { name: /^Coach/ }).click();
+  await page.locator("[role=option]:not([aria-disabled=true])").filter({ hasNotText: "Priya Santoro" }).first().click();
+  const taker = (await choices.first().textContent())!.split("What happens with")[0]!.trim();
+  await works("coach-away");
+  await panel.getByRole("button", { name: /^Mark as away and settle/ }).click();
+  await expect(page.getByText(/^Priya Santoro is marked as away\./)).toBeVisible();
+
+  const after = new Map((await classes()).map((s) => [s.id, s])), inOrder = hers.toSorted((a, b) => a.starts_local.localeCompare(b.starts_local));
+  expect(after.get(inOrder.at(-1)!.id)!.state).toBe("cancelled");
+  expect(after.get(inOrder[0]!.id)!.staff.map((x) => x.name)).toEqual([taker]);
+  // The coach finds neither of them among the classes to teach.
+  await become("Club manager", "Coach");
+  const mine = await page.evaluate(async () => JSON.stringify(await (await fetch("/v1/my-day")).json()));
+  expect(mine).not.toContain(inOrder[0]!.id);
+  await become("Coach", "Administrator");
 });
 
 test("a stopped database is said to be starting, and the visitor is let in when it has", async () => {
