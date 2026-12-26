@@ -294,7 +294,7 @@ export const REFERENCE = [
     ] },
     { slug: "gift-cards", name: "Gift cards", object: "GiftCard", about: "Cards with an amount on them that pay for things at a club.", routes: [
       ["sellGiftCard", "Create a gift card", "Sells or gives a gift card. Its code is shown once."],
-      ["useGiftCard", "Pay with a gift card", "Pays with a gift card."],
+      ["useGiftCard", "Pay with a gift card", "Pays what somebody owes with a gift card. The rest stays on the card."],
     ] },
     { slug: "debts", name: "Debts", object: "DebtNow", about: "What is due and not paid, and the steps taken to collect it.", routes: [
       ["findDebts", "List debts", "Lists every account with something that is not paid, and why nothing is done about it yet when Harbor does not collect it."],

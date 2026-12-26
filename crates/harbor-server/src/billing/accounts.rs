@@ -912,8 +912,11 @@ fn plain_code(code: &str) -> String {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct UseGiftCard {
     pub code: String,
-    /// All that is on it when empty. What is more than they owe becomes account credit.
+    /// What they owe now when empty, at most what is on the card. The rest stays on it. With `more_than_owed` all that is on the card.
     pub amount_minor: Option<i64>,
+    /// Use more than they owe. The rest becomes account credit. Without it, more than they owe is refused with `422`, and so is any use while they owe nothing.
+    #[serde(default)]
+    pub more_than_owed: bool,
     /// Use the same amount although it was used for them in the last ten minutes.
     #[serde(default)]
     pub again: bool,
@@ -924,14 +927,24 @@ pub struct UseGiftCard {
     pub open_reason: Option<String>,
 }
 
-/// Pay with a gift card.
+#[derive(Serialize, ToSchema)]
+pub struct GiftCardUsed {
+    #[serde(flatten)]
+    pub account: BillingAccount,
+    /// How much of the gift card was used.
+    pub used_minor: i64,
+    /// What is still on the gift card.
+    pub left_minor: i64,
+}
+
+/// Pay with a gift card. It pays what they owe now, and what is left stays on the card.
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/gift-card", operation_id = "useGiftCard", tag = "Billing", params(("id" = Uuid, Path)), request_body = UseGiftCard,
-    responses((status = 200, body = BillingAccount), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 200, body = GiftCardUsed), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<UseGiftCard>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     let beside = payments::before_other_money(&app, &caller, id, body.even_if_open, body.open_reason.as_deref()).await?;
     // The code is left out of what is kept for a repeat.
-    let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor, "even_if_open": body.even_if_open, "open_reason": body.open_reason, "again": body.again });
+    let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor, "even_if_open": body.even_if_open, "open_reason": body.open_reason, "again": body.again, "more_than_owed": body.more_than_owed });
     let mut change = begin_change!(app, caller, headers, kept, &format!("POST /v1/billing/accounts/{id}/gift-card"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
@@ -954,7 +967,13 @@ pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Pat
     if now.currency != payer.currency {
         return Err(Error::conflict("This gift card is in another currency."));
     }
-    let amount = body.amount_minor.unwrap_or(now.left_minor);
+    let actor = caller.actor();
+    let owes = payments::owed_now(tx, &club, &payer, &actor).await?;
+    let most = if body.more_than_owed { now.left_minor } else { now.left_minor.min(owes.owed) };
+    if body.amount_minor.is_none() && most == 0 {
+        return Err(owes.less(&payer));
+    }
+    let amount = body.amount_minor.unwrap_or(most);
     if amount <= 0 || amount > now.left_minor {
         return Err(Error::invalid(
             "amount_minor",
@@ -975,7 +994,10 @@ pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Pat
         let by = by.unwrap_or_else(|| "Harbor".into());
         return Err(Error::invalid("again", format!("{used} of this gift card was used for them at {at} by {by}. Nothing was used now.")));
     }
-    let (source, actor) = (Uuid::now_v7(), caller.actor());
+    if amount > owes.owed && !body.more_than_owed {
+        return Err(owes.less(&payer));
+    }
+    let source = Uuid::now_v7();
     sqlx::query("INSERT INTO billing.gift_card_move (id, gift_card_id, amount_minor, kind, account_id, actor) VALUES ($1, $2, $3, 'used', $4, $5)")
         .bind(source)
         .bind(card)
@@ -991,8 +1013,8 @@ pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Pat
     payments::go_on(tx, &payer, &beside, open, ("account", id, amount), &actor).await?;
     audit(tx, &actor, "gift_card.used", ("account", id), payer.person_id, None, Some(json!({ "amount_minor": amount, "gift_card": now.ends_with }))).await?;
     event(tx, &actor, "gift_card.used", ("account", id), 1, json!({ "gift_card_id": card })).await?;
-    let account = one(tx, id).await?;
-    let answer = Answer::new(StatusCode::OK, account.version, &account)?;
+    let done = GiftCardUsed { account: one(tx, id).await?, used_minor: amount, left_minor: now.left_minor - amount };
+    let answer = Answer::new(StatusCode::OK, done.account.version, &done)?;
     change.finish(&app, answer).await
 }
 

@@ -443,6 +443,52 @@ async fn a_credit_note_gives_the_tax_back_too(pool: PgPool) {
     w.sound().await;
 }
 
+/// What is left on all gift cards of the club. The books agree with the cards.
+async fn on_gift_cards(w: &World) -> i64 {
+    let left = w.number("SELECT coalesce(sum(m.amount_minor), 0)::bigint FROM billing.gift_card_move m JOIN billing.gift_card g ON g.id = m.gift_card_id WHERE g.club_id = $1").await;
+    let booked = w.number("SELECT coalesce(-sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code = 'gift_cards'").await;
+    assert_eq!(left, booked);
+    left
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_gift_card_is_not_used_for_more_than_is_owed_unless_that_is_meant(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let card = w.done("POST", "/v1/billing/gift-cards", json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "cash" })).await;
+    let path = format!("/v1/billing/accounts/{}/gift-card", w.accounts[0]);
+    let refused = async |body: Value, owes: &str| {
+        let no = w.ask("POST", &path, body).await;
+        let says = format!("They owe {owes} USD. Take that or less, or say that more is meant.");
+        assert_eq!(
+            (no.status, no.body["field"].as_str(), no.body["detail"].as_str()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some("amount_minor"), Some(says.as_str()))
+        );
+        assert_eq!((on_gift_cards(&w).await, w.credit(0).await), (5_000, 0), "nothing was used");
+    };
+    // The card on file pays the bill in between.
+    invoice(&w, 0, 5_000).await;
+    refused(json!({ "code": card["code"], "amount_minor": 5_001 }), "50.00").await;
+    charge(&w, 0, 5_000).await;
+    refused(json!({ "code": card["code"] }), "0.00").await;
+    refused(json!({ "code": card["code"], "amount_minor": 5_000 }), "0.00").await;
+    // Less is owed by now than somebody saw. Only that is used.
+    invoice(&w, 0, 1_200).await;
+    refused(json!({ "code": card["code"], "amount_minor": 3_000 }), "12.00").await;
+    let press = || w.ask("POST", &path, json!({ "code": card["code"] }));
+    let done = press().await;
+    assert_eq!((done.status, &done.body["used_minor"], &done.body["left_minor"]), (StatusCode::OK, &json!(1_200), &json!(3_800)));
+    assert_eq!((press().await.status, on_gift_cards(&w).await, w.owes(0).await), (StatusCode::UNPROCESSABLE_ENTITY, 3_800, 0));
+    // The whole card, sent twice under one key.
+    let desk = with_person(&w.app, &["billing.read", "billing.write"]).await.with("idempotency-key", &Uuid::now_v7().to_string());
+    let whole = json!({ "code": card["code"], "more_than_owed": true });
+    for _ in 0..2 {
+        let done = desk.send("POST", &path, Some(whole.clone())).await;
+        assert_eq!((done.status, &done.body["used_minor"]), (StatusCode::OK, &json!(3_800)));
+    }
+    assert_eq!((on_gift_cards(&w).await, w.credit(0).await), (0, 3_800));
+    w.sound().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_gift_card_works_once_it_is_paid_for_and_never_twice(pool: PgPool) {
     let w = world(app(pool), &["good", ""]).await;
@@ -453,10 +499,18 @@ async fn a_gift_card_works_once_it_is_paid_for_and_never_twice(pool: PgPool) {
     assert_eq!(w.ask("POST", &path, used.clone()).await.status, StatusCode::CONFLICT, "it is not paid for");
     charge(&w, 0, 5_000).await;
     invoice(&w, 1, 3_000).await;
+    // It pays what is owed, and the rest stays on the card. Pressed twice, the second finds nothing owed.
     let (a, b) = tokio::join!(w.ask("POST", &path, used.clone()), w.ask("POST", &path, used.clone()));
     let mut both = [a.status, b.status];
     both.sort_unstable();
-    assert_eq!(both, [StatusCode::OK, StatusCode::CONFLICT]);
+    assert_eq!(both, [StatusCode::OK, StatusCode::UNPROCESSABLE_ENTITY]);
+    let done = if a.status == StatusCode::OK { a.body } else { b.body };
+    assert_eq!((&done["used_minor"], &done["left_minor"], &done["owes_minor"]), (&json!(3_000), &json!(2_000), &json!(0)));
+    assert_eq!((w.owes(1).await, w.credit(1).await, on_gift_cards(&w).await), (0, 0, 2_000));
+    let whole = json!({ "code": card["code"], "more_than_owed": true });
+    let done = w.done("POST", &path, whole.clone()).await;
+    assert_eq!((&done["used_minor"], &done["left_minor"], &done["credit_minor"]), (&json!(2_000), &json!(0), &json!(2_000)));
+    assert_eq!(w.ask("POST", &path, whole).await.status, StatusCode::CONFLICT, "nothing is left on it");
     assert_eq!((w.owes(1).await, w.credit(1).await), (0, 2_000));
     assert_eq!(w.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code = 'gift_cards'").await, 0);
     assert_eq!(w.ask("POST", &path, json!({ "code": "AAAA AAAA AAAA AAAA" })).await.status, StatusCode::UNPROCESSABLE_ENTITY);

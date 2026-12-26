@@ -3277,14 +3277,29 @@ pub(crate) async fn not_too_much(tx: &mut PgConnection, club: &Club, payer: &Pay
 }
 
 async fn owed_after_credit(tx: &mut PgConnection, club: &Club, payer: &Payer, amount: i64, meant: bool, actor: &Value) -> Result<()> {
+    let now = owed_now(tx, club, payer, actor).await?;
+    if amount <= now.owed || meant { Ok(()) } else { Err(now.less(payer)) }
+}
+
+/// What a payer still owes once their credit is used up, and how much of it that took.
+pub(super) struct OwedNow {
+    pub owed: i64,
+    used: i64,
+}
+
+pub(super) async fn owed_now(tx: &mut PgConnection, club: &Club, payer: &Payer, actor: &Value) -> Result<OwedNow> {
     let used = invoices::use_credit(tx, club, payer, actor).await?;
-    let owed = ledger::owes(tx, payer.id).await?.max(0);
-    if amount <= owed || meant {
-        return Ok(());
+    Ok(OwedNow { owed: ledger::owes(tx, payer.id).await?.max(0), used })
+}
+
+impl OwedNow {
+    /// Says that this is the most to take.
+    pub fn less(&self, payer: &Payer) -> Error {
+        let Self { owed, used } = *self;
+        let shown = |minor| format!("{} {}", harbor_core::money::format(minor, &payer.currency), payer.currency);
+        let after = if used > 0 { format!(" after {} of their account credit", shown(used)) } else { String::new() };
+        Error::invalid("amount_minor", format!("They owe {}{after}. Take that or less, or say that more is meant.", shown(owed)))
     }
-    let shown = |minor| format!("{} {}", harbor_core::money::format(minor, &payer.currency), payer.currency);
-    let after = if used > 0 { format!(" after {} of their account credit", shown(used)) } else { String::new() };
-    Err(Error::invalid("amount_minor", format!("They owe {}{after}. Take that or less, or say that more is meant.", shown(owed))))
 }
 
 /// Two people who press at once are this far apart at most.
