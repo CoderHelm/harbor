@@ -7,7 +7,7 @@
     "dev": "node serve.mjs --watch",
     "draw": "node drawings.mjs",
     "pictures": "node shots/all.mjs",
-    "test": "node --test test/*.test.mjs && playwright test --workers=1"
+    "test": "node --test test/*.test.mjs && playwright test"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
