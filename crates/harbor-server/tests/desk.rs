@@ -285,7 +285,7 @@ async fn nobody_is_stopped_for_a_card_the_provider_did_not_ask_for(pool: PgPool)
     sql("INSERT INTO billing.payment (id, club_id, account_id, method_id, how, amount_minor, currency, state, cause, actor) SELECT gen_random_uuid(), a.club_id, a.id, m.id, 'card', 4500, 'USD', 'missed', 'staff', '{}' FROM billing.account a JOIN billing.payment_method m ON m.account_id = a.id WHERE a.id = $1").await;
     sql("INSERT INTO billing.payment_failure (id, payment_id, account_id, method_id, kind, code, cause, next) SELECT gen_random_uuid(), id, account_id, method_id, 'refused', 'refused', 'unknown', 'person' FROM billing.payment WHERE account_id = $1").await;
     assert_eq!(reason().await, "ok", "somebody has to look at it first");
-    assert_eq!(sql("UPDATE billing.payment_failure SET lifted_at = now() WHERE account_id = $1").await, 1);
+    assert_eq!(sql("UPDATE billing.payment_failure SET lifted_at = now(), lifted_by = '{}' WHERE account_id = $1").await, 1);
     assert_eq!(reason().await, "owes");
 }
 
