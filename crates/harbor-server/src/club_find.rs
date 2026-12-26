@@ -45,6 +45,7 @@ const CLUBS: List = List {
     from: concat!("platform.club r JOIN ", billed_by!(), " h ON h.club_id = r.id"),
     mine: "r.id = ANY({})",
     at: "r.id = ANY({})",
+    many: None,
     search: "lower(r.name) LIKE {}",
     short: "",
     fields: &[
