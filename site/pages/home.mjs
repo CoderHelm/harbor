@@ -69,7 +69,7 @@ export function home({ file, code }) {
   <div class="words">
     <h2>Billing runs by itself every month</h2>
     <p>Harbor bills every payer on the club's billing day and charges the stored card or bank account. Whoever needs a person's decision is set aside, and everybody else goes on.</p>
-    <p>If the total does not add up, nobody is charged. Harbor sends an alarm to the address given at the install and shows the reason on the billing page.</p>
+    <p>If the total does not add up, the run does not start and nobody is charged. Harbor sends an alarm to the address given at the install and shows the reason on the billing page.</p>
   </div>
 </div></section>
 

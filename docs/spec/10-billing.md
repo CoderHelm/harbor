@@ -119,7 +119,7 @@ A club has a billing day, from the 1st to the 28th, and an hour, both on its own
 
 **Once for each month.** The database allows a club one started run by itself for a month, and one open run at a time. Two servers at the same second, a restart and a person who presses **Run now** at that moment all lead to one run. When Harbor was down over the hour, the run starts as soon as it is back. When a whole month went by, the run of the next one takes it in, because a run looks one month back. An hour that the clocks leave out is the next one there is, and an hour that comes twice counts once. While Harbor and its database do not agree on the clock of a club, nothing starts there, and the month is billed as soon as they do.
 
-**When it stops.** Trouble with one payer never stops the others. The whole run waits, with the reason on its page, when the sum itself cannot be trusted:
+**When it stops.** Trouble with one payer never stops the others. Before it starts, the whole run waits, with the reason on its page, when the sum itself cannot be trusted. Nobody is charged then:
 
 - For some payer the difference to last month is not the sum of its reasons.
 - It is further above last month than the club's limit, 25 percent to begin with, and by more than ten usual bills. Yearly payments do not count towards it. In the first three months new memberships do not count either.
@@ -160,7 +160,7 @@ A key cannot answer. A yes to a price is no yes to the total of the month, which
 
 **A month without a run.** Harbor keeps from which month to which it bills a club by itself, also after somebody switched it off. When the day of a month passes and no run begins, because billing is paused or Harbor was down, the billing page names that month from then on, and `billing_waits` says it once. A run takes in the month before its own. For one that is further back the page says that no run goes back that far.
 
-**After the database was put back.** Whatever a run starts, whoever started it, is also written down outside the database: the run before its first charge, and each payment before it is asked for. When that cannot be written, nobody is charged. When the database does not know what stands there, it is from an earlier time. Then an open run pauses, no run starts by itself, and nobody is charged until a person has compared the payments with the provider and lets it go on.
+**After the database was put back.** Whatever a run starts, whoever started it, is also written down outside the database: the run before its first charge, and each payment before it is asked for. When that cannot be written, the run charges nobody more until it can. When the database does not know what stands there, it is from an earlier time. Then an open run pauses, no run starts by itself, and nobody more is charged until a person has compared the payments with the provider and lets it go on.
 
 ### By a person
 
