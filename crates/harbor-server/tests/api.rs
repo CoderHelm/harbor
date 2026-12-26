@@ -348,7 +348,8 @@ async fn a_copy_of_everything_is_fetched_with_a_fresh_sign_in_or_a_key_and_every
     assert_eq!(last().await, Value::Null, "one that was made and never fetched");
     let (file, link) = (format!("/v1/exports/{copy}/file"), format!("/v1/exports/{copy}/link"));
     assert_eq!(key.get(&file).await.status, 200);
-    assert!(last().await.is_string());
+    let with_the_key = last().await;
+    assert!(with_the_key.is_string());
 
     sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&app.pool).await.unwrap();
     for path in [&file, &link] {
@@ -358,6 +359,7 @@ async fn a_copy_of_everything_is_fetched_with_a_fresh_sign_in_or_a_key_and_every
     sqlx::query("UPDATE platform.staff_session SET proved_at = now()").execute(&app.pool).await.unwrap();
     let url = boss.get(&link).await.body["url"].as_str().unwrap().to_string();
     assert_eq!(boss.get(&url).await.status, 200);
+    assert_eq!(last().await, with_the_key, "a person who fetches it is not the key");
     let known: Vec<(String, String)> =
         sqlx::query_as("SELECT action, actor ->> 'name' FROM platform.audit_log WHERE action LIKE 'export.%' ORDER BY occurred_at, id")
             .fetch_all(&app.pool)

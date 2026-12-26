@@ -228,7 +228,12 @@ async fn zip(app: &App, caller: &Caller, id: Uuid) -> Result<Zip> {
 
 /// Written down before anything is handed out.
 async fn fetched(app: &App, caller: &Caller, zip: &Zip) -> Result<()> {
-    audit(&mut *app.pool.acquire().await?, &caller.actor(), "export.fetched", ("export", zip.id), zip.person, None, None).await
+    let mut tx = app.pool.begin().await?;
+    if let Caller::Key { id, .. } = caller {
+        sqlx::query("UPDATE platform.api_key SET last_copy_at = now() WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    }
+    audit(&mut tx, &caller.actor(), "export.fetched", ("export", zip.id), zip.person, None, None).await?;
+    Ok(tx.commit().await?)
 }
 
 #[derive(Serialize, ToSchema)]

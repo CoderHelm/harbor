@@ -48,8 +48,8 @@ CREATE TABLE platform.long_job (
 );
 CREATE INDEX long_job_mine ON platform.long_job (asked_by, created_at);
 CREATE INDEX long_job_open ON platform.long_job (beat_at) WHERE state IN ('waiting', 'running');
--- When a copy of everything was last fetched, and with which key.
-CREATE INDEX audit_log_copies ON platform.audit_log ((actor ->> 'id'), occurred_at) WHERE action = 'export.fetched';
+-- When a copy of everything was last fetched with the key.
+ALTER TABLE platform.api_key ADD COLUMN last_copy_at timestamptz;
 
 -- Whoever runs a club needs its lists in a spreadsheet. Where nobody works yet the role begins with that. Everywhere else somebody is asked.
 UPDATE platform.role SET permissions = permissions || '{export.read}'
