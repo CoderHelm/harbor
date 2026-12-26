@@ -318,7 +318,10 @@ pub async fn sound(db: &PgPool) -> Result<()> {
             "SELECT count(*) FROM billing.billed_days d WHERE d.billed_by = 'harbor' AND d.amount_minor <> (SELECT coalesce(sum(l.net_minor), 0) FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.billed_days_id = d.id AND i.kind = 'invoice')",
         ),
         ("the list of who owes is not what the ledger says", "SELECT count(*) FROM platform.club c CROSS JOIN LATERAL billing.owing_off(c.id)"),
-        ("the list of who is late is not what the bills say", "SELECT count(*) FROM (SELECT * FROM billing.unpaid EXCEPT SELECT * FROM billing.to_unpaid) x"),
+        (
+            "the list of who is late is not what the bills say",
+            "SELECT count(*) FROM (SELECT account_id, person_id, late_since, why, tries, told_on, invoices FROM billing.unpaid EXCEPT SELECT account_id, person_id, late_since, why, tries, told_on, invoices FROM billing.to_unpaid) x",
+        ),
         ("the number of an invoice is missing", "SELECT count(*) FROM (SELECT 1 FROM billing.invoice GROUP BY club_id, kind HAVING max(number) <> count(*)) x"),
         (
             "the numbers of invoices do not rise with their days",
