@@ -73,21 +73,22 @@ test("the schedule opens on a club with classes, whatever day it is", async () =
   // The top is the one place that says the club, and this page shows one club only.
   const at = page.getByRole("button", { name: /^Shown: / });
   await expect(at).toHaveAccessibleName(/Tidewater Harbour/);
-  const days = page.getByRole("navigation", { name: "Days" }).getByRole("listitem").getByRole("link");
+  // A whole week by room, and each day of it opens from its head.
+  const days = page.locator(".cal-week-heads").getByRole("button");
   await expect(days).toHaveCount(7);
-  const classes = page.getByRole("main").getByRole("table").getByRole("rowheader");
-  await expect(classes.first()).toBeVisible();
+  await expect(page.locator(".cal-week [data-id]").first()).toBeVisible();
   await works("schedule-first");
   for (const club of ["Tidewater Harbour", "Tidewater North Shore", "Tidewater Lakeside", "Tidewater Foundry"]) {
     await page.evaluate(async (name) => {
       const clubs = (await (await fetch("/v1/clubs")).json()) as { id: string; name: string }[];
       localStorage.setItem("harbor-club", clubs.find((c) => c.name === name)!.id);
     }, club);
-    await page.goto("/schedule");
     for (let n = 0; n < 7; n++) {
+      await page.goto("/schedule?view=week");
+      const day = (await days.nth(n).locator("b").textContent())!;
       await days.nth(n).click();
-      await expect(days.nth(n)).toHaveAttribute("aria-current", "date");
-      await expect(classes.first(), `${club}, day ${n + 1}`).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(new RegExp(` ${day}$`));
+      await expect(page.locator(".cal-grid [data-id]").first(), `${club}, day ${n + 1}`).toBeVisible();
     }
   }
   // Elsewhere all clubs can be chosen again, and the schedule stays with the one used last.
@@ -113,12 +114,12 @@ test("the invented clubs have a week of classes, and a change is only in the cop
   await expect(bar()).toBeVisible();
   const before = await timetable(page);
   const its = before.find((s) => s.state === "published")!;
-  await page.goto(`/schedule?day=${its.starts_local.slice(0, 10)}`);
-  await expect(page.getByRole("button", { name: its.name, exact: true }).first()).toBeVisible();
+  await page.goto(`/schedule?view=day&by=room&day=${its.starts_local.slice(0, 10)}`);
+  await expect(page.locator(".cal-grid [data-id]").first()).toBeVisible();
   await expect(page.locator(".loading")).toHaveCount(0);
   await works("schedule");
   await page.goto(`/schedule?view=week&day=${its.starts_local.slice(0, 10)}`);
-  await expect(page.getByRole("table", { name: "Week" })).toBeVisible();
+  await expect(page.locator(".cal-week [data-id]").first()).toBeVisible();
   await works("schedule-week");
   const status = await page.evaluate(async (id) => (await fetch(`/v1/schedule/sessions/${id}/cancel`, { method: "POST", headers: { "content-type": "application/json", "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ reason: "The room is being painted." }) })).status, its.id);
   expect(status).toBe(200);
@@ -234,7 +235,7 @@ test("the invented export is moved in, from its own headings to its members", as
   await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 30_000 });
 });
 
-const roles = [["Regional manager", "Nora Whitfield", "/"], ["Club manager", "Maya Lund", "/"], ["Front desk", "Jo Ek", "/members"], ["Billing", "Ines Duarte", "/owed"], ["Coach", "Priya Santoro", "/my-day"], ["Administrator", "Grace Lin", "/"]] as const;
+const roles = [["Regional manager", "Nora Whitfield", "/"], ["Club manager", "Maya Lund", "/"], ["Front desk", "Jo Ek", "/desk"], ["Billing", "Ines Duarte", "/owed"], ["Coach", "Priya Santoro", "/my-day"], ["Administrator", "Grace Lin", "/"]] as const;
 const become = async (from: string, to: string) => {
   await page.getByRole("button", { name: `Viewing as ${from}. Change` }).click();
   await page.getByRole("menuitemradio", { name: to }).click();
@@ -256,7 +257,9 @@ test("a visitor can take every role, and each opens on its own first page", asyn
     }
     if (job === "Front desk") {
       const menu = page.getByRole("navigation", { name: "Menu" });
-      await expect(menu.getByRole("link")).toHaveText(["Calendar", "Members"]);
+      // Checking in fills the screen, so the menu is looked at from the page next to it.
+      await page.goto("/entries");
+      await expect(menu.getByRole("link")).toHaveText(["Front desk", "Check-ins", "Sales", "Stock", "Calendar", "Members", "Signatures"]);
       await expect(page.getByRole("link", { name: /^Approvals/ })).toHaveCount(0);
       for (const to of ["/billing", "/owed", "/invoices", "/payments", "/matching", "/companies", "/coming", "/plans", "/changes", "/images", "/settings/tax-codes", "/billing-setup", "/moving-payments", "/activity"]) {
         await page.goto(to);
@@ -277,6 +280,37 @@ test("a visitor can take every role, and each opens on its own first page", asyn
   await page.keyboard.press("Escape");
 });
 
+test("the front desk opens with people in line, and a sample card is scanned like any other", async () => {
+  await page.goto("/?as=front-desk");
+  await expect(page).toHaveURL("/desk");
+  await expect(page.getByRole("heading", { level: 1, name: "Front desk" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "People" }).getByRole("listitem").first()).toBeVisible();
+  // Two who may come in, one who may not, and something from the shelf.
+  for (const what of ["active", "frozen", "active", "shelf"]) {
+    const heard = page.waitForResponse((r) => r.url().endsWith("/v1/desk/scan"));
+    await page.getByRole("button", { name: "Scan a sample card" }).click();
+    const answer = (await (await heard).json()) as { kind: string; card?: { first_name: string; last_name: string; decision: { allowed: boolean } }; item?: { name: string } };
+    if (what === "shelf") {
+      expect(answer.kind).toBe("item");
+      await expect(page.getByRole("complementary", { name: "Sell" })).toContainText(answer.item!.name);
+      break;
+    }
+    expect(answer.kind).toBe("person");
+    if (what === "frozen") expect(answer.card!.decision.allowed).toBe(false);
+    await expect(page.getByRole("heading", { level: 2, name: `${answer.card!.first_name} ${answer.card!.last_name}` })).toBeVisible();
+    if (what === "frozen") await works("desk-refused");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("heading", { name: "Ready to scan" })).toBeVisible();
+  }
+  // What was tried is ticked off in the list of things to try.
+  await page.getByRole("button", { name: "Try this, 4 left" }).click();
+  await expect(page.getByRole("menuitem", { name: /Scan a member/ })).toContainText("Done");
+  await works("desk-try-this");
+  await page.keyboard.press("Escape");
+  await page.goto("/members?as=administrator");
+  await expect(page.getByRole("button", { name: "Viewing as Administrator. Change" })).toBeVisible();
+});
+
 test("every entry of the menu opens a page, whoever looks", async () => {
   test.setTimeout(400_000);
   await page.goto("/");
@@ -292,7 +326,8 @@ test("every entry of the menu opens a page, whoever looks", async () => {
   for (const [job, , first] of roles) {
     await become(was, job);
     was = job;
-    await page.goto(first);
+    // The desk fills the screen, so its menu is looked at from the page next to it.
+    await page.goto(first === "/desk" ? "/entries" : first);
     await expect(menu.getByRole("link").first()).toBeVisible();
     const all = new Set(await entries()), settings = new Set<string>();
     if (all.has("/settings")) {
@@ -334,6 +369,46 @@ test("a change of role keeps the page if the new role may see it, and a link can
   await page.goto("/?as=administrator");
   await expect(page.getByRole("button", { name: "Viewing as Administrator. Change" })).toBeVisible();
   await expect(page).toHaveURL("/");
+});
+
+test("a club manager marks a coach as away, and every class of that day is settled", async () => {
+  type Class = { id: string; state: string; starts_local: string; staff: { name: string }[] };
+  await page.goto("/?as=administrator");
+  await become("Administrator", "Club manager");
+  const club = await page.evaluate(async () => ((await (await fetch("/v1/clubs")).json()) as { id: string; name: string }[]).find((c) => c.name === "Tidewater Harbour")!.id);
+  const day = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
+  const classes = async () => page.evaluate(async ([club, day]) => ((await (await fetch(`/v1/schedule?club_id=${club}&from=${day}&to=${day}`)).json()) as { sessions: Class[] }).sessions, [club, day] as const);
+  const hers = (await classes()).filter((s) => s.state !== "cancelled" && s.staff.some((x) => x.name === "Priya Santoro"));
+  expect(hers.length).toBeGreaterThan(1);
+
+  await page.goto(`/schedule?view=day&by=coach&day=${day}`);
+  await page.getByRole("button", { name: "Priya Santoro", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Mark as away" }).click();
+  const panel = page.getByRole("complementary").filter({ hasText: "Priya Santoro is away" });
+  await expect(panel.getByRole("heading", { name: `${hers.length} classes need someone else` })).toBeVisible();
+  const choices = panel.getByRole("button", { name: /^What happens with/ });
+  await expect(choices).toHaveCount(hers.length);
+  await choices.last().click();
+  await page.getByRole("menuitemradio", { name: "Cancel the class" }).click();
+  await panel.getByLabel("Why classes are cancelled").fill("The coach is ill");
+  await choices.first().click();
+  await page.getByRole("menuitem", { name: "Another coach" }).click();
+  const others = page.getByRole("dialog", { name: /^A coach for/ });
+  await others.getByRole("button", { name: /^Coach/ }).click();
+  await page.locator("[role=option]:not([aria-disabled=true])").filter({ hasNotText: "Priya Santoro" }).first().click();
+  const taker = (await choices.first().textContent())!.split("What happens with")[0]!.trim();
+  await works("coach-away");
+  await panel.getByRole("button", { name: /^Mark as away and settle/ }).click();
+  await expect(page.getByText(/^Priya Santoro is marked as away\./)).toBeVisible();
+
+  const after = new Map((await classes()).map((s) => [s.id, s])), inOrder = hers.toSorted((a, b) => a.starts_local.localeCompare(b.starts_local));
+  expect(after.get(inOrder.at(-1)!.id)!.state).toBe("cancelled");
+  expect(after.get(inOrder[0]!.id)!.staff.map((x) => x.name)).toEqual([taker]);
+  // The coach finds neither of them among the classes to teach.
+  await become("Club manager", "Coach");
+  const mine = await page.evaluate(async () => JSON.stringify(await (await fetch("/v1/my-day")).json()));
+  expect(mine).not.toContain(inOrder[0]!.id);
+  await become("Coach", "Administrator");
 });
 
 test("a stopped database is said to be starting, and the visitor is let in when it has", async () => {

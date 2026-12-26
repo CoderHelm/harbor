@@ -208,11 +208,7 @@ impl Teams {
             let began = Instant::now();
             let done = async {
                 let pool = db::connect(self.owner(&name), 1).await?;
-                let done = async {
-                    db::apply(changes, &pool).await?;
-                    db::grant_to(&pool, &name).await
-                }
-                .await;
+                let done = db::update_team(changes, &pool, &name).await;
                 pool.close().await;
                 done
             }
