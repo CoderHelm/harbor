@@ -28,7 +28,7 @@ use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{
     billing, blocks, change, club_find, companies, company_find, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments,
-    overview, people, people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, updates, watch, web,
+    overview, people, people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, updates, watch, web, zones,
 };
 
 #[derive(Clone)]
