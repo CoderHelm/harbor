@@ -236,8 +236,8 @@ pub(crate) async fn begin(tx: &mut PgConnection, payer: &Payer, link: Uuid, kind
     Ok(Some(question(tx, &account, "pay_page", id, What::PayPage(page)).await?))
 }
 
-/// The next thing to ask about a page. There is always one until the provider has said twice that the
-/// page is closed, or once that nothing can come of it any more. The payer must be held.
+/// The next thing to ask about a page. Only a provider that says twice that a page is closed
+/// lets go of the payer, so there is always one until then. The payer must be held.
 async fn next(tx: &mut PgConnection, open: &Open) -> Result<Option<Ask>> {
     let first: Option<Value> = sqlx::query_scalar("SELECT body FROM billing.provider_ask WHERE subject_id = $1 AND what = 'pay_page' ORDER BY id LIMIT 1")
         .bind(open.id)
@@ -463,7 +463,7 @@ pub(super) async fn heard(tx: &mut PgConnection, payment: Uuid, said: &Said) -> 
                 .await?;
             Ok(())
         }
-        Said::PageNow(now @ (PageNow::Closed | PageNow::Ended)) => {
+        Said::PageNow(PageNow::Closed | PageNow::Ended) => {
             let gone_at: Option<DateTime<Utc>> = sqlx::query_scalar(
                 "UPDATE billing.method_link SET gone_at = coalesce(gone_at, now()), closing_at = coalesce(closing_at, now()) WHERE payment_id = $1 AND page_state IS DISTINCT FROM 'done' RETURNING gone_at",
             )
@@ -471,9 +471,7 @@ pub(super) async fn heard(tx: &mut PgConnection, payment: Uuid, said: &Said) -> 
             .fetch_optional(&mut *tx)
             .await?;
             match gone_at {
-                Some(at) if *now == PageNow::Ended || Utc::now() - at >= ASK_TWICE => {
-                    over(tx, payment, "The page was closed without paying. Nothing was taken.").await
-                }
+                Some(at) if Utc::now() - at >= ASK_TWICE => over(tx, payment, "The page was closed without paying. Nothing was taken.").await,
                 _ => Ok(()),
             }
         }

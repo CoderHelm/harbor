@@ -232,7 +232,7 @@ pub enum PageNow {
     Done,
     /// Nobody can begin to pay any more. Whoever began before may still confirm it with their bank.
     Closed,
-    /// Closed, and the provider rules out that a payment begun before still arrives.
+    /// Closed, and the provider names no payment that could still arrive. It is waited for all the same.
     Ended,
 }
 

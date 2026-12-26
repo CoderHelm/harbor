@@ -406,18 +406,18 @@ async fn a_payment_begun_at_stripe_can_be_confirmed_after_the_page_was_closed(po
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn stripe_rules_a_payment_out_when_nobody_had_begun_or_it_was_canceled(pool: PgPool) {
-    let (w, session, secret, page) = at_stripe(pool).await;
-    let cash = |amount: i64| json!({ "account_id": w.accounts[0], "amount_minor": amount, "how": "cash" });
-    w.done("POST", "/v1/payments", cash(PRICE - LOCKER)).await;
-    assert_eq!((session.lock().unwrap()["status"].as_str(), w.owes(0).await), (Some("expired"), LOCKER));
-    assert_eq!(w.get(&format!("/v1/payments/{page}")).await["state"], "missed");
-    assert_eq!(state(&w, &secret).await, "new");
-
-    assert_eq!(on_page(&w, "open", &secret).await["state"], "ready");
-    session.lock().unwrap()["payment_intent"] = json!({ "id": "pi_2", "status": "canceled" });
-    w.done("POST", "/v1/payments", cash(LOCKER)).await;
-    assert_eq!((w.owes(0).await, w.credit(0).await), (0, 0));
+async fn cash_waits_for_half_an_hour_after_stripe_closed_a_page_without_a_payment(pool: PgPool) {
+    let (w, session, _secret, page) = at_stripe(pool).await;
+    let cash = json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "cash" });
+    for payment in [Value::Null, json!({ "id": "pi_1", "status": "canceled" })] {
+        session.lock().unwrap()["payment_intent"] = payment;
+        refused_beside_a_closed_page(&w, &cash).await;
+        minutes_later(&w, 14).await;
+    }
+    refused_beside_a_closed_page(&w, &cash).await;
+    minutes_later(&w, 3).await;
+    w.done("POST", "/v1/payments", cash).await;
+    assert_eq!((w.owes(0).await, w.get(&format!("/v1/payments/{page}")).await["state"].as_str()), (0, Some("missed")));
     w.sound().await;
 }
 

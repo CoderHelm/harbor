@@ -160,17 +160,17 @@ fn declined(error: &Value, provider_ref: Option<String>) -> Outcome {
 
 /// How a page stands, by the session with its payment in it.
 ///
-/// "No further processing will occur" on an expired session (docs.stripe.com/api/checkout/sessions/object). Its payment
-/// is only made once somebody confirms (docs.stripe.com/changelog/2022-08-01/deferred-paymentintent-checkout-session),
-/// and one that was canceled takes no more tries (docs.stripe.com/payments/paymentintents/lifecycle).
+/// Stripe says that "No further processing will occur" on an expired session (docs.stripe.com/api/checkout/sessions/object),
+/// that its payment is only made once somebody confirms (docs.stripe.com/changelog/2022-08-01/deferred-paymentintent-checkout-session),
+/// and that a canceled one takes no more tries (docs.stripe.com/payments/paymentintents/lifecycle).
 fn page_now(session: &Value) -> Answer {
     let payment = session.get("payment_intent");
-    let nothing_comes = payment.is_some_and(|p| p.is_null() || text(p, "/status").as_deref() == Some("canceled"));
+    let none_named = payment.is_some_and(|p| p.is_null() || text(p, "/status").as_deref() == Some("canceled"));
     match (text(session, "/status").as_deref(), payment.filter(|v| v.is_object()).map(intent)) {
         (_, Some(Answer::Charge(paid @ Outcome::Paid { .. }))) => Answer::Charge(paid),
         (_, Some(Answer::Charge(Outcome::Pending { .. }))) => Answer::PageNow(PageNow::Paying),
         (Some("open"), _) => Answer::PageNow(PageNow::Open),
-        (Some("expired"), _) => Answer::PageNow(if nothing_comes { PageNow::Ended } else { PageNow::Closed }),
+        (Some("expired"), _) => Answer::PageNow(if none_named { PageNow::Ended } else { PageNow::Closed }),
         // A bank account can still wait for its owner to confirm it, and be charged then.
         (Some("complete"), Some(Answer::Charge(Outcome::Declined { code, .. }))) if code == "authentication_required" => Answer::PageNow(PageNow::Paying),
         // The page is over, and the bank turned the payment down afterwards.
