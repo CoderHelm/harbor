@@ -562,6 +562,18 @@ async fn nobody_is_billed(w: &World, run: Uuid) {
     assert_eq!(act(w, run, "start").await, StatusCode::CONFLICT);
     sqlx::query("UPDATE billing.run SET state = 'paused' WHERE id = $1").bind(run).execute(&w.pool).await.unwrap();
     assert_eq!(act(w, run, "resume").await, StatusCode::CONFLICT);
+    // Nor when the run waited for the payment provider, and somebody says that it accepts the club again.
+    sqlx::query("UPDATE billing.run SET refused = true WHERE id = $1").bind(run).execute(&w.pool).await.unwrap();
+    sqlx::query("INSERT INTO billing.provider_refusal (id, provider_account_id, said) SELECT gen_random_uuid(), id, 'no' FROM billing.provider_account")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let again = format!("/v1/clubs/{}/billing/works-again", w.club);
+    assert_eq!(w.get(&again).await["runs"][0]["run_id"], json!(run));
+    let no = w.ask("POST", &again, json!({ "runs": [run] })).await;
+    assert_eq!((no.status, no.body["detail"].as_str()), (StatusCode::CONFLICT, Some(imports::HALF_WRITTEN)));
+    sqlx::query("DELETE FROM billing.provider_refusal").execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.run SET refused = false WHERE id = $1").bind(run).execute(&w.pool).await.unwrap();
     // As if it had been started a moment before the import.
     sqlx::query("UPDATE billing.run SET state = 'ready' WHERE id = $1").bind(run).execute(&w.pool).await.unwrap();
     w.say_start(run).await;

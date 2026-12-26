@@ -82,7 +82,8 @@ async fn the_first_run_charges_nothing_that_the_other_system_took(pool: PgPool) 
     // What costs nothing, now or later, is no question. Whom Harbor would charge, a person says.
     assert_eq!(held(&pool).await, is(&[("Dee", None), ("Eve", Some(before))]));
     let boss = someone(&app, &["imports.run"]).await;
-    let charge = json!({ "choices": ["M-Ada", "M-Fay"].map(|number| json!({ "number": number, "other": null, "same": false })) });
+    let choices = ["M-Ada", "M-Fay"].map(|number| json!({ "number": number, "other": null, "same": false }));
+    let charge = json!({ "choices": choices });
     let said = boss.send("POST", &format!("/v1/imports/{}/arrivals", done.id), Some(charge)).await;
     assert_eq!(said.status, 202, "{}", said.body);
     app.run(Job::Check(done.id), None).await.unwrap();

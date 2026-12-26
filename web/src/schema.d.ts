@@ -1583,6 +1583,31 @@ export interface paths {
         patch: operations["changeBillingSettings"];
         trace?: never;
     };
+    "/v1/clubs/{id}/billing/works-again": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the billing runs that stand still only because the payment provider refused this club's key, at every club with the same key
+         *     where you may bill. A run that somebody paused, or that met other trouble too, is not among them.
+         */
+        get: operations["listRunsToGoOn"];
+        put?: never;
+        /**
+         * Says that the payment provider accepts the club again, so that Harbor charges as before. The billing runs that are named go on in
+         *     the same step, each payer is charged once, and every other run waits. Only a person who signed in just now can say it.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["chargeAgain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/clubs/{id}/method-links": {
         parameters: {
             query?: never;
@@ -10010,6 +10035,11 @@ export interface components {
             /** @description By the words on the lines, without tax. All corrections are together under `Corrections`. */
             by_line: components["schemas"]["Tally"][];
             by_state: components["schemas"]["Tally"][];
+            /**
+             * @description Why it cannot be started or go on as things are, such as a payment provider that refuses the club. To let a paused run go on
+             *     is to say that the provider accepts the club again.
+             */
+            cannot_charge?: string | null;
             corrections: components["schemas"]["RunCorrections"];
             /** Format: int64 */
             net_minor: number;
@@ -10019,6 +10049,8 @@ export interface components {
              * @description What the same payers owed last month, without tax.
              */
             previous_minor: number;
+            /** @description Whether it only stands still because the provider refused the club. `chargeAgain` lets such runs go on together. */
+            refused: boolean;
             /** Format: int64 */
             tax_minor: number;
         };
@@ -10637,6 +10669,11 @@ export interface components {
              * @description Everything that waits for somebody: the next seven numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days.
              */
             waits: number;
+            /**
+             * Format: int64
+             * @description Payers whose payment the provider did not try, and whom nobody has looked at for a week.
+             */
+            waits_long: number;
             /** Format: int64 */
             write_offs: number;
         };
@@ -11792,7 +11829,8 @@ export interface components {
         Decide: {
             /**
              * @description `allow` to charge this way to pay again. For a payment the provider could not collect at first,
-             *     `collected` when it did after all, or `not_collected` when it will not try again.
+             *     `collected` when it did after all, or `not_collected` when it will not try again. For one that is `refused`, `again` to charge
+             *     it now, or `ask_for_card` when another way to pay is needed. Then the bill is a debt from today.
              */
             action: string;
             /** @description For `not_collected` within ten days: the provider said that it will not try again. */
@@ -12564,7 +12602,10 @@ export interface components {
             cause: string;
             /** Format: uuid */
             club_id: string;
-            /** @description The provider's own code, or the same as `cause` without `billing.read` at the club. */
+            /**
+             * @description The provider's own code, or the same as `cause` without `billing.read` at the club. For `refused`, it is `kind_off` when
+             *     the club's account does not take this kind of payment or card, and `refused` otherwise.
+             */
             code: string;
             /**
              * Format: date-time
@@ -12576,7 +12617,10 @@ export interface components {
             happened_at: string;
             /** @description Whether charging by itself is held back until somebody decides. */
             held: boolean;
-            /** @description `declined`, `returned`, `inquiry`, `fraud_report`, `incoming`, `dispute`, or `news` for something the provider said that Harbor could not act on. */
+            /**
+             * @description `declined`, `returned`, `inquiry`, `fraud_report`, `incoming`, `dispute`, `news` for something the provider said that Harbor could not act on,
+             *     or `refused` when the provider did not even ask the bank.
+             */
             kind: string;
             method?: string | null;
             /**
@@ -12591,10 +12635,14 @@ export interface components {
             payment_id: string;
             /** Format: uuid */
             person_id?: string | null;
+            /** @description For `refused`: what the provider said, with `billing.read` at the club. */
+            said?: string | null;
             /** @description Whether the bank waits for an answer. Without `answer_by`, the provider has not said until when. */
             to_answer: boolean;
             /** @description What the payer can be told. */
             to_say: string;
+            /** @description Whether the provider did not try it, and nobody has looked at it for a week. */
+            waits_long: boolean;
         };
         Family: {
             blocks: components["schemas"]["Block"][];
@@ -17140,6 +17188,32 @@ export interface components {
             made: string[];
             pattern?: components["schemas"]["Pattern"] | null;
         };
+        /** @description A run that stands still only because the provider refused its club. */
+        PausedRun: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date */
+            month: string;
+            /**
+             * Format: int64
+             * @description Who is still to be billed or charged.
+             */
+            payers: number;
+            /** Format: uuid */
+            run_id: string;
+            sums: components["schemas"]["Sum"][];
+        };
+        /** @description What goes on when the provider accepts the club's key again, as far as you may bill there. */
+        PausedRuns: {
+            /** Format: int64 */
+            clubs: number;
+            /** Format: int64 */
+            payers: number;
+            runs: components["schemas"]["PausedRun"][];
+            /** @description One sum for each currency. */
+            sums: components["schemas"]["Sum"][];
+        };
         PayLinkMade: {
             /**
              * Format: int64
@@ -17998,6 +18072,7 @@ export interface components {
             looked_at?: string | null;
             name?: string | null;
             provider: string;
+            refused?: components["schemas"]["RefusedConnection"] | null;
             settings: {
                 [key: string]: string;
             };
@@ -18552,6 +18627,17 @@ export interface components {
             rows: number;
             /** @description Some of the values that are wrong, when the rows differ. */
             values: string[];
+        };
+        /** @description An account that the provider refuses, for whoever sees the settings. */
+        RefusedConnection: {
+            /** @description Other clubs that use the same key and wait as well, as far as you may see them. */
+            other_clubs: string[];
+            /** @description The provider's own words. */
+            said: string;
+            /** Format: date-time */
+            since: string;
+            /** @description What it means for the club. */
+            text: string;
         };
         Region: {
             /**
@@ -21629,6 +21715,11 @@ export interface components {
              * @description Payout lines and deposits that do not match.
              */
             unmatched: number;
+            /**
+             * Format: int64
+             * @description Payers whose payment the provider did not try, and whom nobody has looked at for a week.
+             */
+            waits_long: number;
             /** Format: int64 */
             write_offs: number;
         };
@@ -21909,6 +22000,10 @@ export interface components {
             text: string;
             /** @description Sent back to say that the payer agreed to these words and no others. */
             version: string;
+        };
+        WorksAgain: {
+            /** @description The paused billing runs that go on at once, of those that `listRunsToGoOn` names. The others wait until somebody lets them. */
+            runs?: string[];
         };
     };
     responses: never;
@@ -24428,6 +24523,8 @@ export interface operations {
                 payment_id?: string;
                 /** @description Only the ones that wait for a person. */
                 held?: boolean;
+                /** @description Only the ones that the provider did not try and that nobody has looked at for a week. */
+                waits_long?: boolean;
             };
             header?: never;
             path?: never;
@@ -27401,6 +27498,99 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listRunsToGoOn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PausedRuns"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    chargeAgain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorksAgain"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingSettings"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
