@@ -349,3 +349,20 @@ test("hours in class add up by coach and by club, and a coach opens the classes 
   await expect(panel.getByRole("link", { name: "Open the coach" })).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
 });
+
+test("no column of the clubs stands half off the page, and on a phone nothing sticks to the edge", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  const over = () => page.getByRole("grid", { name: "Clubs" }).evaluate((e) => e.scrollWidth - e.clientWidth);
+  for (const width of [1440, 1280, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(over, String(width)).toBeLessThanOrEqual(0);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const path of ["/", "/?view=balances"]) {
+    await page.goto(path);
+    await expect(page.locator(".row").first()).toBeVisible();
+    const left = await page.locator(".row").first().locator(".lead").evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left; });
+    expect(left, path).toBeGreaterThanOrEqual(15);
+  }
+});

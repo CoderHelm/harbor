@@ -181,7 +181,7 @@ function Beside({ figures, its, number, onNumber, day, scope, clubs }: { figures
 }
 
 /** What comes with class attendance and has a column of its own. */
-const parts: [key: string, name: string, width: number][] = [["classes", "Classes", 104], ["no_shows", "No-shows", 112], ["late_cancellations", "Late cancellations", 152], ["not_marked", "Not marked", 120]];
+const parts: [key: string, name: string, width: number, /** What leaves first where there is no room. */ spare: number][] = [["classes", "Classes", 104, 1], ["no_shows", "No-shows", 112, 4], ["late_cancellations", "Late cancellations", 152, 2], ["not_marked", "Not marked", 120, 3]];
 
 /** The order without choosing one: what is unusual, then what changed the most. */
 const LARGEST = "change";
@@ -212,7 +212,7 @@ function Clubs({ clubs, old, error, again, numbers, by, onBy, odd, open, onOpen,
     })),
     ...(numbers.some((n) => n.code === "attendance") ? [
       { key: "fill", name: middle ? `Fill rate, median ${middle}` : "Fill rate", width: 176, right: true, sort: "fill", cell: (c: Club) => share(fill(figure(c, "attendance"))) },
-      ...parts.map(([key, name, width]): Col<Club> => ({ key, name, width, right: true, sort: key, cell: (c) => { const n = figure(c, "attendance")?.also[key]; return n === undefined ? undefined : count(n); } })),
+      ...parts.map(([key, name, width, spare]): Col<Club> => ({ key, name, width, spare, right: true, sort: key, cell: (c) => { const n = figure(c, "attendance")?.also[key]; return n === undefined ? undefined : count(n); } })),
     ] : []),
     ...numbers.map((n): Col<Club> => ({ key: `${n.code}-change`, name: `${n.name}, change`, width: 176, right: true, off: true, sort: `${n.code}-change`, cell: (c) => { const f = figure(c, n.code); return f && (change(f[by]) ?? <span className="quiet">{whyNotShort(f[by])}</span>); } })),
   ], [regionOf, numbers, by, middle, isOdd, onOpen]);

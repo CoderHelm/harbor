@@ -158,6 +158,15 @@ async fn stock(db: &PgPool, clubs: &[Club]) -> anyhow::Result<()> {
                 .bind(low)
                 .execute(db)
                 .await?;
+            // Members pay a little less for what they take after a swim.
+            if *category == "Drinks" {
+                sqlx::query("INSERT INTO desk.item_rate (item_id, club_id, price_minor) VALUES ($1, $2, $3)")
+                    .bind(item)
+                    .bind(club.id)
+                    .bind(price - 50)
+                    .execute(db)
+                    .await?;
+            }
             if !counted {
                 continue;
             }
