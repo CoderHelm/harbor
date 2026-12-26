@@ -25,6 +25,7 @@ use crate::billing::settings;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::privacy::kept_back::findable;
 
 /// How many payers one question asks about.
 const AT_A_TIME: i64 = 50;
@@ -399,11 +400,12 @@ pub struct ProvedMethod {
 }
 
 fn methods(tail: &str) -> String {
+    let findable = findable("a.person_id");
     format!(
         "SELECT m.id AS method_id, a.id AS account_id, a.person_id, {PAYER} AS payer, m.kind, m.label, m.expires_on, m.is_default, m.payer_ref, m.token_ref, coalesce(m.proof, 'new') AS finding, m.proved_at,
            nullif(m.proof_found -> 'fits', 'null') AS fits, coalesce(m.proof_found -> 'methods', '[]') AS holds, m.proof_found ->> 'account' AS found_in
          FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND m.ended_at IS NULL
-           AND ($2::text IS NULL OR coalesce(m.proof, 'new') = $2 OR ($2 = 'open' AND m.proof IS DISTINCT FROM 'matched')) AND ($3::text IS NULL OR lower({PAYER}) LIKE $3) ORDER BY payer, m.id {tail}"
+           AND ($2::text IS NULL OR coalesce(m.proof, 'new') = $2 OR ($2 = 'open' AND m.proof IS DISTINCT FROM 'matched')) AND ($3::text IS NULL OR {findable}lower({PAYER}) LIKE $3) ORDER BY payer, m.id {tail}"
     )
 }
 

@@ -23,6 +23,7 @@ use crate::billing::ledger::PAYER;
 use crate::change::{Answer, audit, begin_change};
 use crate::db::{fixed, one_moment};
 use crate::error::{Error, Problem, Result};
+use crate::privacy::kept_back::findable;
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct RuleCount {
@@ -708,12 +709,13 @@ pub struct PaysFind {
 #[utoipa::path(get, path = "/v1/clubs/{id}/moving/pays-with", operation_id = "listPaysWith", tag = "Moving payments", params(("id" = Uuid, Path), PaysFind), responses((status = 200, body = [PaysWith])))]
 pub async fn pays_with(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<PaysFind>) -> Result<Json<Vec<PaysWith>>> {
     caller.need_at("billing.read", id)?;
+    let findable = findable("a.person_id");
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
     let sql = format!(
         "SELECT m.id AS membership_id, a.id AS account_id, a.person_id, {PAYER} AS payer, p.name AS plan, w.rule, w.method_id, x.label AS method,
            CASE WHEN w.rule IN ('usual_instead', 'other_payer') THEN coalesce((SELECT label FROM billing.payment_method WHERE id = m.payment_method_id), m.payment_method_was) END AS named, x.proof, m.billed_through AS paid_through
          FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN catalog.plan p ON p.id = m.plan_id CROSS JOIN LATERAL billing.pays_with(m.id) w LEFT JOIN billing.payment_method x ON x.id = w.method_id
-         WHERE m.club_id = $1 AND m.state <> 'ended' AND ($2::text IS NULL OR w.rule = $2) AND ($3::text IS NULL OR lower({PAYER}) LIKE $3) ORDER BY payer, m.id LIMIT $4 OFFSET $5"
+         WHERE m.club_id = $1 AND m.state <> 'ended' AND ($2::text IS NULL OR w.rule = $2) AND ($3::text IS NULL OR {findable}lower({PAYER}) LIKE $3) ORDER BY payer, m.id LIMIT $4 OFFSET $5"
     );
     Ok(Json(
         sqlx::query_as(fixed(sql))

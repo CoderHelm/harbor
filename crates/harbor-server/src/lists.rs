@@ -19,6 +19,7 @@ use crate::auth;
 use crate::billing::invoices::Sum;
 use crate::error::{Error, Result};
 use crate::people::like;
+use crate::privacy::kept_back::findable_in;
 
 pub(crate) const GUESS: &str = "EXPLAIN (FORMAT JSON) SELECT 1";
 /// So many rows are quickly sorted.
@@ -725,7 +726,7 @@ impl Asked {
         }
         for (word, short) in &self.words {
             q.push(" AND (");
-            self.part(q, if *short { self.list.short } else { self.list.search }, Some(word));
+            self.part(q, &findable_in(if *short { self.list.short } else { self.list.search }), Some(word));
             q.push(")");
         }
         for test in &self.tests {

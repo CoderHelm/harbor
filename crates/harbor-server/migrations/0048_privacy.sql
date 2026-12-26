@@ -2,6 +2,8 @@
 
 -- A copy for a person: which notes were left out because they name another person, and who got it for a child.
 ALTER TABLE platform.export ADD COLUMN left_out text[] NOT NULL DEFAULT '{}', ADD COLUMN given_to uuid REFERENCES people.person (id);
+-- Whose details are not in a copy that a program asked for, as their data was kept and not used when it was written.
+ALTER TABLE platform.export ADD COLUMN kept_out uuid[] NOT NULL DEFAULT '{}';
 -- Whose copy it was goes with the copy.
 ALTER TABLE platform.export_person DROP CONSTRAINT export_person_export_id_fkey, ADD CONSTRAINT export_person_export_id_fkey FOREIGN KEY (export_id) REFERENCES platform.export (id) ON DELETE CASCADE;
 

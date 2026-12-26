@@ -6,15 +6,18 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use axum::body::Body;
+use axum::body::{Body, BodyDataStream, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use futures_util::StreamExt;
+use futures_util::stream::try_unfold;
+use harbor_core::format::File;
 use serde_json::{Map, Value};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::copy::{ids_in, starts};
@@ -46,7 +49,7 @@ pub async fn from_keys(State(app): State<App>, request: Request, next: Next) -> 
     if !by_key.load(Ordering::Relaxed) {
         return answer;
     }
-    looked_through(&app, answer).await.unwrap_or_else(|e| {
+    looked_through(&app.pool, answer).await.unwrap_or_else(|e| {
         tracing::error!(error = %format!("{:#}", anyhow::Error::from(e)), "an answer to a key could not be looked through");
         Error::because(503, "busy", "Harbor could not finish this answer. Look at what is there before you send it again.").into_response()
     })
@@ -126,14 +129,14 @@ fn put_back(place: &mut Value, names: &HashMap<String, [String; 3]>) -> bool {
 }
 
 /// How an answer is written that can be looked through.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Form {
     Json,
     Table,
     Text,
 }
 
-async fn looked_through(app: &App, answer: Response) -> Result<Response> {
+async fn looked_through(pool: &PgPool, answer: Response) -> Result<Response> {
     let kind = answer.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default().to_ascii_lowercase();
     let form = match kind.split(';').next().unwrap_or_default().trim() {
         json if json.ends_with("json") => Form::Json,
@@ -141,18 +144,124 @@ async fn looked_through(app: &App, answer: Response) -> Result<Response> {
         text if text.starts_with("text/") => Form::Text,
         _ => return Ok(answer),
     };
-    let mut db = app.pool.acquire().await.map_err(Error::no_connection)?;
+    let mut db = pool.acquire().await.map_err(Error::no_connection)?;
     let people = people(&mut db).await?;
     if people.is_empty() {
         return Ok(answer);
     }
+    let hidden = Hidden::new(&people, words(&mut db, &people).await?);
     let (mut parts, body) = answer.into_parts();
+    if form != Form::Json {
+        drop(db);
+        parts.headers.remove(header::CONTENT_LENGTH);
+        let rows = Rows::new(pool.clone(), hidden, form, body);
+        return Ok(Response::from_parts(parts, Body::from_stream(try_unfold(rows, Rows::next))));
+    }
+    // A page of a list, which is never long.
     let bytes = axum::body::to_bytes(body, usize::MAX).await.map_err(anyhow::Error::from)?;
-    let Some(clean) = clean(&mut db, people, form, &bytes).await? else {
+    if bytes.is_empty() {
         return Ok(Response::from_parts(parts, Body::from(bytes)));
-    };
+    }
+    let (mut hidden, mut found) = (hidden, serde_json::from_slice(&bytes)?);
+    hidden.beside(&mut db, &found).await?;
+    let bytes = if hidden.clean(&mut found) { Bytes::from(serde_json::to_vec(&found)?) } else { bytes };
     parts.headers.remove(header::CONTENT_LENGTH);
-    Ok(Response::from_parts(parts, Body::from(clean)))
+    Ok(Response::from_parts(parts, Body::from(bytes)))
+}
+
+/// About so much of a file is looked through at a time, so that a long one is never held here as a whole.
+const PART: usize = 256 * 1024;
+
+/// A file on its way to a key, a part at a time and each part of whole rows.
+struct Rows {
+    pool: PgPool,
+    hidden: Hidden,
+    form: Form,
+    body: BodyDataStream,
+    /// What came and was not looked at yet.
+    chunk: Bytes,
+    over: bool,
+    held: Held,
+    /// The names of the columns, once the first row was there.
+    names: Option<Vec<String>>,
+}
+
+/// Bytes up to where a row ends.
+#[derive(Default)]
+struct Held {
+    bytes: Vec<u8>,
+    looked: usize,
+    in_quotes: bool,
+    end: usize,
+}
+
+impl Held {
+    /// A line that ends inside of quotes is not the end of a row.
+    fn add(&mut self, more: &[u8], quotes: bool) {
+        self.bytes.extend_from_slice(more);
+        for (at, b) in self.bytes.iter().enumerate().skip(self.looked) {
+            match b {
+                b'"' if quotes => self.in_quotes = !self.in_quotes,
+                b'\n' if !self.in_quotes => self.end = at + 1,
+                _ => {}
+            }
+        }
+        self.looked = self.bytes.len();
+    }
+
+    /// The whole rows, or all that is left.
+    fn take(&mut self, all: bool) -> Vec<u8> {
+        let at = if all { self.bytes.len() } else { self.end };
+        let rest = self.bytes.split_off(at);
+        self.looked = rest.len();
+        self.end = 0;
+        std::mem::replace(&mut self.bytes, rest)
+    }
+}
+
+impl Rows {
+    fn new(pool: PgPool, hidden: Hidden, form: Form, body: Body) -> Self {
+        Self { pool, hidden, form, body: body.into_data_stream(), chunk: Bytes::new(), over: false, held: Held::default(), names: None }
+    }
+
+    async fn next(mut self) -> anyhow::Result<Option<(Bytes, Self)>> {
+        loop {
+            if self.held.end > 0 || (self.over && !self.held.bytes.is_empty()) {
+                let part = self.held.take(self.over && self.chunk.is_empty());
+                let part = self.part(part).await.map_err(anyhow::Error::from)?;
+                return Ok(Some((part, self)));
+            }
+            if !self.chunk.is_empty() {
+                let more = self.chunk.split_to(PART.min(self.chunk.len()));
+                self.held.add(&more, self.form == Form::Table);
+            } else if self.over {
+                return Ok(None);
+            } else if let Some(chunk) = self.body.next().await {
+                self.chunk = chunk?;
+            } else {
+                self.over = true;
+            }
+        }
+    }
+
+    async fn part(&mut self, bytes: Vec<u8>) -> Result<Bytes> {
+        let mut found = match self.form {
+            Form::Table => table(&bytes, &mut self.names)?,
+            _ => Value::String(String::from_utf8_lossy(&bytes).into_owned()),
+        };
+        if self.hidden.has_others(&found) {
+            let mut db = self.pool.acquire().await.map_err(Error::no_connection)?;
+            self.hidden.beside(&mut db, &found).await?;
+        }
+        if !self.hidden.clean(&mut found) {
+            return Ok(bytes.into());
+        }
+        Ok(match found {
+            Value::String(text) => text.into_bytes(),
+            rows => written(&rows)?,
+        }
+        .into())
+    }
 }
 
 /// Everyone whose data is kept and not used, with each record that became one with theirs.
@@ -160,48 +269,140 @@ async fn people(db: &mut PgConnection) -> sqlx::Result<Vec<Uuid>> {
     sqlx::query_scalar("SELECT DISTINCT unnest(privacy.ids_of(person_id)) FROM privacy.limit_on WHERE what = 'use' AND ended_at IS NULL").fetch_all(db).await
 }
 
-/// A file with everybody in it cannot be looked through, so a key gets none while there is such a person.
-pub(crate) async fn whole_file(db: &mut PgConnection, caller: &Caller) -> Result<()> {
-    if matches!(caller, Caller::Key { .. }) && !people(db).await?.is_empty() {
-        return Err(Error::because(403, "restricted", "This file also holds people whose data is restricted. Only a person who signed in can open it."));
-    }
-    Ok(())
+/// Whether an API key has asked for what is being answered.
+pub(crate) fn asked_by_key() -> bool {
+    BY_KEY.try_with(|by| by.load(Ordering::Relaxed)).unwrap_or(false)
 }
 
-/// The answer without them, or nothing when they are not in it.
-async fn clean(db: &mut PgConnection, people: Vec<Uuid>, form: Form, bytes: &[u8]) -> Result<Option<Vec<u8>>> {
-    if bytes.is_empty() {
-        return Ok(None);
+/// Who a search by name, email or phone may find: everyone for staff, and for a key nobody whose data is kept and not used.
+/// It is written before the search itself. By id their rows are still found.
+pub(crate) fn findable(person: &str) -> String {
+    if asked_by_key() { format!("({person} IS NULL OR {person} NOT IN ({KEPT})) AND ") } else { String::new() }
+}
+
+/// The same for a search that is written out: the list of people is without them, and what is called like them, such as a
+/// member of staff, is not found by that name or email.
+pub(crate) fn findable_in(search: &str) -> String {
+    if !asked_by_key() {
+        return search.into();
     }
-    let mut found = match form {
-        Form::Json => serde_json::from_slice(bytes)?,
-        Form::Table => table(bytes)?,
-        Form::Text => Value::String(String::from_utf8_lossy(bytes).into_owned()),
-    };
-    let mut hidden = Hidden::new(&people, words(db, &people).await?);
-    // Whoever has the same name or lives at the same address keeps theirs, in rows that say who they are.
-    let mut there = Default::default();
-    ids_in(&found, &mut there);
-    let others: Vec<Uuid> = there.into_iter().filter(|id| !people.contains(id)).collect();
-    if !others.is_empty() {
-        hidden.also(words(db, &others).await?);
+    let but = |column: &str, theirs: &str| format!("CASE WHEN lower({column}) IN ({theirs}) THEN '' ELSE coalesce({column}, '') END");
+    let mut sql = search.replace("people.listed ", &format!("(SELECT * FROM people.listed WHERE id NOT IN ({KEPT})) "));
+    for of in ["r", "g", "i"] {
+        sql = sql.replace(&format!("lower({of}.name) LIKE"), &format!("lower({}) LIKE", but(&format!("{of}.name"), NAMES)));
     }
-    if !hidden.clean(&mut found) {
-        return Ok(None);
+    sql.replace("lower(r.email) LIKE", &format!("lower({}) LIKE", but("r.email", EMAILS)))
+        .replace("u.name || ' ' || u.email", &format!("{} || ' ' || {}", but("u.name", NAMES), but("u.email", EMAILS)))
+        .replace("r.contact_name, r.contact_email", &format!("{}, {}", but("r.contact_name", NAMES), but("r.contact_email", EMAILS)))
+}
+
+const KEPT: &str = "SELECT person_id FROM privacy.limit_on WHERE what = 'use' AND ended_at IS NULL";
+/// What they are called, and their emails.
+const NAMES: &str =
+    "SELECT lower(n) FROM people.person kept CROSS JOIN unnest(ARRAY[kept.first_name || ' ' || kept.last_name, kept.preferred_name || ' ' || kept.last_name]) n
+  WHERE n IS NOT NULL AND kept.id IN (SELECT person_id FROM privacy.limit_on WHERE what = 'use' AND ended_at IS NULL)";
+const EMAILS: &str = "SELECT lower(kept.value) FROM people.person_contact kept WHERE kept.kind = 'email' AND kept.value IS NOT NULL
+  AND kept.person_id IN (SELECT person_id FROM privacy.limit_on WHERE what = 'use' AND ended_at IS NULL)";
+
+/// What of a person stands in each file of the import format: whose row it is, what is replaced and what is left empty.
+const OF_A_PERSON: &[(&str, &str, &[&str], &[&str])] = &[
+    ("people", "id", &["first_name", "last_name", "preferred_name"], &["birth_date"]),
+    ("contacts", "person_id", &["value", "label", "line1", "line2", "city", "region", "postal_code"], &[]),
+    ("households", "primary_person_id", &["name"], &[]),
+    ("payment_methods", "payer_person_id", &[], &["token_ref", "payer_ref", "last_four", "expires_on"]),
+    ("notes", "person_id", &["body"], &[]),
+];
+/// Where a name can stand in what staff typed.
+const TYPED: &[(&str, &str)] = &[
+    ("freezes", "reason"),
+    ("price_changes", "reason"),
+    ("invoices", "description"),
+    ("notes", "body"),
+    ("households", "name"),
+    ("coaches", "name"),
+    ("class_sessions", "cancel_reason"),
+];
+/// The file that says which rows were kept back.
+pub(crate) const KEPT_BACK: &str = "kept_back.csv";
+
+/// Goes over the rows of a file in the import format that is written for a key.
+pub(crate) struct ForKey {
+    hidden: Hidden,
+    pub people: Vec<Uuid>,
+    kept: Vec<(String, String)>,
+}
+
+impl ForKey {
+    /// Nothing when nobody's data is restricted.
+    pub async fn read(db: &mut PgConnection) -> Result<Option<Self>> {
+        let people = people(&mut *db).await?;
+        if people.is_empty() {
+            return Ok(None);
+        }
+        let hidden = Hidden::new(&people, words(db, &people).await?);
+        Ok(Some(Self { hidden, people, kept: Vec::new() }))
     }
-    Ok(Some(match (form, found) {
-        (Form::Table, rows) => written(&rows)?,
-        (Form::Text, Value::String(text)) => text.into_bytes(),
-        (_, found) => serde_json::to_vec(&found)?,
-    }))
+
+    /// Takes them out of a row, and says whether anything was taken. `get` gives what a column refers to in Harbor.
+    pub fn clean(&self, file: &File, row: &mut [String], get: impl Fn(&str) -> String) -> bool {
+        let of = OF_A_PERSON.iter().find(|f| f.0 == file.name).filter(|f| self.hidden.people.contains(&get(f.1)));
+        let mut any = of.is_some();
+        for (column, cell) in file.columns.iter().zip(row) {
+            if of.is_some_and(|f| f.2.contains(&column.name)) && !cell.is_empty() {
+                *cell = INSTEAD.into();
+            } else if of.is_some_and(|f| f.3.contains(&column.name)) {
+                cell.clear();
+            } else if TYPED.contains(&(file.name, column.name)) {
+                any |= self.hidden.text(cell, &[]);
+            }
+        }
+        any
+    }
+
+    pub fn keep_back(&mut self, file: &str, id: &str) {
+        self.kept.push((file.into(), id.into()));
+    }
+
+    /// The list of those rows.
+    pub fn list(&self) -> Result<Vec<u8>> {
+        let mut out = csv::Writer::from_writer(Vec::new());
+        out.write_record(["file", "id"]).map_err(anyhow::Error::from)?;
+        for (file, id) in &self.kept {
+            out.write_record([file, id]).map_err(anyhow::Error::from)?;
+        }
+        Ok(out.into_inner().map_err(|e| anyhow::anyhow!("{e}"))?)
+    }
+}
+
+/// Whoever teaches here can be a member too, and is known by the email of both. A key gets no photo of them while their data is restricted.
+pub(crate) async fn teaches(db: &mut PgConnection, caller: &Caller, instructor: Uuid) -> Result<()> {
+    if !matches!(caller, Caller::Key { .. }) {
+        return Ok(());
+    }
+    let restricted: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM bookings.instructor i JOIN platform.staff_user u ON u.id = i.staff_user_id
+           JOIN people.person_contact c ON c.kind = 'email' AND lower(c.value) = lower(u.email) WHERE i.id = $1 AND c.person_id = ANY($2))",
+    )
+    .bind(instructor)
+    .bind(people(&mut *db).await?)
+    .fetch_one(db)
+    .await?;
+    if restricted { Err(Error::not_found("photo")) } else { Ok(()) }
+}
+
+/// A copy of everything goes to a key only when those whose data is restricted now were kept out of it when it was written.
+pub(crate) async fn may_have(db: &mut PgConnection, caller: &Caller, kept_out: &[Uuid]) -> Result<()> {
+    if matches!(caller, Caller::Key { .. }) && !people(db).await?.iter().all(|id| kept_out.contains(id)) {
+        return Err(Error::because(409, "restricted", "This copy has the details of a person whose data is restricted. Start a new one with this key."));
+    }
+    Ok(())
 }
 
 /// Stands between the number of a column and its name, as two columns can have one name.
 const COLUMN: char = '\u{1f}';
 
-/// The rows of a file, each with its columns by number and name. The first one is the names.
-fn table(bytes: &[u8]) -> Result<Value> {
-    let mut names: Option<Vec<String>> = None;
+/// The rows of a file, each with its columns by number and name. The first one of all is the names.
+fn table(bytes: &[u8], names: &mut Option<Vec<String>>) -> Result<Value> {
     let mut rows = Vec::new();
     for row in csv::ReaderBuilder::new().has_headers(false).flexible(true).from_reader(bytes).records() {
         let row = row.map_err(anyhow::Error::from)?;
@@ -272,6 +473,25 @@ impl Hidden {
         }
         it.words.values_mut().for_each(|w| w.sort_by_key(|w| std::cmp::Reverse(w.len())));
         it
+    }
+
+    /// Whether anybody else could be named in this.
+    fn has_others(&self, found: &Value) -> bool {
+        let mut there = Default::default();
+        ids_in(found, &mut there);
+        there.iter().any(|id| !self.people.contains(&id.to_string()))
+    }
+
+    /// Whoever has the same name or lives at the same address keeps theirs, in rows that say who they are.
+    async fn beside(&mut self, db: &mut PgConnection, found: &Value) -> sqlx::Result<()> {
+        let mut there = Default::default();
+        ids_in(found, &mut there);
+        let others: Vec<Uuid> = there.into_iter().filter(|id| !self.people.contains(&id.to_string())).collect();
+        self.others.clear();
+        if !others.is_empty() {
+            self.also(words(db, &others).await?);
+        }
+        Ok(())
     }
 
     fn also(&mut self, words: Vec<Word>) {
@@ -532,7 +752,7 @@ mod tests {
     #[test]
     fn a_file_keeps_its_rows_and_columns() {
         let file = "number,name,name,first_name,last_name,amount\n1,Ada Moss,\"a, b\",Ada,Moss,12.90\n2,Leo Moss,c,Leo,Moss,1.00\n";
-        let mut rows = table(file.as_bytes()).unwrap();
+        let mut rows = table(file.as_bytes(), &mut None).unwrap();
         assert_eq!(String::from_utf8(written(&rows).unwrap()).unwrap(), file);
         assert!(hidden().clean(&mut rows));
         let is = "number,name,name,first_name,last_name,amount\n1,Restricted,\"a, b\",Restricted,Restricted,12.90\n2,Leo Moss,c,Leo,Moss,1.00\n";
@@ -553,6 +773,77 @@ mod tests {
         let mut of_another = json!([format!("{MARK}{}:1{MARK}", id(LEO))]);
         assert!(!put_back(&mut of_another, &names), "nobody else is named that way");
         assert_eq!(cleaned(json!({ "position": 4, "value": "moss", "after": null }))["value"], INSTEAD);
+    }
+
+    #[test]
+    fn a_long_file_is_cut_where_rows_end() {
+        let file = "a,b\n1,\"two\nlines, \"\"so\"\"\"\n2,x\n3,no end";
+        for size in 1..file.len() {
+            let (mut held, mut parts) = (Held::default(), Vec::new());
+            for more in file.as_bytes().chunks(size) {
+                held.add(more, true);
+                if held.end > 0 {
+                    parts.push(String::from_utf8(held.take(false)).unwrap());
+                }
+            }
+            parts.push(String::from_utf8(held.take(true)).unwrap());
+            assert_eq!(parts.concat(), file);
+            let mut names = None;
+            let rows: usize = parts.iter().map(|p| table(p.as_bytes(), &mut names).unwrap().as_array().unwrap().len()).sum();
+            assert_eq!(rows, 4, "{parts:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_long_file_goes_on_before_its_end_is_there() {
+        let pool = PgPool::connect_lazy("postgres://127.0.0.1:1/none").unwrap();
+        let file = format!("number,payer\n{}", "1,Ada Moss\n".repeat(PART / 4));
+        let sent = futures_util::stream::iter([Ok::<_, std::io::Error>(file.clone())]).chain(futures_util::stream::pending());
+        let rows = Rows::new(pool, hidden(), Form::Table, Body::from_stream(sent));
+        let (first, rows) = rows.next().await.unwrap().unwrap();
+        assert!(first.starts_with(b"number,payer\n1,Restricted\n") && !String::from_utf8_lossy(&first).contains("Moss"));
+        assert!(first.len() < 2 * PART && rows.chunk.len() >= file.len() - PART, "only as much is looked at as goes on");
+        let (next, _) = rows.next().await.unwrap().unwrap();
+        assert!(next.starts_with(b"1,Restricted\n"), "the names of the columns count for the later parts too");
+    }
+
+    /// A new column with words in it is not written for a key before somebody looked at it.
+    #[test]
+    fn each_column_of_the_format_was_looked_at() {
+        use harbor_core::format::{FILES, Kind};
+        const NOT_OF_A_PERSON: &[&str] = &[
+            "clubs name",
+            "people category",
+            "old_ids system",
+            "old_ids value",
+            "plans name",
+            "plans description",
+            "memberships payment_method_id",
+            "payment_methods provider",
+            "payment_methods label",
+            "payment_methods merchant_account",
+            "invoices number",
+            "payments payment_method_id",
+            "payments provider",
+            "payments payment_ref",
+            "payments merchant_account",
+            "notes author",
+            "class_types name",
+            "class_types description",
+            "rooms name",
+            "class_series at_time",
+        ];
+        let mut new = Vec::new();
+        for file in FILES {
+            for c in file.columns.iter().filter(|c| matches!(c.kind, Kind::Text(_)) && c.name != "id") {
+                let of = OF_A_PERSON.iter().any(|f| f.0 == file.name && (f.2.contains(&c.name) || f.3.contains(&c.name)));
+                let name = format!("{} {}", file.name, c.name);
+                if !of && !TYPED.contains(&(file.name, c.name)) && !NOT_OF_A_PERSON.contains(&name.as_str()) {
+                    new.push(name);
+                }
+            }
+        }
+        assert!(new.is_empty(), "say in OF_A_PERSON, TYPED or here what these are: {new:?}");
     }
 
     #[test]

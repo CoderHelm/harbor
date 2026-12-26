@@ -20,6 +20,7 @@ use crate::change::{self, Answer, audit};
 use crate::db::fixed;
 use crate::documents::{PICTURES, download, kind_of};
 use crate::error::{Error, Problem, Result};
+use crate::privacy::kept_back;
 
 const MAX_PHOTO: usize = 1_000_000;
 
@@ -334,7 +335,10 @@ async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, bo
     responses((status = 200, content_type = "image/*", body = Vec<u8>), (status = 404, body = Problem)))]
 pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     let clubs = caller.clubs("schedule.read")?;
-    seen(&one(&mut *app.pool.acquire().await?, id).await?, &clubs)?;
+    let mut db = app.pool.acquire().await?;
+    seen(&one(&mut db, id).await?, &clubs)?;
+    kept_back::teaches(&mut db, &caller, id).await?;
+    drop(db);
     let row: Option<(Option<String>,)> = sqlx::query_as("SELECT photo_key FROM bookings.instructor WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
     let key = row.and_then(|r| r.0).ok_or_else(|| Error::not_found("photo"))?;
     let bytes = app.files.get(&key).await?.ok_or_else(|| Error::not_found("photo"))?;

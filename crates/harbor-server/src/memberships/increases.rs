@@ -21,6 +21,7 @@ use crate::app::{App, Job};
 use crate::auth::{Caller, overlap};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
+use crate::privacy::kept_back::findable;
 
 /// Prices somebody set for one member. An increase leaves them alone unless it is told not to.
 const OWN: &[&str] = &["staff_override", "person_category", "complimentary", "employee"];
@@ -303,7 +304,8 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let mut db = app.pool.acquire().await?;
     may_see(&mut db, seen(&caller)?, id).await?;
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
-    let rows = sqlx::query_as(
+    let findable = findable("person_id");
+    let rows = sqlx::query_as(crate::db::fixed(format!(
         "WITH everyone AS (SELECT i.membership_id, p.id AS person_id, p.first_name || ' ' || p.last_name AS person, c.name AS club, i.effective_on, i.from_minor, i.to_minor, i.currency::text AS currency, i.state, i.why, i.by_hand,
            ROW(coalesce(lower(p.last_name), ''), coalesce(lower(p.first_name), ''), i.membership_id) AS place
          FROM memberships.price_increase_item i JOIN memberships.membership m ON m.id = i.membership_id JOIN platform.club c ON c.id = m.club_id
@@ -312,8 +314,8 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
          WHERE i.increase_id = $1)
          SELECT membership_id, person_id, person, club, effective_on, from_minor, to_minor, currency, state, why, by_hand FROM everyone
          WHERE ($2::text IS NULL OR state = $2) AND ($3::uuid IS NULL OR place > (SELECT place FROM everyone WHERE membership_id = $3))
-           AND ($4::text IS NULL OR strpos(lower(person), $4) > 0) ORDER BY place LIMIT $5",
-    )
+           AND ($4::text IS NULL OR {findable}strpos(lower(person), $4) > 0) ORDER BY place LIMIT $5"
+    )))
     .bind(id)
     .bind(&q.state)
     .bind(q.after)

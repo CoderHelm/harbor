@@ -24,6 +24,7 @@ use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::privacy::kept_back::findable;
 
 async fn overdue(db: &mut PgConnection, account: Uuid, before: NaiveDate) -> Result<i64> {
     Ok(sqlx::query_scalar("SELECT billing.overdue($1, $2)").bind(account).bind(before).fetch_one(db).await?)
@@ -539,13 +540,14 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<DebtFi
     };
     // The name is wide, and only one order asks for it.
     let name = if order == "payer" { "a.payer" } else { "NULL::text" };
+    let findable = findable("a.person_id");
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
     let sql = format!(
         "WITH k AS MATERIALIZED (
            SELECT a.account_id, a.person_id, a.company_id, a.currency, a.open_minor, d.id, d.opened_on, d.promised_on, {NO_METHOD} AS no_method, {WRITE_OFF} AS write_off, d.id IS NOT NULL AND a.needs_person AS needs_person, {name} AS payer
            FROM billing.owing a JOIN (SELECT id, platform.local(now(), zone_moments, zone_offsets)::date AS today FROM platform.club OFFSET 0) c ON c.id = a.club_id
              LEFT JOIN (SELECT id, account_id, opened_on, promised_on FROM billing.debt_case WHERE state = 'open') d ON d.account_id = a.account_id
-           WHERE a.open_minor > 0 AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND ($2::uuid IS NULL OR a.club_id = $2) AND ($3::text IS NULL OR a.payer LIKE $3) AND {filter}),
+           WHERE a.open_minor > 0 AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND ($2::uuid IS NULL OR a.club_id = $2) AND ($3::text IS NULL OR {findable}a.payer LIKE $3) AND {filter}),
          p AS MATERIALIZED (SELECT account_id, needs_person, row_number() OVER (ORDER BY {order}, account_id) AS place FROM k ORDER BY place LIMIT $4 OFFSET $5),
          s AS (SELECT currency::text AS currency, count(*) AS n, sum(open_minor)::bigint AS minor FROM k GROUP BY 1)
          SELECT ARRAY(SELECT account_id FROM p ORDER BY place), ARRAY(SELECT needs_person FROM p ORDER BY place), (SELECT coalesce(sum(n), 0)::bigint FROM s),

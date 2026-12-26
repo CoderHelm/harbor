@@ -19,6 +19,7 @@ use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit};
 use crate::error::{Error, Problem, Result};
 use crate::imports::zip_up;
+use crate::privacy::kept_back::{self, ForKey, KEPT_BACK};
 
 /// One query for each file. Every column comes back as text under its name in the format.
 pub(crate) fn query(file: &str) -> &'static str {
@@ -76,10 +77,18 @@ pub(crate) fn query(file: &str) -> &'static str {
 
 /// Everything, as it stood at one moment, and how many rows it is.
 pub async fn folder(pool: &PgPool) -> anyhow::Result<(Folder, i64)> {
+    let (folder, rows, _) = written(pool, false).await?;
+    Ok((folder, rows))
+}
+
+/// The same. For a key without the details of those whose data is
+/// restricted, and with their ids.
+async fn written(pool: &PgPool, for_key: bool) -> anyhow::Result<(Folder, i64, Vec<Uuid>)> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
     let mut out = Folder::from([(format::MANIFEST.to_string(), format::manifest(HARBOR_SOURCE).into_bytes())]);
     let mut total = 0;
+    let mut for_key = if for_key { ForKey::read(&mut tx).await? } else { None };
     for file in FILES {
         let mut csv = csv::Writer::from_writer(Vec::new());
         csv.write_record(file.columns.iter().map(|c| c.name))?;
@@ -92,37 +101,53 @@ pub async fn folder(pool: &PgPool) -> anyhow::Result<(Folder, i64)> {
                 }
                 record.push(value);
             }
+            if let Some(for_key) = &mut for_key {
+                let refers = |c: &str| row.try_get::<Option<String>, _>(c).ok().flatten().unwrap_or_default();
+                if for_key.clean(file, &mut record, refers) {
+                    for_key.keep_back(file.name, &refers("id"));
+                }
+            }
             csv.write_record(record)?;
             total += 1;
         }
         out.insert(format!("{}.csv", file.name), csv.into_inner()?);
     }
-    Ok((out, total))
+    let Some(for_key) = for_key else { return Ok((out, total, Vec::new())) };
+    out.insert(KEPT_BACK.into(), for_key.list()?);
+    Ok((out, total, for_key.people))
 }
 
 pub async fn run(app: &App, id: Uuid) -> Result<()> {
     let made = async {
-        let left_out: Vec<String> = sqlx::query_scalar("SELECT left_out FROM platform.export WHERE id = $1").bind(id).fetch_one(&app.pool).await?;
+        let (left_out, by_key): (Vec<String>, bool) =
+            sqlx::query_as("SELECT left_out, coalesce(started_by ->> 'kind' = 'key', false) FROM platform.export WHERE id = $1")
+                .bind(id)
+                .fetch_one(&app.pool)
+                .await?;
         let person: Option<Uuid> =
             sqlx::query_scalar("SELECT person_id FROM platform.export_person WHERE export_id = $1").bind(id).fetch_optional(&app.pool).await?;
-        let (folder, rows) = match person {
-            Some(person) => crate::privacy::copy::folder(app, person, &left_out.into_iter().collect()).await?,
-            None => folder(&app.pool).await?,
+        let (folder, rows, kept_out) = match person {
+            Some(person) => {
+                let (folder, rows) = crate::privacy::copy::folder(app, person, &left_out.into_iter().collect()).await?;
+                (folder, rows, Vec::new())
+            }
+            None => written(&app.pool, by_key).await?,
         };
         let bytes = tokio::task::spawn_blocking(move || zip_up(&folder)).await??;
         let key = format!("exports/{id}.zip");
         let size = bytes.len() as i64;
         app.files.put(&key, bytes).await?;
-        anyhow::Ok((key, size, rows))
+        anyhow::Ok((key, size, rows, kept_out))
     }
     .await;
     match made {
-        Ok((key, size, rows)) => {
-            let kept = sqlx::query("UPDATE platform.export SET state = 'done', object_key = $2, size_bytes = $3, rows_total = $4, finished_at = now() WHERE id = $1 AND state = 'writing'")
+        Ok((key, size, rows, kept_out)) => {
+            let kept = sqlx::query("UPDATE platform.export SET state = 'done', object_key = $2, size_bytes = $3, rows_total = $4, kept_out = $5, finished_at = now() WHERE id = $1 AND state = 'writing'")
                 .bind(id)
                 .bind(&key)
                 .bind(size)
                 .bind(rows)
+                .bind(kept_out)
                 .execute(&app.pool)
                 .await?;
             // Somebody was erased while it was written, and is still in it.
@@ -204,17 +229,17 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     responses((status = 200, content_type = "application/zip", body = Vec<u8>), (status = 303, description = "Where the zip is"), (status = 404, body = Problem)))]
 pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     caller.need("export.read")?;
-    let key: Option<(String, Option<Uuid>)> =
-        sqlx::query_as("SELECT e.object_key, p.person_id FROM platform.export e LEFT JOIN platform.export_person p ON p.export_id = e.id WHERE e.id = $1 AND e.state = 'done' AND e.file_removed_at IS NULL")
+    let key: Option<(String, Option<Uuid>, Vec<Uuid>)> =
+        sqlx::query_as("SELECT e.object_key, p.person_id, e.kept_out FROM platform.export e LEFT JOIN platform.export_person p ON p.export_id = e.id WHERE e.id = $1 AND e.state = 'done' AND e.file_removed_at IS NULL")
             .bind(id)
             .fetch_optional(&app.pool)
             .await?;
-    let (key, person) = key.ok_or_else(|| Error::not_found("export"))?;
+    let (key, person, kept_out) = key.ok_or_else(|| Error::not_found("export"))?;
     if person.is_some() {
         caller.need("health.read")?;
         caller.person()?;
     }
-    crate::privacy::kept_back::whole_file(&mut *app.pool.acquire().await?, &caller).await?;
+    kept_back::may_have(&mut *app.pool.acquire().await?, &caller, &kept_out).await?;
     let name = format!("harbor-{}-{}.zip", app.team.as_ref().map_or("export", |t| &t.address), Utc::now().format("%Y-%m-%d"));
     if let Some(url) = app.files.link(&key, &name).await? {
         return Ok((StatusCode::SEE_OTHER, [(header::LOCATION, url)]).into_response());

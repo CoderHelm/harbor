@@ -13,6 +13,7 @@ use uuid::Uuid;
 use super::{classes, owner};
 use crate::db::fixed;
 use crate::error::{Error, Result};
+use crate::privacy::kept_back::{ForKey, KEPT_BACK};
 use crate::schedule::outside::{self, Ref};
 use crate::{export, imports, memberships};
 
@@ -668,8 +669,9 @@ pub async fn pair(db: &mut PgConnection, source: &str, file: &str, key: &str, ta
     Ok(())
 }
 
-/// The changed rows in the import format, under the current system's own keys where it has them.
-pub async fn folder(db: &mut PgConnection, turn: Uuid, source: &str) -> Result<Folder> {
+/// The changed rows in the import format, under the current system's own keys where it has them. For a key a row with
+/// details of a person whose data is restricted is left out and listed, so that nothing loads a word in place of a name.
+pub(crate) async fn folder(db: &mut PgConnection, turn: Uuid, source: &str, mut for_key: Option<ForKey>) -> Result<Folder> {
     let keys: HashMap<String, String> = sqlx::query_as("SELECT target_id::text, source_key FROM platform.import_record WHERE source = $1")
         .bind(source)
         .fetch_all(&mut *db)
@@ -689,7 +691,6 @@ pub async fn folder(db: &mut PgConnection, turn: Uuid, source: &str) -> Result<F
         csv.write_record(file.columns.iter().map(|c| c.name)).map_err(broken)?;
         let mut any = false;
         for (_, id, after) in rows.iter().filter(|r| r.0 == file.name) {
-            any = true;
             let mut record = Vec::with_capacity(file.columns.len());
             for c in file.columns {
                 let text = after.get(c.name).and_then(Value::as_str).unwrap_or_default();
@@ -703,11 +704,22 @@ pub async fn folder(db: &mut PgConnection, turn: Uuid, source: &str) -> Result<F
                     _ => text.to_string(),
                 });
             }
+            let refers = |c: &str| if c == "id" { id.to_string() } else { after.get(c).and_then(Value::as_str).unwrap_or_default().to_string() };
+            if let Some(for_key) = &mut for_key
+                && for_key.clean(file, &mut record, refers)
+            {
+                for_key.keep_back(file.name, &key(&id.to_string()));
+                continue;
+            }
+            any = true;
             csv.write_record(record).map_err(broken)?;
         }
         if any {
             out.insert(format!("{}.csv", file.name), csv.into_inner().map_err(|e| Error::Broken(anyhow::anyhow!("{e}")))?);
         }
+    }
+    if let Some(for_key) = for_key {
+        out.insert(KEPT_BACK.into(), for_key.list()?);
     }
     Ok(out)
 }

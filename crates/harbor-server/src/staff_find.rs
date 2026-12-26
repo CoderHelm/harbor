@@ -11,8 +11,10 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::{Caller, PERMISSIONS};
+use crate::db::fixed;
 use crate::error::{Problem, Result};
 use crate::lists::{self, Ask, Choice, ChoiceList, Field, Holds, List, ListMarks, ListPlace, Seek};
+use crate::privacy::kept_back::findable_in;
 use crate::sign_in_rule::left_out;
 use crate::staff::{self, StaffWay};
 
@@ -161,7 +163,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Seek>)
     let ids = q.ids()?;
     let at = lists::scope(&mut *app.pool.acquire().await?, q.scope.as_deref(), mine.as_deref()).await?;
     // Names that begin with what was typed come first.
-    let rows: Vec<Choice> = sqlx::query_as(
+    let rows: Vec<Choice> = sqlx::query_as(fixed(findable_in(
         "WITH best AS (SELECT u.id, u.name, u.number, u.disabled_at, lower(u.name) LIKE ltrim($4[1], '%') AS begins FROM platform.staff_user u
            WHERE NOT u.support AND CASE WHEN $1::uuid[] IS NULL THEN u.disabled_at IS NULL ELSE u.id = ANY($1) END
              AND ($2::uuid[] IS NULL OR NOT EXISTS (SELECT 1 FROM platform.staff_role WHERE staff_user_id = u.id)
@@ -176,7 +178,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Seek>)
              ELSE ' at ' || coalesce((SELECT name FROM platform.club WHERE id = h.clubs[1]), 'no club') END AS detail
            FROM platform.staff_role h JOIN platform.role ro ON ro.id = h.role_id WHERE h.staff_user_id = b.id ORDER BY ro.everything DESC, ro.name LIMIT 1) held ON true
          ORDER BY b.begins DESC NULLS LAST, lower(b.name), b.id",
-    )
+    )))
     .bind(ids)
     .bind(mine)
     .bind(at)

@@ -19,6 +19,7 @@ use crate::developer::door::Member;
 use crate::developer::me;
 use crate::error::{Error, Problem, Result};
 use crate::keeping::words;
+use crate::privacy::kept_back::findable;
 
 const KINDS: &[&str] = &["copy", "correct", "erase", "restrict", "object", "consent", "complaint"];
 const WAYS: &[&str] = &["email", "letter", "phone", "desk"];
@@ -100,9 +101,10 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Reques
         Some(_) => return Err(Error::invalid("state", "Use open or closed.")),
     };
     let order = if closed { "x.answered_on DESC, x.id DESC" } else { "x.due_on NULLS LAST, x.id" };
+    let findable = findable("x.person_id");
     let search = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
     let sql = format!(
-        "{ROWS} WHERE (x.state <> 'open') = $1 AND ($2::text IS NULL OR strpos(lower(concat_ws(' ', x.person, x.asked_by, x.asker)), $2) > 0)
+        "{ROWS} WHERE (x.state <> 'open') = $1 AND ($2::text IS NULL OR {findable}strpos(lower(concat_ws(' ', x.person, x.asked_by, x.asker)), $2) > 0)
            AND ($3::text IS NULL OR x.kind = $3) ORDER BY {order} LIMIT 100 OFFSET $4"
     );
     let rows = sqlx::query_as(fixed(sql)).bind(closed).bind(search).bind(q.kind).bind(i64::from(q.skip.unwrap_or(0))).fetch_all(&app.pool).await?;

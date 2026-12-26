@@ -69,7 +69,11 @@ Harbor deletes the stored card and asks the payment provider to remove it as wel
 
 Harbor does not give a restricted person out in lists of people, and sends nothing about them. A key that reads bookings, memberships, bills, sales or visits still gets their rows, with the ids and the amounts, so that totals agree. Where the name, the email, the phone number or the address would be, it says **Restricted**. This is done for every answer to a key in one place, `crates/harbor-server/src/privacy/kept_back.rs`, so it holds for each new list too.
 
-A key does not get their photo, their papers or attached files. While someone is restricted, a full export takes a person who signed in. Staff see the person as before, and that the data is restricted.
+A search by name, email or phone does not find a restricted person's rows for a key. By id they are found.
+
+A full export that a key starts has all rows, ids and amounts. In the rows of a restricted person the name and contact details say **Restricted**, and the birth date and the details of a way to pay are empty. The file `kept_back.csv` lists these rows. A key cannot take a copy that a person started, or one from before a person was restricted, while it has the details of someone who is restricted now. It starts a new one. In the changes for the current system (`changes.zip`) a row with such details is left out and listed in `kept_back.csv`, so that no system loads **Restricted** as a name.
+
+A key does not get their photo, their papers or attached files. Staff see the person as before, and that the data is restricted.
 
 ## What this page does not cover
 

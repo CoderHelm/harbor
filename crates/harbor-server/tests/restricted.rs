@@ -5,14 +5,15 @@ mod common;
 #[allow(dead_code)]
 mod routes;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use common::filled::{ADA, BEN, CLUB, filled, named};
 use common::{Browser, Reply, with_key};
-use harbor::app::App;
+use harbor::app::{App, Job};
 use harbor::auth;
+use harbor_core::check::Folder;
 use routes::NOBODY;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -60,6 +61,9 @@ const TABLES: &[(&str, &str)] = &[
 const WORDS: &[(&str, &str)] =
     &[("feeds", CLUB), ("message-kinds", "bill.issued"), ("periods", "visits"), ("{id}", "320"), ("copies", NOBODY), ("unsubscribe", "none")];
 
+/// Their name, email and phone number, as `named.sql` writes them.
+const SEARCHED: &[&str] = &["zephyrwood", "quillona", "quillona.zephyrwood@example.com", "+1 555 01 zephyrwood"];
+
 /// A row of the restricted person when there is one, and the shared one otherwise.
 async fn row(app: &App, table: &str) -> String {
     let sql = format!("SELECT id::text FROM {table} WHERE id IN (filled.key($1, $2), filled.key($1, $3)) ORDER BY id = filled.key($1, $2) DESC LIMIT 1");
@@ -67,8 +71,8 @@ async fn row(app: &App, table: &str) -> String {
     found.unwrap_or_else(|| panic!("{table} has no row"))
 }
 
-/// Every address that is read, with the rows of the restricted person in it, and the ways to ask it for them.
-async fn addresses(app: &App) -> Vec<(String, Vec<String>)> {
+/// Every address that is read, with the rows of the restricted person in it, the ways to ask it for them, and the searches for them.
+async fn addresses(app: &App) -> Vec<(String, Vec<String>, Vec<String>)> {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let table = routes::all();
     let id = async |table: &str| row(app, table).await;
@@ -113,12 +117,14 @@ async fn addresses(app: &App) -> Vec<(String, Vec<String>)> {
             to.extend_pairs(asked.iter().filter(|a| !more.iter().any(|m| m.0 == a.0))).extend_pairs(more);
             format!("{path}?{}", to.finish())
         };
-        let mut ways = vec![with(&[])];
+        let (mut ways, mut searched) = (vec![with(&[])], Vec::new());
         if takes.contains("person_id") {
             ways.push(with(&[("person_id", &person)]));
         }
-        if takes.contains("search") {
-            ways.push(with(&[("search", "zephyrwood")]));
+        for field in ["search", "text"] {
+            if takes.contains(field) {
+                searched.extend(SEARCHED.iter().map(|word| with(&[(field, word)])));
+            }
         }
         // A short page has a place to go on from, and that place can have a name in it.
         if takes.contains("limit") {
@@ -127,7 +133,7 @@ async fn addresses(app: &App) -> Vec<(String, Vec<String>)> {
         if takes.contains("sort") {
             ways.push(with(&[("limit", "1"), ("sort", "name")]));
         }
-        all.push((name, ways));
+        all.push((name, ways, searched));
     }
     all
 }
@@ -189,8 +195,20 @@ async fn town(pool: PgPool) -> (App, common::Client, Browser) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn no_key_reads_who_a_restricted_person_is(pool: PgPool) {
     let (app, key, staff) = town(pool).await;
-    let (mut told, mut shown, mut others) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
-    for (name, ways) in addresses(&app).await {
+    let (mut told, mut shown, mut others, mut found_by_staff) = (Vec::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    for (name, ways, searched) in addresses(&app).await {
+        // A row that a search for the name finds would say who it is, whatever stands in it.
+        for path in searched {
+            let read = key.get(&path).await;
+            assert!(read.status.as_u16() < 500, "{path}: {}", read.body);
+            let seen = unpacked(&read);
+            if read.status == 200 && ["restricted", "quillona", "zephyrwood", "quilly"].into_iter().any(|w| seen.contains(w)) {
+                told.push(format!("{path} finds a row: {seen:.300}"));
+            }
+            if unpacked(&staff.get(&path).await).contains("zephyrwood") {
+                found_by_staff.insert(name.clone());
+            }
+        }
         for path in ways {
             let read = key.get(&path).await;
             assert!(read.status.as_u16() < 500, "{path}: {}", read.body);
@@ -212,6 +230,9 @@ async fn no_key_reads_who_a_restricted_person_is(pool: PgPool) {
     // The walk does reach the lists with names in them, and only hers is taken out.
     for name in ["pageInvoices", "pageSales", "pageEntries", "pageUpcomingChanges", "readScheduledSession", "readInvoice", "readSale", "readMembership"] {
         assert!(shown.contains(name), "{name} shows staff nobody. These do: {shown:?}");
+    }
+    for name in ["pageInvoices", "pageSales", "pageEntries", "pageUpcomingChanges", "findAtDesk", "findInvoices", "findPeople", "listPriceIncreaseMembers"] {
+        assert!(found_by_staff.contains(name), "a search in {name} finds staff nothing. These do: {found_by_staff:?}");
     }
     for name in ["pageInvoices", "pageSales", "pageEntries"] {
         assert!(others.contains(name), "{name} has to show a key everybody else. These do: {others:?}");
@@ -260,21 +281,155 @@ async fn a_list_in_the_order_of_names_goes_on_past_them(pool: PgPool) {
 
 /// What cannot be looked through is not given out at all.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn their_papers_and_files_with_everybody_take_a_person(pool: PgPool) {
+async fn their_papers_and_photos_take_a_person(pool: PgPool) {
     let (app, key, staff) = town(pool).await;
+    // They teach here too, which only the email says.
+    let coach = row(&app, "bookings.instructor").await;
+    app.files.put("photos/coach", b"\x89PNG\r\n\x1a\nand more".to_vec()).await.unwrap();
+    sqlx::query("UPDATE bookings.instructor SET photo_key = 'photos/coach' WHERE id = $1::uuid").bind(&coach).execute(&app.pool).await.unwrap();
+    sqlx::query("UPDATE platform.staff_user SET email = 'Quillona.Zephyrwood@example.com' WHERE id = (SELECT staff_user_id FROM bookings.instructor WHERE id = $1::uuid)")
+        .bind(&coach)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let photo = format!("/v1/instructors/{coach}/photo");
     let person = row(&app, "people.person").await;
     for path in [
         format!("/v1/documents/{}/file", row(&app, "documents.document").await),
         format!("/v1/attachments/{}/file", row(&app, "documents.attachment").await),
         format!("/v1/people/{person}/photo"),
+        photo.clone(),
     ] {
         assert_eq!(key.get(&path).await.status, 404, "{path}");
     }
-    sqlx::query("DELETE FROM platform.export_person").execute(&app.pool).await.unwrap();
-    let export = format!("/v1/exports/{}/file", row(&app, "platform.export").await);
-    let refused = key.get(&export).await;
-    assert_eq!((refused.status.as_u16(), &refused.body["type"]), (403, &Value::from("restricted")), "{}", refused.body);
-    assert_eq!(staff.get(&export).await.status, 200);
+    assert_eq!(staff.get(&photo).await.status, 200);
     sqlx::query("DELETE FROM privacy.limit_on").execute(&app.pool).await.unwrap();
-    assert_eq!(key.get(&export).await.status, 200, "nobody is restricted any more");
+    assert_eq!(key.get(&photo).await.status, 200, "nobody is restricted any more");
+}
+
+/// A file of a zip, a row to a line, by its id.
+fn rows(folder: &Folder, file: &str) -> BTreeMap<String, BTreeMap<String, String>> {
+    let Some(bytes) = folder.get(file) else { return BTreeMap::new() };
+    csv::Reader::from_reader(&bytes[..]).deserialize().map(|r| r.unwrap()).map(|r: BTreeMap<String, String>| (r["id"].clone(), r)).collect()
+}
+
+async fn unpacked_zip(from: &common::Client, path: &str) -> Folder {
+    let zip = from.get(path).await;
+    assert_eq!(zip.status, 200, "{path}: {}", zip.body);
+    let mut files = Folder::new();
+    harbor::imports::unzip(&zip.bytes, &mut files).unwrap();
+    files
+}
+
+/// Everything that would say who it is.
+fn says_who(files: &Folder) -> Vec<&String> {
+    let says = |b: &Vec<u8>| ["quilly", "zephyrwood@", "01 zephyrwood", "41 zephyrwood"].iter().any(|w| String::from_utf8_lossy(b).to_lowercase().contains(w));
+    files.iter().filter(|f| says(f.1)).map(|f| f.0).collect()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_full_copy_for_a_key_is_without_their_details(pool: PgPool) {
+    let (app, key, staff) = town(pool).await;
+    let ada = row(&app, "people.person").await;
+    let ben: String = sqlx::query_scalar("SELECT filled.key('people.person', $1)::text").bind(BEN).fetch_one(&app.pool).await.unwrap();
+    // Somebody else with the same name keeps theirs.
+    sqlx::query("UPDATE people.person SET first_name = 'Quillona', last_name = 'Zephyrwood' WHERE id = $1::uuid").bind(&ben).execute(&app.pool).await.unwrap();
+    let written = async |by: Value| {
+        let export = Uuid::now_v7();
+        sqlx::query("INSERT INTO platform.export (id, state, started_by) VALUES ($1, 'writing', $2)").bind(export).bind(by).execute(&app.pool).await.unwrap();
+        app.run(Job::Export(export), None).await.unwrap();
+        format!("/v1/exports/{export}/file")
+    };
+    let asked = key.send("POST", "/v1/exports", None).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    let export = asked.body["id"].as_str().unwrap();
+    app.run(Job::Export(export.parse().unwrap()), None).await.unwrap();
+    let by_key = format!("/v1/exports/{export}/file");
+    let files = unpacked_zip(&key, &by_key).await;
+    assert_eq!(says_who(&files), Vec::<&String>::new());
+
+    let people = rows(&files, "people.csv");
+    assert_eq!(
+        (people[&ada]["first_name"].as_str(), people[&ada]["last_name"].as_str(), people[&ada]["birth_date"].as_str()),
+        ("Restricted", "Restricted", "")
+    );
+    assert_eq!((people[&ben]["first_name"].as_str(), people[&ben]["last_name"].as_str()), ("Quillona", "Zephyrwood"));
+    let kept = String::from_utf8(files["kept_back.csv"].clone()).unwrap();
+    assert!(kept.contains(&format!("people,{ada}\n")) && !kept.contains(&ben), "{kept}");
+
+    // All rows are there, and what is no detail of a person is the same.
+    let (whole, _) = harbor::export::folder(&app.pool).await.unwrap();
+    assert!(!says_who(&whole).is_empty() && !whole.contains_key("kept_back.csv"));
+    for (name, bytes) in &whole {
+        if ["people.csv", "contacts.csv", "households.csv", "payment_methods.csv", "notes.csv"].contains(&name.as_str()) {
+            assert_eq!(rows(&files, name).keys().collect::<Vec<_>>(), rows(&whole, name).keys().collect::<Vec<_>>(), "{name}");
+        } else {
+            assert!(files[name] == *bytes, "{name} differs");
+        }
+    }
+
+    // What a person had written is whole, so only a person gets it.
+    let by_staff = written(serde_json::json!({ "kind": "staff" })).await;
+    let refused = key.get(&by_staff).await;
+    assert_eq!((refused.status.as_u16(), &refused.body["type"]), (409, &Value::from("restricted")), "{}", refused.body);
+    assert_eq!(staff.get(&by_staff).await.status, 200);
+    // One more was restricted after the copy was written.
+    sqlx::query("INSERT INTO privacy.limit_on (id, person_id, what, why, made_by) VALUES (gen_random_uuid(), $1::uuid, 'use', 'Asked for it', '{}')")
+        .bind(&ben)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(key.get(&by_key).await.status, 409);
+    assert_eq!(staff.get(&by_key).await.status, 200);
+    let again = written(serde_json::json!({ "kind": "key" })).await;
+    assert_eq!(rows(&unpacked_zip(&key, &again).await, "people.csv")[&ben]["last_name"], "Restricted");
+    sqlx::query("DELETE FROM privacy.limit_on").execute(&app.pool).await.unwrap();
+    assert_eq!(key.get(&by_staff).await.status, 200, "nobody is restricted any more");
+}
+
+/// Another system loads this file, so a row is whole in it or not there.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_changes_for_the_current_system_leave_their_rows_out(pool: PgPool) {
+    let (app, key, staff) = town(pool).await;
+    let (moved, turn, ada) = (row(&app, "platform.move").await, row(&app, "platform.move_turn").await, row(&app, "people.person").await);
+    let ben: String = sqlx::query_scalar("SELECT filled.key('people.person', $1)::text").bind(BEN).fetch_one(&app.pool).await.unwrap();
+    let mut tx = app.pool.begin().await.unwrap();
+    for sql in ["SET LOCAL session_replication_role = replica", "DELETE FROM platform.move_change", "UPDATE platform.move SET source = 'old-desk'"] {
+        sqlx::query(sql).execute(&mut *tx).await.unwrap();
+    }
+    let [hers, frozen, wanted] = [(); 3].map(|()| Uuid::now_v7().to_string());
+    for (file, id, after) in [
+        ("people", &ada, serde_json::json!({ "first_name": "Quillona", "last_name": "Zephyrwood" })),
+        ("people", &ben, serde_json::json!({ "first_name": "Bertolt", "last_name": "Underhay" })),
+        ("contacts", &hers, serde_json::json!({ "person_id": ada, "kind": "email", "value": "new@example.com" })),
+        ("freezes", &frozen, serde_json::json!({ "membership_id": ben, "reason": "Travels with Quillona Zephyrwood" })),
+        ("freezes", &wanted, serde_json::json!({ "membership_id": ada, "reason": "Travels" })),
+    ] {
+        sqlx::query(
+            "INSERT INTO platform.move_change (id, move_id, turn_id, file, harbor_id, kind, before, after) VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4::uuid, 'changed', '{}', $5)",
+        )
+        .bind(&moved)
+        .bind(&turn)
+        .bind(file)
+        .bind(id)
+        .bind(after)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    let path = format!("/v1/moves/{moved}/turns/{turn}/changes.zip");
+    let files = unpacked_zip(&key, &path).await;
+    assert!(files.values().all(|b| !String::from_utf8_lossy(b).contains("Restricted")), "nothing can be loaded back in place of a name");
+    assert_eq!(rows(&files, "people.csv").into_keys().collect::<Vec<_>>(), [ben]);
+    assert_eq!(rows(&files, "freezes.csv").into_keys().collect::<Vec<_>>(), [wanted]);
+    assert!(!files.contains_key("contacts.csv"));
+    let kept = String::from_utf8(files["kept_back.csv"].clone()).unwrap();
+    assert_eq!(kept.lines().collect::<BTreeSet<_>>(), ["file,id", &format!("people,{ada}"), &format!("contacts,{hers}"), &format!("freezes,{frozen}")].into());
+
+    let whole = staff.get(&path).await;
+    let mut files = Folder::new();
+    harbor::imports::unzip(&whole.bytes, &mut files).unwrap();
+    assert_eq!((rows(&files, "people.csv").len(), rows(&files, "freezes.csv").len(), files.contains_key("kept_back.csv")), (2, 2, false));
 }

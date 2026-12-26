@@ -12,8 +12,10 @@ use uuid::Uuid;
 use super::{Site, day, site, time, within};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::lists::{self, Ask, Choice, ChoiceList, Field, Holds, List, ListMarks, ListPlace, Seek};
+use crate::privacy::kept_back::findable_in;
 use crate::staff_find::ClubName;
 
 const COMING: &str = "(SELECT count(*) FROM bookings.instructor_use u JOIN bookings.session_staff st ON st.id = u.source_id
@@ -262,7 +264,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<CoachS
         (Some(_), None) => return Err(Error::invalid("club_id", "Say at which club, since the time is on its clock.")),
         _ => None,
     };
-    let rows: Vec<Coach> = sqlx::query_as(COACHES)
+    let rows: Vec<Coach> = sqlx::query_as(fixed(findable_in(COACHES)))
         .bind(ids)
         .bind(clubs)
         .bind(q.activity_id)

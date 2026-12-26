@@ -38,6 +38,7 @@ use crate::change::{Answer, audit, event};
 use crate::db::{at_most, fixed, lock_key};
 use crate::error::{Error, Problem, Result};
 use crate::moving_payments::{history, proving};
+use crate::privacy::kept_back::findable;
 
 #[derive(FromRow, Clone)]
 pub struct Pay {
@@ -2924,10 +2925,11 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Paymen
         Some("open") => Some(vec!["sent", "unknown", "pending"]),
         Some(_) => return Err(Error::invalid("state", "That is not something payments can be filtered by.")),
     };
+    let findable = findable("x.person_id");
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
     let sql = format!(
         "SELECT * FROM ({}) x WHERE ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR club_id = $2) AND ($3::uuid IS NULL OR account_id = $3) AND ($4::text[] IS NULL OR state = ANY($4))
-         AND (NOT $5 OR look IS NOT NULL OR late OR collects_until <= now()) AND ($6::text IS NULL OR lower(payer) LIKE $6 OR lower(reference) LIKE $6) AND ($7::uuid IS NULL OR id < $7) ORDER BY id DESC LIMIT $8",
+         AND (NOT $5 OR look IS NOT NULL OR late OR collects_until <= now()) AND ($6::text IS NULL OR {findable}lower(payer) LIKE $6 OR lower(reference) LIKE $6) AND ($7::uuid IS NULL OR id < $7) ORDER BY id DESC LIMIT $8",
         rows()
     );
     let mut payments: Vec<PaymentRow> = sqlx::query_as(fixed(sql))

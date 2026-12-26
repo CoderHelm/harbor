@@ -25,6 +25,7 @@ use crate::billing::{accounts, failures, payments};
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::privacy::kept_back::findable;
 
 pub fn file(name: &str, csv: csv::Writer<Vec<u8>>) -> Result<Response> {
     let bytes = csv.into_inner().map_err(|e| Error::Broken(anyhow::anyhow!("{e}")))?;
@@ -622,11 +623,12 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     if q.result.as_deref().is_some_and(|r| !["paid", "declined", "pending", "refunded", "disputed"].contains(&r)) {
         return Err(Error::invalid("result", "That is not something these can be filtered by."));
     }
+    let findable = findable("a.person_id");
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
     let from = format!(
         "FROM billing.old_payment p JOIN billing.account a ON a.id = p.account_id WHERE a.club_id = $1 AND ($2::uuid IS NULL OR a.id = $2)
            AND ($3::text IS NULL OR p.result = $3 OR ($3 = 'refunded' AND p.refunded_minor > 0) OR ($3 = 'disputed' AND p.dispute IS NOT NULL))
-           AND ($4::date IS NULL OR p.paid_on >= $4) AND ($5::date IS NULL OR p.paid_on <= $5) AND ($6::text IS NULL OR lower({PAYER}) LIKE $6 OR lower(p.payment_ref) LIKE $6)"
+           AND ($4::date IS NULL OR p.paid_on >= $4) AND ($5::date IS NULL OR p.paid_on <= $5) AND ($6::text IS NULL OR {findable}lower({PAYER}) LIKE $6 OR lower(p.payment_ref) LIKE $6)"
     );
     let page = format!(
         "SELECT p.id, a.id AS account_id, a.person_id, {PAYER} AS payer, p.membership_id, (SELECT x.name FROM memberships.membership m JOIN catalog.plan x ON x.id = m.plan_id WHERE m.id = p.membership_id) AS plan,

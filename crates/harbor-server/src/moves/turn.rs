@@ -24,6 +24,7 @@ use crate::db::not_long;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::zip_up;
 use crate::moving_payments::ready::{payers_of, payments_ready};
+use crate::privacy::kept_back::ForKey;
 use crate::schedule::lock_schedule;
 
 #[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
@@ -1112,8 +1113,8 @@ pub async fn changes_file(State(app): State<App>, caller: Caller, Path((id, at))
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "export.read", id).await?;
     turn(&mut db, id, at).await?;
-    crate::privacy::kept_back::whole_file(&mut db, &caller).await?;
-    let folder = handback::folder(&mut db, at, about.source()?).await?;
+    let for_key = if matches!(caller, Caller::Key { .. }) { ForKey::read(&mut db).await? } else { None };
+    let folder = handback::folder(&mut db, at, about.source()?, for_key).await?;
     Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"changed-in-harbor.zip\"")], zip_up(&folder)?)
         .into_response())
 }

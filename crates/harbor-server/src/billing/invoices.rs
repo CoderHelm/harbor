@@ -21,6 +21,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::privacy::kept_back::findable;
 
 /// Who pays, at which club.
 #[derive(FromRow, Clone)]
@@ -825,9 +826,10 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Invoic
         Some(s @ ("overdue" | "paid")) => Some(vec![s]),
         Some(_) => return Err(Error::invalid("state", "That is not something invoices can be filtered by.")),
     };
+    let findable = findable("x.person_id");
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
     let filter = format!(
-        "WITH x AS ({ROWS}), f AS (SELECT * FROM x WHERE ($4::text[] IS NULL OR state = ANY($4)) AND ($5::text IS NULL OR lower(number) LIKE $5 OR lower(payer) LIKE $5))"
+        "WITH x AS ({ROWS}), f AS (SELECT * FROM x WHERE ($4::text[] IS NULL OR state = ANY($4)) AND ($5::text IS NULL OR lower(number) LIKE $5 OR {findable}lower(payer) LIKE $5))"
     );
     let page = format!(
         "{filter} SELECT * FROM f WHERE ($6::uuid IS NULL OR (issued_on, id) < (SELECT issued_on, id FROM billing.invoice WHERE id = $6)) ORDER BY issued_on DESC, id DESC LIMIT $7"

@@ -23,6 +23,7 @@ use crate::change::{self, Answer, audit, begin_change, event};
 use crate::documents;
 use crate::error::{Error, Problem, Result};
 use crate::people::{self, age, like};
+use crate::privacy::kept_back;
 use crate::schedule::time;
 use crate::stock::{self, Shelf};
 
@@ -669,7 +670,8 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<FindAt
     // Two letters are in half of all names, so they count where a name begins.
     let begins = like(&text).trim_start_matches('%').to_string();
     let inside = if text.chars().count() < 3 { format!("% {begins}") } else { like(&text) };
-    let mut people: Vec<FoundPerson> = sqlx::query_as(
+    let findable = kept_back::findable("p.id");
+    let mut people: Vec<FoundPerson> = sqlx::query_as(crate::db::fixed(format!(
         "WITH named AS NOT MATERIALIZED (SELECT id, home_club_id, lower(first_name || ' ' || last_name || ' ' || coalesce(preferred_name, '')) AS name FROM people.person),
          today AS (SELECT DISTINCT person_id AS id FROM access.entry e WHERE club_id = $4 AND happened_at >= $8 AND let_in AND person_id IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)),
@@ -680,7 +682,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<FindAt
            UNION SELECT person_id FROM people.person_external_ref WHERE lower(value) = $3
            UNION (SELECT id FROM named WHERE name LIKE $1 OR name LIKE $5 LIMIT $9)),
          seen AS (SELECT p.*, p.id IN (SELECT id FROM today) AS here_today FROM people.person p JOIN hit ON hit.id = p.id
-           WHERE $6::uuid[] IS NULL OR (p.home_club_id = $4 AND $4 = ANY($6)) OR access.at_desk(p.id, $6, $7)),
+           WHERE (p.id IN (SELECT person_id FROM people.person_external_ref WHERE lower(value) = $3) OR {findable}true) AND ($6::uuid[] IS NULL OR (p.home_club_id = $4 AND $4 = ANY($6)) OR access.at_desk(p.id, $6, $7))),
          page AS (
            SELECT s.*, count(*) OVER () AS total, row_number() OVER (ORDER BY here_today DESC, (status = 'active' AND home_club_id = $4) IS TRUE DESC, (status = 'active') DESC,
              (lower(first_name) LIKE $5 OR lower(last_name) LIKE $5) DESC, lower(last_name), lower(first_name), id) AS place
@@ -697,8 +699,8 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<FindAt
          LEFT JOIN LATERAL (SELECT pl.name AS plan, ms.state FROM memberships.membership_person mp JOIN memberships.membership ms ON ms.id = mp.membership_id
            JOIN catalog.plan pl ON pl.id = ms.plan_id WHERE mp.person_id = p.id
            ORDER BY array_position(ARRAY['active', 'frozen', 'pending', 'ended'], ms.state), ms.starts_on DESC LIMIT 1) m ON true
-         ORDER BY p.place",
-    )
+         ORDER BY p.place"
+    )))
     .bind(&inside)
     .bind(&phone)
     .bind(&text)
@@ -724,9 +726,9 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<FindAt
             (p.allowed, p.reason, p.words) = (d.allowed, d.reason, d.words);
         }
     }
-    let guests = sqlx::query_as(crate::db::fixed(format!(
+    let guests = sqlx::query_as(crate::db::fixed(kept_back::findable_in(&format!(
         "{GUEST} WHERE g.club_id = $1 AND g.valid_on = $2 AND g.cancelled_at IS NULL AND lower(g.name) LIKE $3 ORDER BY g.id LIMIT 4"
-    )))
+    ))))
     .bind(club.id)
     .bind(club.today())
     .bind(like(&text))
