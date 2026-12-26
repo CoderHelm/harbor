@@ -102,6 +102,13 @@ const FREE: &[&str] = &[
     "POST /v1/content/{id}/restore",
     // No money.
     "POST /v1/clubs",
+    "POST /v1/club-sets",
+    "PUT /v1/club-sets/{id}",
+    "DELETE /v1/club-sets/{id}",
+    "POST /v1/regions",
+    "PUT /v1/regions/{id}",
+    "DELETE /v1/regions/{id}",
+    "POST /v1/regions/{id}/look",
     "POST /v1/help",
     "DELETE /v1/help",
     "POST /v1/activities",
