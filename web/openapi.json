@@ -44291,6 +44291,7 @@
         "operationId": "readSetupSteps",
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -44298,8 +44299,36 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/setup/look": {
@@ -44310,17 +44339,48 @@
         "summary": "Look at the address, the alarms and the backups again. AWS is asked once a minute at most, whoever asks. The answer comes under a later `checked_at`.",
         "operationId": "checkSetupSteps",
         "responses": {
-          "202": {},
-          "409": {
+          "202": {
+            "description": "Accepted, and still to be done"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/setup/steps/{step}": {
@@ -44352,6 +44412,7 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -44360,16 +44421,45 @@
               }
             }
           },
-          "404": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/sign": {
@@ -78846,6 +78936,17 @@
             "format": "date-time",
             "description": "Until when the most serious actions need no new sign in."
           },
+          "setup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SetupLeft",
+                "description": "How far this Harbor is set up, only for somebody who may do it. Null also until it is known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "team": {
             "type": [
               "string",
@@ -78865,17 +78966,6 @@
               {
                 "$ref": "#/components/schemas/Way",
                 "description": "How this person signed in. Null for a one time link."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "setup": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/SetupLeft",
-                "description": "How far this Harbor is set up, only for somebody who may do it. Null also until it is known."
               },
               {
                 "type": "null"
