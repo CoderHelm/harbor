@@ -25,6 +25,7 @@ use crate::error::{Error, Problem, Result};
 use crate::people::{self, age, like};
 use crate::schedule::time;
 use crate::stock::{self, Shelf};
+use crate::unconfirmed;
 
 /// A second scan this soon is the same visit.
 const SAME_VISIT_SECONDS: i64 = 60;
@@ -32,10 +33,10 @@ const SAME_VISIT_SECONDS: i64 = 60;
 /// Something to do about the person at the desk.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct Todo {
-    /// `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, or `clock` while the clock of the club is not certain.
+    /// `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, `unconfirmed` for a right that nobody has confirmed, or `clock` while the clock of the club is not certain.
     pub code: String,
     pub text: String,
-    /// The note or the account it is about.
+    /// The note, the account or the right it is about.
     pub about_id: Option<Uuid>,
     pub amount_minor: Option<i64>,
     pub currency: Option<String>,
@@ -339,6 +340,9 @@ async fn todos(
     .await?;
     for (id, body) in notes {
         out.push(plain("note", body, Some(id)));
+    }
+    for (id, text) in unconfirmed::told(&mut *db, person, club.id).await? {
+        out.push(plain("unconfirmed", text, Some(id)));
     }
     for paper in documents::needed(&mut *db, club, &[person], None, today).await?.remove(&person).unwrap_or_default() {
         out.push(plain("sign", format!("{} is not signed.", paper.title), Some(paper.requirement_id)));

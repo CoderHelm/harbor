@@ -693,6 +693,17 @@
     ],
     "sms": "{{club}} needs you to sign again before {{runs_out}}. This link works until {{works_until}}: {{link_sign}}"
   },
+  "paper_at_desk": {
+    "subject": "Something to sign for {{for_whom}} at {{club}}",
+    "preview": "You can do it at the front desk.",
+    "body": [
+      "Hello {{first_name}},",
+      "We need a signature for {{for_whom}}:",
+      "{{papers}}",
+      "Please sign at the front desk on your next visit. Before that, we will ask how you are related to {{for_whom}}."
+    ],
+    "sms": "{{club}} needs a signature for {{for_whom}}. Please sign at the front desk on your next visit."
+  },
   "paper_signed": {
     "subject": "Your signed copy from {{club}}",
     "preview": "Please keep it for your records.",

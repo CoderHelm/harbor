@@ -406,7 +406,8 @@ pub async fn agreed(db: &mut PgConnection, person: Uuid, channel: &str, purpose:
     Ok(row.map_or(purpose == "service" && channel == "email", |r| r.0))
 }
 
-/// The one who reads what is about a person: themselves, or for a child someone who may sign for them.
+/// The one who reads what is about a person: themselves, or for a child whoever is on record as signing for them. That holds
+/// also while nobody has confirmed it, so such a message carries no link that signs, pays or shows more of the child.
 pub async fn reader(db: &mut PgConnection, person: Uuid, channel: &str, club: Option<&Club>) -> Result<(Uuid, Option<String>)> {
     let kind = if channel == "sms" { "phone" } else { "email" };
     let today = match club {
@@ -415,7 +416,7 @@ pub async fn reader(db: &mut PgConnection, person: Uuid, channel: &str, club: Op
     };
     let rows: Vec<(Uuid, bool, Option<String>)> = sqlx::query_as(
         "SELECT p.id, people.is_adult(p), (SELECT value FROM people.person_contact WHERE person_id = p.id AND kind = $2 AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1)
-         FROM people.person p LEFT JOIN people.relationship r ON r.from_person_id = p.id AND r.to_person_id = $1 AND 'sign_for' = ANY(r.rights) AND r.confirmed
+         FROM people.person p LEFT JOIN people.relationship r ON r.from_person_id = p.id AND r.to_person_id = $1 AND 'sign_for' = ANY(r.rights)
            AND (r.starts_on IS NULL OR r.starts_on <= $3) AND (r.ends_on IS NULL OR r.ends_on >= $3)
          WHERE p.id = $1 OR (r.id IS NOT NULL AND p.status = 'active') ORDER BY (p.id = $1) DESC, r.created_at, p.id",
     )

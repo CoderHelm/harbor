@@ -296,7 +296,8 @@ async fn readers(db: &mut PgConnection, facts: &Facts, channel: &str, club: Opti
 /// Prepares what an event sends. Answers how many messages it made.
 pub async fn prepare(tx: &mut PgConnection, e: &Happened) -> Result<usize> {
     let mut made = 0;
-    for kind in live(tx).await?.into_iter().filter(|k| k.on && k.event == e.kind) {
+    let all = live(tx).await?;
+    for kind in all.iter().filter(|k| k.on && k.event == e.kind) {
         if !kinds::find(&kind.key).is_none_or(|k| (k.only)(&e.data)) {
             continue;
         }
@@ -306,7 +307,13 @@ pub async fn prepare(tx: &mut PgConnection, e: &Happened) -> Result<usize> {
         if !kind.staff && !around.rule.as_ref().and_then(|r| r.sends_from).is_some_and(|from| from <= e.occurred_at) {
             continue;
         }
-        made += Box::pin(send(tx, &kind, &facts, &around, Some(e))).await?;
+        let kind = match facts.instead {
+            Some(other) => all.iter().find(|k| k.key == other && k.on),
+            None => Some(kind),
+        };
+        if let Some(kind) = kind {
+            made += Box::pin(send(tx, kind, &facts, &around, Some(e))).await?;
+        }
     }
     Ok(made)
 }
@@ -590,7 +597,7 @@ pub async fn gather_kept(tx: &mut PgConnection) -> Result<bool> {
     let around = around(tx, club).await?;
     let mut kind = one(tx, "gathered").await?;
     (kind.sms, kind.urgent) = (false, true);
-    let mut facts = Facts { club, to: To::Person(person), about: Some(person), values: Values::new(), links: HashMap::new(), holds: None };
+    let mut facts = Facts { club, to: To::Person(person), about: Some(person), values: Values::new(), links: HashMap::new(), holds: None, instead: None };
     facts.values.insert("messages", lines.join("\n"));
     // The first of them stands for the event, so the same ones never go twice.
     let because =

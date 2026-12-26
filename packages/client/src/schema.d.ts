@@ -9083,6 +9083,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/desk/people/{id}/rights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Rights over this person, and of this person over others, that nobody has confirmed. Such a right signs, pays and books nothing. */
+        get: operations["listRightsAtDesk"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rights-to-confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Imports that brought rights over somebody which nobody at the club has confirmed. */
+        get: operations["listImportsWithRights"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rights-to-confirm/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The rights over somebody that one import brought and that can be confirmed together, with how many are left out and why. */
+        get: operations["readImportedRights"];
+        put?: never;
+        /** Confirm the rights of one import that you looked at, up to 1000 in one call. */
+        post: operations["confirmImportedRights"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -21505,6 +21557,71 @@ export interface components {
             /** Format: uuid */
             person_id: string;
             rights?: components["schemas"]["RightSeen"][];
+        };
+        RightAtDesk: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            holder_id: string;
+            holder: string;
+            /** Format: uuid */
+            person_id: string;
+            person: string;
+            rights: string[];
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: int32 */
+            version: number;
+            can_confirm: boolean;
+            emails: string[];
+            who_can: string[];
+        };
+        ImportWithRights: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            by?: string | null;
+            /** Format: date-time */
+            finished_at?: string | null;
+        };
+        ImportedRight: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            holder_id: string;
+            holder: string;
+            /** Format: uuid */
+            person_id: string;
+            person: string;
+            rights: string[];
+            /** Format: date */
+            ends_on?: string | null;
+        };
+        ImportedRights: {
+            /** Format: int64 */
+            ready: number;
+            /** Format: date-time */
+            as_of: string;
+            /** Format: int64 */
+            email_undecided: number;
+            /** Format: int64 */
+            other_clubs: number;
+            /** Format: int64 */
+            too_young: number;
+            rights: components["schemas"]["ImportedRight"][];
+        };
+        ConfirmImported: {
+            /** Format: int64 */
+            ready: number;
+            /** Format: date-time */
+            as_of: string;
+            how: string;
+        };
+        ImportedConfirmed: {
+            /** Format: int64 */
+            confirmed: number;
+            /** Format: int64 */
+            left: number;
         };
     };
     responses: never;
@@ -53878,6 +53995,208 @@ export interface operations {
             };
             /** @description Somebody changed it since you read it. Read it again */
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listRightsAtDesk: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RightAtDesk"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listImportsWithRights: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportWithRights"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readImportedRights: {
+        parameters: {
+            query?: {
+                after?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportedRights"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirmImportedRights: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmImported"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportedConfirmed"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

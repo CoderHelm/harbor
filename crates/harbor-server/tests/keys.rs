@@ -138,6 +138,7 @@ const FREE: &[&str] = &[
     "PUT /v1/people/{id}/adult",
     "PUT /v1/people/{id}/email",
     "POST /v1/emails-to-confirm",
+    "POST /v1/rights-to-confirm/{id}",
     "DELETE /v1/people/{id}/sign-ins",
     "POST /v1/clubs",
     "POST /v1/help",

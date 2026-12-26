@@ -167,12 +167,25 @@ async fn a_right_nobody_confirmed_signs_and_pays_for_nothing(pool: PgPool) {
     // The link that is out signs nothing for the child now, and there is nobody to send another one to.
     sqlx::query("UPDATE people.relationship SET confirmed = false").execute(db).await.unwrap();
     assert_eq!(phone.send("POST", "/v1/sign", Some(signature(&paper, json!({})))).await.status, 409);
-    assert_ne!(link(&p, p.leo, json!({})).await.body["signer"], "Ada Moss");
+    assert!(!phone.get("/v1/sign").await.body.to_string().contains("Leo"), "nor does it show anything of the child");
+    for more in [json!({}), json!({ "signer_person_id": p.ada })] {
+        let r = link(&p, p.leo, more).await;
+        assert_eq!((r.status.as_u16(), &r.body["type"]), (409, &json!("right_unconfirmed")), "{}", r.body);
+    }
     assert_eq!(payers().await, 1);
     let tie: Uuid = sqlx::query_scalar("SELECT id FROM people.relationship").fetch_one(db).await.unwrap();
     let said = p.staff.send("PUT", &format!("/v1/relationships/{tie}/proof"), Some(json!({ "how": "Saw the papers" }))).await;
     assert_eq!((said.status.as_u16(), said.body["detail"].as_str()), (409, Some("Nobody has confirmed this right yet. Confirm it first.")));
     assert_eq!(p.one::<i64>("SELECT count(*) FROM documents.document").await, 0);
+
+    // The desk says who it is about, on the card of either.
+    for who in [p.ada, p.leo] {
+        let card = p.staff.get(&format!("/v1/desk/people/{who}?club_id={}", p.club)).await.body;
+        let says: Vec<&Value> = card["todos"].as_array().unwrap().iter().filter(|t| t["code"] == "unconfirmed").map(|t| &t["text"]).collect();
+        assert_eq!(says, ["Nobody has confirmed that Ada Moss can pay for and sign for Leo Moss."], "{card}");
+    }
+    let rights = p.staff.get(&format!("/v1/desk/people/{}/rights?club_id={}", p.leo, p.club)).await.body;
+    assert_eq!((&rights[0]["can_confirm"], &rights[0]["emails"]), (&json!(false), &json!([])), "a key confirms nothing: {rights}");
 
     sqlx::query("UPDATE people.relationship SET confirmed = true").execute(db).await.unwrap();
     assert_eq!((payers().await, &link(&p, p.leo, json!({})).await.body["signer"]), (2, &json!("Ada Moss")));

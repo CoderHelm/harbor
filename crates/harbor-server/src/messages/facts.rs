@@ -53,10 +53,12 @@ pub struct Facts {
     pub links: HashMap<String, String>,
     /// What must still be so when it goes.
     pub holds: Option<Value>,
+    /// Another kind of message that goes in place of the usual one.
+    pub instead: Option<&'static str>,
 }
 impl Facts {
     pub fn new(club: Option<Uuid>, to: To, about: Option<Uuid>) -> Self {
-        Self { club, to, about, values: Values::new(), links: HashMap::new(), holds: None }
+        Self { club, to, about, values: Values::new(), links: HashMap::new(), holds: None, instead: None }
     }
     pub fn say(&mut self, word: &'static str, value: impl Into<Option<String>>) {
         if let Some(v) = value.into() {

@@ -252,6 +252,8 @@ pub static KINDS: &[Kind] = &[
     kind("paper_runs_out", PAPERS, "Signature expires soon", "A few days before it has to be signed again", "document.runs_out_soon", About::Paper)
         .needs(&["link:sign", "papers", "runs_out"])
         .ahead(14),
+    kind("paper_at_desk", PAPERS, "Paper to sign at the desk", "In place of a link, while nobody has confirmed the parent or guardian", "", About::Paper)
+        .needs(&["papers", "for_whom"]),
     kind("paper_signed", PAPERS, "Signed copy", "When everything is signed", "sign_link.finished", About::Paper).needs(&["link:sign"]).urgent(),
     kind("sign_code", PAPERS, "Code to sign", "When the club asks for a code before signing", "", About::Code).needs(&["code"]).urgent(),
     kind("guest_pass", GUESTS, "Guest pass", "When a guest with an email is expected", "guest.added", About::Guest).needs(&["comes_on"]),

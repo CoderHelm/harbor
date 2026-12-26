@@ -12,6 +12,7 @@ import { LastEntries } from "./last-entries";
 import { clockThere, Face, type Here, useChange } from "./common";
 import { DeskPayment } from "./pay";
 import { Reasons } from "./reasons";
+import { Unconfirmed } from "./unconfirmed";
 import { isOver, isQuestion, longWhy, shortWhy } from "./why";
 
 /** What is known of the visit that is shown. */
@@ -105,6 +106,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onOp
           {inside && first && books && <Key k="C" kind="main" busy={attend.busy} onClick={() => attend.go(first)}>Check in to {first.name}</Key>}
         </div>
       )}
+      {card.todos.some((t) => t.code === "unconfirmed") && <Unconfirmed person={id} club={club} onDone={reread} />}
       {debt?.hold && <p className="desk-with" role="status">{debt.hold}</p>}
       {settle.told}
       {failed && <Failed error={failed} />}

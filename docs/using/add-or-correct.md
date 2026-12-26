@@ -49,7 +49,19 @@ Whoever reads the email of a parent can act for the child. So with an email that
 2. Tick what you know is right. Press **Change** beside a wrong email, and **End it** beside a right that should not be there.
 3. Press **Confirm**, read the emails and rights once more, and write how you know. Harbor may ask you to sign in again first.
 
-Until a right is confirmed, the pages of the member and the child say **Not confirmed yet**. When it is about picking up a child, ask a manager before handing the child over.
+Until a right is confirmed, the pages of the member and the child say **Not confirmed yet**. The holder signs nothing for the child, and nothing goes on their account. Messages about the child still reach them, without a link to sign. When it is about picking up a child, ask a manager before handing the child over.
+
+### At the front desk
+
+When a family stands there, the desk names the right that nobody has confirmed. Press **Confirm** beside it. It is for this family only, and the line in **History** has your name and the club. If you cannot confirm it, the desk names who can.
+
+### All rights of an import
+
+1. Under **Rights from an import**, press **Look** beside the import.
+2. Read the list. It says how many rights would be confirmed, and how many are left out and why. Those with an email that nobody has confirmed are always left out.
+3. Write how you know and press **Confirm**.
+
+If anything changed since you opened the list, nothing is confirmed and Harbor asks you to look again.
 
 When something changes while the page is open, its tick goes and the row says so. Look at it again.
 

@@ -6,6 +6,7 @@ import { count, date, many } from "../format";
 import { useKept } from "../kept";
 import { Button, Empty, Failed, Field, Loading, More, Page, Section, TextButton, Tick, toast } from "../ui";
 import { EmailChange } from "./email-change";
+import { FromImports } from "./imported-rights";
 import { list, seen } from "./memberships/data";
 import { can } from "./memberships/household";
 import { Ask, useSave, wrongIn } from "./memberships/saving";
@@ -82,6 +83,7 @@ export function EmailsToConfirm() {
   return (
     <Page title="Emails and rights" about="These members act or pay for others, with an email or a right that nobody here has confirmed. Until somebody does, they may do nothing for the others.">
       {refused.length > 0 && !asking && <NotConfirmed all={refused} />}
+      <FromImports onDone={again} />
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={5} /> : !rows.length ? !refused.length && <Empty title="Everything is confirmed" /> : (
         <>
           {table("Look at these first. A key, a feed or a script brought them", rows.filter((r) => r.from_a_program))}

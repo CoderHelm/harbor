@@ -1129,6 +1129,91 @@ async fn files_of_staff_confirm_the_rights_in_them_and_no_others(pool: PgPool) {
     assert_eq!(sees(&w, "ada@example.com").await, vec!["Ben"]);
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_rights_of_one_import_are_confirmed_together(pool: PgPool) {
+    let w = World::new(pool).await;
+    let staff = w.staff().await;
+    let tie = format!("{TIE}R1,P1,P2,guardian,view,,\nR2,P3,P2,guardian,view,,\n");
+    let (id, _) = bring(&w, &browser(&w, &staff), &[("people", THREE), ("contacts", &(MAIL.to_string() + CALS)), ("relationships", &tie)]).await;
+    unconfirmed(&w).await;
+    w.run("DELETE FROM people.email_decision WHERE email = 'cal@example.com'").await;
+    // One that staff gave beside the file is not of the file.
+    w.run(
+        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) SELECT gen_random_uuid(), p.id, c.id, 'guardian', '{view}' FROM people.person p, people.person c
+         WHERE p.first_name = 'Ada' AND c.first_name = 'Cal'",
+    )
+    .await;
+    let path = format!("/v1/rights-to-confirm/{id}");
+    let all = staff.get("/v1/rights-to-confirm").await.body;
+    assert_eq!((all.as_array().unwrap().len(), &all[0]["id"]), (1, &json!(id)), "{all}");
+    let look = async || staff.get(&path).await.body;
+    let shown = look().await;
+    assert_eq!(
+        (&shown["ready"], &shown["email_undecided"], &shown["rights"][0]["holder"], &shown["rights"][0]["person"]),
+        (&json!(1), &json!(1), &json!("Ada Moss"), &json!("Ben Moss")),
+        "{shown}"
+    );
+    let body = |shown: &Value| json!({ "ready": shown["ready"], "as_of": shown["as_of"], "how": "Compared with the signed forms" });
+
+    // Not a key, not from a screen that was left open, and not others than were counted.
+    let program = with_key(&w.app, LOADS).await.with("idempotency-key", A_NEW_KEY);
+    assert_eq!(program.send("POST", &path, Some(body(&shown))).await.status, 403);
+    let more = json!({ "ready": 2, "as_of": shown["as_of"], "how": "x" });
+    assert_eq!(staff.post(&path, more).await.status, 409);
+    w.run("UPDATE people.relationship SET updated_at = now() WHERE NOT confirmed").await;
+    assert_eq!(staff.post(&path, body(&shown)).await.status, 409, "something was changed since");
+    w.run("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").await;
+    assert_eq!(staff.post(&path, body(&look().await)).await.body["type"], "prove_again");
+    w.run("UPDATE platform.staff_session SET proved_at = now()").await;
+    assert_eq!(w.count("SELECT count(*) FROM people.relationship WHERE confirmed").await, 0);
+
+    let r = staff.post(&path, body(&look().await)).await;
+    assert_eq!((r.status.as_u16(), &r.body["confirmed"], &r.body["left"]), (200, &json!(1), &json!(0)), "{}", r.body);
+    assert_eq!(sees(&w, "ada@example.com").await, vec!["Ben"]);
+    let told = log(&w, "relationship.confirmed").await;
+    assert_eq!(
+        told.iter().map(|l| (l.0.as_str(), &l.2["reason"], &l.2["with_id"])).collect::<Vec<_>>(),
+        [("Ada staff", &json!("Compared with the signed forms"), &json!(id)), ("Ben staff", &json!("Compared with the signed forms"), &json!(id))]
+    );
+    // The one with an email nobody decided about waits.
+    let left = look().await;
+    assert_eq!((&left["ready"], &left["email_undecided"]), (&json!(0), &json!(1)));
+    w.run("DELETE FROM people.relationship WHERE NOT confirmed").await;
+    assert_eq!((staff.get(&path).await.status.as_u16(), staff.get("/v1/rights-to-confirm").await.body), (404, json!([])));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_rights_of_an_import_that_reach_another_club_are_left_out(pool: PgPool) {
+    let w = World::new(pool).await;
+    let tie = format!("{TIE}R1,P1,P2,guardian,view sign_for,,\n");
+    let (id, _) = bring(&w, &browser(&w, &w.staff().await), &[("people", THREE), ("relationships", &tie)]).await;
+    unconfirmed(&w).await;
+    w.run("INSERT INTO platform.club (id, name, time_zone, currency, country) SELECT gen_random_uuid(), 'Tidewater South', time_zone, currency, country FROM platform.club").await;
+    w.run("UPDATE people.person SET home_club_id = (SELECT id FROM platform.club WHERE name = 'Tidewater North')").await;
+    w.run("INSERT INTO billing.account (id, person_id, club_id, currency) SELECT gen_random_uuid(), p.id, c.id, c.currency FROM people.person p, platform.club c WHERE p.first_name = 'Ada' AND c.name = 'Tidewater South'").await;
+    let north: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater North'").fetch_one(&w.app.pool).await.unwrap();
+    let max = Browser::staff(&w.app, "max@example.com", &[("Front desk", Some(vec![north]))]).await;
+    let shown = max.get(&format!("/v1/rights-to-confirm/{id}")).await.body;
+    assert_eq!((&shown["ready"], &shown["other_clubs"], &shown["rights"]), (&json!(0), &json!(1), &json!([])), "{shown}");
+    let ben = person(&w, "Ben").await;
+    let here = async |who: &Browser| who.get(&format!("/v1/desk/people/{ben}/rights?club_id={north}")).await.body;
+    // Who can is named, as far as they look after every club that has a say.
+    Browser::staff(&w.app, "ivy@example.com", &[("Front desk", None)]).await;
+    let at = here(&max).await;
+    assert_eq!(at[0]["can_confirm"], false, "{at}");
+    let can = at[0]["who_can"].as_array().unwrap();
+    assert!(can.contains(&json!("ivy")) && !can.contains(&json!("max")), "{at}");
+
+    // Once only their club knows the family, one press at the desk confirms it.
+    w.run("DELETE FROM billing.account").await;
+    let at = here(&max).await;
+    assert_eq!((&at[0]["can_confirm"], &at[0]["who_can"], &at[0]["holder"]), (&json!(true), &json!([]), &json!("Ada Moss")), "{at}");
+    let one = json!({ "people": [{ "person_id": at[0]["holder_id"], "emails": at[0]["emails"], "rights": [{ "id": at[0]["id"], "version": at[0]["version"] }] }], "how": "At the front desk" });
+    let r = max.post("/v1/emails-to-confirm", one).await;
+    assert_eq!(r.body["confirmed"], 1, "{}", r.body);
+    assert_eq!((here(&max).await, w.count("SELECT count(*) FROM people.relationship WHERE confirmed").await), (json!([]), 1));
+}
+
 /// A change from the time in which Harbor ran this club, which the other system does not have yet. A later load keeps it and
 /// takes the rest of the row.
 async fn kept_beside(w: &World, file: &str, key: &str, before: Value, after: Value) {

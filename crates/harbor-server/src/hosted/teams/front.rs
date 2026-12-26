@@ -114,6 +114,7 @@ pub const OPEN: &[&str] = &[
     "relationships",
     "rentals",
     "reports",
+    "rights-to-confirm",
     "roles",
     "run-by",
     "schedule",

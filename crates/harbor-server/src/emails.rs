@@ -383,7 +383,7 @@ async fn confirm_one(tx: &mut PgConnection, caller: &Caller, mine: &Option<Vec<U
     decide(tx, caller, them.person_id, mine, &open, how).await
 }
 
-fn explained(how: &str) -> Result<&str> {
+pub(crate) fn explained(how: &str) -> Result<&str> {
     let how = how.trim();
     if how.is_empty() || how.chars().count() > 200 {
         return Err(Error::invalid("how", "Say how you know, in up to 200 characters."));

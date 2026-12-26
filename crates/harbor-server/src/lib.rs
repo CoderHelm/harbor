@@ -79,6 +79,7 @@ pub mod stock_find;
 pub mod tender;
 pub mod texts;
 pub mod till;
+pub mod unconfirmed;
 pub mod updates;
 pub mod watch;
 pub mod web;

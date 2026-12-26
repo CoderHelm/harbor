@@ -24,7 +24,7 @@ The link works once and for a few days.
 
 ## For a child
 
-A child does not sign. A guardian does, and has to be on record first with the right to sign. [Families and rights](../members/households.md) says how. The email goes to the guardian.
+A child does not sign. A guardian does, and has to be on record first with the right to sign. [Families and rights](../members/households.md) says how. The email goes to the guardian. While nobody has [confirmed that right](../using/add-or-correct.md#confirm-emails-and-rights), a reminder asks them to sign at the front desk instead.
 
 ## What is kept
 

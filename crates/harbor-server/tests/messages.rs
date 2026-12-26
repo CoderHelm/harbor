@@ -796,6 +796,33 @@ async fn a_paper_is_reminded_of_once_and_the_copy_comes_by_mail(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_parent_nobody_confirmed_hears_of_the_child_and_gets_no_link(pool: PgPool) {
+    let p = place(pool).await;
+    p.sends().await;
+    let m = member(&p.app.pool, p.leo, &[p.leo], p.club, p.plan, "active").await;
+    let waiver = p.template("waiver", "Waiver", "At your own risk, {{full_name}}.", json!([])).await;
+    p.made("/v1/document-requirements", json!({ "template_id": waiver, "age_to": 17 })).await;
+    p.made(&format!("/v1/people/{}/sign-links", p.leo), json!({ "address": "https://harbor.example.com", "send": true })).await;
+    sql(&p, "UPDATE people.relationship SET confirmed = false").await;
+    happens(&p, "membership.joined", ("membership", m), json!({ "club_id": p.club })).await;
+    go(&p).await;
+    let last = async || log(&p).await.pop().unwrap();
+    let ada = Some("ada@example.com".to_string());
+    assert_eq!(last().await, ("membership_started".into(), "sent".into(), ada.clone()));
+    assert!(!newest(&p).await.to_string().contains("/sign#"));
+
+    // The reminder asks them to come to the desk, and no new link is made.
+    sql(&p, "UPDATE messages.club_rule SET sends_from = now() - interval '9 days'").await;
+    sql(&p, "UPDATE documents.sign_link SET created_at = now() - interval '4 days'").await;
+    p.app.run(Job::Remind, None).await.unwrap();
+    go(&p).await;
+    assert_eq!(last().await, ("paper_at_desk".into(), "sent".into(), ada));
+    let mail = newest(&p).await.to_string();
+    assert!(mail.contains("Waiver for Leo Moss") && !mail.contains("/sign"), "{mail}");
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM documents.sign_link").await, 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_test_goes_to_nobody_but_yourself(pool: PgPool) {
     let p = place(pool).await;
     p.sends().await;

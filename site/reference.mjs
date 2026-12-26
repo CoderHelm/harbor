@@ -45,6 +45,9 @@ export const REFERENCE = [
       ["settleEmailChange", "Settle a changed email", "Records that the emails on a person's record are right."],
       ["listEmailsToConfirm", "List emails to confirm", "Lists emails and rights of people who act or pay for others, which nobody at the club has confirmed. 100 people at a time."],
       ["confirmEmails", "Confirm emails and rights", "Records that you looked at these emails and rights and that they are right. From then on these people act for others."],
+      ["listImportsWithRights", "List imports with rights to confirm", "Lists imports that brought rights over somebody which nobody at the club has confirmed."],
+      ["readImportedRights", "Get the rights of an import", "Returns how many rights of one import can be confirmed together, how many are left out and why, and the first 100."],
+      ["confirmImportedRights", "Confirm the rights of an import", "Confirms up to 1,000 rights of one import that you looked at. A signed in person only."],
     ] },
   ] },
   { name: "Plans and memberships", resources: [
@@ -336,6 +339,7 @@ export const REFERENCE = [
       ["listReadings", "List how cards are read", "Counts for each desk and door how many scans were not read completely and how many cards were nobody's, the worst first."],
       ["findAtDesk", "Search at the desk", "Finds people, today's guests and items while a name is being typed."],
       ["readDeskCard", "Get a person at the desk", "Returns what one club needs to serve a person, and nothing of another club."],
+      ["listRightsAtDesk", "List rights to confirm at the desk", "Lists rights over a person, or of that person over others, that nobody has confirmed, with who can confirm them."],
       ["readFloor", "Get who is at the desk", "Returns who was refused and waits at the desk, the longest first, and who came in today."],
       ["listDeskPlans", "List memberships to sell", "Lists the memberships a club can sell today, the most sold first, with the price at that club."],
       ["takeWaiting", "Take the next in line", "Gives this desk one person who waits, or the next in line, so no other desk takes them too."],
@@ -953,6 +957,9 @@ export const SAMPLES = {
   "DeskStaff.email": "lena.marsh@tidewater.example.com", "DeskStaffChoice.email": "lena.marsh@tidewater.example.com", "StaffProfile.email": "lena.marsh@tidewater.example.com", "OpenSession.locked": false, "Provider.people": 14, "Provider.state": "checked", "Arrived.purpose": "sign_in",
 
   // The emails and rights of members.
+  "RightAtDesk.holder": "June Harrow", "RightAtDesk.person": "Emil Harrow", "RightAtDesk.rights": ["sign_for", "pay_for"], "RightAtDesk.can_confirm": true, "RightAtDesk.emails": ["june.harrow@example.com"], "RightAtDesk.who_can": [],
+  "ImportWithRights.name": "Members and families", "ImportWithRights.by": "Marta Quill", "ImportedRight.holder": "June Harrow", "ImportedRight.person": "Emil Harrow", "ImportedRight.rights": ["sign_for", "pay_for"],
+  "ImportedRights.ready": 212, "ImportedRights.email_undecided": 9, "ImportedRights.other_clubs": 0, "ImportedRights.too_young": 0, "ConfirmImported.ready": 212, "ConfirmImported.how": "Compared with the signed forms.", "ImportedConfirmed.confirmed": 212, "ImportedConfirmed.left": 0,
   "MemberSignIn.app": "Tidewater website", "MemberSignIn.device": "Safari on iPhone", "MemberSignIn.blocked": false,
   "EmailFields.how": "Showed their passport at the desk.", "AdultAsk.how": "Their parent says that they are 15.", "EmailSettled.how": "Called them on the number we have.", "EmailsConfirmed.how": "Asked each of them at the desk.",
   "EmailChange.name": "June Harrow", "EmailChange.email": "june.new@example.com", "EmailChange.before": ["june.harrow@example.com"], "EmailChange.changes": 1, "EmailChange.not_sent": false,

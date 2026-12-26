@@ -99,6 +99,20 @@ async fn signers(db: &mut PgConnection, person: Uuid, today: NaiveDate) -> Resul
     .await?)
 }
 
+/// Somebody on record as signing for this person, whom nobody at the club has confirmed yet: this one, or the first there is.
+async fn unconfirmed(db: &mut PgConnection, person: Uuid, signer: Option<Uuid>, today: NaiveDate) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT p.first_name || ' ' || p.last_name FROM people.relationship r JOIN people.person p ON p.id = r.from_person_id
+         WHERE r.to_person_id = $1 AND ($2::uuid IS NULL OR p.id = $2) AND 'sign_for' = ANY(r.rights) AND NOT r.confirmed AND p.status = 'active'
+           AND (r.starts_on IS NULL OR r.starts_on <= $3) AND (r.ends_on IS NULL OR r.ends_on >= $3) AND people.is_adult(p) ORDER BY r.created_at, r.id LIMIT 1",
+    )
+    .bind(person)
+    .bind(signer)
+    .bind(today)
+    .fetch_optional(db)
+    .await?)
+}
+
 /// Whether somebody signs for themselves. Only a birth date or the word of staff shows it, and where neither does,
 /// nobody knows: that is the empty answer.
 async fn signs_alone(db: &mut PgConnection, person: Uuid) -> Result<Option<bool>> {
@@ -108,6 +122,10 @@ async fn signs_alone(db: &mut PgConnection, person: Uuid) -> Result<Option<bool>
             .fetch_optional(db)
             .await?;
     Ok(row.ok_or_else(|| Error::not_found("person"))?.0)
+}
+
+fn not_confirmed(name: &str) -> Error {
+    Error::because(409, "right_unconfirmed", format!("Nobody has confirmed yet that {name} can sign for them. Confirm it first."))
 }
 
 /// The same as a yes or a no, or the reason why it has to be settled first.
@@ -233,12 +251,24 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     }
     let alone = signs_alone(tx, id).await?;
     let signer = match (body.signer_person_id, alone) {
-        (Some(s), _) if s != id => s,
+        (Some(s), _) if s != id => {
+            // A payer signs what a payer has to sign, whatever is known of them otherwise.
+            if alone != Some(true)
+                && let Some(name) = unconfirmed(tx, id, Some(s), today).await?
+                && !covers(tx, s, id, &club).await?.iter().any(|c| c.person == id)
+            {
+                return Err(not_confirmed(&name));
+            }
+            s
+        }
         (_, Some(true)) => id,
         _ => match signers(tx, id, today).await?.first() {
             Some(guardian) if body.signer_person_id.is_none() => *guardian,
             _ => {
                 settled(alone)?;
+                if let Some(name) = unconfirmed(tx, id, None, today).await? {
+                    return Err(not_confirmed(&name));
+                }
                 return Err(Error::conflict("They are a child. Add a guardian who can sign for them first."));
             }
         },
@@ -357,6 +387,14 @@ fn letter(signer: Uuid, about: Uuid, whom: &[String], papers: &[String], club: &
     f
 }
 
+/// Asks to sign at the desk, for a parent or guardian nobody has confirmed. A link would open nothing.
+fn at_desk(signer: Uuid, about: Uuid, whom: &[String], papers: &[String], club: &Club) -> Facts {
+    let mut f = letter(signer, about, whom, papers, club, Utc::now(), None);
+    f.values.remove("works_until");
+    f.instead = Some("paper_at_desk");
+    f
+}
+
 /// A reminder brings a new link for what is still open, and a finished one brings a link to the signed copies.
 pub async fn facts(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     if e.kind == "document.runs_out_soon" {
@@ -369,13 +407,20 @@ pub async fn facts(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>>
         club_id: Uuid,
         people: Vec<Uuid>,
         papers: Vec<String>,
+        /// None of them can be signed or shown before the right of the signer is confirmed.
+        waits: bool,
     }
     let copy = e.kind == "sign_link.finished";
     let before: Option<Before> = sqlx::query_as(
-        "SELECT l.signer_person_id, l.made_by, i.club_id, i.people, i.papers FROM documents.sign_link l
+        "SELECT l.signer_person_id, l.made_by, i.club_id, coalesce(i.open_people, i.people) AS people, coalesce(i.open_papers, i.papers) AS papers, i.open_people IS NULL AS waits
+         FROM documents.sign_link l
          CROSS JOIN LATERAL (SELECT (array_agg(li.club_id))[1] AS club_id, array_agg(li.person_id ORDER BY p.birth_date DESC NULLS LAST) AS people,
-             array_agg(v.title || ' for ' || p.first_name || ' ' || p.last_name ORDER BY p.birth_date DESC NULLS LAST) AS papers
+             array_agg(li.person_id ORDER BY p.birth_date DESC NULLS LAST) FILTER (WHERE s.stands) AS open_people,
+             array_agg(v.title || ' for ' || p.first_name || ' ' || p.last_name ORDER BY p.birth_date DESC NULLS LAST) AS papers,
+             array_agg(v.title || ' for ' || p.first_name || ' ' || p.last_name ORDER BY p.birth_date DESC NULLS LAST) FILTER (WHERE s.stands) AS open_papers
            FROM documents.link_item li JOIN documents.template_version v ON v.id = li.template_version_id JOIN people.person p ON p.id = li.person_id
+             CROSS JOIN LATERAL (SELECT li.signed_as <> 'guardian' OR NOT EXISTS (SELECT 1 FROM people.relationship r
+               WHERE r.from_person_id = l.signer_person_id AND r.to_person_id = li.person_id AND 'sign_for' = ANY(r.rights) AND NOT r.confirmed) AS stands) s
            WHERE li.link_id = l.id AND li.club_id IS NOT NULL AND (li.document_id IS NOT NULL) = $2) i
          WHERE l.id = $1 AND l.purpose = 'sign' AND l.ended_at IS NULL AND (l.finished_at IS NOT NULL) = $2 AND i.club_id IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM documents.sign_link n WHERE n.after_link = l.id AND n.purpose = $3)",
@@ -389,6 +434,9 @@ pub async fn facts(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>>
     let club = Club::read(&mut *db, b.club_id).await?;
     let until = Utc::now() + if copy { Duration::days(30) } else { Duration::days(7) };
     let whom = names_of(&mut *db, b.people.iter().copied()).await?;
+    if b.waits {
+        return Ok((!copy).then(|| at_desk(b.signer_person_id, b.people[0], &whom, &b.papers, &club)));
+    }
     let (_, to) = messages::reader(&mut *db, b.signer_person_id, "email", Some(&club)).await?;
     let link = mailed(db, b.signer_person_id, &b.made_by, to, if copy { "copy" } else { "sign" }, Some(e.subject_id), until, b.club_id).await?;
     if let Some((link, _)) = link.as_ref().filter(|_| !copy) {
@@ -454,18 +502,27 @@ async fn runs_out(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> 
         Some(messages::reader(&mut *db, person, "email", Some(&club)).await?.0)
     };
     let Some(signer) = signer else { return Ok(None) };
-    let mut papers = Vec::new();
+    let unsure = by != "payer" && signer != person && unconfirmed(&mut *db, person, Some(signer), today).await?.is_some();
+    let (mut papers, mut waits) = (Vec::new(), Vec::new());
     for n in documents::running_out(&mut *db, &club, &[person], today, day).await?.remove(&person).unwrap_or_default() {
-        if n.signer == by
-            && let Some(signed_as) = standing(&mut *db, signer, person, by, today).await?
-        {
-            papers.push((n, signed_as));
+        if n.signer != by {
+            continue;
+        }
+        match standing(&mut *db, signer, person, by, today).await? {
+            Some(signed_as) => papers.push((n, signed_as)),
+            None if unsure => waits.push(n),
+            None => {}
         }
     }
-    if papers.is_empty() {
+    if papers.is_empty() && waits.is_empty() {
         return Ok(None);
     }
     let name: String = sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(person).fetch_one(&mut *db).await?;
+    if papers.is_empty() {
+        let says: Vec<String> = waits.iter().map(|n| format!("{} for {name}", n.title)).collect();
+        let whom = names_of(&mut *db, [person].into_iter()).await?;
+        return Ok(Some(at_desk(signer, person, &whom, &says, &club)));
+    }
     let says: Vec<String> = papers.iter().map(|(n, _)| format!("{} for {name}", n.title)).collect();
     let until = Utc::now() + Duration::days((day - today).num_days() + 7);
     let (_, to) = messages::reader(&mut *db, signer, "email", Some(&club)).await?;

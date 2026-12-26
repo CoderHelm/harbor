@@ -377,7 +377,9 @@ CREATE TRIGGER relationship_grows BEFORE UPDATE ON people.relationship FOR EACH 
 UPDATE people.relationship t SET confirmed = true WHERE rights <> '{}' AND version = 1 AND EXISTS (SELECT 1 FROM platform.audit_log l
   WHERE l.person_id = t.to_person_id AND l.action = 'relationship.added' AND l.subject_id = t.id AND l.occurred_at = t.created_at AND l.actor ->> 'kind' = 'staff');
 
--- At the front desk such a right opens nothing either: no account to charge, and no paper to sign.
+CREATE INDEX relationship_unconfirmed ON people.relationship (id) WHERE NOT confirmed AND rights <> '{}';
+
+-- At the front desk such a right opens nothing either: no account to charge.
 CREATE OR REPLACE FUNCTION desk.payers(person uuid, today date) RETURNS uuid[] LANGUAGE sql STABLE AS $$
   SELECT array_agg(DISTINCT id) FROM (
     SELECT person AS id
