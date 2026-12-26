@@ -1023,8 +1023,9 @@ async fn is_closed_after(w: &World, secret: &str, page: Uuid, way: &str, says: &
     w.sound().await;
 }
 
-async fn the_bill(w: &World) -> String {
-    w.text("SELECT id::text FROM billing.invoice WHERE club_id = $1 AND kind = 'invoice' AND total_minor = 12900 ORDER BY number LIMIT 1").await.remove(0)
+/// The one bill of the first member.
+async fn the_bill(w: &World) -> Uuid {
+    sqlx::query_scalar("SELECT id FROM billing.invoice WHERE account_id = $1 AND kind = 'invoice'").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap()
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
