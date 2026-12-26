@@ -352,6 +352,7 @@ struct ClubNow {
     sells: bool,
     provider: Option<String>,
     real: bool,
+    refused: bool,
     points: bool,
     pay_ways: bool,
     papers: bool,
@@ -383,6 +384,7 @@ async fn clubs(db: &mut PgConnection) -> Result<Vec<ClubNow>> {
              AND (o.ends_on IS NULL OR o.ends_on >= platform.local(now(), c.zone_moments, c.zone_offsets)::date)) AS sells,
            (SELECT min(provider) FROM billing.provider_account WHERE club_id = c.id AND state = 'on') AS provider,
            EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = c.id AND state = 'on' AND provider <> $1) AS real,
+           EXISTS (SELECT 1 FROM billing.provider_refusal r JOIN billing.provider_account a ON a.id = r.provider_account_id WHERE a.club_id = c.id AND a.state = 'on' AND r.ended_at IS NULL) AS refused,
            EXISTS (SELECT 1 FROM access.point WHERE club_id = c.id AND closed_at IS NULL) AS points,
            EXISTS (SELECT 1 FROM desk.club_pay_method WHERE club_id = c.id) AS pay_ways,
            EXISTS (SELECT 1 FROM documents.requirement WHERE (club_id IS NULL OR club_id = c.id) AND ended_at IS NULL) AS papers,
@@ -493,10 +495,17 @@ async fn payments(app: &App, db: &mut PgConnection, clubs: &[ClubNow]) -> Result
     let keys =
         "Choose the provider for each club, and the name its keys are kept under. The keys go into AWS Secrets Manager by hand, never through this page.";
     let missing = without(clubs, |c| c.provider.is_some());
+    let refuses = without(clubs, |c| !c.refused);
     Ok(if clubs.is_empty() {
         seen("todo", "Add a club first. Every club has its own account with a provider.", keys).part("club")
     } else if missing.len() == clubs.len() {
         seen("todo", "No payment provider is connected. Cash, checks and wires can be written down.", keys)
+    } else if !refuses.is_empty() {
+        seen(
+            "wrong",
+            format!("The provider refuses to work for {}. Nothing is charged there.", some(&refuses)),
+            "Put the key right, and look whether your account with the provider is open. Then press The provider accepts it again.",
+        )
     } else if last.and_then(|l| l.0).as_deref() == Some("refused") {
         seen(
             "wrong",

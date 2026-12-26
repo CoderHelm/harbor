@@ -375,6 +375,15 @@ async fn a_payment_through_the_provider_is_the_proof(pool: PgPool) {
     sqlx::query("UPDATE billing.payment SET cause = 'history' WHERE state = 'paid'").execute(&w.pool).await.unwrap();
     is(&ada, "test_payment", "wrong", "reported stolen").await;
 
+    // One the provider refuses is charged by nobody until a person says that it works again.
+    sqlx::query("INSERT INTO billing.provider_refusal (id, provider_account_id, said) SELECT gen_random_uuid(), id, 'Invalid key' FROM billing.provider_account WHERE state = 'on'")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    is(&ada, "payments", "wrong", "Nothing is charged there").await;
+    sqlx::query("UPDATE billing.provider_refusal SET ended_at = now(), ended_by = '{}'").execute(&w.pool).await.unwrap();
+    is(&ada, "payments", "done", "no real money").await;
+
     // A second club without a provider, then one whose keys are refused.
     add_club(&ada, "Tidewater South", "EUR").await;
     is(&ada, "payments", "todo", "Tidewater South").await;
