@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 /// What no request and no job does, only the keeper. On AWS that is the functions Keeper and Migrate, which
 /// sign in as harbor_owner. A server of one's own has a single user, who owns every table.
-const OWNER_ONLY: [(&str, &str, &str); 8] = [
+const OWNER_ONLY: [(&str, &str, &str); 9] = [
     ("hosted/keeper.rs", "platform.place", "clear: a copy of the demo has ended and its database is dropped"),
     ("hosted/teams/keeper.rs", "platform.team_database", "clear: a team's database is dropped, which only its owner can"),
     ("hosted/teams/copies.rs", "platform.team_copy", "forget_copies: a copy is too old"),
@@ -23,10 +23,11 @@ const OWNER_ONLY: [(&str, &str, &str); 8] = [
     ("hosted/teams/ending.rs", "platform.team_log", "throw_away: a team has ended"),
     ("hosted/teams/ending.rs", "platform.team", "throw_away: a team has ended"),
     ("copy.rs", "every table", "begin: a copy is put back into a team's new database, with its triggers off, which only the owner can do"),
+    ("zones.rs", "platform.zone", "keep: the rules of the clocks come with an update and with nothing else"),
 ];
 
 /// Where the table is put in later, or stands apart from the words that hold its rows: the tables it can be.
-const PUT_TOGETHER: [(&str, &str, &[&str]); 16] = [
+const PUT_TOGETHER: [(&str, &str, &[&str]); 20] = [
     ("copy.rs", "{}", &["every table"]),
     (
         "hosted/teams/ending.rs",
@@ -71,6 +72,10 @@ const PUT_TOGETHER: [(&str, &str, &[&str]); 16] = [
             "bookings.booking",
         ],
     ),
+    ("documents.rs", "FOR UPDATE", &["documents.template"]),
+    ("keeping.rs", "{RULES} WHERE kind = $1 FOR UPDATE", &["documents.keep_rule"]),
+    ("messages/mod.rs", "{ADAPTER} WHERE id = $1 FOR UPDATE", &["messages.adapter"]),
+    ("messages/setup.rs", "{SETUP} FOR UPDATE", &["messages.setup"]),
     ("keys.rs", "{ROW} WHERE id = $1 FOR UPDATE", &["platform.api_key"]),
     ("moves/turn.rs", "{} WHERE id = $1 FOR UPDATE", &["platform.move"]),
     ("moves/turn.rs", "{CHANGES} AND c.id = $2 FOR UPDATE OF c", &["platform.move_change"]),
@@ -79,7 +84,7 @@ const PUT_TOGETHER: [(&str, &str, &[&str]); 16] = [
     ("staff.rs", "FOR UPDATE OF r", &["platform.role"]),
 ];
 
-/// Every text in the program, with the file it is in.
+/// Every text in the program, with the file it is in. The tests that stand at the end of a file are not the program.
 fn texts(folder: &Path, root: &Path, out: &mut (Vec<String>, Vec<String>)) {
     for entry in read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
@@ -87,7 +92,7 @@ fn texts(folder: &Path, root: &Path, out: &mut (Vec<String>, Vec<String>)) {
             texts(&path, root, out);
         } else if path.extension().is_some_and(|e| e == "rs") {
             let source = read_to_string(&path).unwrap().replace("\\\"", "''");
-            for text in source.split('"') {
+            for text in source.split("\n#[cfg(test)]\nmod ").next().unwrap().split('"') {
                 out.0.push(path.strip_prefix(root).unwrap().to_str().unwrap().replace('\\', "/"));
                 out.1.push(text.to_string());
             }
@@ -113,9 +118,10 @@ const USED: &str = r"
     UNION SELECT at, 'UPDATE', name FROM done WHERE does LIKE 'INSERT%' AND sql LIKE '%DO UPDATE%'
     UNION SELECT at, 'UPDATE', coalesce(name, sql) FROM named";
 
-/// The tables that `merge.rs` finds by itself, because they point at a person or an account.
+/// The columns that `merge.rs` finds by itself, because they point at a person or an account, and whether it may write each.
 const MERGED: &str = "
-    SELECT DISTINCT k.conrelid::regclass::text FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid
+    SELECT DISTINCT k.conrelid::regclass::text || '.' || a.attname, has_column_privilege($1, k.conrelid, a.attnum, 'UPDATE') FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid
+      JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
     WHERE k.contype = 'f' AND cardinality(k.conkey) = 1 AND t.relkind IN ('r', 'p') AND k.conparentid = 0
       AND (k.confrelid = 'people.person'::regclass AND k.conrelid <> 'people.person_merge'::regclass
         OR k.confrelid = 'billing.account'::regclass AND k.conrelid <> 'billing.ledger_entry'::regclass)";
@@ -129,13 +135,13 @@ async fn the_program_may_do_what_it_does(pool: PgPool) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut all = (Vec::new(), Vec::new());
     texts(&src, &src, &mut all);
-    let schemas = ["platform", "people", "catalog", "memberships", "billing", "bookings"];
+    let schemas = ["platform", "people", "catalog", "memberships", "billing", "bookings", "access", "desk", "documents", "messages", "members"];
     let used: Vec<(String, String, String)> = sqlx::query_as(USED).bind(&all.0).bind(&all.1).bind(&schemas[..]).fetch_all(&pool).await.unwrap();
-    let merged: Vec<String> = sqlx::query_scalar(MERGED).fetch_all(&pool).await.unwrap();
+    let merged: Vec<(String, bool)> = sqlx::query_as(MERGED).bind(&user).fetch_all(&pool).await.unwrap();
     assert!(used.len() > 300 && merged.len() > 20, "{} {}", used.len(), merged.len());
 
     let (mut asked, mut known, mut owners, mut wrong) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), Vec::new());
-    asked.extend(merged.into_iter().map(|table| ("merge.rs".to_string(), "UPDATE".to_string(), table)));
+    wrong.extend(merged.into_iter().filter(|m| !m.1).map(|m| format!("merge.rs needs UPDATE on {}, which src/grants.sql does not give", m.0)));
     for (at, right, name) in used {
         match PUT_TOGETHER.iter().position(|(file, text, _)| *file == at && *text == name) {
             Some(n) => {

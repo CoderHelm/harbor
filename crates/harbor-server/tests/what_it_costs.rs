@@ -73,9 +73,9 @@ async fn exported(w: &World, id: Uuid) -> String {
     csv.records().map(Result::unwrap).find(|r| r[0] == id.to_string()).unwrap()[at].to_string()
 }
 
-async fn on_the_member_page(w: &World, n: usize) -> i64 {
+async fn on_the_member_page(w: &World, desk: &Client, n: usize) -> i64 {
     let person: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap();
-    w.get(&format!("/v1/people/{person}")).await["memberships"][0]["amount_minor"].as_i64().unwrap()
+    desk.get(&format!("/v1/people/{person}")).await.body["memberships"][0]["amount_minor"].as_i64().unwrap()
 }
 
 async fn on_the_plan_page(w: &World) -> Value {
@@ -92,7 +92,7 @@ async fn a_coming_price_counts_from_its_day_on_every_page_in_the_export_and_on_t
     written_ahead(&w.pool, ahead, NEXT, after_next).await;
 
     for (n, id) in [planned, ahead].into_iter().enumerate() {
-        assert_eq!(on_the_member_page(&w, n).await, NOW, "the member page");
+        assert_eq!(on_the_member_page(&w, &desk, n).await, NOW, "the member page");
         assert_eq!(exported(&w, id).await, "129.00", "the export");
         let held = desk.get(&format!("/v1/memberships/{id}")).await.body;
         assert_eq!((&held["price_minor"], &held["outlook"]["next_payment"]["amount_minor"]), (&json!(NOW), &json!(NOW)), "{held}");
@@ -129,7 +129,7 @@ async fn a_price_whose_day_has_come_is_said_everywhere(pool: PgPool) {
     w.billed().await;
     let today = harbor::billing::settings::today("America/New_York");
     costs_from(&desk, id, NEXT, today).await;
-    assert_eq!((on_the_member_page(&w, 0).await, exported(&w, id).await), (NEXT, "149.00".to_string()));
+    assert_eq!((on_the_member_page(&w, &desk, 0).await, exported(&w, id).await), (NEXT, "149.00".to_string()));
     assert_eq!(on_the_plan_page(&w).await, json!(NEXT));
     let held = desk.get(&format!("/v1/memberships/{id}")).await.body;
     let next: i64 = held["outlook"]["next_payment"]["parts"]

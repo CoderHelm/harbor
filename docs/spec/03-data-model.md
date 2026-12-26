@@ -152,6 +152,7 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | Table | One row is | |
 | --- | --- | --- |
 | `item`, `item_barcode`, `item_club` | Something sold at a desk, its barcodes, and its price and count at a club | built |
+| `item_rate` | What every member, or the members of one plan, pay for an item at a club | built |
 | `stock_movement` | Why a count changed: a sale, a return, a delivery, a recount, a transfer, an adjustment or a write off | built |
 | `sale`, `sale_line`, `sale_payment` | A sale or a return, what was in it and how it was paid | built |
 | `balance_payment` | The payment that money toward a balance became | built |

@@ -124,6 +124,7 @@ const FREE: &[&str] = &[
     "PATCH /v1/content/{id}/draft",
     "POST /v1/content/{id}/draft",
     "POST /v1/content/{id}/publish",
+    "POST /v1/prices-for-new-members/publish",
     "POST /v1/content/{id}/restore",
     // No money.
     "DELETE /v1/apps/{id}",
@@ -213,6 +214,7 @@ const FREE: &[&str] = &[
     "PATCH /v1/schedule/sessions/{id}",
     "POST /v1/schedule/sessions/{id}/cancel",
     "POST /v1/schedule/sessions/{id}/cover",
+    "POST /v1/schedule/uncovered",
     "POST /v1/seasons",
     "PUT /v1/seasons/{id}",
     "POST /v1/seasons/{id}/roll",

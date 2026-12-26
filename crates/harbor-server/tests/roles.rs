@@ -493,13 +493,7 @@ async fn the_front_desk_sees_its_own_drawers_and_no_payments_of_the_club(pool: P
     // What members paid toward their balance is the billing of the club. One member's is with that member.
     let coast = Uuid::now_v7();
     sqlx::query("INSERT INTO platform.region (id, name) VALUES ($1, 'Coast')").bind(coast).execute(db).await.unwrap();
-    sqlx::query("INSERT INTO platform.club_region (club_id, region_id) VALUES ($1, $3), ($2, $3)")
-        .bind(c.north)
-        .bind(c.south)
-        .bind(coast)
-        .execute(db)
-        .await
-        .unwrap();
+    sqlx::query("INSERT INTO platform.club_region (club_id, region_id) VALUES ($1, $2)").bind(c.north).bind(coast).execute(db).await.unwrap();
     let page = |scope: String| format!("/v1/desk/sales/page{scope}");
     for path in [page(String::new()), page(format!("?scope=club:{}", c.north)), page(format!("?scope=region:{coast}")), "/v1/desk/sales".to_string()] {
         let kinds = async |who: &Browser| {
@@ -511,6 +505,11 @@ async fn the_front_desk_sees_its_own_drawers_and_no_payments_of_the_club(pool: P
         assert_eq!(kinds(&early).await, ["sale"], "{path}");
         assert_eq!(kinds(&manager).await, ["payment", "sale"], "{path}");
         assert_eq!(kinds(&books).await, ["payment", "sale"], "{path}");
+    }
+    // Whoever reads the billing of one club has its payments when they ask for that club or its region.
+    let both = Browser::staff(&c.app, "noor@example.com", &[("Finance", Some(vec![c.north])), ("Front desk", Some(vec![c.south]))]).await;
+    for (scope, rows) in [(String::new(), 1), (format!("?scope=club:{}", c.north), 2), (format!("?scope=region:{coast}"), 2)] {
+        assert_eq!(both.get(&page(scope.clone())).await.body["rows"].as_array().unwrap().len(), rows, "{scope}");
     }
     let asked = early.get("/v1/desk/sales/page?where=kind:any:payment").await.body;
     assert_eq!(asked["rows"], json!([]), "asking for them brings none either");

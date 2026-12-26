@@ -181,12 +181,19 @@ async fn switch(app: &App, files: &Folder) {
     Move::of(app).await.switched(files).await;
 }
 
-/// A club that Harbor bills already, before any member comes from another system.
+/// A club that Harbor bills already, before any member comes from another system. Somebody has said that Harbor charges for those who come.
 async fn billed_here_before(app: &App) {
     let mut only = files("ada", None);
     only.retain(|name, _| name == "clubs.csv" || !name.ends_with(".csv"));
     load(app, &only).await;
     assert_eq!(bills(app).await, []);
+
+    let id = sent(app, &files("ada", None)).await;
+    imports::check(app, id).await.unwrap();
+    let boss = common::someone(app, &["imports.run"]).await;
+    let choices = ["M1", "M2"].map(|number| json!({ "number": number, "other": null, "same": false }));
+    let said = boss.send("POST", &format!("/v1/imports/{id}/arrivals"), Some(json!({ "choices": choices }))).await;
+    assert_eq!(said.status, StatusCode::ACCEPTED, "{}", said.body);
 }
 
 /// Bills the month. The first run after a switch is approved by somebody else and begins with one payer.
@@ -270,7 +277,7 @@ async fn three_payers_come_in_and_go_out_with_the_same_first_bills(pool: PgPool)
 
     sqlx::raw_sql(
         "SET session_replication_role = replica;
-         TRUNCATE platform.club, people.person, people.company, catalog.plan, platform.import_batch, platform.audit_log CASCADE;
+         TRUNCATE platform.club, people.person, people.company, catalog.plan, platform.import_batch, platform.audit_log, billing.owing, billing.unpaid CASCADE;
          RESET session_replication_role;",
     )
     .execute(&pool)
@@ -522,8 +529,8 @@ async fn what_somebody_owes_or_paid_never_moves_to_somebody_else(pool: PgPool) {
     }
 }
 
-/// Begins to load and stops after so many saves, as when the program is killed.
-async fn stopped(app: &App, files: &Folder, saves: usize) -> Uuid {
+/// Hands over files that nobody has looked at yet.
+async fn sent(app: &App, files: &Folder) -> Uuid {
     let id = Uuid::now_v7();
     sqlx::query("INSERT INTO platform.import_batch (id, name, state, started_by, counts) VALUES ($1, 'files', 'checking', $2, '[]')")
         .bind(id)
@@ -543,6 +550,12 @@ async fn stopped(app: &App, files: &Folder, saves: usize) -> Uuid {
             .await
             .unwrap();
     }
+    id
+}
+
+/// Begins to load and stops after so many saves, as when the program is killed.
+async fn stopped(app: &App, files: &Folder, saves: usize) -> Uuid {
+    let id = sent(app, files).await;
     imports::check(app, id).await.unwrap();
     let n = sqlx::query("UPDATE platform.import_batch SET state = 'loading' WHERE id = $1 AND state = 'ready'").bind(id).execute(&app.pool).await.unwrap();
     assert_eq!(n.rows_affected(), 1);

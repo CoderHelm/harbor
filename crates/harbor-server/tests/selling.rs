@@ -169,6 +169,11 @@ async fn an_update_leaves_everybody_what_they_could_do(pool: PgPool) {
                 may.insert("reports.read".into());
             }
         }
+        // The one thing an update adds: a coach may say that they are away themselves. It is about their own classes only,
+        // and gives none of them to anybody, so nobody has to be asked first.
+        if name == "role Coach" {
+            may.insert("schedule.away".into());
+        }
         assert_eq!(has, &may, "{name}");
     }
     let offered: Vec<(String, Vec<String>)> =
