@@ -24836,7 +24836,7 @@ export interface operations {
     markPayments: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -24886,7 +24886,7 @@ export interface operations {
     pagePayments: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
