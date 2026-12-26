@@ -94,7 +94,7 @@ pub(super) async fn found(app: &App, h: &Heard, asked: &Missed, until: Until) ->
     let account = h.ask.provider_account;
     let (news, more, mut failed) = match &h.said {
         Said::Missed { news, more, failed } => (news.as_slice(), *more, failed.clone()),
-        Said::Refused { why } | Said::Unknown { why } => (&[][..], false, Some(why.clone())),
+        Said::Refused { why, .. } | Said::Unknown { why } => (&[][..], false, Some(why.clone())),
         _ => (&[][..], false, Some("The provider gave another answer than the one that was asked for.".into())),
     };
     if !each(app, account, news, asked.first, until).await? {

@@ -105,7 +105,7 @@ export function Grid({ columns, linked, timetable: t, rooms, may, open, onOpen, 
 export function trouble(s: Session): string | null {
   if (s.state === "cancelled") return "Cancelled";
   if (s.needs_coach && !s.staff.length) return "No coach";
-  if (s.staff.some((x) => x.cover_id)) return "Needs cover";
+  if (s.staff.some((x) => x.cover_id || x.away)) return "Needs cover";
   return null;
 }
 export const places = (s: Session) => `${s.taken} of ${s.capacity}${s.waiting ? `, ${s.waiting} waiting` : ""}`;

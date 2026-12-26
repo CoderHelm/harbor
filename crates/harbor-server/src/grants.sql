@@ -4,7 +4,7 @@ GRANT USAGE ON SCHEMA platform, people, catalog, memberships, billing, bookings 
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA platform, people, catalog, memberships, billing, bookings TO harbor_app;
 GRANT DELETE ON platform.request_key, platform.sign_in_link, platform.staff_session, platform.sign_in_attempt, platform.role_grant, platform.group_rule, platform.role, platform.role_over, platform.group_over, platform.region, platform.club_region, platform.club_set, platform.club_in_set, platform.outbox_event, platform.import_problem, billing.switch_exception, billing.split TO harbor_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA platform TO harbor_app;
-GRANT EXECUTE ON FUNCTION billing.forget_old_days TO harbor_app;
+GRANT EXECUTE ON FUNCTION billing.forget_old_days, billing.undo_try TO harbor_app;
 GRANT DELETE ON catalog.draft, catalog.due, catalog.plan_reach TO harbor_app;
 REVOKE UPDATE ON billing.ledger_entry, platform.audit_log, catalog.version, catalog.approval, catalog.called_off FROM harbor_app;
 REVOKE UPDATE ON catalog.website_record FROM harbor_app;
@@ -12,7 +12,7 @@ REVOKE UPDATE ON catalog.website_record FROM harbor_app;
 GRANT USAGE ON SCHEMA access, desk, documents, messages TO harbor_app;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA access, desk, documents, messages TO harbor_app;
 GRANT DELETE ON documents.document, documents.answer, documents.forget_request TO harbor_app; -- the database checks that their time is up
-GRANT DELETE ON access.plan_access, desk.club_pay_method, desk.item_barcode TO harbor_app;
+GRANT DELETE ON access.plan_access, desk.club_pay_method, desk.item_barcode, desk.item_rate TO harbor_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA desk TO harbor_app;
 REVOKE UPDATE ON access.entry, access.entry_undone, desk.sale, desk.sale_line, desk.sale_payment, desk.balance_payment, desk.drawer_refund, desk.deposit_part, desk.stock_movement, documents.document, documents.answer, messages.consent, platform.webhook_try FROM harbor_app;
 -- these follow a person whose two records become one, and the database checks that it is so
