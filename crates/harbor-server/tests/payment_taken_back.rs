@@ -312,9 +312,9 @@ async fn the_pages_of_what_needs_a_look_leave_nobody_out(pool: PgPool) {
         }
         assert!(seen == expected, "{limit} on a page");
     }
-    for n in 0..7 {
-        let page = w.get(&format!("{list}&limit=1&account_id={}", w.accounts[n])).await;
-        let found = page["payments"].as_array().unwrap().first().map(|p| p["id"] == json!(ids[n]));
+    for (n, (account, id)) in w.accounts.iter().zip(&ids).enumerate() {
+        let page = w.get(&format!("{list}&limit=1&account_id={account}")).await;
+        let found = page["payments"].as_array().unwrap().first().map(|p| p["id"] == json!(id));
         assert_eq!(found, (1..6).contains(&n).then_some(true), "payer {n}");
         assert!(page["next"].is_null(), "payer {n}");
     }
