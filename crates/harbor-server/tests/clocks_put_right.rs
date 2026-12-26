@@ -170,8 +170,10 @@ async fn a_coach_who_is_elsewhere_then_comes_off_and_the_class_keeps_its_hour(po
     let row = t.get(&open).await["classes"][0].clone();
     assert_eq!((&row["session_id"], &row["came_off"]), (&class["id"], &json!({ "coach": coach, "other": other })), "{row}");
     // Somebody who only looks after the first club hears where the coach is, and not what they teach there.
-    let here = Browser::staff(&t.app, "one.club@example.com", &[("Administrator", Some(vec![t.club]))]).await.get("/v1/updates/clocks").await.body;
-    assert_eq!(here["items"][0]["other"], json!({ "id": null, "name": null, "club": "Tidewater Foundry", "starts_local": at(9, "16:30") }));
+    let here = Browser::staff(&t.app, "one.club@example.com", &[("Club manager", Some(vec![t.club]))]).await;
+    let (row, all) = (here.get(&open).await, here.get("/v1/updates/clocks").await);
+    assert_eq!((row.status, all.status), (axum::http::StatusCode::OK, axum::http::StatusCode::FORBIDDEN), "{} {}", row.body, all.body);
+    assert_eq!(row.body["classes"][0]["came_off"]["other"], json!({ "id": null, "name": null, "club": "Tidewater Foundry", "starts_local": at(9, "16:30") }));
 
     let r = t.change("PATCH", &format!("/v1/schedule/sessions/{}", id(&class)), &now["version"], json!({ "staff": [{ "instructor_id": t.coaches[1] }] })).await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -209,7 +211,12 @@ async fn a_class_whose_room_is_taken_then_stays_and_is_listed_until_a_person_mov
     migrate(&pool).await.unwrap();
     assert_eq!(t.read(&class).await["version"], was["version"], "it is moved by a person now, and by no later start");
 
-    t.sql(&format!("UPDATE bookings.session SET state = 'cancelled', cancel_reason = 'No room' WHERE id = '{}'", id(&class))).await.unwrap();
+    // The other system calls it off.
+    let off = format!(
+        "SELECT set_config('harbor.follows', 'on', true); UPDATE bookings.session SET state = 'cancelled', cancel_reason = 'No room' WHERE id = '{}'",
+        id(&class)
+    );
+    t.sql(&off).await.unwrap();
     assert_eq!(list(&t).await["stay"], 0);
 }
 
