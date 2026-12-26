@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import api, { ask, once } from "../../api";
+import api, { ask } from "../../api";
 import { date, local } from "../../format";
 import { Button, DateField, Dialog, Empty, Failed, Loading, Problem, toast } from "../../ui";
 import { addDays, addMonths } from "../../ui/dates";
@@ -39,7 +39,7 @@ function Form({ held, person, onClose, onDone }: { held: Held; person: { id: str
     queryFn: () => ask(api.POST("/v1/memberships/{id}/changes/preview", { params: { path: { id: held.id } }, body: JSON.parse(settled!) })),
   });
   const e = effect.error ? undefined : effect.data, ready = e && kind && wish === settled && !effect.isPlaceholderData;
-  const save = useChange((_: null, key) => ask(api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, e!.version), headers: key ?? once(), body: { ...JSON.parse(wish!), reason: kind!.name, waive: false } })), {
+  const save = useChange((_: null, key) => ask(api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, e!.version), headers: key, body: { ...JSON.parse(wish!), reason: kind!.name, waive: false } })), {
     fresh: ["held", "person", "people", "timeline", "coming", "floor"],
     done: (made) => { toast(`${person.first_name}'s membership is frozen to ${date(until!)}.`, () => undo(made)); onDone(); },
   });

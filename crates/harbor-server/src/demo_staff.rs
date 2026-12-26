@@ -12,16 +12,17 @@ use crate::error::Result;
 type Person = (&'static str, &'static str, Option<i32>, &'static [(&'static str, Option<&'static [usize]>)]);
 
 const STAFF: &[Person] = &[
-    ("Maya Lund", "maya.lund", Some(1), &[("Club manager", Some(&[0]))]),
+    ("Maya Lund", "maya.lund", Some(1), &[("Club manager", Some(&[1]))]),
+    ("Nora Whitfield", "nora.whitfield", Some(2), &[("Club manager", Some(&[1, 2, 3]))]),
     ("Omar Dahl", "omar.dahl", Some(3), &[("Front desk", Some(&[0])), ("Club manager", Some(&[1]))]),
     ("Bartholomew Featherstonehaugh", "bartholomew.featherstonehaugh", Some(20), &[("Schedule manager", None)]),
-    ("Jo Ek", "jo.ek", Some(27), &[("Front desk", Some(&[0, 1]))]),
+    ("Jo Ek", "jo.ek", Some(27), &[("Front desk", Some(&[1]))]),
     ("Ines Duarte", "ines.duarte", Some(50), &[("Finance", None)]),
     ("Kofi Mensah", "kofi.mensah", Some(74), &[("Content editor", None)]),
     ("Petra Novak", "petra.novak", Some(170), &[("Content approver", None), ("Read only", None)]),
     ("Sam Okafor", "sam.okafor", None, &[("Member services", Some(&[1]))]),
     ("Lena Brandt", "lena.brandt", Some(5), &[]),
-    ("Priya Santoro", "priya.santoro", Some(9), &[("Coach", None)]),
+    ("Priya Santoro", "priya.santoro", Some(9), &[("Coach", Some(&[1]))]),
 ];
 
 /// Loads them once. Staff who are already there are left alone.

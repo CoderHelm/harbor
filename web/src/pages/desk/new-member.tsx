@@ -2,7 +2,7 @@ import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import api, { ask, type Schemas } from "../../api";
 import { age, count, date, local, money } from "../../format";
-import { useMay } from "../../session";
+import { useCan } from "../billing/shared";
 import { Button, DateField, Failed, Field, Loading, PersonField, Problem, type Someone } from "../../ui";
 import { price, useSettled } from "../memberships/data";
 import { Face, Sure, todayThere, useChange } from "./common";
@@ -14,7 +14,7 @@ const empty = { first_name: "", last_name: "", birth_date: null as string | null
 export function NewMember({ club, onRead, onGuest, onClose }: { club: Club; onRead: (id: string) => void; onGuest: () => void; onClose: () => void }) {
   const [who, setWho] = useState(empty);
   const [made, setMade] = useState<{ id: string; name: string; first: string; young: boolean }>();
-  const sells = useMay("memberships.sell", "memberships.write");
+  const sells = useCan(club.id)("memberships.sell");
   const [second, setSecond] = useState(false);
   const digits = who.phone.replace(/\D/g, ""), email = who.email.trim(), full = `${who.first_name} ${who.last_name}`.trim();
   // Each is looked for by itself, the surest first.

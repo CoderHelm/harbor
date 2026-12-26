@@ -1,25 +1,31 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
-import { Link } from "react-router";
+import { queryOptions, useQuery } from "@tanstack/react-query";
+import { Link, Navigate } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { useClub } from "../club";
-import { count, many, money, month } from "../format";
+import { count, many, month } from "../format";
 import { HOSTED } from "../hosting";
+import { useClubAsked } from "../scope";
 import { may, useEverywhere, useMay, useSession } from "../session";
-import { Empty, Failed, LinkButton, List, Loading, Page, Section } from "../ui";
+import { Empty, Failed, LinkButton, Loading, Page, Section } from "../ui";
 import { Entries } from "./activity";
-import { NobodyCharges } from "./billing/nobody";
+import { Balances } from "./balances";
+import { Largest, NobodyCharges } from "./billing/nobody";
 import { FirstSteps } from "./team";
-import { attention, counting, problemOf, useOverview } from "./people";
+import { known, problemOf, useOverview } from "./people";
 
 const title = () => new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" }).format(new Date());
 
 /** What the club stands at, who needs something, and what was done last. */
 export function Today() {
-  const q = useOverview();
-  const { id, club } = useClub();
+  const { id } = useClub(), asked = useClubAsked();
+  const q = useOverview(id);
   const session = useSession().data;
+  // Asked for at once and not after the numbers, so the page fills in one go.
+  const logs = may(session, ["audit.read"]);
+  const log = useQuery({ ...latest, enabled: logs });
+  if (asked) return <Navigate to="/" replace />;
   if (q.error) return <Page title={title()}><Failed error={q.error} again={() => q.refetch()} /></Page>;
-  if (!q.data) return <Page title={title()}><Loading rows={8} /></Page>;
+  if (!q.data || (logs && log.isPending)) return <Page title={title()} about={<span className="soon" aria-hidden="true" />}><Section title="Needs attention"><Loading rows={5} low /></Section></Page>;
   const { totals, clubs, months } = q.data;
   if (HOSTED && (!clubs.length || (!totals.people && may(session, ["settings.manage"])))) return <FirstSteps clubs={clubs.length} />;
   if (!clubs.length) {
@@ -33,46 +39,43 @@ export function Today() {
   const now = one ?? totals;
   return (
     <Page title={title()} about={`${count(now.active)} active and ${count(now.frozen)} frozen memberships ${one ? `at ${one.name}` : `in ${many(clubs.length, "club")}`}.`}>
-      {q.data.nobody_charges.filter((n) => !id || n.club_id === id).map((n) => <NobodyCharges key={n.club_id} of={n} />)}
-      <Attention club={club?.id ?? ""} />
-      {!one && <Section title="Clubs"><Clubs clubs={clubs} /></Section>}
-      {!one && <Section title="Memberships started and ended"><Months months={months} /></Section>}
-      {may(session, ["audit.read"]) && <Latest />}
+      <Largest clubs={q.data.nobody_charges.filter((n) => !id || n.club_id === id)} size={(n) => n.memberships} most={1} each={(n) => <NobodyCharges key={n.club_id} of={n} />} />
+      <Attention needs={q.data.attention} />
+      {one ? logs && <div className="tight"><Latest q={log} /></div> : (
+        <div className="with-clubs">
+          <Balances clubs={clubs} />
+          <div className="tight"><Section title="Memberships started and ended"><Months months={months} /></Section>{logs && <Latest q={log} />}</div>
+        </div>
+      )}
     </Page>
   );
 }
 
-function Attention({ club }: { club: string }) {
-  const all = useQueries({ queries: attention.map((standing) => counting(standing, club)) });
-  const manages = useEverywhere("settings.manage");
+/** What was asked about somebody's data and is due soon, and breaches the authority has not been told about. */
+function usePrivacy() {
+  const manages = useEverywhere("settings.manage"), sees = useMay("audit.read");
   const requests = useQuery({ queryKey: ["privacy-requests", "today"], enabled: manages, queryFn: () => ask(api.GET("/v1/privacy-requests", { params: { query: { state: "open" } } })) });
-  const breaches = useQuery({ queryKey: ["breaches"], enabled: manages && useMay("audit.read"), queryFn: () => ask(api.GET("/v1/breaches")) });
-  const failed = all.find((q) => q.error) ?? [requests, breaches].find((q) => q.error);
+  const breaches = useQuery({ queryKey: ["breaches"], enabled: manages && sees, queryFn: () => ask(api.GET("/v1/breaches")) });
   const soon = Date.now() + 14 * 86_400_000, due = (requests.data ?? []).filter((r) => r.due_on && new Date(r.due_on).getTime() < soon), late = due.filter((r) => r.late).length;
-  const known = (breaches.data ?? []).filter((b) => !b.closed_at && !b.authority_told_at).length;
+  const open = (breaches.data ?? []).filter((b) => !b.closed_at && !b.authority_told_at).length;
   const rows = [
-    ...(known ? [{ id: "breach", name: `${many(known, "data breach", "data breaches")} open. The authority may have to know within 72 hours`, to: "/settings/privacy/breaches" }] : []),
-    ...(due.length ? [{ id: "privacy", name: `${many(due.length, "privacy request")} to answer${late ? `, ${late} overdue` : " within two weeks"}`, to: "/settings/privacy" }] : []),
-    ...attention.map((standing, n) => ({ id: standing, n: all[n]?.data ?? 0 })).filter((r) => r.n > 0).map((r) => ({ id: r.id, name: problemOf(r.id, r.n), to: `/members?standing=${r.id}` })),
+    ...(open ? [{ n: open, what: `${open === 1 ? "data breach" : "data breaches"} open. The authority may have to know within 72 hours`, to: "/settings/privacy/breaches" }] : []),
+    ...(due.length ? [{ n: due.length, what: `${due.length === 1 ? "privacy request" : "privacy requests"} to answer${late ? `, ${late} overdue` : " within two weeks"}`, to: "/settings/privacy" }] : []),
   ];
-  return (
-    <Section title="Needs attention">
-      {failed ? <Failed error={failed.error} again={() => [...all, ...(manages ? [requests, breaches] : [])].forEach((q) => q.refetch())} /> : all.some((q) => q.isPending) ? <Loading rows={4} /> : !rows.length ? <p className="quiet">Nothing right now.</p> : (
-        <List label="Needs attention" rows={rows} id={(r) => r.id} name={(r) => r.name} to={(r) => r.to} columns={[]} />
-      )}
-    </Section>
-  );
+  return { rows, failed: [requests, breaches].find((q) => q.error) };
 }
 
-function Clubs({ clubs }: { clubs: Schemas["ClubStanding"][] }) {
+function Attention({ needs }: { needs: Schemas["Attention"][] }) {
+  const rows = needs.filter((n) => known(n.code)), privacy = usePrivacy();
   return (
-    <>
-      <table className="headed few">
-        <thead><tr><th scope="col">Club</th><th scope="col" className="right">Active</th><th scope="col" className="right">Frozen</th><th scope="col" className="right">Memberships a month</th></tr></thead>
-        <tbody>{clubs.map((c) => <tr key={c.id}><th scope="row"><Link to={`/members?club=${c.id}`} className="plain">{c.name}</Link></th><td className="right">{count(c.active)}</td><td className="right">{count(c.frozen)}</td><td className="right">{money(c.monthly_minor, c.currency)}</td></tr>)}</tbody>
-      </table>
-      <p className="hint">Yearly prices count as a twelfth. Frozen memberships are included.</p>
-    </>
+    <Section title="Needs attention">
+      {privacy.failed && <Failed error={privacy.failed.error} again={() => privacy.failed?.refetch()} />}
+      {!rows.length && !privacy.rows.length ? privacy.failed ? null : <p className="quiet">Nothing right now.</p> : (
+        <ul className="needs" aria-label="Needs attention">{privacy.rows.map((r) => <li key={r.to}><Link to={r.to}><b>{r.n}</b> <span>{r.what}</span></Link></li>)}{rows.map((r) => { const { count: n, what } = problemOf(r.code, r.count); const says = <><b>{n}</b> <span>{what}</span></>;
+          // The server of before an update does not say how these people are found.
+          return <li key={r.code}>{r.filter ? <Link to={`/members?own=1&where=${r.filter}`}>{says}</Link> : says}</li>; })}</ul>
+      )}
+    </Section>
   );
 }
 
@@ -85,11 +88,15 @@ function Months({ months }: { months: Schemas["Month"][] }) {
   );
 }
 
-function Latest() {
-  const q = useQuery({ queryKey: ["audit", "latest"], queryFn: () => ask(api.GET("/v1/audit-log", { params: { query: { limit: 5, sign_ins: false } } })) });
+const latest = queryOptions({ queryKey: ["audit", "latest"], queryFn: () => ask(api.GET("/v1/audit-log", { params: { query: { limit: 50 } } })),
+  // Who signed in is on the activity page. One that was refused is news.
+  select: (d) => d.entries.filter((e) => !e.action.startsWith("session.")).slice(0, 5),
+});
+
+function Latest({ q }: { q: { data?: Schemas["AuditEntry"][]; error: unknown; refetch: () => unknown } }) {
   return (
     <Section title="Latest changes" aside={<Link to="/activity">All activity</Link>}>
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.entries.length ? <p className="quiet">None yet.</p> : <Entries entries={q.data.entries} />}
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data?.length ? <p className="quiet">None yet.</p> : <Entries entries={q.data} />}
     </Section>
   );
 }

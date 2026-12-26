@@ -218,9 +218,10 @@ async fn write_before(tx: &mut PgConnection, caller: &Caller, club: Option<Uuid>
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(lock_key(&format!("paper before {person}"))).execute(&mut *tx).await?;
     let id = Uuid::now_v7();
     let written = sqlx::query(
-        "INSERT INTO documents.document (id, person_id, club_id, template_id, kind, title, body, signed_in, signed_name, signed_as, signed_through, good_until, recorded_by, created_at)
-         SELECT $1, $2, $3, $4, $5, $6, '', $7, $8, $9, 'before', $10, $11, ($12::date + time '12:00') AT TIME ZONE coalesce((SELECT time_zone FROM platform.club WHERE id = $3), 'UTC')
-         WHERE NOT EXISTS (SELECT 1 FROM documents.document WHERE person_id = $2 AND template_id = $4 AND signed_through = 'before' AND created_at = ($12::date + time '12:00') AT TIME ZONE coalesce((SELECT time_zone FROM platform.club WHERE id = $3), 'UTC'))",
+        "WITH noon AS (SELECT coalesce((SELECT platform.moment($12::date + time '12:00', zone_moments, zone_offsets) FROM platform.club WHERE id = $3), ($12::date + time '12:00') AT TIME ZONE 'UTC') AS at)
+         INSERT INTO documents.document (id, person_id, club_id, template_id, kind, title, body, signed_in, signed_name, signed_as, signed_through, good_until, recorded_by, created_at)
+         SELECT $1, $2, $3, $4, $5, $6, '', $7, $8, $9, 'before', $10, $11, noon.at FROM noon
+         WHERE NOT EXISTS (SELECT 1 FROM documents.document WHERE person_id = $2 AND template_id = $4 AND signed_through = 'before' AND created_at = noon.at)",
     )
     .bind(id)
     .bind(person)
@@ -780,16 +781,15 @@ pub async fn export(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         place.allow_export(tx).await?;
     }
     let (export, actor) = (Uuid::now_v7(), caller.actor());
-    let created_at = sqlx::query_scalar(
-        "INSERT INTO platform.export (id, state, started_by, person_id, left_out, given_to) VALUES ($1, 'writing', $2, $3, $4, $5) RETURNING created_at",
-    )
-    .bind(export)
-    .bind(&actor)
-    .bind(id)
-    .bind(&body.leave_out)
-    .bind(body.given_to)
-    .fetch_one(&mut **tx)
-    .await?;
+    let created_at =
+        sqlx::query_scalar("INSERT INTO platform.export (id, state, started_by, left_out, given_to) VALUES ($1, 'writing', $2, $3, $4) RETURNING created_at")
+            .bind(export)
+            .bind(&actor)
+            .bind(&body.leave_out)
+            .bind(body.given_to)
+            .fetch_one(&mut **tx)
+            .await?;
+    sqlx::query("INSERT INTO platform.export_person (export_id, person_id) VALUES ($1, $2)").bind(export).bind(id).execute(&mut **tx).await?;
     let after = json!({ "given_to": body.given_to, "left_out": body.leave_out.len() });
     audit(tx, &actor, "person.exported", ("person", id), Some(id), None, Some(after)).await?;
     let answer = Answer::new(StatusCode::ACCEPTED, 1, &Export { id: export, state: "writing".into(), rows: None, size: None, url: None, created_at })?;

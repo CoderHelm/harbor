@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import api, { ask, Failure, once, type Schemas } from "../api";
+import api, { ask, Failure, type Schemas } from "../api";
+import { useKept } from "../kept";
 import { ago } from "../format";
+import { lastNotice, looked, lookedWord } from "./billing/shared";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, List, Loading, Problem, Section, TextButton, toast } from "../ui";
 
 type Account = Schemas["ProviderAccount"];
@@ -10,7 +12,7 @@ const takes = (kinds: string[]) => kinds.map((k) => (k === "bank" ? "bank debits
 
 /** Asks the provider something harmless, to see that the key and the account fit together. */
 export function TryConnection({ account }: { account: string }) {
-  const start = useMutation({ mutationFn: () => ask(api.POST("/v1/billing/provider-accounts/{id}/test", { params: { path: { id: account } }, headers: once() })) });
+  const start = useKept((_: void, key) => ask(api.POST("/v1/billing/provider-accounts/{id}/test", { params: { path: { id: account } }, headers: key })));
   const id = start.data?.id;
   const said = useQuery({ queryKey: ["provider-test", id], enabled: Boolean(id) && !start.data?.answer, queryFn: () => ask(api.GET("/v1/billing/provider-tests/{id}", { params: { path: { id: id! } } })), refetchInterval: (q) => (q.state.data?.answer ? false : 1000) });
   const now = start.data?.answer ? start.data : said.data;
@@ -39,7 +41,7 @@ export function Tools({ club }: { club: Schemas["Club"] }) {
           <Section key={p.id} title={p.name ?? kinds.find((k) => k.code === p.provider)?.name ?? p.provider}>
             <Facts rows={[
               ["Status", p.state === "on" ? "On" : "Off"], ["Takes", takes(p.kinds)], ["Merchant account", its.merchant_account], ["Environment", p.provider === "adyen" && (its.environment === "live" ? "Live" : "Test")], ["Connection", <TryConnection key={p.id} account={p.id} />],
-              ["Last notice", p.last_notice_at ? ago(p.last_notice_at) : p.provider === "demo" ? null : <Problem>None yet</Problem>], ["Send notices to", p.provider !== "demo" && <code>{`${window.location.origin}/v1/payments/notices/${p.id}`}</code>],
+              ["Last notice", lastNotice(p)], [lookedWord(p.provider), looked(p)], ["Send notices to", p.provider !== "demo" && <code>{`${window.location.origin}/v1/payments/notices/${p.id}`}</code>],
             ]} />
           </Section>
         );
@@ -54,7 +56,7 @@ function Readers({ club, accounts }: { club: Schemas["Club"]; accounts: Account[
   const [adding, setAdding] = useState(false);
   const key = ["readers", club.id], path = { path: { id: club.id } };
   const q = useQuery({ queryKey: key, queryFn: () => ask(api.GET("/v1/clubs/{id}/terminals", { params: path })) });
-  const add = useMutation({ mutationFn: (body: Schemas["NewTerminal"]) => ask(api.POST("/v1/clubs/{id}/terminals", { params: path, headers: once(), body })), onSuccess: () => { client.invalidateQueries({ queryKey: key }); setAdding(false); toast("Card reader added."); } });
+  const add = useKept((body: Schemas["NewTerminal"], key) => ask(api.POST("/v1/clubs/{id}/terminals", { params: path, headers: key, body })), () => { client.invalidateQueries({ queryKey: key }); setAdding(false); toast("Card reader added."); });
   const out = useMutation({ mutationFn: (id: string) => ask(api.DELETE("/v1/terminals/{id}", { params: { path: { id } } })), onSuccess: () => { client.invalidateQueries({ queryKey: key }); toast("Card reader taken out."); } });
   if (!accounts.length && !q.data?.length) return null;
   const close = () => { add.reset(); setAdding(false); };

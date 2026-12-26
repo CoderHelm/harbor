@@ -6,12 +6,13 @@ import { Failed, Icon, Loading } from "../../ui";
 import { sayTime } from "../schedule/plan";
 import { clockThere, Face } from "./common";
 import { shortWhy } from "./why";
+import { DESK_WINDOW } from "./window";
 
 type Waiting = Schemas["InLine"];
 /** With more than this at the desk, the same reasons stand together. */
 const MANY = 8;
 
-export const useFloor = (club: string) => useQuery({ queryKey: ["floor", club], refetchInterval: 5_000, queryFn: () => ask(api.GET("/v1/desk/floor", { params: { query: { club_id: club } } })) });
+export const useFloor = (club: string) => useQuery({ queryKey: ["floor", club], refetchInterval: 5_000, queryFn: () => ask(api.GET("/v1/desk/floor", { params: { query: { club_id: club, desk_id: DESK_WINDOW } } })) });
 
 /** Those of one reason together, the reason whose first person waits longest first. */
 function grouped(waiting: Waiting[]) {
@@ -28,12 +29,13 @@ const said = (e: Schemas["CameIn"]) => [
 export function Line({ club, open, folds, onOpen }: { club: Schemas["Club"]; open?: string; /** Something is open, so on a phone the lists are one line to press. */ folds: boolean; onOpen: (id: string, name: string, came?: Schemas["CameIn"]) => void }) {
   const floor = useFloor(club.id);
   const [shown, setShown] = useState(false);
-  const waiting = floor.data?.waiting ?? [], came = floor.data?.came_in ?? [];
+  const waiting = floor.data?.waiting ?? [], came = floor.data?.came_in ?? [], groups = waiting.length > MANY ? grouped(waiting) : [];
+  const twins = new Set(waiting.map((w) => w.name).filter((name, n, all) => all.indexOf(name) !== n));
   const row = (w: Waiting, says: boolean) => (
     <li key={w.person_id}>
       <button type="button" className="line-row" aria-current={w.person_id === open || undefined} onClick={() => onOpen(w.person_id, w.name)}>
         <Face id={w.person_id} name={w.name} photo={w.photo} />
-        <span><strong>{w.name}</strong>{w.taken_by && !w.mine ? <small>With {w.taken_by.split(" ")[0]}</small> : says && <small className={w.reason === "ok" ? undefined : "problem"}>{shortWhy(w.reason)}</small>}</span>
+        <span><strong>{w.name}</strong>{twins.has(w.name) && w.born_in && <small>Born {w.born_in}</small>}{w.taken_by && !w.mine ? <small>With {w.taken_by.split(" ")[0]}</small> : says && <small className={w.reason === "ok" ? undefined : "problem"}>{shortWhy(w.reason)}</small>}</span>
         <time>{clockThere(w.since, club.time_zone)}</time>
       </button>
     </li>
@@ -47,8 +49,8 @@ export function Line({ club, open, folds, onOpen }: { club: Schemas["Club"]; ope
         {!floor.data && !floor.error && <Loading rows={3} />}
         {floor.data && !waiting.length && <p className="quiet">Nobody is waiting.</p>}
         <div className="desk-scroll">
-          {waiting.length > MANY
-            ? grouped(waiting).map(([why, all]) => <div key={why} className="line-group"><h3>{why}<span>{all.length}</span></h3><ul>{all.map((w) => row(w, false))}</ul></div>)
+          {groups.length > 1
+            ? groups.map(([why, all]) => <div key={why} className="line-group"><h3>{why}<span>{all.length}</span></h3><ul>{all.map((w) => row(w, false))}</ul></div>)
             : waiting.length > 0 && <ul>{waiting.map((w) => row(w, true))}</ul>}
         </div>
       </section>

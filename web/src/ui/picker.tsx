@@ -103,7 +103,7 @@ function Opener({ label, empty, look, find, value, onChange, many, its = {}, wor
   const known = useRef(new Map<string, Found>());
   const names = useNames(find, value, known);
   const chosen = value.flatMap((id) => names.of(id) ?? []);
-  const text = !value.length ? <span className="nothing">{empty}</span>
+  const text = !value.length ? <span className={many && empty !== "Choose" ? "answer" : "nothing"}>{empty}</span>
     : !chosen.length ? <span className="nothing">{names.waits ? "\u2026" : "No longer there"}</span>
     : value.length === 1 ? <><span className="name">{chosen[0]!.name}</span>{chosen[0]!.detail && <span className="detail">{chosen[0]!.detail}</span>}</>
     : <><span className="name">{chosen.slice(0, 2).map((f) => f.name).join(", ")}</span>{value.length > 2 && <span className="detail">and {value.length - 2} more</span>}</>;

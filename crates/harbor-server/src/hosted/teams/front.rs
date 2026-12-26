@@ -48,6 +48,7 @@ pub const OPEN: &[&str] = &[
     "booking-rules",
     "bookings",
     "breaches",
+    "club-hours",
     "clubs",
     "companies",
     "company-agreements",
@@ -67,6 +68,7 @@ pub const OPEN: &[&str] = &[
     "event-types",
     "exports",
     "feeds",
+    "find",
     "games",
     "health",
     "help",
@@ -103,13 +105,16 @@ pub const OPEN: &[&str] = &[
     "people",
     "plans",
     "price-increases",
+    "prices",
     "privacy",
     "privacy-requests",
     "programs",
     "published",
     "qualifications",
+    "ready",
     "relationships",
     "rentals",
+    "reports",
     "roles",
     "run-by",
     "schedule",
@@ -124,6 +129,7 @@ pub const OPEN: &[&str] = &[
     "team-members",
     "teams",
     "terminals",
+    "unpaid",
     "unsubscribe",
     "webhook-deliveries",
     "webhooks",
@@ -141,16 +147,23 @@ const LINKS_TO_ONE: i64 = 5;
 const LINKS_FROM_ONE: i64 = 20;
 
 struct Front {
+    ready: crate::ready::Last,
     teams: Arc<Teams>,
     routes: Router<App>,
 }
 type Shared = State<Arc<Front>>;
 
+/// Whether the database that knows the teams answers.
+async fn ready(State(front): Shared) -> Response {
+    crate::ready::answer(&front.teams.parts.main.pool, &front.ready).await
+}
+
 pub fn router(teams: Arc<Teams>) -> Router {
     let calls = teams.parts.main.may_call.clone();
-    let front = Arc::new(Front { teams, routes: routes() });
+    let front = Arc::new(Front { ready: Default::default(), teams, routes: routes() });
     let own = Router::new()
         .route("/v1/health", get(|| async { Json(json!({ "version": crate::version() })) }))
+        .route("/v1/ready", get(ready))
         .route("/v1/hosting/start", get(start))
         .route("/v1/hosting/links", post(ask_link))
         .route("/v1/hosting/codes", post(ask_code))
@@ -214,7 +227,6 @@ async fn pass_on(front: &Front, host: &str, mut request: Request) -> Result<Resp
     if !OPEN.contains(&area) {
         return Err(match area {
             "updates" => Error::forbidden("Harbor is kept up to date for you here, for everybody at once."),
-            area if CLOSED.contains(&area) => Error::forbidden("Members and websites cannot use this Harbor yet."),
             _ => Error::not_found("page"),
         });
     }

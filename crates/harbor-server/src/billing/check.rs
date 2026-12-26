@@ -84,6 +84,12 @@ impl RunCheck {
     pub fn left_over(&self) -> usize {
         self.listed.len() + self.credit_left.len() + self.old_days.len() + self.booking_fees.len()
     }
+
+    /// Who they are: payers, memberships and bookings.
+    pub fn left_who(&self) -> Vec<Uuid> {
+        let rows = self.listed.iter().chain(&self.credit_left).chain(&self.old_days).flat_map(|l| [l.account_id, l.membership_id]);
+        rows.chain(self.booking_fees.iter().map(|f| f.booking_id)).collect::<HashSet<_>>().into_iter().collect()
+    }
 }
 
 #[derive(FromRow)]
@@ -276,7 +282,16 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
     }
     let listed = |all: BTreeMap<&str, (i64, i64)>| all.into_iter().map(|(key, (count, amount_minor))| Tally { key: key.into(), count, amount_minor }).collect();
     // A whole club may wait for its move, and must not hide whoever was really missed.
-    out.listed.sort_by_key(|l| l.reason == "other_system");
+    let planned: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.move WHERE club_id = $1 AND state IN ('preparing', 'switched'))")
+        .bind(club)
+        .fetch_one(&mut *db)
+        .await?;
+    if !planned {
+        for l in out.listed.iter_mut().filter(|l| l.reason == "other_system" && l.note.is_none()) {
+            l.note = Some("No move is planned here, so Harbor charges nothing until somebody switches.".into());
+        }
+    }
+    out.listed.sort_by_key(|l| planned && l.reason == "other_system");
     out.billed = listed(billed);
     out.excused = listed(excused);
     Ok(out)

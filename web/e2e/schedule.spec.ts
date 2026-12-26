@@ -111,7 +111,9 @@ test("a class is added, stays planned, is published, takes a booking, and is can
   await page.goto(`/schedule?day=${day}`);
   await page.getByRole("button", { name: "Add a class" }).first().click();
   const form = page.getByRole("dialog");
-  await form.getByLabel("Class", { exact: true }).selectOption({ label: "Mat Pilates" });
+  await form.getByLabel("Class", { exact: true }).click();
+  await page.keyboard.type("Mat Pilates");
+  await page.getByRole("option", { name: /Mat Pilates/ }).first().click();
   await form.getByLabel("Starts at").fill("14:00");
   await form.getByRole("button", { name: /^Add/ }).last().click();
   await expect(form).toHaveCount(0);

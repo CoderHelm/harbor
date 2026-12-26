@@ -31,8 +31,8 @@ pub const HELD: &[Held] = &[
               OR r.target_id IN (SELECT id FROM people.person_external_ref WHERE person_id = ANY($1) UNION ALL SELECT id FROM people.person_contact WHERE person_id = ANY($1)
                 UNION ALL SELECT id FROM people.relationship WHERE from_person_id = ANY($1) OR to_person_id = ANY($1)))")
         .goes()
-        .them("source_key message")
-        .plain("severity file column_name their_file"),
+        .them("source_key message value")
+        .plain("severity file column_name their_file kind club_keys"),
     held("platform.move_change", "What changed in Harbor since a switch", Moving)
         .of(PERSON)
         .goes()
@@ -66,7 +66,7 @@ pub const HELD: &[Held] = &[
     held("platform.move_line", "The plan of a switch", Club).staff("owner done_by").plain("key title detail"),
     held("platform.move_pass", "Checks that were skipped", Club).staff("actor").plain("gate reason"),
     held("platform.move_proof", "Bills of both systems compared, by ids", Club).staff("actor").plain("file_name result causes"),
-    held("platform.move_reason", "Differences that were explained", Club).staff("actor").plain("about key reason"),
+    held("platform.move_reason", "Differences that were explained", Club).staff("actor").plain("about key reason seen seen_everywhere"),
     held("platform.move_staff", "Who works the desk after a switch", Staff).others("name email").staff("trained_by"),
     held("platform.move_turn", "Each switch", Club)
         .staff("started_by confirmed_by returned_by")

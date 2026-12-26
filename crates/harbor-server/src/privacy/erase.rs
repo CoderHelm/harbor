@@ -384,9 +384,11 @@ struct Stored {
 /// erasing is saved. Whatever a provider does not do is left for staff, with the number it knows the payer by.
 async fn stored_cards(tx: &mut PgConnection, erasure: Uuid, ids: &[Uuid]) -> Result<Vec<Ask>> {
     let methods: Vec<Stored> = sqlx::query_as(
-        "SELECT m.provider, m.token_ref, m.payer_ref,
+        // The same card is there once however many clubs have it, and is asked about where it is known to work.
+        "SELECT DISTINCT ON (m.provider, m.token_ref) m.provider, m.token_ref, m.payer_ref,
            (SELECT v.id FROM billing.provider_account v WHERE v.club_id = a.club_id AND v.provider = m.provider ORDER BY (v.state = 'on') DESC, (m.kind = ANY(v.kinds)) DESC, v.id LIMIT 1) AS provider_account_id
-         FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = ANY($1) ORDER BY m.id",
+         FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = ANY($1)
+         ORDER BY m.provider, m.token_ref, (m.works_at = billing.place(a.club_id, m.provider, m.kind)) DESC NULLS LAST, EXISTS (SELECT 1 FROM billing.provider_account v WHERE v.club_id = a.club_id AND v.provider = m.provider AND v.state = 'on') DESC, m.id",
     )
     .bind(ids)
     .fetch_all(&mut *tx)

@@ -2,8 +2,6 @@
 
 A server with `Hosting` set to `many` holds many teams. This page is for whoever checks that one team can never reach another. It lists every door, what holds it shut, and the test that tries it.
 
-> **Not reviewed yet.** Nobody from outside has checked this, and it has not run in an AWS account. No real team should be let in before both are done.
-
 ## What belongs to a team
 
 | | On AWS | On a person's own machine |
@@ -34,7 +32,7 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Sign in link | Links are in the team's own database | The same test |
 | Token of a directory or of Cognito | Accepted only for the pool or the directory set up in this team, and back at the address where it began | `links_files_jobs_events_and_exports_stay_in_their_team` for links. `one_person_in_two_teams_has_nothing_of_one_at_the_other` for a directory that two teams share |
 | File, up and down | Every name has the team's id in it, put there by the file client, and a file client is made for one team | `links_files_jobs_events_and_exports_stay_in_their_team`, and in `infra/test/template.test.mjs` "on a server with many teams a function reaches a team's files only by becoming that team" |
-| Plans, prices, pages and images | The records are in the team's own database, and the files under its own name. What anybody may read is given out only at the address of the team that published it | `what_a_team_publishes_is_shown_only_at_its_own_address` |
+| Plans, prices, club hours and images | The records are in the team's own database, and the files under its own name. What anybody may read is given out only at the address of the team that published it | `what_a_team_publishes_is_shown_only_at_its_own_address` |
 | Job | The team is in the name of its file | `links_files_jobs_events_and_exports_stay_in_their_team`, `a_team_has_so_many_jobs_at_once_and_the_others_wait` |
 | Work of the clock | One job for each open team. What a team publishes for a later day begins in its own database | `what_a_team_publishes_is_shown_only_at_its_own_address` |
 | Regular work that fails | What goes wrong with one part, or at one team, is written down, and the rest goes on | `what_goes_wrong_at_one_team_holds_up_nothing_else` |
@@ -59,6 +57,7 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Answer to a slow question | Kept under the team that asked | `a_question_is_answered_where_it_was_asked` |
 | Kept answers of CloudFront | The host name is in the key. Only the program's own files are kept, and no answer of the API | In `infra/test/template.test.mjs`, "what CloudFront keeps is kept for each address apart" |
 | The front door | Shows the teams of a proven email, and says the same whether or not an email is known | `the_front_door_does_not_say_who_has_an_account`, `somebody_in_two_teams_goes_from_one_to_the_other` |
+| Addresses for members and for other websites | None is open, at a team, in a copy of the demo or in an install. `developer/open.rs` stands before every server and answers that there is no such page | `no_route_opens_for_the_login_or_the_key_of_another_team`, `no_website_and_no_member_comes_into_a_copy` in `hosted.rs`, and `members_and_websites_have_no_address_in_an_install` in `developers.rs` |
 | Sign up | An email is proven by a code before anything is made. The code works only with the half that the page was given, once, for 20 minutes, and not after five wrong ones. One that was not sent can never be right | `somebody_signs_up_alone_with_a_code`, `while_sign_up_is_closed_only_who_is_invited_makes_a_team` |
 | What a team does about itself, `/v1/team` | It is about the team of the host name, and names no other. Changes are for an administrator with a session, never for a key, and closing needs a fresh sign in | `a_team_closes_itself_and_is_gone_after_a_month` |
 | Invented people | Made in a new database, for a team with nothing of its own, and never put over a club, a person, or a plan, page or image. Nothing is sent to them | `invented_people_come_and_go_and_leave_nothing` |
@@ -68,7 +67,7 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Copy and restore | A copy is found only under the team it was made of, only one program reaches copies, and a restore opens the databases of that team alone. Staff, roles and keys stay as they are now, and so do machines that were switched off and people who asked for no more messages. Nothing that waited to be sent then is sent now | `one_team_is_put_back_and_the_others_are_not_touched`, `a_team_that_is_put_back_sends_nothing_twice_and_opens_no_door_again`, `a_copy_that_is_not_whole_changes_nothing`, and in `infra/test/template.test.mjs` "only the program that looks after teams reaches the copies of them" |
 | Support | Only while an administrator lets it in, to read, and every visit is in the team's activity | `support_comes_in_only_when_let_in_and_can_change_nothing` |
 | Whoever runs the server | A command that shows names, versions, sizes and last use | `a_closed_team_is_closed_and_can_be_opened_again` |
-| Payment providers | None can be switched on, a team's files have no place for a question to one, and the function that calls them is not made on such a server. A notice from one is refused before anything is looked up, in the same words for every account | `no_payment_provider_can_be_switched_on_for_a_team`, and in `infra/test/template.test.mjs` "a demo has nothing that could reach a payment provider" for the condition both share |
+| Payment providers | None can be switched on, a team's files have no place for a question to one, and the function that calls them is not made on such a server. A notice from one is refused before anything is looked up, in the same words for every account. The database of each team refuses a real provider by itself as well, and one that comes back with a copy is switched off | `no_payment_provider_can_be_switched_on_for_a_team`, `a_team_asks_no_payment_provider_for_anything`, `the_database_of_a_team_takes_no_real_payment_provider`, and in `infra/test/template.test.mjs` "a demo has nothing that could reach a payment provider" for the condition both share |
 | An install for one organization | Has none of these routes | `an_install_for_one_team_has_none_of_it` |
 
 ## One person in two teams
@@ -85,23 +84,11 @@ Somebody works at two teams, with the same email at both, and signs in at the fi
 
 Signing in at the second gives a session of its own beside the first. Signing out, being switched off or losing a role in one changes nothing in the other. `one_person_in_two_teams_has_nothing_of_one_at_the_other` tries this.
 
-There is no key bound to a device yet. A session only notes which browser it is, to show it in the list of sessions, and that note opens nothing. When such a key comes, it has to be bound to one host name, and this test has to try it.
+A session notes which browser it is, to show it in the list of sessions. That note opens nothing.
 
-## Doors not built yet
+Payments and member sign in are switched off on a server with many teams.
 
-Each needs a line above, and a test that crosses over, before it is switched on for many teams.
-
-| Door | What it has to hold |
-| --- | --- |
-| Publishable key | Known only in the team that made it, and only at its own host name |
-| Webhook from a payment provider | Comes in at the team's host name, and is checked with that team's own secret |
-| Key bound to a device | Made for one session, at one host name |
-| Member sign in | Its own cookie and its own accounts, for one team |
-| A team's own host name | Belongs to one team at a time, and stops being served first when a team leaves |
-
-Payments and member sign in stay switched off on such a server until each has had its own review.
-
-## Known gaps
+## What the walls do not cover
 
 - **Names of databases.** A team's database user can enter the empty databases that every PostgreSQL server has, `postgres` and `template1`, and read the names of the others there. A name is a random id and says nothing about a team. It cannot read a table of another team.
 - **One program serves all.** The same process works for one team after another. It holds connections for several at once, so the check at every checkout matters.
@@ -111,7 +98,7 @@ Payments and member sign in stay switched off on such a server until each has ha
 - **Any function that may ask the directory function a question** can ask it to throw a team's accounts away. It is the same right that lets a team sign in, and the program asks only for a team that is being deleted.
 - **One address for the email of all teams.** Somebody can call a club whatever they like, so a message can carry a name that is not theirs. It always comes from the address of this server, and a team sends at most 5,000 in a day.
 - **One line for what is sent.** Messages and webhooks of all teams go out through the same program, 20 at once. A team with many of them can make another one's wait.
-- **Password accounts** of teams are not removed yet when the whole stack is deleted.
+- **Password accounts** of teams stay when the whole stack is deleted. Delete the user pools in Cognito.
 
 ## Test the walls yourself
 

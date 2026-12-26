@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import api, { type Schemas } from "../../api";
+import api, { type Key, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { date, many } from "../../format";
 import { Button, DateField, Dialog, Effect, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, SidePanel } from "../../ui";
@@ -23,7 +23,7 @@ export function Weekly() {
   const shown = rows.find((p) => p.id === open);
   const gaps = rows.reduce((n, p) => n + p.gaps.length, 0);
   return (
-    <Page title="Weekly classes" about={q.data && rows.length > 0 && <>{many(rows.length, "class comes", "classes come")} back every week at {club?.name}.{gaps > 0 && ` ${many(gaps, "date needs", "dates need")} a look.`}</>} actions={<Button kind="main" onClick={() => setAdding(true)}>Add a weekly class</Button>}>
+    <Page title="Edit the usual week" about={q.data && rows.length > 0 && <>{many(rows.length, "class comes", "classes come")} back every week at {club?.name}.{gaps > 0 && ` ${many(gaps, "date needs", "dates need")} a look.`}</>} actions={<Button kind="main" onClick={() => setAdding(true)}>Add a weekly class</Button>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? <Empty title="Nothing comes back every week yet" action={<Button onClick={() => setAdding(true)}>Add a weekly class</Button>}>Say once when a class takes place, and Harbor adds it to the schedule each week.</Empty> : (
         <List label="Weekly classes" first="Class" rows={rows} id={(p) => p.id} name={(p) => p.name} sub={(p) => <>{lists.groups.get(p.group_id)}{(p.starts_on > today || p.ends_on) && <span className="on-phone">{p.starts_on > today ? `From ${date(p.starts_on)}` : `Until ${date(p.ends_on!)}`}</span>}<span className="on-phone">{p.space ?? "No room"}</span></>} open={(p) => setOpen(p.id)} current={open} columns={[
           { name: "When", phone: true, cell: (p) => <><span className="wraps">{weekdays(p.weekdays)}</span><small>{sayTime(p.at_time)} to {until(p.at_time, p.minutes)}</small></> },
@@ -58,7 +58,7 @@ function PatternPanel({ p, onClose }: { p: Pattern; onClose: () => void }) {
 function EndForm({ p, onClose, onDone }: { p: Pattern; onClose: () => void; onDone: () => void }) {
   const [last, setLast] = useState<string | null>(shift(useToday(p.club_id), 7));
   const [reason, setReason] = useState("");
-  const send = (dry: boolean, headers?: { "idempotency-key": string }) => ask(api.POST("/v1/schedule/patterns/{id}/end", { params: { path: { id: p.id } }, headers, body: { last_day: last!, reason: reason || "Ended", dry_run: dry } }));
+  const send = (dry: boolean, key?: Key) => ask(api.POST("/v1/schedule/patterns/{id}/end", { params: { path: { id: p.id } }, headers: key, body: { last_day: last!, reason: reason || "Ended", dry_run: dry } }));
   const look = useQuery({ queryKey: ["schedule", "pattern-end", p.id, p.version, last], enabled: Boolean(last), queryFn: () => send(true), retry: false });
   const save = useChange((_: void, key) => send(false, key), (r) => { onClose(); onDone(); return `${p.name} ends. ${many(r.cancelled, "class is", "classes are")} cancelled.`; });
   return (

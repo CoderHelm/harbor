@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import api, { ask, once, type Schemas } from "../../api";
+import api, { ask, onceFor, type Schemas } from "../../api";
 import { Button, Dialog, Failed, Loading, TextButton, toast } from "../../ui";
 import { inWords } from "../schedule/data";
 import { clockOf, minutesOf } from "../schedule/plan";
@@ -19,7 +19,7 @@ export function useSoon(club: Schemas["Club"]) {
   return { error: day_.error, again: day_.refetch, soon: day_.data?.sessions.filter((s) => s.state === "published" && minutesOf(s.starts_local) >= now).toSorted((a, b) => a.starts_local.localeCompare(b.starts_local)) };
 }
 
-const left = (s: Session) => (s.taken < s.capacity ? `${s.capacity - s.taken} left` : s.waitlist_size > 0 ? `Full, ${s.waiting} waiting` : "Full");
+const left = (s: Session) => (s.taken < s.capacity ? `${s.capacity - s.taken} left` : s.waiting > 0 ? `Full, ${s.waiting} waiting` : "Full");
 
 /** The next classes, with one press to book the person who stands here. */
 export function NextClasses({ club, card, most, onFresh }: { club: Schemas["Club"]; card?: Card; /** How many are shown. */ most: number; onFresh: () => void }) {
@@ -32,7 +32,7 @@ export function NextClasses({ club, card, most, onFresh }: { club: Schemas["Club
     done: (b, { s }) => {
       setAsking(undefined);
       onFresh();
-      toast(`${b.first_name} is ${b.state === "waiting" ? "on the wait list of" : "booked into"} ${s.name}, ${clockOf(s.starts_local)}.`, async () => { await ask(api.POST("/v1/bookings/{id}/cancel", { params: { path: { id: b.id } }, headers: once(), body: { waive: null } })); onFresh(); });
+      toast(`${b.first_name} is ${b.state === "waiting" ? "on the wait list of" : "booked into"} ${s.name}, ${clockOf(s.starts_local)}.`, async () => { await ask(api.POST("/v1/bookings/{id}/cancel", { params: { path: { id: b.id } }, headers: onceFor(b.id, 1), body: { waive: null } })); onFresh(); });
     },
   });
   const check = useChange((s: Session) => ask(api.GET("/v1/bookings/check", { params: { query: { session_id: s.id, person_id: card!.person_id } } })), {

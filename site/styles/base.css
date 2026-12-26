@@ -69,3 +69,8 @@ code, pre, kbd { font-family: var(--code); font-size: .875em; font-variant-ligat
   .bar nav { gap: 20px; } .foot nav a { padding-block: 6px; }
   .code pre { padding: 14px 16px; } .code .named { padding-inline: 16px; }
 }
+.cookies { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; } .foot nav .cookies { color: var(--text); } .cookies:hover { color: var(--ink); text-decoration: underline; } .cookies[hidden] { display: none; }
+.ask { position: fixed; z-index: 6; right: 24px; bottom: 24px; width: min(400px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--edge); border-radius: 8px; background: var(--page); box-shadow: 0 8px 30px rgb(0 0 0 / .14); font-size: 15px; line-height: 24px; }
+.ask p { margin: 0 0 16px; } .ask div { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 600px) { .ask { right: 16px; bottom: 16px; } }
+@media print { .ask { display: none; } }

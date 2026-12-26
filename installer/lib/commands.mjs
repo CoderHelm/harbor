@@ -166,6 +166,20 @@ async function install(io, o) {
   });
 }
 
+/** Whom the alarms reach. AWS sends nothing to an address until the link in its first email is pressed. */
+async function hearing(io, at) {
+  try {
+    const { StackResources: [topic] } = await io.aws(["cloudformation", "describe-stack-resources", "--stack-name", at.name, "--logical-resource-id", "Alerts"], { region: at.region });
+    const { Subscriptions: all } = await io.aws(["sns", "list-subscriptions-by-topic", "--topic-arn", topic.PhysicalResourceId], { region: at.region });
+    const waiting = all.filter((s) => s.SubscriptionArn === "PendingConfirmation");
+    const said = all.filter((s) => !waiting.includes(s)).map((s) => `  Emails   ${s.Endpoint} gets the alarms`);
+    if (!said.length) said.push("  Emails   NOBODY gets the alarms");
+    return [...said, ...waiting.map((s) => `  Emails   ${s.Endpoint} has to press the link in the email from AWS first`)];
+  } catch {
+    return ["  Emails   AWS does not say whom the alarms reach"];
+  }
+}
+
 async function status(io, o) {
   const at = await where(io, o);
   const stack = await stackOf(io, at.name, at.region).catch((e) => { throw missing(e) ? new Error(`${at.name} is not installed in ${at.region}.`) : e; });
@@ -175,6 +189,7 @@ async function status(io, o) {
   io.say(`  Address  ${address ?? "not ready"}\n  Version  ${output(stack, "Version") ?? "not ready"}\n  Stack    ${stack.StackStatus}`);
   for (const a of ringing) io.say(`  ALARM    ${a.AlarmName}: ${a.AlarmDescription ?? a.StateReason}`);
   if (!ringing.length) io.say(`  Alarms   none of ${alarms.length} ringing`);
+  for (const line of await hearing(io, at)) io.say(line);
   return ringing.length || !/_COMPLETE$/.test(stack.StackStatus) || /ROLLBACK/.test(stack.StackStatus) ? 1 : 0;
 }
 

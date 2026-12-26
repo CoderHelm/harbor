@@ -48,7 +48,7 @@ pub async fn add_club(State(app): State<App>, caller: Caller, headers: HeaderMap
     if name.is_empty() || name.chars().count() > 200 {
         return Err(Error::invalid("name", "Give the club a name."));
     }
-    if body.time_zone.parse::<chrono_tz::Tz>().is_err() {
+    if body.time_zone.parse::<harbor_core::zone::Zone>().is_err() {
         return Err(Error::invalid("time_zone", "Choose a time zone, such as Europe/Amsterdam."));
     }
     let letters = |text: &str, n: usize| text.len() == n && text.bytes().all(|b| b.is_ascii_uppercase());

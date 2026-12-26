@@ -7,6 +7,14 @@ pub const HELD: &[Held] = &[
         .end(End::Shell)
         .them("first_name last_name preferred_name category")
         .plain("status"),
+    held("people.listed", "What the list of members is searched by, made from the rest", Contact)
+        .of("id = ANY($1)")
+        .goes()
+        .them("last_name first_name words number")
+        .plain("state way_to_pay"),
+    held("people.touched", "Whose row in that list is made again when a change is saved", Contact).of(PERSON).goes(),
+    held("people.list_later", "Whose row in that list could not be made and is made later", Contact).of(PERSON).goes(),
+    held("people.touching", "Changes that make rows in that list again", Club),
     held("people.person_contact", "Email addresses, phone numbers and postal addresses", Contact)
         .of(PERSON)
         .goes()

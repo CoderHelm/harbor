@@ -56,7 +56,7 @@ async fn agree(w: &World) -> Vec<i64> {
     assert_eq!(whole - seen["previous_minor"].as_i64().unwrap(), by_change, "every cent of the change: {seen}");
 
     w.say_start(run).await;
-    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
     w.sound().await;
     let billed: Vec<(Uuid, i64)> = sqlx::query_as(
         "SELECT m.id, coalesce(sum(l.net_minor), 0)::bigint FROM memberships.membership m LEFT JOIN billing.invoice_line l ON l.membership_id = m.id GROUP BY m.id ORDER BY m.id",
@@ -236,7 +236,7 @@ async fn leaving_early_is_paid_exactly_once(pool: PgPool) {
     // The month after finds nothing left of it either.
     let next = w.done("POST", "/v1/billing/runs", json!({ "club_id": w.club, "month": month().0 + Months::new(1) })).await;
     let next: Uuid = next["id"].as_str().unwrap().parse().unwrap();
-    runs::preview(&w.app, next).await.unwrap();
+    runs::preview(&crate::common::program(&w.app).await, next).await.unwrap();
     assert_eq!(w.get(&format!("/v1/billing/runs/{next}")).await["net_minor"], 0);
     let copy = sqlx::query(
         "INSERT INTO billing.invoice_line (id, invoice_id, position, description, net_minor, tax_minor, tax_category, ledger_code, membership_id, once_key)
@@ -258,7 +258,7 @@ async fn a_change_called_off_after_the_preview_waits_for_another_look(pool: PgPo
         .execute(&w.pool)
         .await
         .unwrap();
-    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
     w.sound().await;
     assert_eq!(w.provider_took().await, PRICE, "only the one that did not change");
     let found = w.get(&format!("/v1/billing/runs/{run}/check")).await;

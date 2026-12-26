@@ -2,6 +2,8 @@
 
 -- A copy for a person: which notes were left out because they name another person, and who got it for a child.
 ALTER TABLE platform.export ADD COLUMN left_out text[] NOT NULL DEFAULT '{}', ADD COLUMN given_to uuid REFERENCES people.person (id);
+-- Whose copy it was goes with the copy.
+ALTER TABLE platform.export_person DROP CONSTRAINT export_person_export_id_fkey, ADD CONSTRAINT export_person_export_id_fkey FOREIGN KEY (export_id) REFERENCES platform.export (id) ON DELETE CASCADE;
 
 CREATE SCHEMA privacy;
 
@@ -232,6 +234,12 @@ CREATE TRIGGER stays_erased BEFORE UPDATE ON people.person FOR EACH ROW WHEN (OL
 -- Nobody becomes one with somebody who was erased.
 CREATE TRIGGER not_erased BEFORE INSERT OR UPDATE OF merged_into ON people.person FOR EACH ROW EXECUTE FUNCTION privacy.not_erased('merged_into');
 
+-- The list of members is worked out anew when a transaction ends, and somebody who was erased is not in it.
+CREATE FUNCTION privacy.not_listed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN CASE WHEN EXISTS (SELECT 1 FROM people.person WHERE id = NEW.id AND erased_at IS NOT NULL) THEN NULL ELSE NEW END;
+END $$;
+
 -- On every table with a column that points at a person. Safe to call again when there are more of them.
 CREATE FUNCTION privacy.place_guards() RETURNS void LANGUAGE plpgsql AS $$
 DECLARE t record;
@@ -242,6 +250,9 @@ BEGIN
     GROUP BY 1 LOOP
     EXECUTE format('CREATE OR REPLACE TRIGGER not_erased BEFORE INSERT OR UPDATE OF %s ON %s FOR EACH ROW EXECUTE FUNCTION privacy.not_erased(%s)', t.plain, t.name, t.columns);
   END LOOP;
+  IF to_regclass('people.listed') IS NOT NULL THEN
+    CREATE OR REPLACE TRIGGER not_listed BEFORE INSERT ON people.listed FOR EACH ROW EXECUTE FUNCTION privacy.not_listed();
+  END IF;
 END $$;
 SELECT privacy.place_guards();
 
@@ -380,9 +391,9 @@ BEGIN
       OR r.source_key IN (c.values ->> 'person_id', c.values ->> 'payer_person_id', c.values ->> 'primary_person_id', c.values ->> 'from_person_id', c.values ->> 'to_person_id'));
   UPDATE platform.incoming_change SET values = privacy.without(values, words) WHERE (person_id IS NULL OR person_id <> ALL (ids)) AND values::text ~* privacy.any_of(words);
   -- Everybody is in a full export. One that is still being written is thrown away when it is ready.
-  INSERT INTO privacy.file_to_go (object_key, erasure_id) SELECT object_key, this FROM platform.export WHERE person_id IS NULL AND object_key IS NOT NULL AND file_removed_at IS NULL ON CONFLICT DO NOTHING;
-  UPDATE platform.export SET state = CASE state WHEN 'writing' THEN 'failed' ELSE state END, file_removed_at = now(), finished_at = coalesce(finished_at, now())
-    WHERE person_id IS NULL AND (state = 'writing' OR object_key IS NOT NULL AND file_removed_at IS NULL);
+  INSERT INTO privacy.file_to_go (object_key, erasure_id) SELECT object_key, this FROM platform.export x WHERE NOT EXISTS (SELECT 1 FROM platform.export_person WHERE export_id = x.id) AND object_key IS NOT NULL AND file_removed_at IS NULL ON CONFLICT DO NOTHING;
+  UPDATE platform.export x SET state = CASE state WHEN 'writing' THEN 'failed' ELSE state END, file_removed_at = now(), finished_at = coalesce(finished_at, now())
+    WHERE NOT EXISTS (SELECT 1 FROM platform.export_person WHERE export_id = x.id) AND (state = 'writing' OR object_key IS NOT NULL AND file_removed_at IS NULL);
 
   -- What stays without them, and what stays for the books.
   UPDATE people.household o SET primary_person_id = x.person_id, version = o.version + 1, updated_at = now()
@@ -410,7 +421,11 @@ BEGIN
   END LOOP;
 
   -- Rows of an import that were refused say in words what was wrong with them.
-  DELETE FROM platform.import_problem p WHERE EXISTS (SELECT 1 FROM unnest(words || names) w WHERE strpos(lower(concat(p.source_key, ' ', p.message)), lower(w)) > 0);
+  DELETE FROM platform.import_problem p WHERE EXISTS (SELECT 1 FROM unnest(words || names) w WHERE strpos(lower(concat(p.source_key, ' ', p.message, ' ', p.value)), lower(w)) > 0);
+  -- A reason somebody gave for such a row keeps its sentence, without the name.
+  UPDATE platform.move_reason SET seen = ARRAY(SELECT jsonb_array_elements_text(privacy.without(to_jsonb(seen), words || names))),
+      seen_everywhere = ARRAY(SELECT jsonb_array_elements_text(privacy.without(to_jsonb(seen_everywhere), words || names)))
+    WHERE seen IS NOT NULL AND concat(to_jsonb(seen), to_jsonb(seen_everywhere)) ~* privacy.any_of(words || names);
 
   UPDATE people.person p SET first_name = 'Erased', last_name = 'person', preferred_name = NULL, category = NULL, adult_said = NULL, joined_on = NULL, status = 'closed',
       birth_date = CASE WHEN EXISTS (SELECT 1 FROM documents.document d WHERE d.person_id = p.id) THEN birth_date END, erased_at = coalesce(erased_at, now()), version = version + 1, updated_at = now()

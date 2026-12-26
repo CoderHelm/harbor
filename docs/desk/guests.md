@@ -23,4 +23,4 @@ A guest who is expected today stands under **Guests expected today** before anyb
 | The member has no guests left this month | Tick **This is an extra guest** and write why. Your name stays with it. |
 | The guest does not come | Open the guest and press **Cancel the pass**. |
 
-How many guests each member may bring in a month is under **Settings**, **Access**. Press **Change** there.
+How many guests each member may bring in a month is under **Settings**, **Access and doors**. Press **Change** there.

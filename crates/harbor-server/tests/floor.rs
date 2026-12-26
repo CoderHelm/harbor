@@ -4,9 +4,10 @@
 mod billing_help;
 mod common;
 
-use billing_help::{send, world};
+use billing_help::{club, dispute, paid, send, world};
 use common::desk::{Place, member, person, place};
 use common::{Client, app, with_key, with_person};
+use harbor::billing::provider::{About, Outcome};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -41,6 +42,7 @@ async fn whoever_is_refused_waits_until_they_are_let_in_or_turned_away(pool: PgP
     let [una, dov, _] = line(&p).await;
     let now = floor(&p, &p.staff).await;
     assert_eq!((names(&now), &now["in_today"]), (vec!["Una Moss", "Dov Moss", "Kai Moss"], &json!(0)));
+    assert_eq!(now["waiting"][0]["born_in"], 1990);
     let since = now["waiting"][0]["since"].clone();
     // A second scan keeps the place in the line.
     p.scan("LN01").await;
@@ -109,6 +111,30 @@ async fn two_desks_never_take_the_same_person(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn one_person_with_two_windows_is_two_desks(pool: PgPool) {
+    let p = place(pool).await;
+    let [una, dov, _] = line(&p).await;
+    let (left, right) = (Uuid::now_v7(), Uuid::now_v7());
+    let ask = async |what: &str, desk: Uuid, person: Uuid| {
+        let path = format!("/v1/desk/waiting/{what}");
+        let body = json!({ "club_id": p.club, "person_id": person, "desk_id": desk });
+        asks(&p.staff, &path, body).await.status.as_u16()
+    };
+    let mine = async |desk: Uuid| {
+        let floor = p.staff.get(&format!("/v1/desk/floor?club_id={}&desk_id={desk}", p.club)).await.body;
+        floor["waiting"].as_array().unwrap().iter().filter(|w| w["mine"] == true).map(|w| w["person_id"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!((ask("take", left, una).await, ask("take", right, dov).await), (200, 200));
+    assert_eq!((mine(left).await, mine(right).await), (vec![json!(una)], vec![json!(dov)]));
+    // Neither takes or leaves the person of the other.
+    assert_eq!(ask("take", right, una).await, 409);
+    assert_eq!(ask("leave", right, una).await, 204);
+    assert_eq!(mine(left).await, [json!(una)]);
+    assert_eq!(ask("leave", left, una).await, 204);
+    assert_eq!((mine(left).await, mine(right).await), (vec![], vec![json!(dov)]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_was_lent_comes_back_once(pool: PgPool) {
     let p = place(pool).await;
     let lend = |item: &str| p.post("/v1/desk/loans", json!({ "club_id": p.club, "person_id": p.ada, "item": item }));
@@ -169,8 +195,79 @@ async fn a_card_that_was_declined_says_so_at_the_desk(pool: PgPool) {
     let no = asks(&desk, "/v1/desk/charges", ask).await;
     assert_eq!((no.status.as_u16(), &no.body["state"]), (201, &json!("declined")), "{}", no.body);
     let after = payer().await;
-    assert!(after["declined_on"].is_string() && after["declined_why"].is_string(), "{after}");
+    assert!(after["declined_on"].is_string(), "{after}");
+    let plain = ["It did not go through.", "The bank did not accept it.", "There was not enough money."];
+    assert!(plain.contains(&after["declined_why"].as_str().unwrap()), "{after}");
+    // Whoever takes money at the desk reads the same, and nothing of the provider.
+    assert_eq!(no.body["decline_text"], after["declined_why"]);
+    assert_eq!((&no.body["provider"], &no.body["provider_ref"], &no.body["to_do"]), (&Value::Null, &Value::Null, &Value::Null), "{}", no.body);
     assert_eq!((w.provider_took().await, w.owes(0).await), (0, 4_500));
+    w.sound().await;
+}
+
+/// The keys of a club were changed, so the news that a declined payment was paid arrives where nobody can act on it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_desk_takes_nothing_for_a_debt_while_news_about_its_payment_waits(pool: PgPool) {
+    let w = world(app(pool), &["declined", "declined", "pending"]).await;
+    let other = club(w.app.clone(), "b", &["good"]).await;
+    let manager = with_person(&w.app, &["desk.use", "access.manage"]).await;
+    let ways = send(&manager, "PUT", "/v1/desk/pay-methods", json!({ "club_id": w.club, "methods": ["check"] }), None).await;
+    assert_eq!(ways.status, 200, "{}", ways.body);
+    let towel = json!({ "club_id": w.club, "name": "Towel", "barcodes": [], "price_minor": 500, "tax_rate": 0, "counted": false });
+    let towel = asks(&manager, "/v1/stock", towel).await.body["id"].clone();
+    let desk = with_person(&w.app, &["desk.use"]).await;
+    let mut owners = vec![];
+    for n in 0..3 {
+        let owner: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap();
+        w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[n], "lines": [{ "description": "Locker", "amount_minor": 4_500 }] })).await;
+        w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[n], "amount_minor": 4_500, "how": "stored" })).await;
+        owners.push(owner);
+    }
+    let card = async |n: usize| desk.get(&format!("/v1/desk/people/{}?club_id={}", owners[n], w.club)).await.body;
+    let before = card(0).await;
+    assert_eq!(before["payers"][0]["hold"], Value::Null, "a payment that was only declined holds nothing up");
+    for n in 0..2 {
+        assert_eq!(other.notice(paid(w.last(n).await.0, 4_500), &format!("news {n}")).await, 200);
+    }
+    // The news of the third comes while the payment is on its way, and the bank turns it down after that.
+    let late = w.last(2).await.0;
+    assert_eq!(other.notice(dispute(late, 4_500, "open"), "news 2").await, 200);
+    let provider_ref = format!("demo_{}", late.simple());
+    let outcome = Outcome::Declined { provider_ref: Some(provider_ref.clone()), code: "R01".into(), text: "Not enough money".into() };
+    assert_eq!(w.notice(About::Charge { reference: Some(late), provider_ref, outcome }, "no").await, 200);
+    assert_eq!((w.last(2).await.1.as_str(), w.owes(2).await), ("declined", 4_500));
+
+    let held = card(0).await;
+    let why = held["payers"][0]["hold"].as_str().unwrap().to_string();
+    assert!(why.contains("Take nothing for what they owe until then."), "{why}");
+    assert_eq!(held["decision"], before["decision"], "whether they may come in is another question");
+    let check = |amount: i64| json!([{ "method": "check", "amount_minor": amount, "reference": "1042" }]);
+    let pays = |n: usize| json!({ "club_id": w.club, "person_id": owners[n], "payments": check(4_500), "owed_minor": 4_500 });
+    let charge = json!({ "club_id": w.club, "person_id": owners[0], "method_id": held["payers"][0]["method_id"], "amount_minor": 4_500, "owed_minor": 4_500 });
+    for (path, body) in [("/v1/desk/payments", pays(0)), ("/v1/desk/charges", charge), ("/v1/desk/payments", pays(2))] {
+        let no = asks(&desk, path, body).await;
+        assert_eq!((no.status.as_u16(), no.body["detail"].as_str().unwrap()), (409, why.as_str()), "{path}");
+    }
+    assert_eq!((w.provider_took().await, w.owes(0).await), (0, 4_500));
+
+    // What is paid on the spot was never owed.
+    let sale = json!({ "club_id": w.club, "person_id": owners[0], "lines": [{ "item_id": towel, "quantity": 1, "unit_minor": 500 }], "payments": check(500) });
+    let sold = asks(&desk, "/v1/desk/sales", sale).await;
+    assert_eq!(sold.status, 201, "{}", sold.body);
+    // Billing can still take it, for whoever has looked at the provider first.
+    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[1], "amount_minor": 4_500, "how": "cash" })).await;
+
+    // Somebody has looked and decided, so the desk goes on. Clearing the mark on the payment decides nothing.
+    for n in [0, 2] {
+        let payment = w.last(n).await.0;
+        w.done("POST", &format!("/v1/payments/{payment}/looked"), json!({})).await;
+        assert_eq!(card(n).await["payers"][0]["hold"], json!(why));
+        w.done("POST", &format!("/v1/billing/failures/{payment}"), json!({ "action": "allow", "reason": "Looked at it at the provider" })).await;
+        assert_eq!(card(n).await["payers"][0]["hold"], Value::Null);
+        let taken = asks(&desk, "/v1/desk/payments", pays(n)).await;
+        assert_eq!(taken.status, 201, "{}", taken.body);
+    }
+    assert_eq!((w.owes(0).await, w.owes(1).await, w.owes(2).await), (0, 0, 0));
     w.sound().await;
 }
 
@@ -205,7 +302,7 @@ async fn the_search_counts_and_puts_who_is_here_first(pool: PgPool) {
 
     // Whoever came in today stands before everybody else, also from another club.
     member(db, away, &[away], p.other_club, p.plan, "active").await;
-    p.made("/v1/desk/entries", json!({ "club_id": p.club, "person_id": away, "let_in": true, "note": "Trial" })).await;
+    p.signed_in().await.made("/v1/desk/entries", json!({ "club_id": p.club, "person_id": away, "let_in": true, "note": "Trial" })).await;
     let first = find(&p.staff, "ha").await["people"][0].clone();
     assert_eq!(
         (&first["name"], &first["here_today"], &first["matched"], &first["birth_date"]),

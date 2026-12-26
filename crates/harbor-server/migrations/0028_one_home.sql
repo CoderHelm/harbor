@@ -31,9 +31,12 @@ CREATE TRIGGER text_called_off_only_added_to BEFORE UPDATE OR DELETE OR TRUNCATE
   FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to();
 
 -- The latest day it is at any club. From then on a text that begins that day may have been signed or sent.
+-- What it calls may come with a later step, so it is looked up when it runs.
+SET LOCAL check_function_bodies = off;
 CREATE FUNCTION platform.last_today() RETURNS date LANGUAGE sql STABLE AS $$
-  SELECT coalesce(max((now() AT TIME ZONE c.time_zone)::date), current_date) FROM platform.club c
+  SELECT coalesce(max(platform.local(now(), c.zone_moments, c.zone_offsets)::date), (now() AT TIME ZONE 'UTC')::date) FROM platform.club c
 $$;
+SET LOCAL check_function_bodies = on;
 
 -- The version of a paper that is in effect on a day.
 CREATE FUNCTION documents.live_version(of_template uuid, on_day date) RETURNS uuid LANGUAGE sql STABLE AS $$
@@ -95,3 +98,17 @@ CREATE TRIGGER text_is_approved BEFORE INSERT OR UPDATE ON documents.template_ve
 
 -- A stop on booking begins today unless it says otherwise, also under the old name, which was a table once.
 ALTER VIEW bookings.booking_block ALTER COLUMN starts_on SET DEFAULT platform.today(NULL);
+
+-- Who approves a paper has to be able to open it. A role somebody already works with stays as it is.
+UPDATE platform.role SET permissions = permissions || '{documents.read}'
+WHERE name = 'Content approver' AND NOT 'documents.read' = ANY(permissions) AND NOT EXISTS (SELECT 1 FROM platform.staff_user);
+
+-- The newest entries and sales of every club together, without sorting all of them. The few that were refused are found among many.
+CREATE INDEX entry_in_order ON access.entry (happened_at DESC, id DESC);
+CREATE INDEX entry_refused ON access.entry (happened_at DESC, id DESC) WHERE NOT let_in;
+CREATE INDEX sale_in_order ON desk.sale (created_at DESC, id DESC);
+CREATE UNIQUE INDEX sale_number ON desk.sale (number);
+-- A sale is also found by what was sold and who sold it, and sorted by its amount, which is below zero when money went back.
+CREATE INDEX sale_line_item ON desk.sale_line (item_id);
+CREATE INDEX sale_by ON desk.sale ((actor ->> 'id'), created_at DESC);
+CREATE INDEX sale_amount ON desk.sale ((CASE WHEN kind = 'return' THEN -total_minor ELSE total_minor END), id);

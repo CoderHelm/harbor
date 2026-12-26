@@ -35,7 +35,7 @@ The words that Harbor's screens and these pages use, and what each one means.
 | Word | What it means |
 | --- | --- |
 | Class | One class on one day at one time, with a room, a coach and places. The API calls it a session |
-| Weekly plan | Classes that come back every week |
+| The usual week | Classes that come back every week |
 | Planned | On the schedule, and only staff can see it |
 | Published | Open, so that people can be booked into it |
 | Cover | Somebody else who teaches a class because its coach cannot |

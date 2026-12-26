@@ -10,7 +10,7 @@ also: retention privacy erase forget gdpr delete request legal hold claim years 
 
 Each kind of paper has its years. Until they are over it is kept, and you decide whether it is deleted by itself after that.
 
-Open **Members**, **Documents**, **Who signs what**. **How long papers are kept** has a line for each kind. The years are counted from the last day the paper mattered.
+Open **Members**, **Signatures**, **Who signs what**. **How long papers are kept** has a line for each kind. The years are counted from the last day the paper mattered.
 
 > [!NOTE]
 > Ask your lawyer how long the law wants you to keep them.

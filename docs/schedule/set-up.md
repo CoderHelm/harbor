@@ -8,7 +8,7 @@ also: settings activity room booking rule cancellation policy late fee qualifica
 
 # Set up classes, rooms and rules
 
-Do this once before you plan the first week. It is all under **Schedule**, **Set up**.
+Do this once before you plan the first week. It is all under **Settings**, **Schedule and booking**.
 
 ## Rooms
 
@@ -29,6 +29,8 @@ A rule says when people can book and what it costs to change one's mind. Several
 | Not coming costs | The same choices |
 
 A fee goes on the member's next bill.
+
+![Three booking rules, with who may book, when booking opens and what it costs to cancel late](../images/booking-rules-wide-light.webp)
 
 ## Qualifications for coaches
 

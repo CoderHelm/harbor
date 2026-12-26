@@ -5,13 +5,16 @@ import { inWords } from "../schedule/data";
 const short: Record<string, string> = {
   ok: "May come in",
   owes: "Overdue", unsigned: "Not signed", frozen: "Membership frozen", ended: "Membership ended", no_membership: "No membership", other_club: "Not at this club",
-  not_started: "Not started yet", outside_hours: "Outside plan hours", blocked: "Blocked", closed: "Record closed", card_ended: "Card switched off", unknown: "Not known",
+  not_started: "Not started yet", outside_hours: "Outside plan hours", blocked: "Blocked", closed: "Record closed", card_ended: "Card switched off", unknown: "Not known", not_read: "Not read",
 };
 export const shortWhy = (reason: string) => short[reason] ?? "Check first";
 /** What the desk can put right, or somebody may decide. Everything else is no. */
 export const isQuestion = (reason: string) => ["unsigned", "owes", "outside_hours"].includes(reason);
 /** There is no plan at all, or none any more. */
 export const isOver = (reason: string) => ["no_membership", "ended"].includes(reason);
+
+/** The same in a column, where nothing ends with a full stop. */
+export const inColumn = (words: string) => inWords(words).replace(/\.$/, "");
 
 /** The one sentence under the answer. */
 export function longWhy(card: Schemas["DeskCard"]) {

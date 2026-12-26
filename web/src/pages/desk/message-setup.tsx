@@ -100,7 +100,7 @@ const states: Record<string, string> = { good: "Good", weak: "Weak", missing: "M
 /** Whether mailboxes can tell that mail from this sender is really from the club. */
 export function SenderDialog({ adapter: a, onClose }: { adapter: Schemas["Adapter"]; onClose: () => void }) {
   const seen = useQuery({ queryKey: ["sender-check", a.id], retry: false, queryFn: () => ask(api.GET("/v1/message-adapters/{id}/check", { params: { path: { id: a.id } } })), refetchInterval: (q) => (q.state.data && !q.state.data.read_at ? 1500 : false) });
-  const look = useChange((key_name: string | undefined, _key) => ask(api.POST("/v1/message-adapters/{id}/check", { params: { path: { id: a.id } }, body: { key_name } })), { fresh: ["sender-check"] });
+  const look = useChange((key_name: string | undefined, key) => ask(api.POST("/v1/message-adapters/{id}/check", { params: { path: { id: a.id } }, headers: key, body: { key_name } })), { fresh: ["sender-check"] });
   const c = seen.data, waiting = look.busy || Boolean(c && !c.read_at);
   return (
     <Dialog title={`Is mail from ${a.name} trusted?`} onClose={onClose}>

@@ -9,7 +9,7 @@ also: price increase raise cost more yearly percent
 
 Each member pays the new price from their next payment on or after the day you choose. You see the whole list before anything is planned.
 
-1. Open **Plans**, **Price increases** and press **New price increase**.
+1. Open **Products**, **Price changes** and press **New price increase**.
 2. Choose the plan, and one club or every club.
 3. Choose how: a new price, a sum more or a percentage more.
 4. Choose from when, and write a reason.
@@ -18,7 +18,7 @@ Each member pays the new price from their next payment on or after the day you c
 7. To spare somebody, press **Leave out** beside the name.
 8. Press **Plan the increase**. Or press **Drop it**, and nobody pays more.
 
-![A new price increase: the plan, the club, the new price, from when, and a reason](../images/increase-light.webp)
+![A new price increase: the plan, the club, the new price, from when, and a reason](../images/increase-wide-light.webp)
 
 Members with a price of their own are left out unless you tick **Also members with a price of their own**.
 

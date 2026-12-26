@@ -538,3 +538,51 @@ async fn a_stored_card_goes_at_the_provider_too(pool: PgPool) {
     erase::daily(&p.app).await.unwrap();
     assert_eq!((held_there("SHOP1"), held_there("SHOP2"), left().await), (0, 1, (0, 0)));
 }
+
+/// Two clubs may hold the same card of one payer. It goes at both, and the provider is asked about it once.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_card_at_two_clubs_is_asked_about_once(pool: PgPool) {
+    let p = place(pool).await;
+    let db = p.app.pool.clone();
+    held::write_down(&db).await.unwrap();
+    let fake = adyen_help::Fake::start().await;
+    fake.holds(adyen_help::ACCOUNT, "SHOP1", "TOK1", "1001");
+    for club in [p.club, p.other_club] {
+        fake.switch_on(&db, club, adyen_help::ACCOUNT, &["card", "bank"]).await;
+        let pays = account(&db, p.ada, club).await;
+        sqlx::query("INSERT INTO billing.payment_method (id, account_id, provider, token_ref, payer_ref, kind, label) VALUES ($1, $2, 'adyen', 'TOK1', 'SHOP1', 'card', 'Visa ending 1001')")
+            .bind(Uuid::now_v7())
+            .bind(pays)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let erasure = ready(&p, p.ada).await;
+    app_run(&p, erasure).await;
+    let (cards, lines, open, asks): (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM billing.payment_method WHERE token_ref = 'TOK1' OR payer_ref IS NOT NULL OR label IS NOT NULL),
+           (SELECT count(*) FROM privacy.elsewhere WHERE ask_id IS NOT NULL), (SELECT count(*) FROM privacy.elsewhere WHERE ask_id IS NOT NULL AND done_at IS NULL),
+           (SELECT count(*) FROM billing.provider_ask WHERE what = 'forget')",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!((cards, lines, open, asks), (0, 1, 0, 1), "cards left, lines, lines without an answer, and what was asked");
+    let there = fake.books.lock().unwrap().stored.get(&(adyen_help::ACCOUNT.to_string(), "SHOP1".to_string())).map_or(0, Vec::len);
+    assert_eq!(there, 0, "the provider still has it");
+}
+
+/// The list staff search is made from the rest, and made again after each change. It never brings an erased person back.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_list_of_members_does_not_bring_them_back(pool: PgPool) {
+    let p = place(pool).await;
+    let db = p.app.pool.clone();
+    held::write_down(&db).await.unwrap();
+    let listed = async || -> i64 { sqlx::query_scalar("SELECT count(*) FROM people.listed WHERE id = $1").bind(p.ada).fetch_one(&db).await.unwrap() };
+    assert_eq!(listed().await, 1);
+    let erasure = ready(&p, p.ada).await;
+    app_run(&p, erasure).await;
+    assert_eq!(listed().await, 0);
+    sqlx::query("SELECT people.list_again(ARRAY[$1])").bind(p.ada).execute(&db).await.unwrap();
+    assert_eq!(listed().await, 0, "made again, it has them once more");
+}

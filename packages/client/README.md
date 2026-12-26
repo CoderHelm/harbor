@@ -2,7 +2,7 @@
 
 A typed client for the API of a [Harbor](https://github.com/CoderHelm/harbor) install. No framework. Runs in browsers and in Node 20 or later.
 
-Not on npm yet: do not install it by name until this page says you can. [Build it from the repository](https://github.com/CoderHelm/harbor/blob/main/docs/developers/README.md#with-react) for now.
+Not on npm yet: do not install it by name until this page says you can. [Build it from the repository](https://github.com/CoderHelm/harbor/blob/main/docs/spec/11-developers.md) for now.
 
 ```ts
 import { ask, createHarbor } from "@harborforclubs/client";
@@ -20,4 +20,4 @@ A change is tried again when the network drops, always with the same `Idempotenc
 
 `createHarborServer({ url, secretKey })` is for servers, and `verifyWebhook` from `@harborforclubs/client/webhooks` checks what Harbor sends you.
 
-The whole guide is in [docs/developers](https://github.com/CoderHelm/harbor/tree/main/docs/developers).
+The whole guide is in [Building on Harbor](https://github.com/CoderHelm/harbor/blob/main/docs/spec/11-developers.md).

@@ -5,22 +5,25 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 use harbor_core::access::EntryDecision;
+use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::access::{AtClub, Club, Found, at_desk, facts, may_enter, rule, who};
+use crate::access::{AtClub, Club, Found, at_desk, facts, may_enter, read, rule, who};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::billing::debts;
+use crate::billing::desk::{HOLD, why_not};
+use crate::billing::{debts, payments};
 use crate::change::{self, Answer, audit, begin_change, event};
 use crate::documents;
 use crate::error::{Error, Problem, Result};
 use crate::people::{self, age, like};
+use crate::schedule::time;
 use crate::stock::{self, Shelf};
 
 /// A second scan this soon is the same visit.
@@ -29,7 +32,7 @@ const SAME_VISIT_SECONDS: i64 = 60;
 /// Something to do about the person at the desk.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct Todo {
-    /// `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`.
+    /// `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, or `clock` while the clock of the club is not certain.
     pub code: String,
     pub text: String,
     /// The note or the account it is about.
@@ -71,6 +74,12 @@ pub struct Payer {
     /// Set when the last payment asked of them was declined.
     pub declined_on: Option<NaiveDate>,
     pub declined_why: Option<String>,
+    /// Why the desk takes nothing from them for now. Empty when it may.
+    #[sqlx(default)]
+    pub hold: Option<String>,
+    #[serde(skip)]
+    #[sqlx(default)]
+    declined_how: Option<String>,
 }
 
 /// Something of the club they still have.
@@ -208,11 +217,11 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     let mut payers: Vec<Payer> = sqlx::query_as(
         "SELECT p.id AS person_id, own.id AS account_id, p.first_name || ' ' || p.last_name AS name, coalesce((SELECT sum(l.amount_minor) FROM billing.account a
              JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE a.person_id = p.id AND a.club_id = $2 AND a.currency = $3), 0)::bigint AS owes_minor,
-           w.id AS method_id, w.label AS method, t.on_day AS declined_on, t.why AS declined_why
+           w.id AS method_id, w.label AS method, t.on_day AS declined_on, t.code AS declined_why, t.how AS declined_how
          FROM people.person p LEFT JOIN billing.account own ON own.person_id = p.id AND own.club_id = $2 AND own.currency = $3
          LEFT JOIN LATERAL (SELECT pm.id, coalesce(pm.label, CASE pm.kind WHEN 'card' THEN 'the card on file' ELSE 'the bank account on file' END) AS label
            FROM billing.payment_method pm WHERE pm.account_id = own.id AND pm.is_default AND pm.ended_at IS NULL AND (pm.expires_on IS NULL OR pm.expires_on >= $4)) w ON true
-         LEFT JOIN LATERAL (SELECT x.* FROM (SELECT (y.created_at AT TIME ZONE $5)::date AS on_day, y.decline_text AS why, y.state FROM billing.payment y WHERE y.account_id = own.id
+         LEFT JOIN LATERAL (SELECT x.* FROM (SELECT platform.local(y.created_at, c.zone_moments, c.zone_offsets)::date AS on_day, y.decline_code AS code, y.how, y.state FROM billing.payment y JOIN platform.club c ON c.id = y.club_id WHERE y.account_id = own.id
            ORDER BY y.created_at DESC LIMIT 1) x WHERE x.state = 'declined') t ON true
          WHERE p.id IN (SELECT unnest(ids) FROM (SELECT desk.payers($1, $4) AS ids) x) ORDER BY (p.id = $1) DESC, p.id",
     )
@@ -220,7 +229,6 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     .bind(club.id)
     .bind(&club.currency)
     .bind(today)
-    .bind(&club.time_zone)
     .fetch_all(&mut *db)
     .await?;
 
@@ -230,16 +238,29 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
             (p.overdue_minor, p.overdue_since) = (l.minor, l.since);
         }
     }
+    let held = payments::news_waits(&mut *db, &accounts).await?;
+    for p in &mut payers {
+        if let Some(how) = &p.declined_how {
+            p.declined_why = Some(why_not(how, p.declined_why.as_deref()).into());
+        }
+        p.hold = p.account_id.filter(|a| held.contains(a)).map(|_| HOLD.into());
+    }
 
-    let todos = todos(&mut *db, person, club, today, &who.first_name, who.birth_date, &payers, &decision).await?;
+    let mut todos = todos(&mut *db, person, club, today, &who.first_name, who.birth_date, &payers, &decision).await?;
+    if facts.get(&person).is_some_and(|f| f.clock_unsure) {
+        let text = format!(
+            "Harbor is not certain of the clock at {}, so it refuses nobody because of a day, an hour or a late payment. Let people in as usual. If this is still here in an hour, tell whoever looks after Harbor.",
+            club.name
+        );
+        todos.insert(0, Todo { code: "clock".into(), text, about_id: None, amount_minor: None, currency: None });
+    }
     let month = today.with_day(1).unwrap_or(today);
     let (last_in, visits): (Option<DateTime<Utc>>, i64) = sqlx::query_as(
-        "SELECT max(happened_at) FILTER (WHERE happened_at < $4), count(DISTINCT (happened_at AT TIME ZONE $3)::date) FILTER (WHERE happened_at >= $2)
-         FROM access.entry e WHERE person_id = $1 AND club_id = $5 AND let_in AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)",
+        "SELECT max(happened_at) FILTER (WHERE happened_at < $3), count(DISTINCT platform.local(happened_at, c.zone_moments, c.zone_offsets)::date) FILTER (WHERE happened_at >= $2)
+         FROM access.entry e JOIN platform.club c ON c.id = e.club_id WHERE person_id = $1 AND club_id = $4 AND let_in AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)",
     )
     .bind(person)
     .bind(day_start(club, month))
-    .bind(&club.time_zone)
     .bind(now)
     .bind(club.id)
     .fetch_one(&mut *db)
@@ -257,14 +278,13 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         .fetch_all(&mut *db)
         .await?;
     let classes = sqlx::query_as(
-        "SELECT b.id AS booking_id, b.session_id, coalesce(s.title, o.name, a.name) AS name, sp.name AS space, to_char(s.starts_at AT TIME ZONE $3, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, b.state
-         FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.space sp ON sp.id = s.space_id
+        "SELECT b.id AS booking_id, b.session_id, coalesce(s.title, o.name, a.name) AS name, sp.name AS space, to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, b.state
+         FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN platform.club c ON c.id = s.club_id JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.space sp ON sp.id = s.space_id
          LEFT JOIN bookings.offering o ON o.id = s.offering_id WHERE b.person_id = $1 AND s.club_id = $2 AND s.state = 'published' AND b.state IN ('booked', 'waiting', 'attended')
-           AND s.starts_at >= $4 AND s.starts_at < $5 AND s.ends_at > $6 ORDER BY s.starts_at, b.id",
+           AND s.starts_at >= $3 AND s.starts_at < $4 AND s.ends_at > $5 ORDER BY s.starts_at, b.id",
     )
     .bind(person)
     .bind(club.id)
-    .bind(&club.time_zone)
     .bind(day_start(club, today))
     .bind(day_start(club, today.succ_opt().unwrap_or(today)))
     .bind(now)
@@ -294,10 +314,7 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
 
 /// The moment a day began at the club.
 pub fn day_start(club: &Club, day: NaiveDate) -> DateTime<Utc> {
-    let zone: chrono_tz::Tz = club.time_zone.parse().unwrap_or(chrono_tz::UTC);
-    // Where clocks skip midnight, the day starts at one.
-    let start = |hour| day.and_hms_opt(hour, 0, 0).and_then(|t| t.and_local_timezone(zone).earliest());
-    start(0).or_else(|| start(1)).map_or_else(Utc::now, |t| t.with_timezone(&Utc))
+    time::moment(Zone::of_club(&club.time_zone), day.and_time(NaiveTime::MIN))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -366,6 +383,12 @@ pub struct Scan {
     pub point_id: Option<Uuid>,
     /// What the scanner typed.
     pub text: String,
+    /// The same was read here a moment ago and nobody was found, so it is the whole number.
+    #[serde(default)]
+    pub again: bool,
+    /// Somebody typed the number, and no scanner read it. When nobody has it, nothing is written down.
+    #[serde(default)]
+    pub by_hand: bool,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -379,7 +402,8 @@ pub struct ScanAnswer {
     pub entry: Option<EntryRow>,
     /// They were already scanned a moment ago, so nothing new was written.
     pub again: bool,
-    /// For `unknown`: what to say.
+    /// For `unknown`: what to say. The reason in `entry` is `not_read` when the card has to be scanned again, and `unknown` when
+    /// it was read whole and is nobody's.
     pub words: Option<String>,
 }
 
@@ -473,8 +497,18 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let tx = &mut change.tx;
     let (club, now, actor) = (Club::read(tx, body.club_id).await?, Utc::now(), caller.actor());
     point_at(tx, body.point_id, club.id).await?;
-    let mut answer = match who(tx, text, club.id, now).await? {
-        Some(Found::Person(person, how)) => {
+    // The barcode of an item is looked for first where nobody has the number, so that it is not taken for a part of a card.
+    let item = match who(tx, text, club.id, now).await? {
+        None => stock::by_barcode(tx, text, club.id).await?,
+        Some(_) => None,
+    };
+    let found = match item {
+        Some(item) => Err(item),
+        None => Ok(read(tx, text, club.id, now, body.again || body.by_hand).await?),
+    };
+    let mut answer = match found {
+        Err(item) => ScanAnswer { item: Some(item), ..empty("item") },
+        Ok(Found::Person(person, how)) => {
             hold(tx, person).await?;
             let mut card = card(tx, person, &club, now).await?;
             let recent: Option<(Uuid, DateTime<Utc>)> = sqlx::query_as(
@@ -508,21 +542,36 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             }
             ScanAnswer { card: Some(card), entry: Some(entry), again, ..empty("person") }
         }
-        Some(Found::Guest(id)) => {
+        Ok(Found::Guest(id)) => {
             let guest = guest(tx, id).await?;
             match guest {
                 Some(g) if g.club_id == club.id => ScanAnswer { guest: Some(g), ..empty("guest") },
-                _ => ScanAnswer { words: Some("This guest pass is not for this club.".into()), ..empty("unknown") },
+                _ => {
+                    let decision = EntryDecision::no("other_club", "This guest pass is not for this club.");
+                    let new = NewEntry {
+                        club: club.id,
+                        point: body.point_id,
+                        person: None,
+                        guest: None,
+                        let_in: false,
+                        how: "guest",
+                        decision: &decision,
+                        overruled: false,
+                        note: None,
+                    };
+                    ScanAnswer { entry: Some(record(tx, &actor, new).await?), words: Some(decision.words), ..empty("unknown") }
+                }
             }
         }
-        Some(Found::No(person, decision)) => {
+        Ok(Found::No(None, decision)) if body.by_hand => ScanAnswer { words: Some(decision.words), ..empty("unknown") },
+        Ok(Found::No(person, decision)) => {
             let new = NewEntry {
                 club: club.id,
                 point: body.point_id,
                 person,
                 guest: None,
                 let_in: false,
-                how: if person.is_some() { "card" } else { "code" },
+                how: if person.is_none() && harbor_core::access::is_code(text) { "code" } else { "card" },
                 decision: &decision,
                 overruled: false,
                 note: None,
@@ -541,10 +590,6 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
                 ..empty("unknown")
             }
         }
-        None => match stock::by_barcode(tx, text, club.id).await? {
-            Some(item) => ScanAnswer { item: Some(item), ..empty("item") },
-            None => ScanAnswer { words: Some("Nothing matches that code.".into()), ..empty("unknown") },
-        },
     };
     if let Some(card) = answer.card.as_mut() {
         card.todos.sort_by_key(|t| ["note", "sign", "owes", "pay_expired"].iter().position(|c| *c == t.code).unwrap_or(9));
@@ -709,6 +754,8 @@ pub struct EntryFilter {
     pub person_id: Option<Uuid>,
     /// Only those let in, or only those refused.
     pub let_in: Option<bool>,
+    /// Only those with this reason, such as `not_read`.
+    pub reason: Option<String>,
     /// The id of the last entry you have, for more.
     pub after: Option<Uuid>,
     pub limit: Option<i64>,
@@ -738,6 +785,7 @@ pub async fn entries(State(app): State<App>, caller: Caller, Query(q): Query<Ent
     let mut entries: Vec<EntryRow> = sqlx::query_as(crate::db::fixed(format!(
         "{ENTRY} WHERE ($1::uuid IS NULL OR e.club_id = $1) AND ($2::uuid IS NULL OR e.person_id = $2) AND ($3::boolean IS NULL OR e.let_in = $3)
            AND ($4::uuid IS NULL OR (e.happened_at, e.id) < (SELECT happened_at, id FROM access.entry WHERE id = $4)) AND ($5::uuid[] IS NULL OR e.club_id = ANY($5))
+           AND ($7::text IS NULL OR e.reason = $7)
          ORDER BY e.happened_at DESC, e.id DESC LIMIT $6"
     )))
     .bind(q.club_id)
@@ -746,6 +794,7 @@ pub async fn entries(State(app): State<App>, caller: Caller, Query(q): Query<Ent
     .bind(q.after)
     .bind(&clubs)
     .bind(limit + 1)
+    .bind(&q.reason)
     .fetch_all(&mut *db)
     .await?;
     let next = (entries.len() as i64 > limit).then(|| entries[limit as usize - 1].id);
@@ -762,6 +811,59 @@ pub async fn entries(State(app): State<App>, caller: Caller, Query(q): Query<Ent
         }
     };
     Ok(Json(EntryPage { entries, next, in_today }))
+}
+
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct Reading {
+    pub club_id: Uuid,
+    pub club: String,
+    /// The desk or the door. Empty for entries that name none.
+    pub point_id: Option<Uuid>,
+    pub point: Option<String>,
+    /// Everything that was scanned there.
+    pub scans: i64,
+    /// Scans that were not read completely.
+    pub not_read: i64,
+    /// Cards that were read whole and are nobody's.
+    pub nobodys: i64,
+    /// When a scan was not read the last time.
+    pub last_not_read: Option<DateTime<Utc>>,
+    /// The clock the club goes by.
+    pub time_zone: String,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ReadingFilter {
+    pub club_id: Option<Uuid>,
+    /// How many days back. 7 when left out, and 31 at most.
+    pub days: Option<i32>,
+}
+
+/// How well cards are read at each desk and door, the worst first.
+#[utoipa::path(get, path = "/v1/desk/readings", operation_id = "listReadings", tag = "Front desk", params(ReadingFilter), responses((status = 200, body = Vec<Reading>)))]
+pub async fn readings(State(app): State<App>, caller: Caller, Query(q): Query<ReadingFilter>) -> Result<Json<Vec<Reading>>> {
+    let clubs = caller.clubs("desk.use")?;
+    if let Some(id) = q.club_id {
+        caller.need_at("desk.use", id)?;
+    }
+    Ok(Json(
+        sqlx::query_as(
+            "SELECT s.club_id, c.name AS club, s.point_id, p.name AS point, s.scans, s.not_read, s.nobodys, s.last_not_read, c.time_zone FROM (
+               SELECT e.club_id, e.point_id, count(*) AS scans, count(*) FILTER (WHERE e.reason = 'not_read') AS not_read,
+                 count(*) FILTER (WHERE e.reason = 'unknown') AS nobodys, max(e.happened_at) FILTER (WHERE e.reason = 'not_read') AS last_not_read
+               FROM access.entry e WHERE e.how IN ('card', 'code') AND e.happened_at > now() - make_interval(days => $1)
+                 AND ($2::uuid IS NULL OR e.club_id = $2) AND ($3::uuid[] IS NULL OR e.club_id = ANY($3))
+               GROUP BY e.club_id, e.point_id) s
+             JOIN platform.club c ON c.id = s.club_id LEFT JOIN access.point p ON p.id = s.point_id
+             ORDER BY s.not_read::float8 / s.scans DESC, s.scans DESC, c.name, p.name LIMIT 200",
+        )
+        .bind(q.days.unwrap_or(7).clamp(1, 31))
+        .bind(q.club_id)
+        .bind(&clubs)
+        .fetch_all(&app.pool)
+        .await?,
+    ))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -803,6 +905,9 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
     let overruled = body.let_in && !decision.allowed;
     if overruled && decision.reason == "blocked" {
         return Err(Error::conflict(format!("{} Whoever may change members can lift it on their page.", decision.words)));
+    }
+    if overruled {
+        caller.may_except(body.club_id)?;
     }
     if overruled && note.is_none() {
         return Err(Error::invalid("note", format!("{} Give a reason for letting them in.", decision.words)));

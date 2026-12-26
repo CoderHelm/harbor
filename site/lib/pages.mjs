@@ -36,21 +36,22 @@ export const WAITING = [];
 const listed = AREAS.flatMap((a) => a.sections.map((s) => ({ ...s, area: a.name })));
 /** Files that a page is named for already, and the ones the API reference is made of. */
 const named = new Set([...listed.flatMap((s) => [...s.pages, ...(s.guides ?? [])].map((p) => p.file)), API.file, ...API.pages.map((p) => p.file)]);
-function found({ folder, waits }) {
+function found({ folder, waits, takes, numbered }) {
   if (!folder || !existsSync(join(ROOT, folder))) return [];
   if (waits) {
     const missing = readdirSync(join(ROOT, folder)).filter((f) => f.endsWith(".md")).flatMap((f) => gaps(`${folder}/${f}`, read(`${folder}/${f}`).body));
-    if (missing.length) { WAITING.push({ folder, missing }); return []; }
+    if (missing.length) { if (!WAITING.some((w) => w.folder === folder)) WAITING.push({ folder, missing }); return []; }
   }
-  return readdirSync(join(ROOT, folder)).filter((f) => f.endsWith(".md") && !named.has(`${folder}/${f}`)).map((f) => {
+  const place = (f) => takes?.findIndex((t) => (t.test ? t.test(f) : `${t}.md` === f)) ?? 0;
+  return readdirSync(join(ROOT, folder)).filter((f) => f.endsWith(".md") && !named.has(`${folder}/${f}`) && place(f) >= 0).map((f) => {
     const file = `${folder}/${f}`, { meta, body } = read(file), stem = basename(f, ".md"), home = /^(readme|index)$/i.test(stem);
     const heading = body.match(/^# (.+)$/m)?.[1];
     if (!heading) throw new Error(`${file} needs a "# Heading"`);
-    const name = words(meta.menu ?? meta.title ?? heading).replace(/^\d+\. /, "");
+    const name = words(meta.menu ?? meta.title ?? heading).replace(numbered ? "" : /^\d+\. /, "");
     const first = body.split(/^# .+$/m)[1].split(/\n{2,}/).map((p) => p.trim()).find((p) => /^[\p{L}*[`"]/u.test(p) && !/^!\[/.test(p));
     const about = words(meta.description ?? first ?? name);
-    return { file, name, about: about.length > 170 ? about.slice(0, about.indexOf(". ") + 1 || 170) : about, slug: `${basename(folder)}${home ? "" : `/${slug(stem.replace(/^\d+[-_. ]*/, ""))}`}`, order: home ? -1 : Number(meta.order ?? stem.match(/^\d+/)?.[0] ?? 1e3) };
-  }).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+    return { file, name, about: about.length > 170 ? about.slice(0, about.indexOf(". ") + 1 || 170) : about, slug: `${basename(folder)}${home ? "" : `/${slug(stem.replace(/^\d+[-_. ]*/, ""))}`}`, order: home ? -1 : Number(meta.order ?? stem.match(/^\d+/)?.[0] ?? 1e3), place: place(f) };
+  }).sort((a, b) => a.place - b.place || a.order - b.order || a.name.localeCompare(b.name));
 }
 
 /**
@@ -83,6 +84,11 @@ export const PAGES = SECTIONS.flatMap((s) => s.pages.map((p) => {
 }));
 const twice = PAGES.find((p, n) => PAGES.findIndex((q) => q.path === p.path) !== n);
 if (twice) throw new Error(`${twice.file} has the same address as another page: ${twice.path}`);
+
+for (const folder of new Set(listed.filter((s) => s.takes && !WAITING.some((w) => w.folder === s.folder)).map((s) => s.folder))) {
+  const lost = readdirSync(join(ROOT, folder)).find((f) => f.endsWith(".md") && !PAGES.some((p) => p.file === `${folder}/${f}`));
+  if (lost) throw new Error(`${folder}/${lost} is in no menu. Name it under takes in site/config.mjs`);
+}
 
 /** The page that shows a part of a file, for a link to that part. `docs/api.md#bookings` is the resource of that name. */
 export function partAt(file, hash) {

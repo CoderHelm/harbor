@@ -25,7 +25,7 @@ pub const HELD: &[Held] = &[
         ))
         .them("label last_four proof_found new_details")
         .secret("token_ref payer_ref same_account")
-        .plain("provider kind merchant_account proof finished finished_cause"),
+        .plain("provider kind merchant_account proof finished finished_cause works_at"),
     held("billing.agreement", "What a payer agreed to when a card was stored, and from which address", Money)
         .of(ACCOUNT)
         .end(End::Books(&[("came_from", "NULL"), ("browser", "NULL")], &[]))
@@ -95,13 +95,22 @@ pub const HELD: &[Held] = &[
         .them("number description")
         .keeps("number description"),
     held("billing.old_payment", "Payments from the system before", Money)
-        .of(ACCOUNT)
+        .of("account_id IN (SELECT id FROM billing.account WHERE person_id = ANY($1))
+              OR account_id IS NULL AND id IN (SELECT f.old_payment_id FROM billing.old_payment_fits f JOIN billing.account a ON a.id = f.account_id WHERE a.person_id = ANY($1))")
         .end(End::Books(&[("method_was", "NULL"), ("decided_why", "NULL")], &[("payment_ref", "NULL")]))
         .them("method_was dispute")
         .free("decided_why")
         .staff("decided_by")
         .secret("payment_ref")
         .plain("kind cause result provider merchant_account heard_by"),
+    held("billing.old_payment_fits", "At which clubs such a payment could be theirs", Money).of(ACCOUNT).end(End::Books(&[], &[])),
+    held("billing.owing", "What they owe at a club, kept ready for lists", Money)
+        .of("person_id = ANY($1)")
+        .end(End::Books(&[("payer", "'erased person'")], &[]))
+        .them("payer"),
+    held("billing.unpaid", "Since when they owe, and why, kept ready for lists", Money).of("person_id = ANY($1)").goes().plain("why"),
+    held("billing.unread", "Payments that failed and were not looked at yet", Money).of(PAYMENT).end(End::Books(&[], &[])),
+    held("billing.not_banked", "Payments that no deposit or payout has brought yet", Money).of(PAYMENT).end(End::Books(&[], &[])),
     held("billing.debt_case", "A debt that is followed", Money).of(ACCOUNT).end(End::Books(&[("promise_note", "NULL")], &[])).free("promise_note").plain("state"),
     held("billing.debt_step_done", "What was done about a debt", Money)
         .of("case_id IN (SELECT c.id FROM billing.debt_case c JOIN billing.account a ON a.id = c.account_id WHERE a.person_id = ANY($1))")
@@ -165,6 +174,9 @@ pub const HELD: &[Held] = &[
     held("billing.invoice_counter", "The last number of a bill", Club).plain("kind"),
     held("billing.ledger_account", "The accounts of the ledger", Club).plain("code name kind"),
     held("billing.pages_stopped", "Until when no page to pay on is opened", Club),
+    held("billing.owing_rules", "When what is owed at a club is worked out again", Club),
+    held("billing.payout_usual", "How long payouts take", Club),
+    held("billing.provider_look", "How far the list of news of a provider was read", Club).secret("key_name").plain("provider failure"),
     held("billing.payout", "Payouts of the provider", Club).secret("provider_ref"),
     held("billing.proof_run", "A look at stored cards", Club).staff("started_by").plain("state failure"),
     held("billing.provider_account", "The club's account at a payment provider", Club).secret("key_name pretend_key").plain("provider name kinds settings state"),

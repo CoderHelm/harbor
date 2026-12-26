@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import api, { ask, once, type Schemas } from "../../api";
+import api, { ask, type Schemas } from "../../api";
 import { age, date } from "../../format";
 import { useMay } from "../../session";
 import { Button, Choose, DateField, Empty, Failed, Field, Loading, Menu, PersonField, Section, type Someone, stateWord, TextButton, Tick, toast } from "../../ui";
@@ -17,7 +17,7 @@ const can = (all: string[]) => (all.length ? list.format(all.map((r) => (rights[
 
 /** Who somebody lives with, and who may do what for whom. */
 export function Household({ person, name }: { person: string; name: string }) {
-  const q = useFamily(person), writes = useMay("people.write");
+  const q = useFamily(person), writes = useMay("people.write"), companies = useMay("memberships.write", "billing.read");
   const [doing, setDoing] = useState<"start" | "tie">();
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={6} />;
@@ -30,7 +30,7 @@ export function Household({ person, name }: { person: string; name: string }) {
         {f.ties.length ? <table className="log headed few"><thead><tr><th scope="col">Person</th><th scope="col">May</th><th scope="col"><span className="hidden">Change</span></th></tr></thead><tbody>{f.ties.map((t) => <TieRow key={t.id} tie={t} name={name} />)}</tbody></table>
           : <p className="quiet">Nobody may book, pay or sign for {name}, and {name} may not for anyone.</p>}
       </Section>
-      {f.companies.length > 0 && <Section title="Works at"><ul className="plain-rows">{f.companies.map((c) => <li key={c.company_id}><Link className="link" to={`/companies/${c.company_id}`}>{c.company}</Link>{c.number && <small>Number {c.number}</small>}</li>)}</ul></Section>}
+      {f.companies.length > 0 && <Section title="Works at"><ul className="plain-rows">{f.companies.map((c) => <li key={c.company_id}>{companies ? <Link className="link" to={`/companies/${c.company_id}`}>{c.company}</Link> : c.company}{c.number && <small>Number {c.number}</small>}</li>)}</ul></Section>}
       {f.merged.length > 0 && <Section title="Other records of this person"><ul className="plain-rows">{f.merged.map((m) => <li key={m.id}>{m.name}<small>Made one on {date(m.at.slice(0, 10))} by {m.by}. {m.reason}</small></li>)}</ul></Section>}
       {doing === "start" && <Start person={person} name={name} onClose={() => setDoing(undefined)} />}
       {doing === "tie" && <NewTie person={person} name={name} family={f} onClose={() => setDoing(undefined)} />}
@@ -68,10 +68,10 @@ function Living({ home, place: p, own }: { home: Home; place: HomePerson; own: b
     }
     setBusy(false);
   };
-  const setRole = (at: { id: string; version: number }, role: string) => ask(api.PATCH("/v1/household-people/{id}", { params: seen(at.id, at.version), headers: once(), body: { role } }));
+  const setRole = (at: { id: string; version: number }, role: string) => ask(api.PATCH("/v1/household-people/{id}", { params: seen(at.id, at.version), body: { role } }));
   const change = (role: string) => run(() => setRole(p, role), `${p.name}: ${roles[role]!.toLowerCase()}.`, p.role === "primary" || role === "primary" ? undefined : (now) => setRole(now.people.find((x) => x.id === p.id)!, p.role));
-  const out = () => run(() => ask(api.POST("/v1/household-people/{id}/leave", { params: seen(p.id, p.version), headers: once() })), `${p.name} left ${home.name}.`,
-    p.role === "primary" ? undefined : (now) => ask(api.POST("/v1/households/{id}/people", { params: seen(home.id, now.version), headers: once(), body: { person_id: p.person_id, role: p.role } })));
+  const out = () => run(() => ask(api.POST("/v1/household-people/{id}/leave", { params: seen(p.id, p.version) })), `${p.name} left ${home.name}.`,
+    p.role === "primary" ? undefined : (now) => ask(api.POST("/v1/households/{id}/people", { params: seen(home.id, now.version), body: { person_id: p.person_id, role: p.role } })));
   return (
     <tr aria-busy={busy}>
       <th scope="row">{own ? p.name : <Link className="link" to={`/members/${p.person_id}`}>{p.name}</Link>}{p.birth_date && age(p.birth_date) < 18 && <small>{age(p.birth_date)} years old</small>}</th>

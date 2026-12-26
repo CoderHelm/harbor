@@ -1,7 +1,7 @@
 ---
 description: See every change that is planned, and undo one before its day.
 order: 50
-who: Any role that can change memberships, such as Member services or Club manager
+who: Any role that can change memberships, such as Member services or Club manager. Front desk can undo a freeze
 also: revert take back mistake planned upcoming scheduled coming changes
 ---
 
@@ -11,9 +11,9 @@ A planned change takes effect by itself on its day. Until then you can undo it, 
 
 **For one member:** open the person. What is ahead stands with the membership. Press **Undo** beside it.
 
-**For everybody:** open **Members**, **Coming changes**. It lists what is planned by day, with who planned it and why. Choose a kind at the top to see only freezes, or only price changes.
+**For everybody:** open **Members**, **Scheduled changes**. It lists what is planned by day, with who planned it and why. Choose a kind at the top to see only freezes, or only price changes.
 
-![Coming changes: two freezes and two changes of plan, each with its day](../images/coming-light.webp)
+![Scheduled changes: two freezes and two changes of plan, each with its day](../images/coming-wide-light.webp)
 
 If a line says **Will not happen**, something changed since it was planned. The reason stands beside it.
 

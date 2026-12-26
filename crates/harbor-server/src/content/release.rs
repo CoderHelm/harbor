@@ -418,8 +418,8 @@ pub struct Between {
 #[schema(as = ContentComing)]
 pub struct Coming {
     pub on: NaiveDate,
-    /// `starts` or `goes` for a published version, `ends` for the last day of a price, an offer or
-    /// news, and `planned` for a release that is not published yet.
+    /// `starts` or `goes` for a published version, `ends` for the last day of a price or
+    /// an offer, and `planned` for a release that is not published yet.
     pub what: String,
     /// The record, or the release when it is planned.
     pub id: Uuid,

@@ -17,7 +17,7 @@ The person is written down, has a plan, and stands at the desk with what is stil
 5. Choose the plan and the first day. What this club sells most stands first, and the search finds the others. The first bill stands below, line by line: the days, the tax and the sum.
 6. Press **Start the membership**.
 
-The card of the person opens. The blue button on it is what comes next, such as **Sign here** for the waiver. Nothing is charged at that moment. The first bill goes out with the next billing run. Press **Take a photo** while they are there.
+The card of the person opens. The first button on it is what comes next, such as **Sign here** for the waiver. Nothing is charged at that moment. The first bill goes out with the next billing run. Press **Take a photo** while they are there.
 
 ## What can go wrong
 

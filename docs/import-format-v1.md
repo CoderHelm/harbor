@@ -149,7 +149,7 @@ Each membership and who pays for it. Who it covers is in the next file.
 | `starts_on` | Yes | First day | Date, `YYYY-MM-DD` |
 | `ends_on` |  | Last day. Needed when it has ended | Date, `YYYY-MM-DD` |
 | `commitment_ends_on` |  | Last day of the commitment | Date, `YYYY-MM-DD` |
-| `billed_through` |  | Last day already billed | Date, `YYYY-MM-DD` |
+| `billed_through` |  | Last day already billed. A membership that began before today needs it at a club Harbor bills. When nothing was billed yet, the day before it began | Date, `YYYY-MM-DD` |
 | `amount` | Yes | Price each billing period before tax, such as `129.00` | Amount |
 | `currency` | Yes | Currency of the amount | Three letters, such as `USD` |
 | `payment_method_id` |  | The `id` in `payment_methods.csv` it is charged to. Leave it empty when the payer's default is used | Text, up to 200 characters |
@@ -189,7 +189,7 @@ References held by your payment provider. **Never a card or bank account number.
 | `payer_person_id` | Yes | Who pays with it | An `id` in `people.csv` |
 | `club_id` | Yes | The club it is used at | An `id` in `clubs.csv` |
 | `provider` | Yes | The payment provider | Text, up to 100 characters |
-| `token_ref` | Yes | The provider's reference for the stored method | Text, up to 300 characters |
+| `token_ref` | Yes | The provider's reference for the stored method. One payer can have the same one at several clubs that collect in the same account | Text, up to 300 characters |
 | `payer_ref` |  | The provider's reference for the payer | Text, up to 300 characters |
 | `kind` | Yes | What it is | One of `card`, `bank` |
 | `label` |  | What the member sees, such as `Visa ending 4242` | Text, up to 100 characters |

@@ -7,24 +7,12 @@ use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{Limits, Staff};
+use super::{Limits, ROLES, Staff};
 use crate::app::{App, Work};
-use crate::auth::{self, PERMISSIONS};
+use crate::auth;
 use crate::error::Result;
 use crate::files::{Files, KINDS};
 use crate::{db, demo};
-
-/// Who a visitor is at first. The others come with the invented clubs.
-const FIRST: (&str, &str) = ("Grace Lin", "grace.lin@tidewater.example.com");
-/// The role of the first. Some of what it can do is only for looking at in a demo.
-const ROLE: (&str, &str) = ("General manager", "Runs all clubs. In the demo, users, roles, sign-in, keys and updates can be seen and not changed.");
-/// Whom a visitor can be, and what they do. Each is offered when their role can do something different.
-const STAFF: &[(&str, &str)] = &[
-    (FIRST.1, "General manager"),
-    ("maya.lund@tidewater.example.com", "Club manager"),
-    ("jo.ek@tidewater.example.com", "Front desk"),
-    ("priya.santoro@tidewater.example.com", "Coach"),
-];
 
 /// Kept as they are in every copy. The program in front refuses to change them, and this holds if it is ever mistaken.
 const CLOSED: &str = "
@@ -187,26 +175,15 @@ async fn fill(main: &App, pool: &PgPool, files: Files, limits: &Limits) -> Resul
     Ok(staff)
 }
 
-/// The invented staff worth offering: the first, and each whose role lets them do something else.
+/// Everybody a visitor can be. The first runs everything, and the others come with the invented clubs.
 async fn staff(app: &App) -> Result<Vec<Staff>> {
     let mut db = app.pool.acquire().await?;
-    let first = auth::ensure_staff(&mut db, FIRST.1, FIRST.0).await?;
-    sqlx::query("WITH r AS (INSERT INTO platform.role (name, about, permissions) VALUES ($2, $3, $4) RETURNING id) INSERT INTO platform.role_grant (staff_user_id, role_id) SELECT $1, id FROM r")
-        .bind(first)
-        .bind(ROLE.0)
-        .bind(ROLE.1)
-        .bind(PERMISSIONS)
-        .execute(&mut *db)
-        .await?;
+    let first = auth::ensure_staff(&mut db, ROLES[0].1, "Grace Lin").await?;
+    auth::first_administrator(&mut db, first).await?;
     let mut out = Vec::new();
-    let mut seen = Vec::new();
-    for (email, job) in STAFF {
+    for (role, email) in ROLES {
         let (id, name): (Uuid, String) = sqlx::query_as("SELECT id, name FROM platform.staff_user WHERE email = $1").bind(email).fetch_one(&mut *db).await?;
-        let may = auth::access_of(&mut db, id, None).await?.list();
-        if !seen.contains(&may) {
-            seen.push(may);
-            out.push(Staff { id, name, job: (*job).into() });
-        }
+        out.push(Staff { id, name, role: (*role).into() });
     }
     Ok(out)
 }

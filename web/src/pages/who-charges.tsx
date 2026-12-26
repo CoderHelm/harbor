@@ -4,11 +4,12 @@ import api, { ask } from "../api";
 import { useClub } from "../club";
 import { many, money } from "../format";
 import { useMay } from "../session";
+import { Largest } from "./billing/nobody";
 import "./moving-payments.css";
 
 /** One line for each club whose members Harbor does not charge yet. Without it, a month that looks calm could be one nobody was billed for. */
 export function WhoCharges() {
-  const { clubs, id } = useClub(), enabled = useMay("billing.read", "people.read");
+  const { clubs, id } = useClub(), enabled = useMay("billing.read");
   const nobody = useQuery({ queryKey: ["nobody-charges"], enabled, queryFn: () => ask(api.GET("/v1/billing/nobody-charges")), staleTime: 60_000 });
   const q = useQuery({ queryKey: ["run-by"], enabled, queryFn: () => ask(api.GET("/v1/run-by")), staleTime: 60_000 });
   const at = (club: string) => !id || club === id;
@@ -18,19 +19,19 @@ export function WhoCharges() {
   const move = (club: string) => (q.data ?? []).find((r) => r.club_id === club && r.move_id)?.move_id;
   return (
     <div role="status">
-      {silent.map((n) => (
+      <Largest clubs={silent} size={(n) => n.memberships} each={(n) => (
         <p key={n.club_id} className="who-charges">
           <strong>{n.why === "nobody_said" ? `Nobody has said who charges at ${n.club}.` : `Nobody has confirmed that the other system stopped at ${n.club}.`}</strong>{" "}
           Harbor does not charge {many(n.memberships, "membership")} there, worth {money(n.monthly_minor, n.currency)} a month.{" "}
           <Link to={move(n.club_id) ? `/move/club/${move(n.club_id)}` : "/move"}>{move(n.club_id) ? "Go to the move" : "Say who charges"}</Link>
         </p>
-      ))}
-      {there.map((r) => (
+      )} />
+      <Largest clubs={there} each={(r) => (
         <p key={r.club_id} className="who-charges">
           The other system still charges the members of {name(r.club_id)}, and Harbor charges none of them.{" "}
           <Link to={r.move_id ? `/move/club/${r.move_id}` : "/move"}>{r.move_id ? "Go to the move" : "Start the move"}</Link>
         </p>
-      ))}
+      )} />
     </div>
   );
 }

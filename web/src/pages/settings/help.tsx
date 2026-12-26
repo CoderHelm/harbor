@@ -1,6 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import api, { ask, once, type Schemas, sure } from "../../api";
+import api, { ask, type Schemas, sure } from "../../api";
+import { useKept } from "../../kept";
 import { moment } from "../../format";
 import { Button, Choose, Facts, Failed, Loading, Page, toast } from "../../ui";
 
@@ -10,8 +11,8 @@ export function Help() {
   const help = useQuery({ queryKey: ["help"], queryFn: () => ask(api.GET("/v1/help")) });
   const [hours, setHours] = useState("4");
   const done = (words: string) => (now: Schemas["HostedHelp"]) => { client.setQueryData(["help"], now); client.invalidateQueries({ queryKey: ["audit"] }); toast(words); };
-  const allow = useMutation({ mutationFn: () => { const headers = once(); return sure(() => api.POST("/v1/help", { headers, body: { hours: Number(hours) } })); }, onSuccess: done("Support is let in.") });
-  const end = useMutation({ mutationFn: () => { const headers = once(); return sure(() => api.DELETE("/v1/help", { headers })); }, onSuccess: done("Support is out.") });
+  const allow = useKept((_: void, key) => sure(() => api.POST("/v1/help", { headers: key, body: { hours: Number(hours) } })), done("Support is let in."));
+  const end = useKept((_: void, key) => sure(() => api.DELETE("/v1/help", { headers: key })), done("Support is out."));
   const content = () => {
     if (help.error) return <Failed error={help.error} again={() => help.refetch()} />;
     if (!help.data) return <Loading rows={2} />;

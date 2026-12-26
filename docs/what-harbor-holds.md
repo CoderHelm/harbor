@@ -11,6 +11,9 @@ To know who a member is and to reach them.
 | What | Table | When the person is erased |
 | --- | --- | --- |
 | Name, birth date, kind of member and home club | `people.person` | Its id stays, for the books that point at it. Everything else goes |
+| What the list of members is searched by, made from the rest | `people.listed` | Deleted |
+| Whose row in that list is made again when a change is saved | `people.touched` | Deleted |
+| Whose row in that list could not be made and is made later | `people.list_later` | Deleted |
 | Email addresses, phone numbers and postal addresses | `people.person_contact` | Deleted |
 | The photo the front desk sees | `people.person_photo` | Deleted |
 | Their number in another system | `people.person_external_ref` | Deleted |
@@ -77,6 +80,11 @@ To bill, to take payments and to keep the books.
 | What was owed when they came from another system | `billing.opening_balance` | Stays for the books. It has numbers, days and codes only |
 | Bills from the system before | `billing.old_invoice` | Stays for the books. Names go when the club's years are over. Kept until then: `number`, `description` |
 | Payments from the system before | `billing.old_payment` | Stays for the books. What they do not need goes at once, names go when the club's years are over |
+| At which clubs such a payment could be theirs | `billing.old_payment_fits` | Stays for the books. It has numbers, days and codes only |
+| What they owe at a club, kept ready for lists | `billing.owing` | Stays for the books. What was written in words goes at once |
+| Since when they owe, and why, kept ready for lists | `billing.unpaid` | Deleted |
+| Payments that failed and were not looked at yet | `billing.unread` | Stays for the books. It has numbers, days and codes only |
+| Payments that no deposit or payout has brought yet | `billing.not_banked` | Stays for the books. It has numbers, days and codes only |
 | A debt that is followed | `billing.debt_case` | Stays for the books. What was written in words goes at once |
 | What was done about a debt | `billing.debt_step_done` | Stays for the books. It has numbers, days and codes only |
 | Debts let go, and why | `billing.write_off` | Stays for the books. What was written in words goes at once |
@@ -202,6 +210,7 @@ To answer requests about personal data and to show that it was done.
 | What | Table | When the person is erased |
 | --- | --- | --- |
 | Copies of data that were asked for | `platform.export` | Deleted |
+| Whose copy it was | `platform.export_person` | Deleted |
 | Who was erased and when, by id | `privacy.erasure` | Stays. It shows that it was done, and holds an id and no name |
 | What staff do in other systems for it | `privacy.elsewhere` | Stays. It names the other system, and until it is done how that system calls the person |
 | Prints of old numbers, email addresses, phone numbers and names, to stop an import that brings a person back | `privacy.print` | Stays. Without it an old system brings the person back unseen. It goes after the time the club sets |
@@ -260,7 +269,8 @@ These name people who are not members. Erasing a member leaves them alone.
 | Imports, with numbers and a sample of the first rows for a week | `platform.import_batch` | sketch, preview |
 | Moves from another system | `platform.move` | lead |
 | Who works the desk after a switch | `platform.move_staff` | name, email |
-| Staff who can sign in | `platform.staff_user` | email, name, invited_to, problem |
+| Staff who can sign in | `platform.staff_user` | email, name, number, invited_to, problem |
+| When the emergency account was used | `platform.emergency_use` | by_name |
 | How a member of staff signs in | `platform.staff_identity` | issuer, subject, email, groups |
 | Where staff are signed in | `platform.staff_session` | device |
 | Directories staff sign in with | `platform.sign_in_provider` | trial |

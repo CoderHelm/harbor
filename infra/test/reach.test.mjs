@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build, whole } from "../build.mjs";
 import { reachable, worlds } from "../lib/reach.mjs";
-import { where } from "./where.mjs";
+import { where } from "../lib/where.mjs";
 
 const release = { version: "v1.2.3", program: "a".repeat(64) };
 const [short, long] = [build(release), whole(release)];

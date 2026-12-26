@@ -48,7 +48,7 @@ Kept in the schema `members`. See [developers](11-developers.md).
 | Table | One row is | |
 | --- | --- | --- |
 | `plan` | A membership plan and its terms | built |
-| `kind` | A kind of record, such as a plan, a price or a page, with its fields. A new kind is a row and needs no new screen | built |
+| `kind` | A kind of record, such as a plan, a price or a form, with its fields. A new kind is a row and needs no new screen | built |
 | `item` | One record of a kind, for life | built |
 | `draft` | What is being written about a record. At most one, with everybody who wrote part of it | built |
 | `approval` | A second person's answer, with a copy of exactly what they looked at | built |
@@ -56,8 +56,9 @@ Kept in the schema `members`. See [developers](11-developers.md).
 | `called_off`, `due` | A version stopped before its day, and a version whose day has not come at a club | built |
 | `release` | Drafts that go out together | built |
 | `image` | An image, what it shows, and its web sizes | built |
+| `website_record` | Pages and news from before, each with its draft and its versions. Harbor only keeps them, and no screen shows them | built |
 
-The kinds that come with Harbor are plans, session packs, services, fees, retail items, prices, offers, entitlements, freeze, cancellation, unpaid balance and booking policies, account mappings, club details, pages and news. Four more, for documents, forms, who signs what and messages, are marked as ended: what was written stays to be read, and nothing is added. [Content](15-content.md) says how they are changed.
+The kinds that come with Harbor are plans, session packs, services, fees, retail items, prices, offers, entitlements, freeze, cancellation, unpaid balance and booking policies, account mappings and club details. Four more, for documents, forms, who signs what and messages, are marked as ended: what was written stays to be read, and nothing is added. [Content](15-content.md) says how they are changed.
 
 A plan has the same id in `item` and in `plan`. `plan` is the copy that memberships, imports and exports read. Publishing a plan writes it, and an import that writes it adds a version.
 
@@ -101,10 +102,10 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `run`, `run_item`, `comparison` | A monthly run, one payer in it, and a run held against another system's file | built |
 | `installment_plan`, `installment`, `gift_card`, `gift_card_move` | Ways of paying over time and ahead | built |
 | `debt_step`, `debt_case`, `debt_step_done`, `write_off` | A club's steps, an unpaid balance, each step taken, and a debt given up | built |
-| `payment_failure` | Why a payment did not work or came back, and what follows | built |
+| `payment_failure`, `unread` | Why a payment did not work or came back, and what follows, and the payments whose failure has not been read yet | built |
 | `method_link` | A link with which a payer stores a way to pay, or pays what is due | built |
 | `agreement` | What a payer agreed to before a way to pay was stored, in the words they saw. It never changes | built |
-| `provider_account`, `provider_ask`, `provider_notice`, `method_setup` | A payment provider, what it was asked, what it sent, and a page to store a card | built |
+| `provider_account`, `provider_ask`, `provider_notice`, `provider_look`, `method_setup` | A payment provider, what it was asked, what it sent, how far its own list was read, and a page to store a card | built |
 | `payout`, `payout_line`, `deposit`, `deposit_payment` | What reached the bank | built |
 
 ### Bookings
@@ -116,7 +117,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `space_kind`, `space`, `spot` | A room, court, rink or pool, and a bike or mat in it | built |
 | `booking_rule` | When booking opens and closes, until when it can be cancelled, what a late cancellation or a missed session costs, when the waitlist stops moving | built |
 | `pattern`, `pattern_staff`, `pattern_gap` | A weekly pattern, who teaches it, and a date it could not fill with the reason | built |
-| `session`, `session_staff` | One date with its time, room and places, and who leads, assists or covers it with the pay agreed that day | built |
+| `session`, `session_staff` | One date with its time, room and places, how many came, did not come or cancelled late, and who leads, assists or covers it with the pay agreed that day | built |
 | `hold_kind`, `space_hold`, `rental_request` | A room kept for upkeep, own use or a rental, and somebody asking to rent one | built |
 | `booking` | One person's place or wait in one session, how it is covered, and whether they came | built |
 | `pack`, `document_on_file` | Sessions paid for ahead, a paper handed in. These stand in until the catalog and documents modules own them | built |
@@ -198,6 +199,7 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `audit_seal` | A fingerprint over each stretch of the audit log and the seal before it | built |
 | `outbox_event` | An event, saved with its change | built |
 | `request_key` | A change request already seen, with its answer | built |
+| `report_day`, `report_day_split`, `report_day_changed` | What a report counted at a club on a day that is over, the classes of all clubs by class and by hour, and the days that changed since and are counted again within the hour | built |
 | `import_batch`, `import_file`, `import_record`, `import_problem` | A load, its files, what each row became, and each refused row | built |
 | `webhook_endpoint`, `webhook_delivery`, `webhook_try` | An address that is told about events, one event for it, and each time it was sent | built |
 | `run_by`, `person_here` | Who runs one kind of data at a club, and a member who moved before the club. The only record of who may charge | built |

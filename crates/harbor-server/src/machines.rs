@@ -15,7 +15,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::access::{Club, Found, MaybeClub, facts, may_enter, rule, signing, who};
+use crate::access::{Club, Found, MaybeClub, facts, may_enter, read, rule, signing, who};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, begin_change, event};
@@ -302,12 +302,20 @@ pub async fn check(State(app): State<App>, at: AtMachine, Json(body): Json<Machi
     if body.text.len() > 400 {
         return Err(Error::invalid("text", "Scan again."));
     }
-    let mut answer = match who(&mut db, &body.text, at.club.id, now).await? {
-        Some(Found::Person(person, _)) => MachineAnswer { person_id: Some(person), decision: may_enter(&mut db, person, at.club.id, now).await? },
-        Some(Found::No(person_id, decision)) => MachineAnswer { person_id, decision },
-        Some(Found::Guest(_)) => MachineAnswer { person_id: None, decision: EntryDecision::no("guest", "Guests come in at the desk.") },
-        None => MachineAnswer { person_id: None, decision: EntryDecision::no("unknown", "Nothing matches that code.") },
+    // The reader of a door sends a number whole or not at all, so a number that is somebody's card is that card.
+    let found = match who(&mut db, &body.text, at.club.id, now).await? {
+        Some(found) => found,
+        None => read(&mut db, &body.text, at.club.id, now, false).await?,
     };
+    let mut answer = match found {
+        Found::Person(person, _) => MachineAnswer { person_id: Some(person), decision: may_enter(&mut db, person, at.club.id, now).await? },
+        Found::No(person_id, decision) => MachineAnswer { person_id, decision },
+        Found::Guest(_) => MachineAnswer { person_id: None, decision: EntryDecision::no("guest", "Guests come in at the desk.") },
+    };
+    // A door does not say which numbers are nearly right.
+    if answer.person_id.is_none() && ["unknown", "not_read"].contains(&answer.decision.reason.as_str()) {
+        answer.decision.words = "This card was not read. Scan it again, or ask at the front desk.".into();
+    }
     // Anybody near a door can read what it shows, so the reason for a block stays with the staff.
     if answer.decision.reason == "blocked" {
         answer.decision.words = "Please ask at the front desk.".into();

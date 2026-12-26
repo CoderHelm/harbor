@@ -12,7 +12,7 @@ The person signs on their own phone, without an account, or at the desk. The sig
 
 ## By email
 
-1. Open **Members**, **Documents**. **To sign** lists everybody with something left to sign.
+1. Open **Members**, **Signatures**. **To sign** lists everybody with something left to sign.
 2. Press **Send link** beside the person.
 
 The link works once and for a few days.
@@ -34,7 +34,7 @@ If somebody typed another name than the one on record, the paper and the person'
 
 ## Before it runs out
 
-Two weeks before a paper has to be signed again, Harbor sends a link to do it. Change the days, or switch it off, under **Settings**, **Messages**, **Signature expires soon**.
+Two weeks before a paper has to be signed again, Harbor sends a link to do it. Change the days, or switch it off, under **Members**, **Messages**, **Signature expires soon**.
 
 ## What can go wrong
 

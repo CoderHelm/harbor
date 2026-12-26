@@ -2,8 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { count, money } from "../../format";
+import { useMay } from "../../session";
 import { Button, Dialog, Failed, IconButton, LinkButton, Loading, TextButton } from "../../ui";
-import { useChange } from "./common";
+import { type Here, useChange } from "./common";
 import { useWay, WayFields } from "./pay";
 
 type Item = Schemas["Shelf"];
@@ -19,17 +20,17 @@ export const oneMore = (lines: Line[], item: Item) =>
   lines.some((l) => l.item.id === item.id) ? lines.map((l) => (l.item.id === item.id ? { ...l, quantity: l.quantity + 1 } : l)) : [...lines, { item, quantity: 1 }];
 
 /** At the right of the desk: what is sold most, and what this person takes. */
-export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, onSold }: {
-  club: Schemas["Club"]; point?: string; card?: Schemas["DeskCard"]; lines: Line[]; onChange: (lines: Line[]) => void; onClose: () => void; onDrawer: () => void; onSold: () => void;
+export function Sell({ club, atDesk, card, lines, onChange, onClose, onDrawer, onSold }: {
+  club: Schemas["Club"]; atDesk: Here; card?: Schemas["DeskCard"]; lines: Line[]; onChange: (lines: Line[]) => void; onClose: () => void; onDrawer: () => void; onSold: () => void;
 }) {
   const items = useQuery({ queryKey: ["stock", club.id], queryFn: () => ask(api.GET("/v1/stock", { params: { query: { club_id: club.id } } })) });
-  const [text, setText] = useState("");
+  const [text, setText] = useState(""), sets = useMay("access.manage");
   const [asking, setAsking] = useState(false);
   const [sold, setSold] = useState<{ sale: Schemas["Sale"]; change: number }>();
   const payers = card?.payers ?? [], its = useWay(club.id, payers, false), all = useWay(club.id, payers);
   const net = lines.reduce((sum, l) => sum + l.item.price_minor * l.quantity, 0), tax = lines.reduce((sum, l) => sum + taxOf(l), 0), total = net + tax;
-  const sell = useChange((payments: Schemas["NewSale"]["payments"], key) => ask(api.POST("/v1/desk/sales", { headers: key, body: { club_id: club.id, point_id: point, person_id: card?.person_id, lines: lines.map((l) => ({ item_id: l.item.id, quantity: l.quantity, unit_minor: l.item.price_minor, off_minor: 0 })), payments } })), {
-    fresh: ["stock", "sales", "drawers", "person"],
+  const sell = useChange(async (payments: Schemas["NewSale"]["payments"], key) => ask(api.POST("/v1/desk/sales", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: card?.person_id, lines: lines.map((l) => ({ item_id: l.item.id, quantity: l.quantity, unit_minor: l.item.price_minor, off_minor: 0 })), payments } })), {
+    fresh: ["stock", "sales", "list", "drawers", "person"],
     done: (sale) => {
       setSold({ sale, change: asking && its.method?.code === "cash" && its.way.given ? Math.max(0, its.way.given - sale.total_minor) : 0 });
       its.setWay({ method: "", reference: "", payer: "", given: null });
@@ -48,7 +49,7 @@ export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, on
   return (
     <aside className="desk-sell" aria-label="Sell">
       <header><h2>{card ? `Sell to ${card.first_name}` : "Sell"}</h2><span className="when-narrow"><IconButton icon="close" label="Close" onClick={onClose} /></span></header>
-      {items.error && !items.data ? <Failed error={items.error} again={() => items.refetch()} /> : !items.data ? <Loading rows={4} /> : !every.length ? <p className="quiet">Nothing is for sale yet. <LinkButton small to="/stock">Add an item</LinkButton></p> : (
+      {items.error && !items.data ? <Failed error={items.error} again={() => items.refetch()} /> : !items.data ? <Loading rows={4} /> : !every.length ? <p className="quiet">Nothing is for sale yet. {sets && <LinkButton small to="/stock">Add an item</LinkButton>}</p> : (
         <>
           {every.length > SHOWN && <input type="search" aria-label="Find an item" placeholder={`Find one of ${count(every.length)} items`} autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />}
           <ul className="goods">{matches.slice(0, SHOWN).map((i) => <li key={i.id}><button type="button" onClick={() => { add(i); setText(""); }}><span>{i.name}</span><small>{money(i.price_minor, i.currency)}{i.counted && i.on_hand <= 0 && <span className="problem">, none left</span>}</small></button></li>)}</ul>
@@ -75,7 +76,12 @@ export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, on
             </div>
           )}<div className="total"><dt>Total</dt><dd>{money(total, club.currency)}</dd></div></dl>
           {total > 0 ? <Button kind="main" onClick={() => { sell.clear(); setAsking(true); }}>Take {money(total, club.currency)}</Button> : <Button kind="main" busy={sell.busy} onClick={() => sell.go([])}>Hand out</Button>}
-          {account && payer && total > 0 && <Button busy={sell.busy && !asking} onClick={() => sell.go([{ method: "on_account", amount_minor: total, payer_id: payer.person_id }])}>Put on {payer.person_id === card?.person_id ? "the membership" : `${payer.name}'s`} bill</Button>}
+          {account && payer && total > 0 && (
+            <>
+              <Button aria-describedby="on-account" busy={sell.busy && !asking} onClick={() => sell.go([{ method: "on_account", amount_minor: total, payer_id: payer.person_id }])}>On account{payer.person_id !== card?.person_id && `, ${payer.name}`}</Button>
+              <p className="quiet" id="on-account">Stays on the balance until it is paid.</p>
+            </>
+          )}
           {problem}
         </section>
       )}

@@ -10,11 +10,11 @@ also: swim school term course enroll enrollment camp league team season level ch
 
 A program has one sign up for all its dates. Programs run in a season, such as a winter term.
 
-![Programs of a season, each with its ages, its day and time, and how many places are taken](../images/programs-light.webp)
+![Programs of a season, each with its ages, its day and time, and how many places are taken](../images/programs-wide-light.webp)
 
 ## Enroll a member
 
-1. Open **Schedule**, **Programs** and open the program.
+1. Open **Calendar**, **Programs** and open the program.
 2. Press **Enroll someone** and find the person.
 3. If the program has parts, such as morning and afternoon, choose which.
 4. Press **Enroll**.

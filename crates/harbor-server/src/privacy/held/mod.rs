@@ -320,14 +320,16 @@ async fn steps(db: &mut PgConnection) -> anyhow::Result<BTreeMap<&'static str, i
     let goes: Vec<&Held> = all().filter(|h| matches!(h.end, End::Goes)).collect();
     let mut first: Vec<(&str, &str)> = Vec::new();
     for h in &goes {
-        let at: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT n.nspname || '.' || t.relname FROM pg_constraint k JOIN pg_class t ON t.oid = k.confrelid JOIN pg_namespace n ON n.oid = t.relnamespace
+        let at: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT DISTINCT n.nspname || '.' || t.relname, k.confdeltype = 'c' FROM pg_constraint k JOIN pg_class t ON t.oid = k.confrelid JOIN pg_namespace n ON n.oid = t.relnamespace
              WHERE k.contype = 'f' AND k.conrelid = $1::regclass",
         )
         .bind(h.table)
         .fetch_all(&mut *db)
         .await?;
-        first.extend(goes.iter().filter(|o| o.table != h.table && (at.iter().any(|t| t == o.table) || finds(h, o.table))).map(|o| (h.table, o.table)));
+        // What goes by itself with the other one can wait for it, and has to when the other one is found by it.
+        let points = |o: &Held| at.iter().any(|(t, along)| t == o.table && !(*along && finds(o, h.table)));
+        first.extend(goes.iter().filter(|o| o.table != h.table && (points(o) || finds(h, o.table))).map(|o| (h.table, o.table)));
     }
     let stay: Vec<&Held> = all().filter(|h| matches!(h.end, End::Loose(_) | End::Books(..))).collect();
     for h in &stay {

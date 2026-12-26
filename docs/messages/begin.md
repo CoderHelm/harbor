@@ -11,7 +11,7 @@ also: email sms text ses setup sender notifications switch on quiet hours
 
 A new club sends nothing. At the end of this page your members hear about bookings, payments and changes, and only about what happens from then on.
 
-1. Open **Settings**, **Messages**, **Setup**.
+1. Open **Members**, **Messages**, **Setup**.
 2. Under **Ways to send** press **Add one**. Email goes through Amazon SES. Text messages, or email through somebody else, go through a program of your own.
 3. Under the name of your club press **Change**. Write the address and the phone shown at the bottom of every message, and the hours in which nothing is sent.
 4. Under **Where buttons lead** press **Change**. Write the pages of your website for booking, paying and the account.

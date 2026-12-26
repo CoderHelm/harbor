@@ -8,10 +8,10 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::access::{AtClub, Club, at_desk, facts};
+use crate::access::{Club, at_desk, facts, rule};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
@@ -29,6 +29,8 @@ const TAKEN_MINUTES: i64 = 5;
 pub struct InLine {
     pub person_id: Uuid,
     pub name: String,
+    /// Tells two of the same name apart.
+    pub born_in: Option<i32>,
     pub photo: Option<i32>,
     /// Why, as in `EntryDecision`, as it stands now. It is `ok` once nothing is in the way any more.
     pub reason: String,
@@ -37,7 +39,7 @@ pub struct InLine {
     pub since: DateTime<Utc>,
     /// Who at the desk is seeing to them now.
     pub taken_by: Option<String>,
-    /// It is the caller.
+    /// It is the desk that asks.
     pub mine: bool,
     /// The last time they were refused.
     #[serde(skip)]
@@ -75,14 +77,25 @@ pub struct Floor {
     pub came_in: Vec<CameIn>,
     /// Different people let in today.
     pub in_today: i64,
+    /// How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for.
+    pub card_lengths: Vec<i32>,
 }
 
-/// The session at a desk, so that two desks where the same person is signed in are two.
-fn holder(caller: &Caller) -> (Uuid, &str) {
-    match caller {
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AtDesk {
+    pub club_id: Uuid,
+    /// The number of this window, as in `TakeWaiting`.
+    pub desk_id: Option<Uuid>,
+}
+
+/// The desk that asks, and who stands there. One person can have two desks open at once.
+fn holder(caller: &Caller, desk: Option<Uuid>) -> (Uuid, &str) {
+    let (own, name) = match caller {
         Caller::Staff { session, name, .. } => (*session, name),
         Caller::Key { id, name, .. } => (*id, name),
-    }
+    };
+    (desk.unwrap_or(own), name)
 }
 
 /// Those at the desk of one club, in the order they are served.
@@ -93,7 +106,7 @@ async fn waiting(db: &mut PgConnection, club: Uuid, holder: Uuid) -> Result<Vec<
            WHERE e.club_id = $1 AND e.person_id IS NOT NULL AND e.happened_at > now() - make_interval(hours => $3)
              AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)),
          last AS (SELECT DISTINCT ON (person_id) * FROM seen ORDER BY person_id, happened_at DESC, id DESC)
-         SELECT l.id AS entry_id, l.person_id, p.first_name || ' ' || p.last_name AS name, ph.version AS photo, l.reason, l.words,
+         SELECT l.id AS entry_id, l.person_id, p.first_name || ' ' || p.last_name AS name, extract(year FROM p.birth_date)::int AS born_in, ph.version AS photo, l.reason, l.words,
            (SELECT min(s.happened_at) FROM seen s WHERE s.person_id = l.person_id AND NOT s.over
               AND NOT EXISTS (SELECT 1 FROM seen o WHERE o.person_id = l.person_id AND o.over AND o.happened_at > s.happened_at)) AS since,
            t.name AS taken_by, coalesce(t.holder = $2, false) AS mine
@@ -110,13 +123,13 @@ async fn waiting(db: &mut PgConnection, club: Uuid, holder: Uuid) -> Result<Vec<
 }
 
 /// Who waits at the desk of a club, and who came in.
-#[utoipa::path(get, path = "/v1/desk/floor", operation_id = "readFloor", tag = "Front desk", params(AtClub), responses((status = 200, body = Floor)))]
-pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtClub>) -> Result<Json<Floor>> {
+#[utoipa::path(get, path = "/v1/desk/floor", operation_id = "readFloor", tag = "Front desk", params(AtDesk), responses((status = 200, body = Floor)))]
+pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtDesk>) -> Result<Json<Floor>> {
     caller.need_at("desk.use", q.club_id)?;
     let mut db = app.pool.acquire().await?;
     let club = Club::read(&mut db, q.club_id).await?;
     let start = day_start(&club, club.today());
-    let mut waiting = waiting(&mut db, club.id, holder(&caller).0).await?;
+    let mut waiting = waiting(&mut db, club.id, holder(&caller, q.desk_id).0).await?;
     // Whoever has paid or signed since they were refused is not shown with the old reason.
     let (now, ids) = (Utc::now(), waiting.iter().map(|w| w.person_id).collect::<Vec<_>>());
     let facts = facts(&mut db, &club, &ids, now).await?;
@@ -135,15 +148,14 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtClu
            b.class, b.class_starts_local, e.machine_id IS NULL AND e.happened_at > now() - interval '9 minutes' AS fresh
          FROM page e LEFT JOIN people.person p ON p.id = e.person_id LEFT JOIN access.guest_pass g ON g.id = e.guest_pass_id
          LEFT JOIN people.person_photo ph ON ph.person_id = e.person_id
-         LEFT JOIN LATERAL (SELECT coalesce(s.title, o.name, a.name) AS class, to_char(s.starts_at AT TIME ZONE $3, 'YYYY-MM-DD\"T\"HH24:MI') AS class_starts_local
-           FROM bookings.booking k JOIN bookings.session s ON s.id = k.session_id JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
+         LEFT JOIN LATERAL (SELECT coalesce(s.title, o.name, a.name) AS class, to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS class_starts_local
+           FROM bookings.booking k JOIN bookings.session s ON s.id = k.session_id JOIN platform.club c ON c.id = s.club_id JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
            WHERE k.person_id = e.person_id AND s.club_id = $1 AND s.state = 'published' AND k.state IN ('booked', 'attended')
              AND s.starts_at BETWEEN e.happened_at - interval '30 minutes' AND e.happened_at + interval '3 hours' ORDER BY s.starts_at LIMIT 1) b ON true
          ORDER BY e.happened_at DESC, e.id DESC",
     )
     .bind(club.id)
     .bind(start)
-    .bind(&club.time_zone)
     .fetch_all(&mut *db)
     .await?;
     let in_today = sqlx::query_scalar(
@@ -154,7 +166,8 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtClu
     .bind(start)
     .fetch_one(&mut *db)
     .await?;
-    Ok(Json(Floor { waiting, came_in, in_today }))
+    let card_lengths = rule(&mut db, club.id).await?.card_lengths;
+    Ok(Json(Floor { waiting, came_in, in_today, card_lengths }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -167,6 +180,8 @@ pub struct TakeWaiting {
     /// Take them although another desk has them.
     #[serde(default)]
     pub over: bool,
+    /// A number that one window of a desk made up for itself, so that the same person can stand at two desks. Without it the session or the key is the desk.
+    pub desk_id: Option<Uuid>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -179,6 +194,8 @@ pub struct TakenWaiting {
 pub struct LeaveWaiting {
     pub club_id: Uuid,
     pub person_id: Uuid,
+    /// The number of this window, as in `TakeWaiting`.
+    pub desk_id: Option<Uuid>,
 }
 
 /// The desks of a club take turns, so nobody is given to two of them.
@@ -207,7 +224,7 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/waiting/take");
     let tx = &mut change.tx;
     let club = Club::read(tx, body.club_id).await?;
-    let (me, name) = holder(&caller);
+    let (me, name) = holder(&caller, body.desk_id);
     one_desk(tx, club.id).await?;
     let line = waiting(tx, club.id, me).await?;
     let free = |w: &&InLine| w.mine || w.taken_by.is_none();
@@ -254,7 +271,7 @@ pub async fn leave(State(app): State<App>, caller: Caller, headers: HeaderMap, J
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/waiting/leave");
     let tx = &mut change.tx;
     one_desk(tx, body.club_id).await?;
-    give_up(tx, body.club_id, body.person_id, holder(&caller).0).await?;
+    give_up(tx, body.club_id, body.person_id, holder(&caller, body.desk_id).0).await?;
     change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 

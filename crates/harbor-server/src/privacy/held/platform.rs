@@ -9,12 +9,13 @@ pub const HELD: &[Held] = &[
         .staff("actor")
         .plain("action subject_type"),
     held("platform.export", "Copies of data that were asked for", Privacy)
-        .of("person_id = ANY($1)")
+        .of("id IN (SELECT export_id FROM platform.export_person WHERE person_id = ANY($1))")
         .goes()
         .staff("started_by")
         .secret("object_key")
         .plain("state left_out")
         .file("object_key"),
+    held("platform.export_person", "Whose copy it was", Privacy).of("person_id = ANY($1)").goes(),
     held("platform.request_key", "Answers kept for a day, so that a repeat does nothing twice", Club).secret("caller key request_hash response"),
     held("platform.outbox_event", "What happened, by ids, for a month", Club).staff("actor").plain("type subject_type data"),
     held("platform.webhook_delivery", "What connected programs were told, by ids", Club).plain("event_type body state"),
@@ -22,8 +23,13 @@ pub const HELD: &[Held] = &[
     held("platform.webhook_try", "Each try to reach one", Club).plain("problem"),
     held("platform.audit_seal", "Seals over the audit log", Club).plain("seal cut_seal"),
     held("platform.club", "The clubs", Club).plain("name time_zone state"),
+    held("platform.report_day", "What a report counted for a day", Club).plain("number"),
+    held("platform.report_day_split", "The classes of a day by class and hour", Club).plain("split key"),
+    held("platform.report_day_changed", "Days that are counted again", Club).plain("number"),
+    held("platform.zone", "The rules of the time zones", Club).plain("name release"),
     held("platform.run_by", "Which system runs what", Club).plain("area runner"),
-    held("platform.staff_user", "Staff who can sign in", Staff).others("email name invited_to problem").plain("role"),
+    held("platform.staff_user", "Staff who can sign in", Staff).others("email name number invited_to problem").plain("role"),
+    held("platform.emergency_use", "When the emergency account was used", Staff).others("by_name").plain("what"),
     held("platform.staff_identity", "How a member of staff signs in", Staff).others("issuer subject email groups").secret("sealed"),
     held("platform.staff_session", "Where staff are signed in", Staff).others("device").secret("token_hash"),
     held("platform.sign_in_link", "Links for staff to sign in", Staff).secret("token_hash"),
@@ -35,7 +41,7 @@ pub const HELD: &[Held] = &[
         .plain("kind name issuer client_id address domains groups_claim proof_claim proof_values authorize_url scopes problem"),
     held("platform.sign_in_setting", "How long staff stay signed in", Club),
     held("platform.api_key", "Keys for programs", Staff).staff("made_by").secret("key_prefix key_hash").plain("name permissions"),
-    held("platform.role", "Roles", Club).plain("name about permissions"),
+    held("platform.role", "Roles", Club).plain("name about permissions offered offered_away"),
     held("platform.role_grant", "Who has which role", Staff),
     held("platform.group_rule", "Which group of a directory gets which role", Club).plain("group_value label"),
     held("platform.help_grant", "Access for the operator of the server, for a limited time", Staff).staff("made_by").plain("permissions"),
@@ -61,6 +67,10 @@ pub const HELD: &[Held] = &[
     held("catalog.item", "What a club sells and says", Club).plain("kind"),
     held("catalog.kind", "Kinds of content", Club).plain("code definition"),
     held("catalog.plan", "Plans", Club).plain("name description billing_cadence"),
+    held("catalog.plan_count", "How many members each plan has", Club),
+    held("catalog.plan_counted", "When that was counted", Club),
+    held("catalog.plan_stale", "Plans whose members are counted again", Club),
+    held("catalog.website_record", "Pages and news written before", Club).staff("draft versions approvals").plain("kind title"),
     held("catalog.plan_reach", "Where a plan is sold", Club),
     held("catalog.release", "What is published together", Club).staff("published_by created_by").plain("name"),
     held("catalog.version", "Every version of it", Club).staff("written_by published_by").plain("title body origin"),

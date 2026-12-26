@@ -102,8 +102,9 @@ pub async fn folder(pool: &PgPool) -> anyhow::Result<(Folder, i64)> {
 
 pub async fn run(app: &App, id: Uuid) -> Result<()> {
     let made = async {
-        let (person, left_out): (Option<Uuid>, Vec<String>) =
-            sqlx::query_as("SELECT person_id, left_out FROM platform.export WHERE id = $1").bind(id).fetch_one(&app.pool).await?;
+        let left_out: Vec<String> = sqlx::query_scalar("SELECT left_out FROM platform.export WHERE id = $1").bind(id).fetch_one(&app.pool).await?;
+        let person: Option<Uuid> =
+            sqlx::query_scalar("SELECT person_id FROM platform.export_person WHERE export_id = $1").bind(id).fetch_optional(&app.pool).await?;
         let (folder, rows) = match person {
             Some(person) => crate::privacy::copy::folder(app, person, &left_out.into_iter().collect()).await?,
             None => folder(&app.pool).await?,
@@ -179,7 +180,11 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) 
 #[utoipa::path(get, path = "/v1/exports/{id}", operation_id = "readExport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Export), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Export>> {
     caller.need("export.read")?;
-    let r = sqlx::query("SELECT * FROM platform.export WHERE id = $1").bind(id).fetch_optional(&app.pool).await?.ok_or_else(|| Error::not_found("export"))?;
+    let r = sqlx::query("SELECT e.*, p.person_id FROM platform.export e LEFT JOIN platform.export_person p ON p.export_id = e.id WHERE e.id = $1")
+        .bind(id)
+        .fetch_optional(&app.pool)
+        .await?
+        .ok_or_else(|| Error::not_found("export"))?;
     if r.get::<Option<Uuid>, _>("person_id").is_some() {
         caller.need("health.read")?;
     }
@@ -200,7 +205,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     caller.need("export.read")?;
     let key: Option<(String, Option<Uuid>)> =
-        sqlx::query_as("SELECT object_key, person_id FROM platform.export WHERE id = $1 AND state = 'done' AND file_removed_at IS NULL")
+        sqlx::query_as("SELECT e.object_key, p.person_id FROM platform.export e LEFT JOIN platform.export_person p ON p.export_id = e.id WHERE e.id = $1 AND e.state = 'done' AND e.file_removed_at IS NULL")
             .bind(id)
             .fetch_optional(&app.pool)
             .await?;
