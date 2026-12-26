@@ -12,10 +12,20 @@ use uuid::Uuid;
 pub static MIGRATIONS: Migrator = sqlx::migrate!();
 
 pub fn options(connections: u32) -> PgPoolOptions {
-    PgPoolOptions::new().max_connections(connections).acquire_timeout(patience(std::env::var("HARBOR_PATIENCE").ok().as_deref())).before_acquire(|_, about| {
-        let young = young_enough(&about);
-        Box::pin(async move { Ok(young) })
-    })
+    PgPoolOptions::new()
+        .max_connections(connections)
+        .acquire_timeout(patience(std::env::var("HARBOR_PATIENCE").ok().as_deref()))
+        .before_acquire(|_, about| {
+            let young = young_enough(&about);
+            Box::pin(async move { Ok(young) })
+        })
+        // A database may have newer time zones than this program, after an update was taken back.
+        .after_connect(|db, _| {
+            Box::pin(async move {
+                crate::zones::take_newer(db).await;
+                Ok(())
+            })
+        })
 }
 
 /// How long to wait for a connection. The default is long enough for a database that was asleep to wake.
@@ -34,6 +44,11 @@ pub(crate) fn old_plan(e: &sqlx::Error) -> bool {
         *CHANGED.write().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
     }
     old
+}
+
+/// Two transactions waited for each other, and the database ended this one. Nothing of it was written.
+pub(crate) fn gave_way(e: &sqlx::Error) -> bool {
+    e.as_database_error().is_some_and(|d| d.code().as_deref() == Some("40P01"))
 }
 
 /// Whether a connection was made after that. One that was not is closed, and a new one takes its place.
@@ -68,6 +83,7 @@ pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
 pub(crate) async fn apply(changes: &Migrator, pool: &PgPool) -> anyhow::Result<()> {
     let mut changes = Migrator::with_migrations(changes.iter().cloned().collect());
     changes.set_ignore_missing(true).run(pool).await.context("the database changes could not be applied")?;
+    crate::zones::settle(pool).await.context("the time zones could not be brought into the database")?;
     // The database charges none of them until they are read, and the daily work reads them as well.
     if let Err(e) = crate::billing::failures::read_earlier(pool).await {
         tracing::error!(error = %e, "the earlier payments that failed could not be read");
@@ -87,7 +103,12 @@ pub async fn grant(pool: &PgPool) -> anyhow::Result<()> {
 /// From here on this transaction waits at most ten seconds for what somebody else holds, and then
 /// refuses. A request on AWS ends after half a minute, so without this nobody would hear why.
 pub(crate) async fn not_long(tx: &mut sqlx::PgConnection) -> sqlx::Result<()> {
-    sqlx::query("SET LOCAL lock_timeout = '10s'").execute(tx).await.map(drop)
+    at_most(tx, std::time::Duration::from_secs(10)).await
+}
+
+/// The same with another wait.
+pub(crate) async fn at_most(tx: &mut sqlx::PgConnection, wait: std::time::Duration) -> sqlx::Result<()> {
+    sqlx::query("SELECT set_config('lock_timeout', $1, true)").bind(format!("{}ms", wait.as_millis())).execute(tx).await.map(drop)
 }
 
 /// The same for another user, such as the one that belongs to one team. The name comes from this program.

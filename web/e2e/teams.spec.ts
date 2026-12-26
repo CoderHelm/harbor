@@ -203,7 +203,7 @@ test("the first club is added", async () => {
   await expect(page.getByLabel("Currency")).toHaveValue("EUR");
   await works("club");
   await page.getByRole("button", { name: "Add club" }).click();
-  await expect(page.getByRole("rowheader", { name: "Tidewater North" })).toBeVisible();
+  await expect(page.getByRole("grid", { name: "Clubs" }).getByRole("link", { name: "Tidewater North" })).toBeVisible();
   await works("clubs");
   // Every setting is in the menu, and the open one stands out.
   await page.setViewportSize({ width: 1024, height: 900 });
@@ -247,7 +247,7 @@ test("a second team is beside the first, and shares nothing with it", async () =
   expect(new URL(page.url()).origin).toBe(at("saltmarsh"));
   // Signed in to both, each with its own.
   await page.goto(`${at("tidewater")}/settings/clubs`);
-  await expect(page.getByRole("rowheader", { name: "Tidewater North" })).toBeVisible();
+  await expect(page.getByRole("grid", { name: "Clubs" }).getByRole("link", { name: "Tidewater North" })).toBeVisible();
   await page.goto(`${at("saltmarsh")}/settings/clubs`);
   await expect(page.getByRole("heading", { name: "No clubs yet" })).toBeVisible();
   await page.goto(base);

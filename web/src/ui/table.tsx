@@ -1,17 +1,19 @@
-import { type KeyboardEvent, type MouseEvent, type PointerEvent as Pointer, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type KeyboardEvent, type MouseEvent, type PointerEvent as Pointer, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import { count, money } from "../format";
 import type { List } from "../lists";
 import { Icon } from "./icon";
 import { useKeys } from "./keys";
-import { Pop } from "./pop";
+import { type Action, Menu, Pop } from "./pop";
 
 export type Col<T> = {
   key: string; name: string; width: number; cell: (row: T) => ReactNode;
   /** Numbers and money stand at the right. */ right?: boolean;
   /** What the server sorts it by. */ sort?: string;
+  /** What stands in its head while it is sorted by, when the rows do not all follow one after the other. */ first?: { up: string; down: string };
   /** Not shown until somebody asks for it. */ off?: boolean;
-  /** The sum below it, by the name the server gives it. */ sum?: string;
+  /** Whether a row has something here. The column goes while none of those that were read has. */ held?: (row: T) => unknown;
+  /** What goes first where the window is too narrow for all of them: 1 before 2. */ spare?: number;
   /** Where a phone shows it: at the right of the name, or in the line below. */ phone?: "right" | "below";
   /** What a phone shows, when a number alone would say too little. */ small?: (row: T) => ReactNode;
 };
@@ -23,7 +25,7 @@ export const howMany = (s: Selected, total: number) => ("all" in s ? Math.max(0,
 
 export type Density = "compact" | "usual" | "comfortable";
 export const heights: Record<Density, number> = { compact: 28, usual: 36, comfortable: 44 };
-export type Layout = { order: string[]; hidden: string[]; widths: Record<string, number>; density: Density };
+export type Layout = { order: string[]; hidden: string[]; widths: Record<string, number>; density: Density; /** Left out for want of room, as long as nobody chose the columns. */ away: string[]; /** Somebody chose them. */ mine: boolean };
 
 const small = window.matchMedia("(max-width: 820px)");
 export const usePhone = () => useSyncExternalStore((f) => { small.addEventListener("change", f); return () => small.removeEventListener("change", f); }, () => small.matches);
@@ -31,14 +33,51 @@ export const usePhone = () => useSyncExternalStore((f) => { small.addEventListen
 /** How somebody has set a table: its columns, their widths and the height of a row. Kept for each list. */
 export function useLayout<T>(name: string, columns: Col<T>[]) {
   const key = `harbor-table:${name}`;
-  const start = useMemo((): Layout => ({ order: columns.map((c) => c.key), hidden: columns.filter((c) => c.off).map((c) => c.key), widths: {}, density: "usual" }), [columns]);
+  const start = useMemo((): Layout => ({ order: columns.map((c) => c.key), hidden: columns.filter((c) => c.off).map((c) => c.key), widths: {}, density: "usual", away: [], mine: false }), [columns]);
   const [kept, setKept] = useState<Partial<Layout>>(() => JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<Layout>);
-  const set = (next: Partial<Layout>) => setKept((was) => { const now = { ...was, ...next }; localStorage.setItem(key, JSON.stringify(now)); return now; });
-  const layout = { ...start, ...kept };
+  const [away, setAway] = useState<string[]>([]);
+  const set = ({ away: gone, ...next }: Partial<Layout>) => {
+    if (gone) setAway(gone);
+    if (Object.keys(next).length) setKept((was) => { const now = { ...was, ...next }; localStorage.setItem(key, JSON.stringify(now)); return now; });
+  };
+  const layout = { ...start, ...kept, away: kept.hidden ? [] : away, mine: Boolean(kept.hidden) };
   // A column that came with a newer Harbor stands at the end.
   layout.order = [...layout.order.filter((k) => start.order.includes(k)), ...start.order.filter((k) => !layout.order.includes(k))];
   const shown = layout.order.filter((k) => !layout.hidden.includes(k)).map((k) => columns.find((c) => c.key === k)!);
   return { layout, shown, set, reset: () => { localStorage.removeItem(key); setKept({}); }, changed: Object.keys(kept).length > 0 };
+}
+
+/**
+ * As wide as what stands in it, so that nothing is cut off. The room that is left goes to all columns by their width, so every table ends at its right edge.
+ * It is measured when an answer comes and remembered, so the next one finds its columns in their places. A row further down may hold more: then its end is cut.
+ */
+function useNatural(name: string, box: RefObject<HTMLDivElement | null>, about: string, seen: number, most: Record<string, number>) {
+  const key = `harbor-widths:${name}`, held = useRef({ about: "", rows: 0 }), rows = held.current.about === about ? Math.max(held.current.rows, seen) : seen;
+  const [wide, setWide] = useState(() => JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, number>), [letters, setLetters] = useState(0);
+  // Letters that come later have another width.
+  useEffect(() => { const again = () => setLetters((n) => n + 1); document.fonts.addEventListener("loadingdone", again); return () => document.fonts.removeEventListener("loadingdone", again); }, []);
+  useLayoutEffect(() => {
+    if (!rows || !box.current) return;
+    const next: Record<string, number> = {}, range = document.createRange(), el = box.current;
+    el.classList.add("measured");
+    for (const cell of el.querySelectorAll<HTMLElement>("[data-col]")) {
+      const k = cell.dataset.col!;
+      let own = 0;
+      // The words of a part count, also where its end is cut now. A button counts with its edges.
+      for (const part of cell.childNodes) if ((part as Element).className !== "edge") { range.selectNodeContents(part); own += Math.max(range.getBoundingClientRect().width, (part as Element).matches?.(".button") ? (part as HTMLElement).offsetWidth : 0); }
+      next[k] = Math.max(next[k] ?? 0, Math.ceil(own));
+    }
+    el.classList.remove("measured");
+    for (const k in next) next[k] = Math.max(56, Math.min(next[k]! + (k === "*first" ? 40 : 28), Math.round((most[k] ?? 200) * 1.5)));
+    // More rows of the same answer only make a column wider.
+    if (held.current.about === about) for (const k in next) next[k] = Math.max(next[k]!, wide[k] ?? 0);
+    held.current = { about, rows };
+    const all = { ...wide, ...next };
+    if (JSON.stringify(all) === JSON.stringify(wide)) return;
+    localStorage.setItem(key, JSON.stringify(all));
+    setWide(all);
+  }, [about, rows, letters]);
+  return wide;
 }
 
 /** A browser cannot scroll further than some millions of pixels. A longer list scrolls in proportion. */
@@ -51,7 +90,9 @@ type Its<T> = {
   columns: Col<T>[]; layout: Layout; onLayout: (next: Partial<Layout>) => void;
   sort?: string; onSort: (sort: string) => void;
   selected?: Selected; onSelected?: (next: Selected) => void;
+  /** What the sums below are the sums of, with how many rows there are. */ foot?: (n: string) => string;
   /** What is done most often to one row. */ acts?: { name: string; key: string; run: (row: T) => void }[];
+  /** All that can be done to one row. */ menu?: (row: T) => Action[];
   /** The row in the panel. */ current?: string; onOpen?: (row: T) => void; to: (row: T) => string;
 };
 
@@ -59,9 +100,10 @@ type Its<T> = {
  * The table of every list. It draws only the rows in sight, so a million are as quick as ten, and the scroll bar says where one is.
  * Up and down walk through the rows and the panel follows. Enter opens the page, x chooses, Shift with a press chooses all between.
  */
-export function Table<T extends { id: string }>({ label, list, first, columns, layout, onLayout, sort, onSort, selected, onSelected, acts, current, onOpen, to }: Its<T>) {
+export function Table<T extends { id: string }>({ label, list, first, columns: every, layout, onLayout, sort, onSort, selected, onSelected, acts, menu, current, onOpen, to, foot = (n) => `Sum of ${n}` }: Its<T>) {
   const phone = usePhone(), id = useId();
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null), [room, setRoom] = useState(0);
+  const columns = phone ? every : every.filter((c) => !layout.away.includes(c.key));
   const row = phone ? 60 : heights[layout.density], head = phone ? 0 : 32;
   const total = list.total?.count ?? 0;
   const [view, setView] = useState({ first: 0, last: 40, shift: 0 });
@@ -86,8 +128,9 @@ export function Table<T extends { id: string }>({ label, list, first, columns, l
     setView((v) => (v.first === from && v.last === to && v.shift === shift ? v : { first: from, last: to, shift }));
   }, [full, head, row, tall, total]);
   useLayoutEffect(() => {
-    look();
-    const sized = new ResizeObserver(look);
+    const its = () => { look(); setRoom(box.current?.clientWidth ?? 0); };
+    its();
+    const sized = new ResizeObserver(its);
     if (box.current) sized.observe(box.current);
     return () => sized.disconnect();
   }, [look]);
@@ -146,14 +189,22 @@ export function Table<T extends { id: string }>({ label, list, first, columns, l
   const full_ = useRef(false);
   useKeys([{ key: "j", says: "Next row", run: () => { box.current?.focus({ preventScroll: true }); go(at + 1); } }, { key: "k", says: "Row before", run: () => { box.current?.focus({ preventScroll: true }); go(at - 1); } }]);
 
-  const wide = (c: Col<T>) => layout.widths[c.key] ?? c.width;
-  const lead = layout.widths["*first"] ?? first.width, choose = Boolean(selected && onSelected && !phone);
-  // On a wide screen the columns with words share the room that is left, and those with numbers where there are no others. One that somebody has set stays as it is.
-  const numbers = columns.every((c) => c.right), grows = (c: Col<T>) => (numbers || !c.right) && layout.widths[c.key] === undefined;
-  const track = `${choose ? "44px " : ""}${lead}px ${columns.map((c) => (grows(c) ? `minmax(${wide(c)}px, ${wide(c)}fr)` : `${wide(c)}px`)).join(" ")} ${columns.some(grows) ? "16px" : "minmax(16px, 1fr)"}`;
-  const width = (choose ? 44 : 0) + lead + columns.reduce((n, c) => n + wide(c), 0) + 16;
+  const natural = useNatural(label, box, `${list.answers} ${columns.map((c) => c.key).join()}`, phone || !list.ready ? 0 : Math.min(30, Array.from({ length: Math.max(0, Math.min(view.last, total - 1) - view.first + 1) }, (_, i) => list.row(view.first + i)).filter(Boolean).length), { "*first": first.width, ...Object.fromEntries(columns.map((c) => [c.key, c.width])) });
+  const wide = (c: Col<T>) => layout.widths[c.key] ?? natural[c.key] ?? c.width;
+  const lead = layout.widths["*first"] ?? natural["*first"] ?? first.width, choose = Boolean(selected && onSelected && !phone);
+  // A width somebody pulled stays as it is, and so does the place of the buttons.
+  const fixed = (c: Col<T>) => c.key === "do" || layout.widths[c.key] !== undefined;
+  const rest = menu ? 48 : 16;
+  const track = `${choose ? "44px " : ""}${lead}px ${columns.map((c) => (fixed(c) ? `${wide(c)}px` : `minmax(${wide(c)}px, ${wide(c)}fr)`)).join(" ")} ${columns.every(fixed) ? `minmax(${rest}px, 1fr)` : `${rest}px`}`;
+  const widthOf = (some: Col<T>[]) => (choose ? 44 : 0) + lead + some.reduce((n, c) => n + wide(c), 0) + rest, width = widthOf(columns);
+  const by = sort?.split(",")[0]?.replace("-", ""), spare = every.filter((c) => c.spare && c.sort !== by).sort((a, b) => a.spare! - b.spare!);
+  let left = every;
+  if (room && !phone && !layout.mine) for (const c of spare) if (widthOf(left) > room) left = left.filter((x) => x !== c);
+  const away = every.filter((c) => !left.includes(c)).map((c) => c.key).join();
+  useLayoutEffect(() => { if (away !== layout.away.join()) onLayout({ away: away ? away.split(",") : [] }); });
   const n = selected ? howMany(selected, total) : 0;
   const rows = Array.from({ length: Math.max(0, Math.min(view.last, total - 1) - view.first + 1) }, (_, i) => view.first + i);
+  const sums = Object.values(list.sums ?? {}).flat();
   const right = columns.find((c) => c.phone === "right"), below = columns.filter((c) => c.phone === "below");
   const waits = { row, track, columns, choose, phone };
 
@@ -180,7 +231,7 @@ export function Table<T extends { id: string }>({ label, list, first, columns, l
         <div role="row" className={phone ? "table-head hidden" : "table-head"} aria-rowindex={1} style={{ gridTemplateColumns: track }}>
           {choose && <span role="columnheader" className="pick"><input type="checkbox" aria-label="Choose all that match" checked={n > 0 && n === total} ref={(e) => { if (e) e.indeterminate = n > 0 && n < total; }} disabled={!total} onChange={() => onSelected?.(n > 0 ? nobody : { all: true, except: new Set() })} /></span>}
           <Head name={first.name} by={first.sort} sort={sort} onSort={onSort} lead onWidth={(w) => onLayout({ widths: { ...layout.widths, "*first": w } })} />
-          {columns.map((c) => <Head key={c.key} name={c.name} by={c.sort} right={c.right} sort={sort} onSort={onSort} onWidth={(w) => onLayout({ widths: { ...layout.widths, [c.key]: w } })} col={c.key} onPlace={(k) => { const down = layout.order.indexOf(k) < layout.order.indexOf(c.key), order = layout.order.filter((x) => x !== k); order.splice(order.indexOf(c.key) + (down ? 1 : 0), 0, k); onLayout({ order }); }} />)}
+          {columns.map((c) => <Head key={c.key} name={c.name} by={c.sort} right={c.right} says={c.first} sort={sort} onSort={onSort} onWidth={(w) => onLayout({ widths: { ...layout.widths, [c.key]: w } })} col={c.key} onPlace={(k) => { const down = layout.order.indexOf(k) < layout.order.indexOf(c.key), order = layout.order.filter((x) => x !== k); order.splice(order.indexOf(c.key) + (down ? 1 : 0), 0, k); onLayout({ order }); }} />)}
           {list.busy && <span className="moving" role="presentation" />}
         </div>
         <div role="rowgroup" className={list.busy ? "table-body old" : "table-body"} style={{ height: list.ready ? tall : 40 * row }}>
@@ -193,19 +244,19 @@ export function Table<T extends { id: string }>({ label, list, first, columns, l
             return (
               <div key={i} id={`${id}-${i}`} data-row={r.id} role="row" aria-rowindex={i + 2} aria-selected={choose ? on : undefined} aria-current={current === r.id || undefined} className={looks} style={{ top, height: row, gridTemplateColumns: phone ? undefined : track }} onClick={(e) => press_(e, i, r)}>
                 {choose && <span role="gridcell" className="pick" onClick={(e) => { e.stopPropagation(); pick(i, e.shiftKey); }}><input type="checkbox" tabIndex={-1} aria-label={`Choose ${name}`} checked={on} readOnly /></span>}
-                <span role="gridcell" className="lead"><Link to={to(r)} tabIndex={-1} title={name} onClick={(e) => { if ((onOpen || (e.shiftKey && choose)) && !e.metaKey && !e.ctrlKey && !full_.current) e.preventDefault(); }}>{name}</Link>{also && !phone && <small>{also}</small>}</span>
+                <span role="gridcell" className="lead" data-col="*first"><Link to={to(r)} tabIndex={-1} title={name} onClick={(e) => { if ((onOpen || (e.shiftKey && choose)) && !e.metaKey && !e.ctrlKey && !full_.current) e.preventDefault(); }}>{name}</Link>{also && !phone && <small>{also}</small>}</span>
                 {phone ? <>{right && <span role="gridcell" className="right">{(right.small ?? right.cell)(r)}</span>}<span role="gridcell" className="below">{also && <span>{also}</span>}{below.map((c) => <span key={c.key}>{(c.small ?? c.cell)(r)}</span>)}</span></>
-                  : columns.map((c) => <span key={c.key} role="gridcell" className={c.right ? "right" : undefined}>{c.cell(r)}</span>)}
+                  : columns.map((c) => <span key={c.key} role="gridcell" data-col={c.key} className={c.right ? "right" : undefined}>{c.cell(r)}</span>)}
+                {!phone && menu && <span role="gridcell" className="its-menu">{menu(r).length > 0 && <Menu tab={-1} label={`More for ${name}`} look="icon-button" words={<Icon name="more" size={16} />} items={menu(r)} />}</span>}
                 {!phone && acts?.length ? <span role="gridcell" className="acts">{acts.map((a) => <button key={a.key} type="button" tabIndex={-1} onClick={() => a.run(r)}>{a.name}<kbd>{a.key.toUpperCase()}</kbd></button>)}</span> : null}
               </div>
             );
           })}
         </div>
-        {!phone && list.sums && columns.some((c) => c.sum && list.sums?.[c.sum]?.length) && (
-          <div role="row" className="table-foot" style={{ gridTemplateColumns: track }}>
-            {choose && <span role="gridcell" />}
-            <span role="gridcell" className="lead">Sum of {count(total)}</span>
-            {columns.map((c) => <span key={c.key} role="gridcell" className="right">{(c.sum ? list.sums?.[c.sum] : undefined)?.map((m) => <span key={m.currency}>{money(m.amount_minor, m.currency)}</span>)}</span>)}
+        {!phone && sums.length > 0 && (
+          <div role="row" className="table-foot">
+            <span role="gridcell" className="lead">{foot(`${list.total?.exact === false ? "About " : ""}${count(total)}`)}</span>
+            <span role="gridcell" className="sums">{sums.map((m) => <span key={m.currency}>{money(m.amount_minor, m.currency)}</span>)}</span>
           </div>
         )}
       </div>
@@ -226,7 +277,7 @@ function Wait<T>({ i, top, row, track, columns, choose, phone }: { i: number; to
 }
 
 /** The head of a column. Pressing it sorts, with Shift as the second one. Its edge can be pulled, and the head taken to another place. */
-function Head({ name, by, right, lead, sort = "", onSort, onWidth, col, onPlace }: { name: string; by?: string; right?: boolean; lead?: boolean; sort?: string; onSort: (sort: string) => void; onWidth: (w: number) => void; col?: string; onPlace?: (key: string) => void }) {
+function Head({ name, by, right, lead, says, sort = "", onSort, onWidth, col, onPlace }: { name: string; by?: string; right?: boolean; lead?: boolean; says?: Col<unknown>["first"]; sort?: string; onSort: (sort: string) => void; onWidth: (w: number) => void; col?: string; onPlace?: (key: string) => void }) {
   const all = sort.split(",").filter(Boolean), at = by ? all.findIndex((s) => s.replace("-", "") === by) : -1, its = all[at], down = its?.startsWith("-");
   const [over, setOver] = useState(false);
   const press = (e: MouseEvent) => {
@@ -244,10 +295,10 @@ function Head({ name, by, right, lead, sort = "", onSort, onWidth, col, onPlace 
   };
   return (
     <span
-      role="columnheader" aria-sort={its ? (down ? "descending" : "ascending") : undefined} className={[right && "right", lead && "lead", over && "over"].filter(Boolean).join(" ") || undefined} draggable={col ? true : undefined}
+      role="columnheader" data-col={lead ? "*first" : col} aria-sort={its ? (down ? "descending" : "ascending") : undefined} className={[right && "right", lead && "lead", over && "over"].filter(Boolean).join(" ") || undefined} draggable={col ? true : undefined}
       onDragStart={(e) => { if (col) e.dataTransfer.setData("text/x-column", col); }} onDragOver={(e) => { if (onPlace && e.dataTransfer.types.includes("text/x-column")) { e.preventDefault(); setOver(true); } }} onDragLeave={() => setOver(false)} onDrop={(e) => { setOver(false); const k = e.dataTransfer.getData("text/x-column"); if (k && k !== col) onPlace?.(k); }}
     >
-      {by ? <button type="button" onClick={press}><span>{name}</span><Icon name={down ? "down" : "up"} size={12} />{all.length > 1 && its && <small>{at + 1}</small>}</button> : <span>{name}</span>}
+      {by ? <button type="button" onClick={press}><span>{name}</span><Icon name={down ? "down" : "up"} size={12} />{all.length > 1 && its && <small>{at + 1}</small>}{says && its && <small>{down ? says.down : says.up}</small>}</button> : <span>{name}</span>}
       <i className="edge" aria-hidden="true" onPointerDown={pull} />
     </span>
   );
@@ -265,10 +316,10 @@ export function ColumnsButton<T>({ columns, layout, onLayout, onReset, changed }
         <Pop at={button} end className="columns-of" role="dialog" aria-label="Columns" onClose={() => setOpen(false)} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); button.current?.focus(); } }}>
           <ul>
             {layout.order.map((k, n) => {
-              const c = columns.find((x) => x.key === k)!, on = !layout.hidden.includes(k);
+              const c = columns.find((x) => x.key === k)!, gone = [...layout.hidden, ...layout.away], on = !gone.includes(k);
               return (
                 <li key={k}>
-                  <label><input type="checkbox" checked={on} autoFocus={n === 0} onChange={() => onLayout({ hidden: on ? [...layout.hidden, k] : layout.hidden.filter((x) => x !== k) })} />{c.name}</label>
+                  <label><input type="checkbox" checked={on} autoFocus={n === 0} onChange={() => onLayout({ hidden: on ? [...gone, k] : gone.filter((x) => x !== k) })} />{c.name}</label>
                   <button type="button" className="icon-button" aria-label={`Move ${c.name} forward`} disabled={n === 0} onClick={() => move(k, -1)}><Icon name="up" size={14} /></button>
                   <button type="button" className="icon-button" aria-label={`Move ${c.name} back`} disabled={n === layout.order.length - 1} onClick={() => move(k, 1)}><Icon name="down" size={14} /></button>
                 </li>

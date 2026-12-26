@@ -66,7 +66,7 @@ const coded = [{ id: "00000000-0000-7000-8000-000000000031", kind: "offer", titl
 
 /** What the server would say, for pictures of a Harbor that is set up in another way. */
 const said: Record<string, [path: string, answer: object]> = {
-  "signing in with a company account": ["**/v1/session/options", { links: false, ways: [{ id: "microsoft", kind: "microsoft", name: "Microsoft" }, { id: "password", kind: "password", name: "Email and password" }] }],
+  "signing in with a company account": ["**/v1/session/options", { links: false, not_answering: [], ways: [{ id: "microsoft", kind: "microsoft", name: "Microsoft" }, { id: "password", kind: "password", name: "Email and password" }] }],
   "a review with a code in its name": ["**/v1/content/reviews", coded],
   "activity with long addresses": ["**/v1/audit-log*", { entries: refused, next: null }],
 };

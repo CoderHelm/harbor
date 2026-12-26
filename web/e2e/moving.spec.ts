@@ -53,7 +53,14 @@ const signIn = async () => {
   await page.goto(link());
   await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
 };
-const view = (name: string) => page.getByRole("navigation", { name: "Move", exact: true }).getByRole("link", { name, exact: true }).click();
+/** Four stand side by side, and the others behind one button. */
+const view = async (name: string) => {
+  const tabs = page.getByRole("navigation", { name: "Move", exact: true }), tab = tabs.getByRole("link", { name, exact: true });
+  await expect(tabs).toBeVisible();
+  if (await tab.count()) return tab.click();
+  await tabs.getByRole("button", { name: /^More/ }).click();
+  await page.getByRole("menuitemradio", { name, exact: true }).click();
+};
 
 test.describe.configure({ mode: "serial" });
 test.setTimeout(120_000);

@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { own } from "./own";
 import { test } from "./sign-in";
 
 type Club = { id: string; name: string; time_zone: string };
@@ -48,9 +49,13 @@ for (const timezoneId of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
 
     test("the first part of an invoice is due on the club's day", async ({ page }) => {
       const clubs = await get<Club[]>(page, "/v1/clubs");
-      const { invoices } = await get<{ invoices: { id: string; open_minor: number }[] }>(page, "/v1/invoices?limit=100");
-      const all = await Promise.all(invoices.filter((i) => i.open_minor > 0).slice(0, 12).map((i) => get<{ id: string; club_id: string; state: string; installments: unknown[] }>(page, `/v1/invoices/${i.id}`)));
-      const open = all.find((i) => i.state === "open" && !i.installments.length)!;
+      const { invoices } = await get<{ invoices: { id: string; person_id: string | null; open_minor: number }[] }>(page, "/v1/invoices?limit=100");
+      const whole = (id: string) => get<{ id: string; club_id: string; state: string; installments: unknown[] }>(page, `/v1/invoices/${id}`);
+      const open = await whole((await own(invoices, async (i) => {
+        if (i.open_minor <= 0) return false;
+        const { state, installments } = await whole(i.id);
+        return ["open", "overdue"].includes(state) && !installments.length;
+      })).id);
       await page.goto(`/invoices/${open.id}`);
       await page.getByRole("button", { name: "More" }).click();
       await page.getByRole("menuitem", { name: "Pay in parts" }).click();
@@ -156,7 +161,7 @@ test.describe("before the clubs are known", () => {
 
     test("a link to pay ends on the club's day", async ({ page }) => {
       const { debts } = await get<{ debts: { person_id: string | null; in_flight: boolean }[] }>(page, "/v1/billing/debts?limit=100");
-      const debt = debts.find((d) => d.person_id && !d.in_flight)!;
+      const debt = await own(debts, (d) => !d.in_flight);
       // The evening of January 7 at every club of the demo, and already the next day in UTC.
       await page.route("**/v1/billing/accounts/*/pay-link", (route) => route.fulfill({ status: 201, json: { url: "https://example.com/pay#secret", amount_minor: 4900, currency: "USD", expires_at: "2031-01-08T02:00:00Z" } }));
       const clubs = await withoutClubs(page);

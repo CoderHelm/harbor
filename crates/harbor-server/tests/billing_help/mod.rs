@@ -239,8 +239,14 @@ impl World {
         sum
     }
 
-    /// What has to be true whatever happened: the ledger is even, and says the provider holds what it took.
+    /// What has to be true whatever happened, in the books and on the pages of somebody who is signed in.
     pub async fn sound(&self) {
+        self.books_are_sound().await;
+        self.clubs_are_told_right().await;
+    }
+
+    /// The ledger is even, and says the provider holds what it took. Nobody has to be signed in for it.
+    pub async fn books_are_sound(&self) {
         assert_eq!(self.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1").await, 0, "the ledger is even");
         assert_eq!(
             self.number(
@@ -261,12 +267,55 @@ impl World {
         );
         assert_eq!(self.unnamed().await, 0, "everybody is billed, excused or listed");
         assert_eq!(self.number("SELECT count(*) FROM billing.owing_off($1)").await, 0, "the list of who owes is what the ledger says");
+        assert_eq!(
+            self.number(
+                "SELECT count(*) FROM billing.payment p WHERE p.club_id = $1 AND p.cause <> 'history' AND NOT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id)
+                   AND ((p.state = 'declined' AND p.method_id IS NOT NULL) OR EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state <> 'won'))
+                   AND NOT EXISTS (SELECT 1 FROM billing.unread_failure u WHERE u.payment_id = p.id)"
+            )
+            .await,
+            0,
+            "a failure that nobody read is on the list"
+        );
         // Invoice numbers run from one without a hole.
         assert_eq!(
             self.number("SELECT coalesce(max(number) - count(*), 0)::bigint FROM billing.invoice WHERE club_id = $1 AND kind = 'invoice'").await,
             0,
             "no number is missing"
         );
+    }
+
+    /// The pages over all clubs say what is found by reading everything.
+    pub async fn clubs_are_told_right(&self) {
+        let slow: Value = sqlx::query_scalar(include_str!("every_club.sql")).bind(vec![self.club]).fetch_one(&self.pool).await.unwrap();
+        let all = self.get("/v1/billing/clubs").await;
+        let line = all.as_array().unwrap().iter().find(|c| c["club_id"] == json!(self.club)).unwrap();
+        for (name, value) in slow.as_object().unwrap() {
+            assert_eq!(&line[name], value, "{name} of a club");
+        }
+        let page = self.get(&format!("/v1/billing/clubs/page?where=id:any:{}", self.club)).await;
+        let row = &page["rows"][0];
+        for (name, value) in row.as_object().unwrap() {
+            assert!(["id", "name", "waits"].contains(&name.as_str()) || &line[name] == value, "{name} on the page: {value}, {}", line[name]);
+        }
+        let books: Value = sqlx::query_scalar(
+            "SELECT jsonb_build_object('collected_minor', coalesce(sum(l.amount_minor) FILTER (WHERE l.kind IN ('payment', 'refund') AND l.entry_date >= date_trunc('month', now() AT TIME ZONE c.time_zone)::date), 0)::bigint,
+               'on_the_way_minor', coalesce(sum(l.amount_minor) FILTER (WHERE l.ledger_code IN ('clearing', 'undeposited')), 0)::bigint)
+             FROM billing.ledger_line l JOIN platform.club c ON c.id = $1 WHERE l.club_id = $1 AND l.ledger_code IN ('clearing', 'undeposited', 'bank', 'unmatched')",
+        )
+        .bind(self.club)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        assert_eq!(self.get(&format!("/v1/billing?club_id={}&sums=true", self.club)).await["sums"], books, "what the books say of the money");
+        // The numbers are the lists behind them.
+        let calls = self.get(&format!("/v1/billing/debts?club_id={}&filter=person", self.club)).await;
+        assert_eq!(calls["count"], line["needs_person"], "payers who need a call");
+        let look = self.get(&format!("/v1/payments?club_id={}&state=look&limit=200", self.club)).await["payments"].as_array().unwrap().len();
+        assert_eq!(Some(look as i64), line["look"].as_i64(), "payments to look at");
+        let named = row["left_out"].as_array().is_some_and(|l| !l.is_empty());
+        assert!(!named || row["waits"].as_i64() > Some(0), "a payer is named and not counted: {row}");
+        assert_eq!(self.number("SELECT billing.mend_banked($1)").await, 0, "the list of payments that are not in the bank is what the payouts say");
     }
 
     /// Memberships a finished run says nothing about.

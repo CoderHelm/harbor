@@ -13,6 +13,8 @@ Checking in records who came to a class and who did not.
 2. Press **Check in** beside each person who comes.
 3. When the class has started and everybody is there, press **Check in the other** people at the end of the list.
 
+![My day of a coach: the days of the week, and the classes they teach with how many are booked](../images/my-day-wide-light.webp)
+
 Pressed the wrong one? Press **Undo** beside it.
 
 ## No-shows

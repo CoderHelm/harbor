@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import api, { ask, Failure } from "../api";
+import { fetch } from "../release";
 import { placeOf } from "../areas";
 import { clock, count } from "../format";
 import { INSTALL } from "../hosting";

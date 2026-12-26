@@ -268,5 +268,5 @@ async fn what_harbor_does_by_itself_needs_nobody_to_sign_in(pool: PgPool) {
         harbor::billing::daily(&crate::common::program(&w.app).await).await;
     }
     assert_eq!(w.provider_took().await, 1_500 + 12_900, "the bill waited for the next day");
-    w.sound().await;
+    w.books_are_sound().await;
 }

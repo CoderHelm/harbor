@@ -8,7 +8,7 @@ import { ClubHours } from "./pages/lists/club-hours";
 import { Prices } from "./pages/lists/prices";
 import { Discounts, Messages, Paperwork, Rules, Sell, TaxCodes } from "./pages/lists/records";
 import { Entry } from "./pages/content/record";
-import { InvoicePage, Invoices } from "./pages/billing/invoices";
+import { InvoicePage } from "./pages/billing/invoices";
 import { Matching, PayoutPage } from "./pages/billing/matching";
 import { Payments } from "./pages/billing/payments";
 import { RunPage } from "./pages/billing/run";
@@ -17,10 +17,13 @@ import { Runs } from "./pages/billing/runs";
 import { Setup } from "./pages/billing/setup";
 import { Member } from "./pages/member";
 import { Members } from "./pages/lists/members";
+import { Companies } from "./pages/lists/companies";
+import { Invoices } from "./pages/lists/invoices";
 import { Unpaid } from "./pages/lists/unpaid";
-import { Coming } from "./pages/memberships/coming";
-import { Companies, CompanyPage } from "./pages/memberships/companies";
-import { Increase, Increases } from "./pages/memberships/increases";
+import { Coming } from "./pages/lists/coming";
+import { CompanyPage } from "./pages/memberships/companies";
+import { Increases } from "./pages/lists/increases";
+import { Increase } from "./pages/memberships/increases";
 import { Join } from "./pages/memberships/join";
 import { Import, MoveData } from "./pages/move";
 import { MoveOf } from "./pages/moving";
@@ -37,7 +40,7 @@ import { Weekly } from "./pages/schedule/weekly";
 import { Clubs, NewClub } from "./pages/settings/clubs";
 import { Help } from "./pages/settings/help";
 import { Keys, NewKey } from "./pages/settings/keys";
-import { Check, RolePage, Roles } from "./pages/settings/roles";
+import { Check, Compare, RolePage, Roles } from "./pages/settings/roles";
 import { Invite, User } from "./pages/settings/users";
 import { CoachList } from "./pages/lists/coaches";
 import { StaffList } from "./pages/lists/staff";
@@ -108,7 +111,7 @@ export const places: Place[] = [
   HOSTED ? { area: "Settings", part: "Organization", name: "Support", to: "/settings/support", page: Help, needs: ["settings.manage"], also: "help let in" }
     : { area: "Settings", part: "Organization", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
   { area: "Settings", part: "People", name: "Staff", to: "/settings/staff", page: StaffList, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite users" },
-  { area: "Settings", part: "People", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, ":id": RolePage }, also: "permissions rights" },
+  { area: "Settings", part: "People", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, compare: Compare, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", part: "People", name: "Sign in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
   { area: "Settings", part: "People", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
   { area: "Settings", part: "Rules", name: "Schedule and booking", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications set up" },
@@ -120,8 +123,10 @@ export const places: Place[] = [
   { area: "Settings", part: "Connections and data", name: "Moving payments", to: "/moving-payments", page: MovingPayments, needs: ["billing.read"], inner: { ":view": MovingPayments }, also: "cards switch provider old system charge import" },
 ];
 
+/** All that the emergency administrator can use. */
+const inAnEmergency = ["/settings/sign-in", "/settings/staff", "/settings/roles", "/activity"];
 /** The areas and pages somebody may use. */
-export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && !p.linked && may(session, p.needs) && may(session, p.menu) && (!p.when || p.when(session))) })).filter((a) => a.pages.length > 0);
+export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && !p.linked && may(session, p.needs) && may(session, p.menu) && (!p.when || p.when(session)) && (!session?.emergency || inAnEmergency.includes(p.to))) })).filter((a) => a.pages.length > 0);
 /** The page Harbor opens with: how the clubs stand for whoever runs them, and for everybody else the first page of their work. */
 export function firstOf(session?: Session) {
   const all = areasFor(session).flatMap((a) => a.pages).map((p) => p.to);

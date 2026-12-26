@@ -16,6 +16,7 @@ pub fn routes() -> Vec<Route> {
         ("readMembership", May("memberships.read", Its), none()),
         ("previewMembershipChange", May("memberships.write", Its), json!({ "kind": "cancel" })),
         ("changeMembership", May("memberships.write", Its), json!({ "kind": "cancel", "reason": "x" })),
+        ("previewUndo", Any(&["memberships.sell", "memberships.write"]), none()),
         ("undoMembershipChange", Any(&["memberships.sell", "memberships.write"]), none()),
         ("listEndlessFreezes", May("memberships.read", Its), none()),
         ("readMembershipChoices", May("memberships.read", Its), none()),
@@ -25,7 +26,11 @@ pub fn routes() -> Vec<Route> {
         ("draftPriceIncrease", May("memberships.write", Named), rise),
         // These need memberships.read as well, which everyone in the test holds.
         ("listPriceIncreases", Any(money), none()),
+        ("pagePriceIncreases", Any(money), none()),
+        ("markPriceIncreases", Any(money), none()),
         ("listUpcomingChanges", Any(money), none()),
+        ("pageUpcomingChanges", Any(money), none()),
+        ("markUpcomingChanges", Any(money), none()),
         ("readPriceIncrease", Any(money), none()),
         ("listPriceIncreaseMembers", Any(money), none()),
         ("leaveOutOfPriceIncrease", May("memberships.write", Its), json!({ "membership_id": NOBODY, "left_out": true })),
@@ -48,6 +53,8 @@ pub fn routes() -> Vec<Route> {
         // A company belongs to every club. Someone at one club reads it with their own people on its list.
         ("listCompanyAgreements", May("people.read", Its), none()),
         ("listCompanies", Any(money), none()),
+        ("pageCompanies", Any(money), none()),
+        ("markCompanies", Any(money), none()),
         ("findCompany", Any(money), none()),
         ("readCompany", Any(money), none()),
         ("addCompany", Both("people.write", "memberships.write"), company()),

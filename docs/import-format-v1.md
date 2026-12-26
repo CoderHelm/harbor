@@ -188,7 +188,7 @@ References held by your payment provider. **Never a card or bank account number.
 | `payer_person_id` | Yes | Who pays with it | An `id` in `people.csv` |
 | `club_id` | Yes | The club it is used at | An `id` in `clubs.csv` |
 | `provider` | Yes | The payment provider | Text, up to 100 characters |
-| `token_ref` | Yes | The provider's reference for the stored method | Text, up to 300 characters |
+| `token_ref` | Yes | The provider's reference for the stored method. One payer can have the same one at several clubs that collect in the same account | Text, up to 300 characters |
 | `payer_ref` |  | The provider's reference for the payer | Text, up to 300 characters |
 | `kind` | Yes | What it is | One of `card`, `bank` |
 | `label` |  | What the member sees, such as `Visa ending 4242` | Text, up to 100 characters |

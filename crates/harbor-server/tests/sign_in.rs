@@ -6,23 +6,11 @@ mod common;
 
 use std::sync::Arc;
 
-use common::provider::{CLIENT, Provider, SECRET};
+use common::provider::{CLIENT, HOME, Provider, SECRET, trip, with_passwords};
 use common::{Browser, Client, Reply, app};
 use harbor::app::App;
-use harbor::directory::{Accounts, Directory, Keep, Kept};
-use harbor::signin::{Install, PasswordPage};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-
-const HOME: &str = "https://harbor.example.com";
-
-/// Goes to the sign-in page and comes back.
-async fn trip(b: &Browser, p: &Provider, purpose: &str, way: Option<&str>) -> Reply {
-    let begun = b.post("/v1/session/begin", json!({ "purpose": purpose, "way": way, "address": HOME })).await;
-    assert_eq!(begun.status, 200, "{}", begun.body);
-    let (state, code) = p.visit(begun.body["url"].as_str().unwrap());
-    b.post("/v1/session/return", json!({ "state": state, "code": code })).await
-}
 
 async fn role(app: &App, name: &str) -> String {
     sqlx::query_scalar::<_, uuid::Uuid>("SELECT id FROM platform.role WHERE name = $1").bind(name).fetch_one(&app.pool).await.unwrap().to_string()
@@ -471,31 +459,6 @@ async fn proof_of_a_second_step_is_insisted_on(pool: PgPool) {
     assert_eq!(trip(&Browser::new(&app), &p, "sign_in", Some(&id)).await.status, 403);
     p.person(json!({}));
     assert_eq!(trip(&Browser::new(&app), &p, "sign_in", Some(&id)).await.status, 200);
-}
-
-/// The same install as on AWS, where people have password accounts and links do not work.
-fn with_passwords(mut app: App, p: &Provider) -> App {
-    let page = PasswordPage {
-        authorize_url: format!("{}/authorize", p.issuer),
-        sign_out_url: format!("{HOME}/out"),
-        add_passkey_url: format!("{HOME}/passkey"),
-        client_id: CLIENT.into(),
-    };
-    let harbor::files::Files::Folder(folder) = &app.files else { panic!() };
-    let kept = Kept {
-        kind: "password".into(),
-        issuer: p.issuer.clone(),
-        client_id: CLIENT.into(),
-        authorize_url: page.authorize_url.clone(),
-        token_url: format!("{}/token", p.issuer),
-        keys_url: format!("{}/keys", p.issuer),
-        person_url: None,
-        in_form: false,
-        secret: Some(SECRET.into()),
-    };
-    app.directory = Some(Arc::new(Directory::new(Keep::Folder(folder.join("secrets")), Accounts::None, Some(kept), true).unwrap()));
-    app.sign_in = Arc::new(Install { password: Some(page), links: false, first_admin: Some("Grace@Tidewater.example.com".into()) });
-    app
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

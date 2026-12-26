@@ -10,8 +10,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    About, Answer, Charge, Keys, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage, hmac_sha256, same,
-    send, text,
+    About, Answer, BY_LOOKING, Charge, Keys, Lists, Missed, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply,
+    StorePage, hmac_sha256, same, send, text,
 };
 use crate::files::Files;
 
@@ -22,6 +22,24 @@ pub const HOST: &str = "https://api.stripe.com/v1";
 const KEY_LASTS: Duration = Duration::hours(23);
 /// How old a signed notice may be.
 const TOLERANCE: i64 = 300;
+
+/// What is looked for in Stripe's own list. How a charge ended is asked for each charge that has no end here.
+const LOOKED_FOR: &[&str] = &[
+    "refund.created",
+    "refund.updated",
+    "refund.failed",
+    "charge.dispute.created",
+    "charge.dispute.updated",
+    "charge.dispute.closed",
+    "radar.early_fraud_warning.created",
+    "checkout.session.completed",
+    "payment_method.automatically_updated",
+    "payment_method.updated",
+    "payment_method.detached",
+];
+
+/// One look reads for this long and leaves the rest to the next one, so that it ends before the function that asks does.
+const ONE_LOOK: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// What Harbor reads, by Stripe's names. An address at Stripe is told only what was chosen for it.
 pub const EVENTS: &[&str] = &[
@@ -443,6 +461,52 @@ impl Stripe<'_> {
         Ok(About::Warned { payment_ref, kind: "fraud_report".into(), code: text(object, "/fraud_type"), answer_by: None })
     }
 
+    /// What news in the list is about. The list shows it as the version of Stripe's API wrote it that the account had then,
+    /// so the thing itself is asked for again.
+    async fn about_now(&self, kind: &str, was: &Value) -> Result<About, Answer> {
+        let of = match kind.split('.').next() {
+            Some("refund") => "refunds",
+            Some("charge") => "disputes",
+            Some("radar") => "radar/early_fraud_warnings",
+            Some("checkout") if text(was, "/mode").as_deref() == Some("setup") => "checkout/sessions",
+            Some("payment_method") if kind != "payment_method.detached" => "payment_methods",
+            _ => return self.about(kind, was).await,
+        };
+        let Some(id) = text(was, "/id") else { return Ok(About::Unknown) };
+        let reply = self.get(&format!("/{of}/{id}"), &[]).await?;
+        match reply.status {
+            200 => self.about(kind, &reply.body).await,
+            404 => self.about(kind, was).await,
+            _ => Err(trouble(&reply)),
+        }
+    }
+
+    /// Disputes and fraud reports as they stand, whether or not there was news of them.
+    async fn listed(&self, lists: &Lists) -> Result<Vec<Notice>, Answer> {
+        let since = [("created[gte]", lists.since.timestamp().to_string())];
+        let mut found: Vec<(&str, Value)> = self.all("/disputes", &since).await?.into_iter().map(|v| ("charge.dispute.updated", v)).collect();
+        for id in &lists.open {
+            if found.iter().any(|(_, v)| text(v, "/id").as_deref() == Some(id)) {
+                continue;
+            }
+            let reply = self.get(&format!("/disputes/{id}"), &[]).await?;
+            match reply.status {
+                200 => found.push(("charge.dispute.updated", reply.body)),
+                404 => {}
+                _ => return Err(trouble(&reply)),
+            }
+        }
+        found.extend(self.all("/radar/early_fraud_warnings", &since).await?.into_iter().map(|v| ("radar.early_fraud_warning.created", v)));
+        let mut news = Vec::new();
+        for (kind, v) in found {
+            let Some(id) = text(&v, "/id") else { continue };
+            // Heard once for each state it is in.
+            let id = format!("{BY_LOOKING}{id}:{}", text(&v, "/status").unwrap_or_default());
+            news.push(Notice { id, kind: kind.into(), about: self.about(kind, &v).await?, seen: Default::default() });
+        }
+        Ok(news)
+    }
+
     async fn about(&self, kind: &str, object: &Value) -> Result<About, Answer> {
         Ok(match kind {
             "payment_intent.succeeded" | "payment_intent.payment_failed" | "payment_intent.processing" | "payment_intent.canceled" => {
@@ -482,6 +546,14 @@ impl Stripe<'_> {
             _ if ["checkout.session.", "setup_intent.", "customer."].iter().any(|k| kind.starts_with(k)) => About::Other,
             _ => About::Unknown,
         })
+    }
+}
+
+/// The words of an answer that is not the one that was asked for.
+fn why(answer: Answer) -> String {
+    match answer {
+        Answer::Refused { why } | Answer::Unknown { why } | Answer::Charge(Outcome::Declined { text: why, .. }) => why,
+        _ => "Stripe's answer could not be read.".into(),
     }
 }
 
@@ -604,6 +676,43 @@ impl Provider for Stripe<'_> {
 
     async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer {
         or(self.find_payouts(since, until).await, Answer::Payouts)
+    }
+
+    async fn missed(&self, m: &Missed) -> Answer {
+        let begun = std::time::Instant::now();
+        let (mut news, mut more, mut failed) = (Vec::new(), false, None);
+        let mut query = vec![("created[gte]", m.since.timestamp().to_string())];
+        query.extend(LOOKED_FOR.iter().map(|kind| ("types[]", (*kind).to_string())));
+        match self.all("/events", &query).await {
+            // The newest stands first, and what came first is read first.
+            Ok(events) => {
+                for v in events.iter().rev() {
+                    let (Some(id), Some(kind)) = (text(v, "/id"), text(v, "/type")) else { continue };
+                    if m.known.contains(&id) {
+                        continue;
+                    }
+                    if begun.elapsed() > ONE_LOOK {
+                        more = true;
+                        break;
+                    }
+                    match self.about_now(&kind, v.pointer("/data/object").unwrap_or(&Value::Null)).await {
+                        Ok(about) => news.push(Notice { id, kind, about, seen: Default::default() }),
+                        // The others are still read, and this one is again the next time.
+                        Err(e) => failed = failed.or(Some(why(e))),
+                    }
+                }
+            }
+            Err(e) => failed = Some(why(e)),
+        }
+        match &m.lists {
+            Some(_) if more => {}
+            Some(lists) => match self.listed(lists).await {
+                Ok(found) => news.extend(found),
+                Err(e) => failed = failed.or(Some(why(e))),
+            },
+            None => {}
+        }
+        Answer::Missed { news, more, failed }
     }
 
     async fn notice(&self, headers: &HashMap<String, String>, body: &[u8]) -> Answer {

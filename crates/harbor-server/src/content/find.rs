@@ -102,9 +102,13 @@ pub(crate) const RECORDS: List = List {
         Field::new("club_id", Holds::Id).is(AT),
         // What is for every club stands above what is for some of them.
         Field::new("club", Holds::Text).sort(&["CASE WHEN cardinality(r.clubs) = 0 THEN '' ELSE lower(r.place) END"]),
-        Field::new("price", Holds::Money).is("r.amount_minor").empty("r.amount_minor IS NULL").sort(&["coalesce(r.amount_minor, -1)"]),
+        Field::new("price", Holds::Money)
+            .is("r.amount_minor")
+            .empty("r.amount_minor IS NULL")
+            .of("CASE WHEN r.amount_minor IS NOT NULL THEN r.currency END")
+            .sort(&["coalesce(r.amount_minor, -1)"]),
         Field::new("members", Holds::Number).is("r.members").sort(&["r.members"]),
-        Field::new("billed", Holds::Money).is("r.billed").sort(&["r.billed"]),
+        Field::new("billed", Holds::Money).is("r.billed").of("CASE WHEN r.billed > 0 THEN r.currency END").sort(&["r.billed"]),
         Field::new("starts_on", Holds::Day).is("r.starts_on").empty("r.starts_on IS NULL").sort(&["coalesce(r.starts_on, '-infinity')"]),
         Field::new("ends_on", Holds::Day).is("r.ends_on").empty("r.ends_on IS NULL").sort(&["coalesce(r.ends_on, '-infinity')"]),
         Field::new("changes_on", Holds::Day).is("r.changes_on").empty("r.changes_on IS NULL").sort(&["coalesce(r.changes_on, '-infinity')"]),
@@ -263,7 +267,7 @@ const HOURS_FROM: &str = "(WITH now AS (SELECT DISTINCT ON (item_id) * FROM cata
             WHERE i.kind = 'club_details' AND (v.id IS NOT NULL OR d.item_id IS NOT NULL))
         SELECT c.id, c.name, t.day, s.id AS item_id, s.body, coalesce(s.draft, false) AS draft, s.changed_at, s.changed_by, ARRAY[c.id] AS clubs,
           (SELECT min((o ->> 'on')::date) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.body -> 'other_days') = 'array' THEN s.body -> 'other_days' ELSE '[]' END) o WHERE (o ->> 'on')::date > t.day) AS next_on
-        FROM platform.club c CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS day) t
+        FROM platform.club c CROSS JOIN LATERAL (SELECT platform.local(now(), c.zone_moments, c.zone_offsets)::date AS day) t
           LEFT JOIN LATERAL (SELECT * FROM said WHERE cardinality(said.clubs) = 0 OR c.id = ANY (said.clubs) ORDER BY said.body IS NULL, said.id LIMIT 1) s ON true
         WHERE c.state <> 'closed') r";
 

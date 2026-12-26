@@ -2,21 +2,17 @@ import { useQuery } from "@tanstack/react-query";
 import api, { ask } from "../api";
 import { count } from "../format";
 
-/** Counted by the server up to this many. */
-const MOST = 1000;
-export const howMany = (n: number) => (n >= MOST ? `${count(MOST)}+` : count(n));
-
 const problems: Record<string, (n: number) => string> = {
   owes: (n) => (n === 1 ? "person owes money" : "people owe money"),
-  no_payment_method: (n) => (n === 1 ? "person has no way to pay chosen" : "people have no way to pay chosen"),
-  nobody_covered: (n) => (n === 1 ? "person pays for a membership without anyone on it" : "people pay for a membership without anyone on it"),
-  no_guardian: (n) => (n === 1 ? "child has nobody who can sign for them" : "children have nobody who can sign for them"),
+  no_payment_method: (n) => (n === 1 ? "person has no payment method" : "people have no payment method"),
+  nobody_covered: (n) => (n === 1 ? "person pays for a membership nobody is on" : "people pay for a membership nobody is on"),
+  no_guardian: (n) => (n === 1 ? "child has nobody to sign for them" : "children have nobody to sign for them"),
   endless_freeze: (n) => (n === 1 ? "person has a freeze with no last day" : "people have a freeze with no last day"),
-  ending_soon: (n) => (n === 1 ? "person has a membership ending in the next 30 days" : "people have a membership ending in the next 30 days"),
+  ending_soon: (n) => (n === 1 ? "person leaves in the next 30 days" : "people leave in the next 30 days"),
 };
 /** A newer server may count something this page has no words for yet. */
 export const known = (code: string) => code in problems;
-export const problemOf = (standing: string, n: number) => `${howMany(n)} ${problems[standing]!(n)}`;
+export const problemOf = (standing: string, n: number) => ({ count: count(n), what: problems[standing]!(n) });
 
 /** Lists of who owes and who has no way to pay are about the money of a club. */
 export const aboutMoney = (standing: string) => ["owes", "no_payment_method"].includes(standing);

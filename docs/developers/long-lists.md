@@ -18,6 +18,12 @@ A list with `/page` in its address takes the same questions, whatever is in it.
 | Club hours | `/v1/club-hours/page` |
 | Staff | `/v1/staff/page` |
 | Coaches | `/v1/instructors/page` |
+| Clubs | `/v1/clubs/page` |
+| Companies | `/v1/companies/page` |
+| Planned changes of memberships | `/v1/membership-changes/page` |
+| Price increases | `/v1/price-increases/page` |
+| Invoices and credit notes | `/v1/invoices/page` |
+| Billing of each club | `/v1/billing/clubs/page` |
 
 | Parameter | What it does | Example |
 | --- | --- | --- |
@@ -46,6 +52,8 @@ A condition is a field, an operator and a value, with `:` between them.
 ### Amounts
 
 Amounts are compared in one currency. Where you look at clubs with several, add `where=currency:any:USD`. Without it the answer is `422` and names the currencies.
+
+Sorted by an amount, the rows of one currency stand together: with `sort=-owes` first those in the currency most clubs use, then those in the next. Someone who owes in several currencies counts with the one most clubs use.
 
 ## Fields
 
@@ -142,6 +150,10 @@ One row for each club that is not closed.
 | `can` | `any`, `none`, with a [permission](keys-and-rules.md) such as `can:any:billing.refund`. With `scope` it asks about that club |
 | `status` | `any`, `none`: `active`, `invited`, `waiting` for a role, `off` |
 | `two_step` | `is`: signs in with a second step |
+| `signs_in` | `any`, `none`, `empty`: the id of a directory, or `password` |
+| `waits_for_directory` | `is`: has a role that needs the company directory, and has not signed in with it |
+| `only_password` | `is`: no company directory that is on knows them, and they are not invited to one. The emergency administrator is left out |
+| `invitable_to` | `any`, `none`, with the id of a directory: the same people, if it takes their email address |
 | **`last_seen`** | `from`, `to`, `empty` |
 
 ### Coaches
@@ -156,15 +168,89 @@ One row for each club that is not closed.
 | **`next_week`** | `over`, `under`: classes in the next seven days |
 | `signs_in` | `is`: has an account of their own |
 
+### Clubs
+
+| Field | Operators |
+| --- | --- |
+| **`name`**, **`country`** | Only to sort by |
+| `state` | `any`, `none`: `planned`, `open`, `closed` |
+| **`active`**, **`frozen`** | `over`, `under`: memberships. They need the permission `people.read` |
+| **`owing`**, **`no_way_to_pay`** | `over`, `under`: people who owe, and those without a payment method. They need the permission `billing.read` |
+| **`overdue`** | Only to sort by: what should have been paid by now. It needs the permission `billing.read` |
+
+`sort=-overdue` begins with the clubs of the currency most clubs use, then come those of the next.
+
+### Companies
+
+| Field | Operators |
+| --- | --- |
+| **`name`** | Only to sort by |
+| `agreement` | `any`, `none`: `current`, `ends_soon` in the next 60 days, `starts` later, `none` |
+| **`until`** | `from`, `to`, `empty`: the last day of its agreement |
+| **`people`** | `over`, `under`: people on its list |
+| **`memberships`** | `over`, `under`: memberships it helps to pay for |
+
+### Planned changes of memberships
+
+`search` finds the people on the membership.
+
+| Field | Operators |
+| --- | --- |
+| **`on`** | `from`, `to`: the day it takes effect. For somebody who leaves it is their last day |
+| **`name`**, **`club`** | Only to sort by |
+| `kind` | `any`, `none`: `freeze`, `unfreeze`, `cancel`, `buy_out`, `cool_off`, `change_plan`, `transfer_club`, `transfer_person`, `change_payer`, `extend`, `free_days`, `price`, `add_person`, `remove_person`, `add_addon`, `end_addon`, `start_share`, `end_share` |
+| `club_id` | `any`, `none` |
+| `person_id` | `any`, `none`: somebody on the membership |
+
+### Price increases
+
+`search` finds the plan, the club or the reason. The list has none that was dropped. One for every club is only there for those who look after them all.
+
+| Field | Operators |
+| --- | --- |
+| **`created`** | `from`, `to` |
+| **`name`**, **`club`** | Only to sort by |
+| **`effective_on`** | `from`, `to` |
+| `status` | `any`, `none`: `draft`, `scheduling`, `planned`, and `in_effect` from its day on |
+| `club_id` | `any`, `none`, `empty`: it is for every club |
+| `plan_id` | `any`, `none` |
+
+### Invoices and credit notes
+
+`search` finds a number, a member or a company.
+
+| Field | Operators |
+| --- | --- |
+| **`issued_on`** | `from`, `to` |
+| **`due_on`** | `from`, `to`: when the next open part has to be paid |
+| `status` | `any`, `none`: `open`, `overdue`, `paid`, `credited`, `credit_note` |
+| `club_id` | `any`, `none` |
+| `run_id` | `any`, `none`, `empty`: the billing run that made it |
+| **`open`** | `over`, `under`, `empty`: what is still to be paid |
+| `total` | `over`, `under` |
+
+### Billing of each club
+
+Without `sort`, the clubs where something waits for somebody come first.
+
+| Field | Operators |
+| --- | --- |
+| **`name`** | Only to sort by |
+| **`waits`** | `over`, `under`, `empty`: everything that waits for somebody, also payers a billing run left out and who still owe something for those days |
+| **`to_match`** | `over`, `under`, `empty`: payout lines and deposits that do not match, and payments that no payout has named in time |
+| **`to_deposit`** | `over`, `under`, `empty`: cash, checks and wires that are in no deposit |
+| **`last_payout`** | `from`, `to`, `empty` |
+| **`missing`** | `any`, `none`, `empty`: `provider`, `address` |
+
 ## Move through the pages
 
 The answer has `next` for the rows below and `prev` for those above. Send `next` as `after`, or `prev` as `before`, with the same question. A place belongs to its question: with another one the answer is `422`.
 
 `starts` begins the page at a value of the first field in `sort`. `sort=name&starts=M` begins with the names in M.
 
-The first page also has `total`. Up to 10,000 rows it is always counted. For more it can be about right, and then `exact` is `false`.
+The first page also has `total`. Up to 10,000 rows it is always counted. For more it can be an estimate, and then `exact` is `false`.
 
-The first page of who owes has `sums` as well: an amount for each currency, over every row the question finds. To add up a few rows, ask for them by id: `where=id:any:` with the ids.
+The first page of who owes and of the invoices has `sums` as well: an amount for each currency, over every row the question finds. For invoices that is what is still to be paid, and with `where=status:any:paid` their total. To add up a few rows, ask for them by id: `where=id:any:` with the ids.
 
 To draw a scroll bar, ask the same question at the address that ends in `/marks`. It gives about a hundred places, spread evenly over the list. Each has an `after` that opens the list there. For a closer look at one part, send the `after` of one place as `after` and that of the next as `until`.
 

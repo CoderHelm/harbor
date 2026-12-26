@@ -47,6 +47,21 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn every_answer_to_the_app_says_its_version(pool: PgPool) {
+    let app = app(pool);
+    let guest = Client::new(&app);
+    let version = harbor::version();
+    for (method, path, status) in [("GET", "/v1/health", 200), ("GET", "/v1/people", 401), ("GET", "/v1/nothing-here", 404), ("POST", "/v1/session", 403)] {
+        let reply = guest.send(method, path, Some(json!({ "token": "none" }))).await;
+        assert_eq!((reply.status.as_u16(), reply.headers["x-harbor-version"].to_str().unwrap()), (status, version.as_str()), "{method} {path}");
+    }
+    // Read by other websites, and kept by caches between them and Harbor.
+    for path in ["/v1/published", "/v1/published/images/0190a000-0000-7000-8000-000000000000/320", "/v1/public/schedule", "/v1/me", "/v1/oauth/token"] {
+        assert!(!guest.send("GET", path, None).await.headers.contains_key("x-harbor-version"), "{path}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_link_signs_in_once_and_the_session_ends(pool: PgPool) {
     let app = app(pool);
     let (token, _) = auth::sign_in_link(&app.pool, "ada@example.com", "Ada").await.unwrap();
@@ -186,9 +201,13 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
         let attention = overview["attention"].as_array().unwrap();
         assert!(!at.is_empty() || !attention.is_empty());
         for code in needs {
-            let list = me.get(&format!("/v1/people?standing={code}&{at}")).await.body;
-            let counted = attention.iter().find(|a| a["code"] == code).map_or(0, |a| a["count"].as_i64().unwrap());
-            assert_eq!(list["count"].as_i64(), Some(counted), "{code} {at}");
+            assert!(attention.iter().filter(|a| a["code"] == code).count() < 2, "{code} {at}");
+        }
+        // Every line leads to the list with its filter on, and nothing that is all right has a line.
+        for line in attention {
+            let list = me.get(&format!("/v1/people/page?where={}&{}", line["filter"].as_str().unwrap(), at.replace("club_id=", "scope=club:"))).await.body;
+            assert_eq!(list["total"], json!({ "count": line["count"], "exact": true }), "{line} {at}");
+            assert!(line["count"].as_i64().unwrap() > 0, "{line} {at}");
         }
     }
     let person = me.get("/v1/people?standing=owes").await.body;

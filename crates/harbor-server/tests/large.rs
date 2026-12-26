@@ -6,9 +6,10 @@
 
 mod common;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use common::{Browser, app};
+use serde_json::Value;
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
@@ -25,6 +26,8 @@ async fn questions(pool: &PgPool) -> Vec<String> {
         sqlx::query_scalar("SELECT id FROM bookings.activity WHERE qualification_id IS NOT NULL ORDER BY id LIMIT 1").fetch_one(pool).await.unwrap();
     let qualification: Uuid = sqlx::query_scalar("SELECT qualification_id FROM bookings.activity WHERE id = $1").bind(activity).fetch_one(pool).await.unwrap();
     let role: Uuid = sqlx::query_scalar("SELECT id FROM platform.role WHERE name = 'Front desk'").fetch_one(pool).await.unwrap();
+    let directory: Uuid = sqlx::query_scalar("SELECT id FROM platform.sign_in_provider WHERE on_at IS NOT NULL").fetch_one(pool).await.unwrap();
+    let long_ago = chrono::Utc::now().date_naive() - chrono::Duration::days(90);
     let hour = format!("{}T18:00", chrono::Utc::now().date_naive() + chrono::Duration::days(1));
     let plan: Uuid = sqlx::query_scalar("SELECT id FROM catalog.plan ORDER BY id LIMIT 1").fetch_one(pool).await.unwrap();
     let company: Uuid = sqlx::query_scalar("SELECT id FROM people.company ORDER BY id LIMIT 1").fetch_one(pool).await.unwrap();
@@ -43,6 +46,12 @@ async fn questions(pool: &PgPool) -> Vec<String> {
                 format!("where=role_id:any:{role}&where=status:any:active"),
                 "where=can:any:billing.refund".into(),
                 format!("scope=club:{club}&where=can:any:bookings.write"),
+                format!("where=signs_in:any:{directory}"),
+                "where=signs_in:any:password".into(),
+                "where=waits_for_directory:is:yes".into(),
+                "where=only_password:is:yes".into(),
+                "where=status:any:invited".into(),
+                format!("where=status:any:active&where=last_seen:to:{long_ago}&sort=last_seen"),
             ],
         ),
         (
@@ -101,6 +110,17 @@ async fn questions(pool: &PgPool) -> Vec<String> {
             ],
         ),
         ("plans", vec![String::new(), "sort=-members".into(), "sort=-billed".into(), "search=swim".into(), format!("scope=club:{club}")]),
+        (
+            "billing/clubs",
+            vec![
+                "limit=25".into(),
+                "limit=25&sort=-to_match,name".into(),
+                "limit=25&sort=-missing,name".into(),
+                "limit=25&search=har".into(),
+                "limit=25&where=waits:empty:no".into(),
+                format!("scope=club:{club}"),
+            ],
+        ),
     ] {
         for ask in asks {
             all.push(format!("/v1/{list}/page?{ask}"));
@@ -138,12 +158,11 @@ async fn questions(pool: &PgPool) -> Vec<String> {
     all
 }
 
-#[tokio::test]
-#[ignore = "needs a large organization"]
-async fn every_list_answers_in_time() {
+/// The large organization, which is filled first where there is none.
+async fn large() -> PgPool {
     let address = std::env::var("HARBOR_LARGE").expect("HARBOR_LARGE is the address of a large organization");
     // The database says the plan of whatever takes too long.
-    tracing_subscriber::fmt().with_env_filter("off,sqlx::postgres::notice=trace").with_test_writer().init();
+    let _ = tracing_subscriber::fmt().with_env_filter("off,sqlx::postgres::notice=trace").with_test_writer().try_init();
     let pool = PgPoolOptions::new()
         .after_connect(|db, _| {
             Box::pin(async move {
@@ -163,6 +182,13 @@ async fn every_list_answers_in_time() {
         harbor::demo::large(&pool, 1_000_000).await.unwrap();
         println!("filled in {} seconds", from.elapsed().as_secs());
     }
+    pool
+}
+
+#[tokio::test]
+#[ignore = "needs a large organization"]
+async fn every_list_answers_in_time() {
+    let pool = large().await;
     let app = app(pool.clone());
     let everywhere = Browser::staff(&app, "large.everywhere@example.com", &[("Administrator", None)]).await;
     let club: Uuid =
@@ -189,4 +215,41 @@ async fn every_list_answers_in_time() {
         }
     }
     assert!(slow.is_empty(), "slower than {AT_MOST} ms:\n{}", slow.join("\n"));
+}
+
+#[tokio::test]
+#[ignore = "needs a large organization"]
+async fn the_page_over_all_clubs_says_what_every_line_of_the_books_says() {
+    let pool = large().await;
+    let app = app(pool.clone());
+    let everywhere = Browser::staff(&app, "large.everywhere@example.com", &[("Administrator", None)]).await;
+    let slow: Vec<Value> = sqlx::query_scalar(include_str!("billing_help/every_club.sql")).bind(None::<Vec<Uuid>>).fetch_all(&pool).await.unwrap();
+    let all = everywhere.get("/v1/billing/clubs").await.body;
+    let all = all.as_array().unwrap();
+    assert_eq!(all.len(), slow.len());
+    for (line, slow) in all.iter().zip(&slow) {
+        for (name, value) in slow.as_object().unwrap() {
+            assert_eq!(&line[name], value, "{name} of {}", line["club"]);
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a large organization"]
+async fn the_books_are_read_only_for_whoever_asks() {
+    let pool = large().await;
+    let app = app(pool.clone());
+    let everywhere = Browser::staff(&app, "large.everywhere@example.com", &[("Administrator", None)]).await;
+    let club: Uuid = sqlx::query_scalar("SELECT club_id FROM billing.payment GROUP BY 1 ORDER BY count(*) DESC LIMIT 1").fetch_one(&pool).await.unwrap();
+    // Whoever reads a line of the books waits as long as this holds them.
+    let mut held = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE billing.ledger_entry IN ACCESS EXCLUSIVE MODE").execute(&mut *held).await.unwrap();
+    for ask in ["/v1/billing/clubs".into(), format!("/v1/billing?club_id={club}")] {
+        let r = tokio::time::timeout(Duration::from_secs(10), everywhere.get(&ask)).await.unwrap_or_else(|_| panic!("{ask} reads the books"));
+        assert_eq!(r.status, 200, "{ask}: {}", r.body);
+    }
+    let sums = format!("/v1/billing?club_id={club}&sums=true");
+    assert!(tokio::time::timeout(Duration::from_secs(2), everywhere.get(&sums)).await.is_err(), "the sums come from the books");
+    held.rollback().await.unwrap();
+    assert!(everywhere.get(&sums).await.body["sums"]["on_the_way_minor"].is_i64());
 }

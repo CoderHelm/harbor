@@ -1,48 +1,26 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
-import { choose, useClub, useOnly, useToday } from "../../club";
-import { date, dayOf, many, money } from "../../format";
+import { choose, useOnly, useToday } from "../../club";
+import { date, dayOf, money } from "../../format";
 import { addMonths } from "../../ui/dates";
-import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, List, Loading, Menu, MoneyField, Page, Problem, Search, Section, Sum, TextButton, toast, Views } from "../../ui";
+import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, Loading, Menu, MoneyField, Page, Problem, Section, Sum, TextButton, toast } from "../../ui";
 import { useMay } from "../../session";
 import { PaymentPanel, TakePayment } from "./payment";
-import { how, NothingHere, sums, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { how, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Invoice = Schemas["Invoice"];
 const word: Record<string, string> = { paid: "Paid", open: "Not paid yet", overdue: "Overdue", credited: "Taken back", credit_note: "Credit note" };
-const views: [string, string][] = [["", "All"], ["open", "Not paid"], ["overdue", "Overdue"], ["paid", "Paid"], ["credit_notes", "Credit notes"]];
-const stateOf = (state: string) => (state === "overdue" ? <Problem>Overdue</Problem> : word[state] ?? state);
 
-export function Invoices() {
-  const { id: club, clubs } = useClub(), all = !club && clubs.length > 1;
-  // Every club counts its invoices from one, so with all clubs the number alone names nothing.
-  const [params] = useSearchParams();
-  const [search, setSearch] = useState("");
-  const state = params.get("state") ?? "";
-  const q = useInfiniteQuery({
-    queryKey: ["billing", "invoices", club, state, search.trim()], initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => ask(api.GET("/v1/invoices", { params: { query: { club_id: club || undefined, state: state || undefined, search: search.trim() || undefined, after: pageParam, limit: 50 } } })),
-    getNextPageParam: (last) => last.next ?? undefined,
-  });
-  const first = q.data?.pages[0], rows = q.data?.pages.flatMap((p) => p.invoices) ?? [];
-  const open = first?.open.filter((s) => s.amount_minor > 0) ?? [];
-  return (
-    <Page title="Invoices" about={first && `${many(first.count, "invoice")}${open.length ? `, ${sums(open)} not paid` : ""}.`}>
-      <Views label="Invoices" items={views.map(([key, name]) => ({ to: key ? `?state=${key}` : ".", name, on: state === key }))} />
-      <Search label="Find an invoice" hint="Number or name" value={search} onChange={setSearch} />
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? (state || search ? <NothingHere /> : <p className="quiet">None yet. A billing run makes them.</p>) : (
-        <List label="Invoices" first="Number" rows={rows} id={(i) => i.id} to={(i) => `/invoices/${i.id}`} name={(i) => i.number} sub={(i) => i.payer} short={(i) => (all || i.state !== "paid") && <>{all && i.club}{i.state !== "paid" && <>{all && ", "}{stateOf(i.state)}</>}</>} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => q.fetchNextPage() } : undefined} columns={[
-          ...(all ? [{ name: "Club", cell: (i: (typeof rows)[number]) => i.club }] : []),
-          { name: "Date", cell: (i) => date(i.issued_on) },
-          { name: "Status", cell: (i) => <>{stateOf(i.state)}{i.open_minor > 0 && i.state !== "overdue" && <small>Due {date(i.due_on)}</small>}</> },
-          { name: "Not paid", right: true, cell: (i) => (i.open_minor > 0 ? money(i.open_minor, i.currency) : null) },
-          { name: "Total", right: true, phone: true, cell: (i) => money(i.total_minor, i.currency) },
-        ]} />
-      )}
-    </Page>
-  );
+const writtenOffOf = (i: Invoice) => i.settlements.filter((s) => s.kind === "write_off").reduce((sum, s) => sum + s.amount_minor, 0);
+/** How a bill with nothing left to pay came to its end. One that was written off is not called paid. */
+function ended(i: Invoice) {
+  const off = writtenOffOf(i), paid = i.total_minor - i.credited_minor - off;
+  if (off <= 0) return (word[i.state] ?? i.state).toLowerCase();
+  if (off === i.total_minor) return "written off";
+  const parts = [paid > 0 && `${money(paid, i.currency)} paid`, i.credited_minor > 0 && `${money(i.credited_minor, i.currency)} taken off`, `${money(off, i.currency)} written off`].filter(Boolean);
+  return parts.length < 3 ? parts.join(" and ") : `${parts[0]}, ${parts[1]} and ${parts[2]}`;
 }
 
 const settledBy: Record<string, string> = { payment: "Payment", credit: "Account credit", balance: "Paid ahead", refund: "Refund", dispute: "Disputed payment", write_off: "Written off", to_credit: "Kept as credit", gift_card: "Gift card" };
@@ -62,7 +40,7 @@ export function InvoicePage() {
   const kept = -i.settlements.filter((s) => s.kind === "to_credit").reduce((sum, s) => sum + s.amount_minor, 0);
   const payer = i.person_id ? <Link className="link" to={`/members/${i.person_id}/payments`}>{i.payer}</Link> : i.payer;
   return (
-    <Page title={i.number} about={bill ? (open ? <>{money(i.open_minor, i.currency)}{i.open_minor < i.total_minor && <> of {money(i.total_minor, i.currency)}</>} is not paid, due {date(i.due_on)}.</> : `${money(i.total_minor, i.currency)}, ${(word[i.state] ?? i.state).toLowerCase()}.`) : `Credit note for ${money(i.total_minor, i.currency)}.`} actions={
+    <Page title={i.number} about={bill ? (open ? <>{money(i.open_minor, i.currency)}{i.open_minor < i.total_minor && <> of {money(i.total_minor, i.currency)}</>} is not paid, due {date(i.due_on)}.</> : `${money(i.total_minor, i.currency)}, ${ended(i)}.`) : `Credit note for ${money(i.total_minor, i.currency)}.`} actions={
       <>
         {writes && bill && i.state !== "credited" && <Menu words="More" items={[{ name: "Take an amount off", do: () => setAsking("credit") }, ...(open && !i.installments.length ? [{ name: "Pay in parts", do: () => setAsking("parts" as const) }] : []), ...(open ? [{ name: "Print", do: () => setTimeout(() => window.print()) }] : [])]} />}
         {!(writes && open) && <Button onClick={() => window.print()}>Print</Button>}
@@ -114,10 +92,12 @@ function Paper({ invoice: i }: { invoice: Invoice }) {
 }
 
 function Credit({ invoice: i, onClose }: { invoice: Invoice; onClose: () => void }) {
-  const most = i.total_minor - i.credited_minor;
+  const most = i.can_come_off_minor, waits = i.disputed_minor + i.going_back_minor > 0;
   const [minor, setMinor] = useState<number | null>(most), [reason, setReason] = useState("");
   const send = useDo((_: void, key) => sure(() => api.POST("/v1/invoices/{id}/credit", { params: { path: { id: i.id } }, headers: key, body: { amount_minor: minor, reason } })), () => { toast("Taken off the invoice."); onClose(); });
-  const back = Math.max(0, (minor ?? 0) - i.open_minor);
+  const settled = Math.max(0, (minor ?? 0) - i.open_minor);
+  const writtenOff = Math.min(settled, writtenOffOf(i));
+  const back = settled - writtenOff;
   const [refund, setRefund] = useState(false), go = useNavigate();
   const paid = i.settlements.filter((s) => s.kind === "payment" && s.source_id && s.amount_minor > 0);
   const given = i.settlements.filter((s) => s.kind === "refund" || s.kind === "dispute").reduce((sum, s) => sum - s.amount_minor, 0);
@@ -126,19 +106,31 @@ function Credit({ invoice: i, onClose }: { invoice: Invoice; onClose: () => void
   return (
     <Dialog title={`Take an amount off ${i.number}`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (refunding) go(`/payments?open=${payment}&refund=${back}`); else if (!send.isPending && minor) send.mutate(); }}>
-        <MoneyField label="Amount with tax" currency={i.currency} value={minor} onChange={setMinor} error={wrong(send.error, "amount_minor")} hint={`Up to ${money(most, i.currency)}.`} />
+        <MoneyField label="Amount with tax" currency={i.currency} value={minor} onChange={setMinor} error={wrong(send.error, "amount_minor")} hint={most ? `Up to ${money(most, i.currency)}${waits ? " now" : ""}.` : "Nothing can come off this bill now."} />
+        <StillWaits invoice={i} />
         {canRefund && (
           <Choose label={`${money(back, i.currency)} of it was paid already`} value={refund ? "refund" : "credit"} onChange={(e) => setRefund(e.target.value === "refund")} hint="One or the other. The money is never given twice.">
             <option value="credit">Keep it as credit on the account</option><option value="refund">Give the money back</option>
           </Choose>
         )}
+        {back > 0 && !canRefund && <p>{money(back, i.currency)} of it was paid already, and is kept as credit.</p>}
+        {writtenOff > 0 && !refunding && <p>{back > 0 ? "The other " : ""}{money(writtenOff, i.currency)} was written off and never paid. It does not become credit.</p>}
         {refunding && paid.length > 1 && <Choose label="Payment" value={payment} onChange={(e) => setPayment(e.target.value)}>{paid.map((s) => <option key={s.source_id} value={s.source_id!}>{money(s.amount_minor, i.currency)}, {date(dayOf(s.created_at))}</option>)}</Choose>}
         {refunding ? <p>{money(back, i.currency)} is refunded and taken off the bill, so no credit is left on the account.{(minor ?? 0) > back && ` The ${money((minor ?? 0) - back, i.currency)} that is not paid stays on the invoice.`}</p> : <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(send.error, "reason")} hint="Printed on the credit note." />}
-        {back > 0 && !canRefund && <p>{money(back, i.currency)} of it was paid already, and is kept as credit.</p>}
         <Wrong error={send.error} fields={["amount_minor", "reason"]} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={send.isPending} disabled={!minor}>{refunding ? "Go to the refund" : "Make a credit note"}</Button></footer>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={send.isPending} disabled={!minor || minor > most}>{refunding ? "Go to the refund" : "Make a credit note"}</Button></footer>
       </form>
     </Dialog>
+  );
+}
+
+/** Why a part cannot come off the bill yet, and what settles it. */
+function StillWaits({ invoice: i }: { invoice: Invoice }) {
+  return (
+    <>
+      {i.disputed_minor > 0 && <p>The payer disputes {money(i.disputed_minor, i.currency)} of what was paid for this bill. That can come off once the dispute has ended.</p>}
+      {i.going_back_minor > 0 && <p>A refund of {money(i.going_back_minor, i.currency)} is on its way. That can come off once the refund has gone out or has failed.</p>}
+    </>
   );
 }
 
