@@ -621,6 +621,7 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 .bind(said)
                 .execute(&mut **tx)
                 .await?;
+            payments::news_is_read(tx, id).await?;
             if next == "stop" {
                 // Only this payer agreed again, at whichever club, and nobody else with the same account.
                 sqlx::query("UPDATE billing.payment_method SET finished = NULL, finished_cause = NULL, version = version + 1, updated_at = now() WHERE id = ANY (billing.same_card($1)) AND finished = 'stop'")

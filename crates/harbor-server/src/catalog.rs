@@ -10,8 +10,6 @@
 //! | What a plan or a pack lets them enter and book | [`entitlements()`] |
 //! | The freeze, cancellation, unpaid balance or booking rule | [`policy()`] |
 //! | The revenue account and tax category of a sale | [`account()`] |
-//! | The paperwork somebody has to sign | [`requirements()`] |
-//! | The messages an occasion sets off | [`messages()`] |
 //! | One version exactly as it was | [`version()`] |
 //! | Today, at a club | [`today()`] |
 //!
@@ -316,10 +314,6 @@ impl Shelf {
             .1;
         Some(Account { account: found.text("account")?.into(), tax: found.text("tax")?.into(), version_id: found.version_id })
     }
-
-    pub fn requirements(&self, product: Uuid) -> Vec<&Version> {
-        self.all("requirement").filter(|v| v.fits("products", product).is_some()).collect()
-    }
 }
 
 /// What an offer can ask of a person.
@@ -392,18 +386,6 @@ pub async fn policy(db: &mut PgConnection, policy: Policy, product: Uuid, club: 
 /// The revenue account and tax category of a product at a club.
 pub async fn account(db: &mut PgConnection, product: Uuid, club: Uuid, on: NaiveDate) -> Result<Option<Account>> {
     Ok(Shelf::of(db, &["account_map", "plan", "pack", "service", "fee", "retail"], club, on).await?.account(product))
-}
-
-/// Who has to sign what for this product. `document` points at the document or the form.
-pub async fn requirements(db: &mut PgConnection, product: Uuid, club: Uuid, on: NaiveDate) -> Result<Vec<Version>> {
-    Ok(Shelf::of(db, &["requirement"], club, on).await?.requirements(product).into_iter().cloned().collect())
-}
-
-/// The messages set off by an occasion, such as `payment_failed`.
-pub async fn messages(db: &mut PgConnection, when: &str, club: Uuid, on: NaiveDate) -> Result<Vec<Version>> {
-    let mut found = in_effect(db, &["message"], Some(club), on).await?;
-    found.retain(|m| m.text("when") == Some(when));
-    Ok(found)
 }
 
 /// One version exactly as it was published.

@@ -34,7 +34,7 @@ If the stack says **ROLLBACK_COMPLETE**, see [When the install stops](running/wh
 
 ## Set up Harbor
 
-After your first sign-in, Harbor opens **Set up Harbor**. It has three parts: your AWS account, your people and your club. Harbor checks each step against your install while the page is open, says what to do, and shows what you have to copy. A step can be left for later. Until all are done, the top bar shows how many are left, and you find the page under **Settings**, **Set up Harbor**.
+After your first sign-in, Harbor opens **Set up Harbor**. It has four parts: your AWS account, your people, your club and your front desk. Harbor checks each step against your install while the page is open, says what to do, and shows what you have to copy. A step can be left for later. Until all are done, the top bar shows how many are left, and you find the page under **Settings**, **Set up Harbor**.
 
 ![Set up Harbor, with the steps that are done, the one that is open and what it checks](images/set-up-wide-light.webp)
 

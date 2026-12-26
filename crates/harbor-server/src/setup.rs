@@ -27,8 +27,24 @@ const LOOK: &str = "updates/requests/look.json";
 const STALE: TimeDelta = TimeDelta::hours(3);
 const HOUR: TimeDelta = TimeDelta::hours(1);
 
-/// Every step, in the order to do them: the AWS account, the people, the club.
-const STEPS: [&str; 11] = ["address", "alarms", "backups", "password", "administrator", "sign_in", "club", "plans", "data", "payments", "test_payment"];
+/// Every step, in the order to do them: the AWS account, the people, the club, the front desk.
+const STEPS: [&str; 15] = [
+    "address",
+    "alarms",
+    "backups",
+    "password",
+    "administrator",
+    "sign_in",
+    "club",
+    "plans",
+    "data",
+    "payments",
+    "test_payment",
+    "doors",
+    "pay_ways",
+    "papers",
+    "messages",
+];
 
 /// These stay on the first page until they are done, also when they are left for later.
 const STAY: [&str; 2] = ["administrator", "alarms"];
@@ -336,6 +352,10 @@ struct ClubNow {
     sells: bool,
     provider: Option<String>,
     real: bool,
+    points: bool,
+    pay_ways: bool,
+    papers: bool,
+    sends: bool,
 }
 
 /// What counts today. A record that was taken away does not.
@@ -362,7 +382,11 @@ async fn clubs(db: &mut PgConnection) -> Result<Vec<ClubNow>> {
              AND (o.starts_on IS NULL OR o.starts_on <= platform.local(now(), c.zone_moments, c.zone_offsets)::date)
              AND (o.ends_on IS NULL OR o.ends_on >= platform.local(now(), c.zone_moments, c.zone_offsets)::date)) AS sells,
            (SELECT min(provider) FROM billing.provider_account WHERE club_id = c.id AND state = 'on') AS provider,
-           EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = c.id AND state = 'on' AND provider <> $1) AS real
+           EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = c.id AND state = 'on' AND provider <> $1) AS real,
+           EXISTS (SELECT 1 FROM access.point WHERE club_id = c.id AND closed_at IS NULL) AS points,
+           EXISTS (SELECT 1 FROM desk.club_pay_method WHERE club_id = c.id) AS pay_ways,
+           EXISTS (SELECT 1 FROM documents.requirement WHERE (club_id IS NULL OR club_id = c.id) AND ended_at IS NULL) AS papers,
+           EXISTS (SELECT 1 FROM messages.club_rule WHERE club_id = c.id AND sends_from IS NOT NULL) AS sends
          FROM platform.club c WHERE c.state <> 'closed' ORDER BY c.name, c.id"
     );
     Ok(sqlx::query_as(crate::db::fixed(sql)).bind(PRETEND).fetch_all(db).await?)
@@ -546,6 +570,104 @@ async fn password(db: &mut PgConnection, me: Uuid) -> Result<Seen> {
     })
 }
 
+async fn doors(db: &mut PgConnection, clubs: &[ClubNow]) -> Result<Seen> {
+    let how = "Add every desk and door people come in by. A desk needs nothing more than a scanner that types. A door that opens by itself needs a machine.";
+    if clubs.is_empty() {
+        return Ok(seen("todo", "Add a club first. Every club has its own desks and doors.", how).part("club"));
+    }
+    let missing = without(clubs, |c| c.points);
+    if !missing.is_empty() {
+        return Ok(seen("todo", format!("No desk or door yet: {}.", some(&missing)), how));
+    }
+    // A desk may be switched off at night. A door may not.
+    let quiet: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM access.machine WHERE kind <> 'desk' AND switched_off_at IS NULL AND paired_at IS NOT NULL AND last_seen_at < now() - interval '1 day' ORDER BY last_seen_at, id",
+    )
+    .fetch_all(db)
+    .await?;
+    let quiet: Vec<&str> = quiet.iter().map(String::as_str).collect();
+    Ok(if quiet.is_empty() {
+        seen(
+            "done",
+            if clubs.len() == 1 { format!("{} has a place to check in.", clubs[0].name) } else { format!("{} clubs have a place to check in.", clubs.len()) },
+            "",
+        )
+    } else {
+        seen(
+            "wrong",
+            format!("Harbor has not heard from {} for more than a day.", some(&quiet)),
+            "Look whether the machine is on and has a connection. Switch it off in Harbor if it is gone.",
+        )
+        .part("machines")
+    })
+}
+
+fn pay_ways(clubs: &[ClubNow]) -> Seen {
+    let how = "Switch on what each club takes at its desks, such as cash, a check or on account.";
+    if clubs.is_empty() {
+        return seen("todo", "Add a club first. Every club has its own ways to pay.", how).part("club");
+    }
+    match &without(clubs, |c| c.pay_ways)[..] {
+        [] => seen(
+            "done",
+            if clubs.len() == 1 { format!("{} can sell at the desk.", clubs[0].name) } else { format!("{} clubs can sell at the desk.", clubs.len()) },
+            "",
+        ),
+        none => seen("todo", format!("Nothing can be paid at the desk yet: {}.", some(none)), how),
+    }
+}
+
+async fn papers(db: &mut PgConnection, clubs: &[ClubNow]) -> Result<Seen> {
+    let (texts, published): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE EXISTS (SELECT 1 FROM documents.template_version v WHERE v.template_id = t.id AND v.published_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM documents.text_called_off o WHERE o.version_id = v.id)))
+         FROM documents.template t JOIN documents.template_kind k ON k.code = t.kind AND k.signed WHERE t.retired_at IS NULL",
+    )
+    .fetch_one(db)
+    .await?;
+    let missing = without(clubs, |c| c.papers);
+    let how = "Choose the text, and who has to sign it.";
+    Ok(if !clubs.is_empty() && missing.is_empty() {
+        seen("done", "Harbor asks members for their signature.", "")
+    } else if texts == 0 {
+        seen(
+            "todo",
+            "There is nothing to sign yet.",
+            "Write your waiver or contract and publish it, and then choose who signs it. Ask your lawyer to read it first.",
+        )
+    } else if published == 0 {
+        seen("todo", "A text is written and not published yet.", "Open it and publish it. Then choose who signs it.").part("texts")
+    } else if missing.len() == clubs.len() {
+        seen("todo", "Nobody has to sign anything yet.", how).part("rules")
+    } else {
+        seen("todo", format!("Nobody has to sign anything yet: {}.", some(&missing)), how).part("rules")
+    })
+}
+
+async fn messages(app: &App, db: &mut PgConnection, clubs: &[ClubNow]) -> Result<Seen> {
+    // Files on this machine reach nobody, which is right only where Harbor is tried out.
+    let sends: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM messages.adapter WHERE switched_on AND channel = 'email' AND (kind <> 'outbox' OR $1))")
+        .bind(app.work != Work::Queue)
+        .fetch_one(db)
+        .await?;
+    let missing = without(clubs, |c| c.sends);
+    let how = "Write the address of the club and its quiet hours, and press Start. If another system still writes to these members, switch it off first.";
+    Ok(if clubs.is_empty() {
+        seen("todo", "Add a club first. Every club begins to send on its own day.", how).part("club")
+    } else if !sends && missing.len() < clubs.len() {
+        seen("wrong", "Messages have no way out, so no email reaches a member.", "Switch on a way to send email, or add one.")
+    } else if !sends {
+        seen("todo", "There is no way to send email yet.", "Add one with an address you have verified in Amazon SES. Then start sending at each club.")
+    } else if !missing.is_empty() {
+        seen("todo", format!("No messages to members yet: {}.", some(&missing)), how)
+    } else {
+        seen(
+            "done",
+            if clubs.len() == 1 { format!("{} writes to its members.", clubs[0].name) } else { format!("{} clubs write to their members.", clubs.len()) },
+            "",
+        )
+    })
+}
+
 /// Who can do a step, and the permission it asks for. Nothing where it is done outside Harbor.
 fn who(step: &str) -> (&'static str, Option<&'static str>) {
     match step {
@@ -559,6 +681,9 @@ fn who(step: &str) -> (&'static str, Option<&'static str>) {
         "plans" => ("Somebody who writes plans, and somebody else who approves them", Some("content.write")),
         "data" => ("An administrator, with the files of your old system", Some("imports.run")),
         "payments" => ("An administrator. The keys need an administrator of the AWS account", Some("settings.manage")),
+        "doors" | "pay_ways" => ("Somebody who manages doors, entry and what is sold", Some("access.manage")),
+        "papers" => ("Somebody who writes what is signed", Some("documents.write")),
+        "messages" => ("An administrator", Some("settings.manage")),
         _ => ("Somebody who takes payments", Some("billing.write")),
     }
 }
@@ -651,6 +776,10 @@ async fn look(app: &App, by: Option<(&Caller, Uuid)>) -> Result<Setup> {
             "plans" => plans(db, &open).await?,
             "data" => data(db).await?,
             "payments" => payments(app, db, &open).await?,
+            "doors" => doors(db, &open).await?,
+            "pay_ways" => pay_ways(&open),
+            "papers" => papers(db, &open).await?,
+            "messages" => messages(app, db, &open).await?,
             _ => test_payment(app, db).await?,
         };
         let (who, needs) = who(code);

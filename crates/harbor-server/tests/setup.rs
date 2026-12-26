@@ -188,7 +188,7 @@ async fn outside_aws_there_is_nothing_to_look_at_from_outside(pool: PgPool) {
     let app = app(pool);
     let ada = administrator(&app, "Ada").await;
     let all = setup(&ada).await;
-    assert_eq!(codes(&all), ["administrator", "sign_in", "club", "plans", "data", "payments", "test_payment"]);
+    assert_eq!(codes(&all), ["administrator", "sign_in", "club", "plans", "data", "payments", "test_payment", "doors", "pay_ways", "papers", "messages"]);
     assert_eq!((&all["can_look"], &all["checked_at"], &all["next"]), (&json!(false), &Value::Null, &json!("administrator")));
     assert_eq!(ada.send("POST", "/v1/setup/look", None).await.status, StatusCode::CONFLICT);
     assert_eq!(ada.send("PUT", "/v1/setup/steps/address", Some(json!({ "later": true }))).await.status, StatusCode::NOT_FOUND);
@@ -396,7 +396,25 @@ async fn a_step_that_is_left_goes_from_the_first_page_and_two_of_them_do_not(poo
         all["steps"].as_array().unwrap().iter().filter(|s| s["on_today"] == true).map(|s| s["code"].as_str().unwrap().to_string()).collect::<Vec<_>>()
     };
     let first = setup(&ada).await;
-    assert_eq!(codes(&first), ["address", "alarms", "backups", "administrator", "sign_in", "club", "plans", "data", "payments", "test_payment"]);
+    assert_eq!(
+        codes(&first),
+        [
+            "address",
+            "alarms",
+            "backups",
+            "administrator",
+            "sign_in",
+            "club",
+            "plans",
+            "data",
+            "payments",
+            "test_payment",
+            "doors",
+            "pay_ways",
+            "papers",
+            "messages"
+        ]
+    );
     assert_eq!(first["next"], "alarms", "the address is right, so it comes after it");
 
     leave("alarms", true).await;
@@ -404,7 +422,7 @@ async fn a_step_that_is_left_goes_from_the_first_page_and_two_of_them_do_not(poo
     assert_eq!(now["next"], "sign_in");
     let left = step(&ada, "administrator").await;
     assert_eq!((&left["later"]["by"], &left["on_today"]), (&json!("ada"), &json!(true)));
-    for code in ["sign_in", "club", "plans", "data", "payments"] {
+    for code in ["sign_in", "club", "plans", "data", "payments", "doors", "pay_ways", "papers", "messages"] {
         leave(code, true).await;
     }
     let now = leave("test_payment", true).await;
@@ -488,6 +506,7 @@ async fn when_every_step_is_done_nothing_is_left_until_one_breaks(pool: PgPool) 
     let release = ada.send("POST", "/v1/content/releases", Some(json!({ "name": "Opening", "add": [plan, price] }))).await.body;
     let out = at(&ada, &release["version"], &format!("/v1/content/releases/{}/publish", release["id"].as_str().unwrap()), json!(null)).await;
     assert!(out.status.is_success(), "{}", out.body);
+    desk_is_ready(&ada, w.club).await;
     assert_eq!(setup(&ada).await["next"], "test_payment");
     assert_eq!(said().await, (Some(1), Some(false)));
 
@@ -500,4 +519,92 @@ async fn when_every_step_is_done_nothing_is_left_until_one_breaks(pool: PgPool) 
     sqlx::query("UPDATE platform.sign_in_provider SET problem = 'The secret has run out.'").execute(&pool).await.unwrap();
     harbor::setup::keep(&program(&w.app).await).await.unwrap();
     assert_eq!(said().await, (Some(1), Some(false)));
+}
+
+/// Sends with a key of its own, as a page does.
+async fn sends(who: &Client, method: &str, path: &str, body: Value) -> Value {
+    let who = Client { app: who.app.clone(), headers: who.headers.clone() }.with("idempotency-key", &Uuid::now_v7().to_string());
+    let r = who.send(method, path, Some(body)).await;
+    assert!(r.status.is_success(), "{method} {path}: {}", r.body);
+    r.body
+}
+
+/// Written, and not published yet.
+async fn waiver(ada: &Client) -> Value {
+    sends(ada, "POST", "/v1/document-templates", json!({ "name": "Waiver", "kind": "waiver", "title": "Waiver", "body": "At your own risk." })).await
+}
+
+async fn published(ada: &Client, text: &Value) {
+    let who = Client { app: ada.app.clone(), headers: ada.headers.clone() }.with("if-match", "\"1\"");
+    sends(&who, "POST", &format!("/v1/document-templates/{}/publish", text["id"].as_str().unwrap()), json!({})).await;
+}
+
+fn letters(club: Uuid) -> Value {
+    json!({ "club_id": club, "sends_from": Utc::now(), "quiet_from": "21:00:00", "quiet_until": "08:00:00", "most_a_day": 4, "price_days": 30, "postal": "1 Harbor Road", "version": 0 })
+}
+
+async fn desk_is_ready(ada: &Client, club: Uuid) {
+    sends(ada, "POST", "/v1/access/points", json!({ "club_id": club, "name": "Front desk", "kind": "desk" })).await;
+    sends(ada, "PUT", "/v1/desk/pay-methods", json!({ "club_id": club, "methods": ["cash"] })).await;
+    let text = waiver(ada).await;
+    published(ada, &text).await;
+    sends(ada, "POST", "/v1/document-requirements", json!({ "template_id": text["id"] })).await;
+    sends(ada, "PUT", "/v1/message-rules", letters(club)).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_front_desk_has_doors_ways_to_pay_papers_and_messages(pool: PgPool) {
+    let app = app(pool.clone());
+    let ada = administrator(&app, "Ada").await;
+    for code in ["doors", "pay_ways", "messages"] {
+        is(&ada, code, "todo", "Add a club first").await;
+        assert_eq!(step(&ada, code).await["part"], "club");
+    }
+    is(&ada, "papers", "todo", "nothing to sign").await;
+    let north = add_club(&ada, "Tidewater North", "EUR").await;
+    for code in ["doors", "pay_ways", "messages"] {
+        is(&ada, code, "todo", "Tidewater North").await;
+    }
+
+    let text = waiver(&ada).await;
+    is(&ada, "papers", "todo", "not published").await;
+    published(&ada, &text).await;
+    is(&ada, "papers", "todo", "Nobody has to sign").await;
+    assert_eq!(step(&ada, "papers").await["part"], "rules");
+    // One for this club says nothing about the next one.
+    let asked = sends(&ada, "POST", "/v1/document-requirements", json!({ "template_id": text["id"], "club_id": north })).await;
+    is(&ada, "papers", "done", "signature").await;
+
+    let desk = sends(&ada, "POST", "/v1/access/points", json!({ "club_id": north, "name": "Front desk", "kind": "desk" })).await;
+    is(&ada, "doors", "done", "Tidewater North").await;
+    sends(&ada, "PUT", "/v1/desk/pay-methods", json!({ "club_id": north, "methods": ["cash"] })).await;
+    is(&ada, "pay_ways", "done", "Tidewater North").await;
+    sends(&ada, "PUT", "/v1/message-rules", letters(north)).await;
+    is(&ada, "messages", "done", "Tidewater North").await;
+    // On AWS files on the machine reach nobody.
+    let aws = Client { app: App { work: Work::Queue, ..app.clone() }, headers: ada.headers.clone() };
+    is(&aws, "messages", "wrong", "no way out").await;
+    sqlx::query("INSERT INTO messages.adapter (id, name, kind, channel) VALUES ($1, 'Email', 'ses', 'email')")
+        .bind(Uuid::now_v7())
+        .execute(&pool)
+        .await
+        .unwrap();
+    is(&aws, "messages", "done", "Tidewater North").await;
+
+    // A desk computer rests at night. A door that is quiet for a day needs somebody.
+    let machine = "INSERT INTO access.machine (id, club_id, point_id, name, kind, paired_at, last_seen_at) VALUES ($1, $2, $3, $4, $5, now() - interval '9 days', now() - interval '2 days')";
+    let point: Uuid = desk["id"].as_str().unwrap().parse().unwrap();
+    for (name, kind, state, words) in [("Counter", "desk", "done", "Tidewater North"), ("Side door", "door", "wrong", "not heard from Side door")] {
+        sqlx::query(machine).bind(Uuid::now_v7()).bind(north).bind(point).bind(name).bind(kind).execute(&pool).await.unwrap();
+        is(&ada, "doors", state, words).await;
+    }
+    sqlx::query("UPDATE access.machine SET last_seen_at = now()").execute(&pool).await.unwrap();
+    is(&ada, "doors", "done", "").await;
+
+    add_club(&ada, "Tidewater South", "EUR").await;
+    for code in ["doors", "pay_ways", "papers", "messages"] {
+        is(&ada, code, "todo", "Tidewater South").await;
+    }
+    sends(&ada, "POST", &format!("/v1/document-requirements/{}/end", asked["id"].as_str().unwrap()), json!({})).await;
+    is(&ada, "papers", "todo", "Nobody has to sign anything yet.").await;
 }
