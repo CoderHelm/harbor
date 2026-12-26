@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
+#[allow(dead_code)]
 mod routes;
 
 use std::collections::{BTreeMap, BTreeSet};
