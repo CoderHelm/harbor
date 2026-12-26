@@ -3846,6 +3846,29 @@
         }
       }
     },
+    "/v1/bulk": {
+      "get": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "The names of what you may do to many rows. `export` is writing a list to a file.",
+        "operationId": "listBulkActions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/club-hours/marks": {
       "get": {
         "tags": [
@@ -8249,7 +8272,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "The zip itself.",
+        "summary": "The zip itself. A person needs a sign in from the last ten minutes.",
         "operationId": "downloadExport",
         "parameters": [
           {
@@ -8279,6 +8302,64 @@
           },
           "303": {
             "description": "Where the zip is"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/exports/{id}/link": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Where a browser can download the zip from.",
+        "operationId": "linkExport",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileLink"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "404": {
             "content": {
@@ -11266,6 +11347,213 @@
         }
       }
     },
+    "/v1/jobs": {
+      "get": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "What you asked for and is not done yet, and what was done in the last day.",
+        "operationId": "listJobs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LongJob"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/jobs/{id}": {
+      "get": {
+        "tags": [
+          "Lists"
+        ],
+        "operationId": "readJob",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LongJob"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Take something that is done off the list, and its file with it.",
+        "operationId": "removeJob",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/jobs/{id}/file": {
+      "get": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "The file. Only whoever asked for it can open it, while their role still covers all that is in it.\nOne about people opens only for somebody who signed in within the last ten minutes.",
+        "operationId": "readJobFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "303": {
+            "description": "Where the file is"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/jobs/{id}/link": {
+      "get": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Where a browser can download the file from.",
+        "operationId": "linkJobFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileLink"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/keys": {
       "get": {
         "tags": [
@@ -11413,6 +11701,65 @@
         }
       }
     },
+    "/v1/list-exports": {
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Write a list to a file.",
+        "description": "The file holds the rows and the order you ask for. With `dry_run` nothing is written, and the answer says how many rows it would be.\nA list of people is only written for somebody who signed in within the last ten minutes.",
+        "operationId": "exportList",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListExportAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A look, with `dry_run`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListExportStart"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListExportStart"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/membership-changes": {
       "get": {
         "tags": [
@@ -11490,7 +11837,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -11606,7 +11953,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -16537,7 +16884,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -16653,7 +17000,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -22401,6 +22748,193 @@
           }
         }
       }
+    },
+    "/v1/views": {
+      "get": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "The views of a list: yours, and those that are shared.",
+        "operationId": "listViews",
+        "parameters": [
+          {
+            "name": "list",
+            "in": "query",
+            "description": "The name of the list, such as `people`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ListView"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Save what a list is asked for as a view.",
+        "operationId": "addView",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewListView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListView"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/views/{id}": {
+      "delete": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Remove a view. The list itself stays as it is.",
+        "operationId": "removeView",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Rename a view, change what it asks for, or share it.",
+        "operationId": "changeView",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListViewChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -23015,6 +23549,14 @@
           "key_prefix": {
             "type": "string",
             "description": "How the key begins, to tell it from others."
+          },
+          "last_copy_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a copy of everything was last fetched with it."
           },
           "last_used_at": {
             "type": [
@@ -29977,6 +30519,18 @@
           "choice"
         ]
       },
+      "FileLink": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Open it at once. It is good for a minute."
+          }
+        }
+      },
       "FileProof": {
         "type": "object",
         "required": [
@@ -33216,6 +33770,94 @@
           }
         }
       },
+      "ListExportAsk": {
+        "type": "object",
+        "required": [
+          "list"
+        ],
+        "properties": {
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Which columns, by their key. All of them when this is empty."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Only say how many rows there are and which clubs are left out."
+          },
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`csv`, which is also what you get without it."
+          },
+          "list": {
+            "type": "string",
+            "description": "The name of the list, such as `people`."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`scope`, `search`, `where` and `sort` as the page of the list takes them."
+          },
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "where": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ListExportStart": {
+        "type": "object",
+        "required": [
+          "rows",
+          "clubs_left_out",
+          "columns_left_out"
+        ],
+        "properties": {
+          "clubs_left_out": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Clubs you see in this list and may not take data out of. Their rows are not in the file."
+          },
+          "columns_left_out": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Columns you asked for and may not see at all of these clubs. They are not in the file."
+          },
+          "job_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The work, to be followed at `/v1/jobs/{id}`. Null for a look."
+          },
+          "rows": {
+            "$ref": "#/components/schemas/ListTotal"
+          }
+        }
+      },
       "ListMark": {
         "type": "object",
         "required": [
@@ -33320,6 +33962,77 @@
           "exact": {
             "type": "boolean",
             "description": "Whether it was counted. Otherwise it is about so many."
+          }
+        }
+      },
+      "ListView": {
+        "type": "object",
+        "required": [
+          "id",
+          "list",
+          "name",
+          "shared",
+          "mine",
+          "query",
+          "left_out",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "left_out": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The fields that were left out of `query`, because you may not use them or the list no longer has them."
+          },
+          "list": {
+            "type": "string"
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "Whether you made it."
+          },
+          "name": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string",
+            "description": "What the list is asked for: `where`, `search` and `sort`, as in its address."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Whether everybody who may see the list has it."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "ListViewChange": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "query": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shared": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         }
       },
@@ -33606,6 +34319,90 @@
           "overwrite": {
             "type": "boolean",
             "description": "Replace records that were changed in Harbor since they were loaded."
+          }
+        }
+      },
+      "LongJob": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "state",
+          "done",
+          "clubs_left_out",
+          "created_at",
+          "fetched"
+        ],
+        "properties": {
+          "clubs_left_out": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Clubs whose rows are not in it, because your role does not let you take data out of them."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "done": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many rows are done."
+          },
+          "fetched": {
+            "type": "boolean",
+            "description": "Whether you have opened the file."
+          },
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where to get the file, for a day after it was written."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`export` for a list that is written to a file."
+          },
+          "name": {
+            "type": "string"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong, when it failed."
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "description": "`waiting`, `running`, `done` or `failed`."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many there are. About so many until it is done."
           }
         }
       },
@@ -35948,6 +36745,28 @@
           "kind": {
             "type": "string",
             "description": "`card` or `bank`."
+          }
+        }
+      },
+      "NewListView": {
+        "type": "object",
+        "required": [
+          "list",
+          "name",
+          "query"
+        ],
+        "properties": {
+          "list": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "shared": {
+            "type": "boolean"
           }
         }
       },
@@ -44799,7 +45618,8 @@
           "emergency",
           "waiting_roles",
           "notices",
-          "coach"
+          "coach",
+          "has"
         ],
         "properties": {
           "coach": {
@@ -44819,6 +45639,13 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "has": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What this server can do that an older one cannot: `bulk` for work on many rows of a list, `views` for saved views."
           },
           "id": {
             "type": "string",
