@@ -25,6 +25,14 @@ async fn questions(pool: &PgPool) -> Vec<String> {
     let activity: Uuid =
         sqlx::query_scalar("SELECT id FROM bookings.activity WHERE qualification_id IS NOT NULL ORDER BY id LIMIT 1").fetch_one(pool).await.unwrap();
     let qualification: Uuid = sqlx::query_scalar("SELECT qualification_id FROM bookings.activity WHERE id = $1").bind(activity).fetch_one(pool).await.unwrap();
+    // The largest there is around this club.
+    let region: Uuid = sqlx::query_scalar(
+        "SELECT id FROM platform.region WHERE platform.region_clubs(id) @> ARRAY[$1] ORDER BY cardinality(platform.region_clubs(id)) DESC LIMIT 1",
+    )
+    .bind(club)
+    .fetch_one(pool)
+    .await
+    .unwrap();
     let role: Uuid = sqlx::query_scalar("SELECT id FROM platform.role WHERE name = 'Front desk'").fetch_one(pool).await.unwrap();
     let directory: Uuid = sqlx::query_scalar("SELECT id FROM platform.sign_in_provider WHERE on_at IS NOT NULL").fetch_one(pool).await.unwrap();
     let long_ago = chrono::Utc::now().date_naive() - chrono::Duration::days(90);
@@ -52,6 +60,9 @@ async fn questions(pool: &PgPool) -> Vec<String> {
                 "where=only_password:is:yes".into(),
                 "where=status:any:invited".into(),
                 format!("where=status:any:active&where=last_seen:to:{long_ago}&sort=last_seen"),
+                format!("scope=region:{region}"),
+                format!("scope=region:{region}&where=can:any:bookings.write"),
+                format!("where=region_id:any:{region}"),
             ],
         ),
         (
@@ -63,6 +74,8 @@ async fn questions(pool: &PgPool) -> Vec<String> {
                 "starts=m".into(),
                 format!("scope=club:{club}"),
                 format!("where=qualification_id:any:{qualification}"),
+                format!("scope=region:{region}"),
+                format!("where=region_id:any:{region}"),
             ],
         ),
         (
@@ -83,6 +96,10 @@ async fn questions(pool: &PgPool) -> Vec<String> {
                 format!("scope=club:{club}"),
                 format!("scope=club:{club}&sort=-owes"),
                 format!("scope=club:{club}&search=moss"),
+                format!("scope=region:{region}"),
+                format!("scope=region:{region}&sort=-owes"),
+                format!("scope=region:{region}&search=moss"),
+                format!("where=region_id:any:{region}"),
                 format!("where=plan_id:any:{plan}"),
                 format!("where=company_id:any:{company}"),
                 "where=status:any:frozen".into(),
@@ -107,6 +124,7 @@ async fn questions(pool: &PgPool) -> Vec<String> {
                 "where=why:any:no_method,closed".into(),
                 "search=moss".into(),
                 format!("scope=club:{club}"),
+                format!("scope=region:{region}"),
             ],
         ),
         ("plans", vec![String::new(), "sort=-members".into(), "sort=-billed".into(), "search=swim".into(), format!("scope=club:{club}")]),
@@ -139,6 +157,7 @@ async fn questions(pool: &PgPool) -> Vec<String> {
         format!("people?search=moss&scope=club:{club}"),
         "plans?search=swim".into(),
         "clubs?search=har".into(),
+        "regions?".into(),
         "companies?search=lab".into(),
         "coaches?".into(),
         "coaches?search=mo".into(),
@@ -148,6 +167,7 @@ async fn questions(pool: &PgPool) -> Vec<String> {
     ] {
         all.push(format!("/v1/find/{ask}"));
     }
+    all.extend(["/v1/regions", "/v1/clubs", "/v1/session"].map(String::from));
     all.extend(["", "?search=moss", "?search=mo", "?search=555%20004%204711"].map(|ask| format!("/v1/people{ask}")));
     for standing in
         ["active", "frozen", "pending", "ended", "none", "owes", "ending_soon", "no_payment_method", "no_guardian", "nobody_covered", "endless_freeze"]
@@ -194,8 +214,16 @@ async fn every_list_answers_in_time() {
     let club: Uuid =
         sqlx::query_scalar("SELECT club_id FROM bookings.instructor_club WHERE live GROUP BY 1 ORDER BY count(*) DESC LIMIT 1").fetch_one(&pool).await.unwrap();
     let one = Browser::staff(&app, "large.one@example.com", &[("Club manager", Some(vec![club]))]).await;
+    let country = Browser::staff(&app, "large.country@example.com", &[]).await;
+    sqlx::query(
+        "INSERT INTO platform.role_over (staff_user_id, role_id, region_id) SELECT u.id, r.id, g.id FROM platform.staff_user u, platform.role r, platform.region g
+         WHERE u.email = 'large.country@example.com' AND r.name = 'Club manager' AND g.name = 'United States' ON CONFLICT DO NOTHING",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let mut slow = Vec::new();
-    for (who, name) in [(&everywhere, "everywhere"), (&one, "one club")] {
+    for (who, name) in [(&everywhere, "everywhere"), (&one, "one club"), (&country, "a country")] {
         for ask in questions(&pool).await {
             // The first time also reads from the disk and prepares the question.
             let mut took = Vec::new();

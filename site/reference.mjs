@@ -337,6 +337,20 @@ export const REFERENCE = [
       ["readReportCoaches", "Get what coaches taught", "Returns the classes, hours in class, pay and cover of up to 52 weeks, by coach or club, beside an earlier span."],
       ["listReportRows", "List the rows behind a number", "Lists the memberships or classes that a number counts on a day or over several."],
     ] },
+    { slug: "regions", name: "Regions", object: "Region", about: "Clubs in regions, and roles that count at every club of one.", routes: [
+      ["listRegions", "List regions", "Lists the regions that have a club you may do something in."],
+      ["findRegions", "Find a region to choose", "Returns the few regions that match what was typed, for a field where one is chosen."],
+      ["addRegion", "Create a region", "Creates a region without clubs."],
+      ["lookAtRegionChange", "Look at a change of a region", "Returns who would gain and who would lose a role, and at which clubs. Nothing is saved."],
+      ["changeRegion", "Update a region", "Changes the name of a region, the region it lies in, and its clubs. Roles over it count at the new clubs from the next request on."],
+      ["removeRegion", "Delete a region", "Deletes a region that has no clubs, no regions inside it and no roles over it."],
+    ] },
+    { slug: "club-sets", name: "Sets of clubs", object: "ClubSet", about: "Clubs kept under one name, for finding and for reports. No role can be given for one.", routes: [
+      ["listClubSets", "List sets of clubs", "Lists the sets that have a club you may do something in."],
+      ["addClubSet", "Create a set of clubs", "Keeps some clubs under one name."],
+      ["changeClubSet", "Update a set of clubs", "Changes the name or the clubs of a set."],
+      ["removeClubSet", "Delete a set of clubs", "Deletes a set. Its clubs stay as they are."],
+    ] },
     { slug: "activity-log", name: "Activity log", object: "AuditPage", about: "Who did what, and when.", routes: [
       ["readAuditLog", "List activity", "Lists who did what, newest first."],
     ] },
@@ -590,7 +604,7 @@ export const FIELDS = {
   person_id: "The person. `GET /v1/people` finds them.", club_id: "The club. `GET /v1/clubs` lists them.", account_id: "The account that pays.",
   membership_id: "The membership.", plan_id: "The plan. `GET /v1/plans` lists them.", company_id: "The company. `GET /v1/companies` lists them.", activity_id: "The activity. `GET /v1/schedule/setup` lists them.",
   space_id: "The room, court or pool. `GET /v1/schedule/setup` lists them.", instructor_id: "The instructor. `GET /v1/instructors` lists them.", session_id: "The class on its day. `GET /v1/schedule` lists them.",
-  offering_id: "The program.", booking_id: "The booking.", invoice_id: "The invoice.", payment_id: "The payment.", payer_id: "The person who pays.", holder_id: "The person who holds the membership.", role_id: "The role. `GET /v1/roles` lists them.", qualification_id: "The qualification.", home_club_id: "The club they belong to.", season_id: "The season.", pattern_id: "The weekly pattern that made it.", team_id: "The team.",
+  offering_id: "The program.", booking_id: "The booking.", invoice_id: "The invoice.", payment_id: "The payment.", payer_id: "The person who pays.", holder_id: "The person who holds the membership.", role_id: "The role. `GET /v1/roles` lists them.", qualification_id: "The qualification.", home_club_id: "The club they belong to.", region_id: "The region. `GET /v1/regions` lists them.", season_id: "The season.", pattern_id: "The weekly pattern that made it.", team_id: "The team.",
   currency: "Three letters, such as `USD`.", amount_minor: "The amount in the smallest unit of the currency, such as cents.", total_minor: "The total in the smallest unit of the currency, such as cents.", tax_minor: "The tax in the smallest unit of the currency.", net_minor: "The amount without tax, in the smallest unit of the currency.", fee_minor: "The fee in the smallest unit of the currency.", price_minor: "The price in the smallest unit of the currency.",
   starts_on: "The first day.", ends_on: "The last day.", starts_local: "Date and time as the clock at the club shows it.", starts_at: "When it starts.", expires_on: "The day it runs out.", expires_at: "When it runs out.", issued_on: "The day it was issued.", due_on: "The day it is due.", received_on: "The day it was received.", effective_on: "The day it takes effect.", joined_on: "The day they joined.", period_start: "The first day of the period.", period_end: "The last day of the period.", published_at: "When it was published.",
   first_name: "", last_name: "", name: "", line1: "", line2: "", city: "", postal_code: "", preferred_name: "The name they like to be called by.", birth_date: "", email: "Email address.", phone: "Phone number.", contact_email: "Email address.", contact_name: "", time_zone: "A name from the time zone database, such as `America/New_York`.", country: "Two letters, such as `US`.",
@@ -626,7 +640,7 @@ export const SAMPLES = {
 
   // Clubs, classes and rooms
   club: "Tidewater Harbour", home_club: "Tidewater Harbour", clubs: "Tidewater Harbour", company: "Saltmarsh Boats", currency: "USD", country: "US", time_zone: "America/New_York",
-  "NewClub.name": "Tidewater Harbour", "MoveChoice.name": "Tidewater Harbour", "Move.name": "Tidewater Harbour",
+  "NewClub.name": "Tidewater Harbour", "Region.name": "Northeast", "NewRegion.name": "Northeast", "RegionTerms.name": "Northeast", region: "Northeast", club_count: 14, whole: true, "RoleReach.name": "Lena Marsh", "RoleReach.role": "Club manager", "RoleReach.off": false, "RegionTerms.seen": "5d0c1f6a93be42e87a10c3fd", "RegionEffect.seen": "5d0c1f6a93be42e87a10c3fd", "ClubSet.name": "Clubs with a pool", "ClubSetTerms.name": "Clubs with a pool", "MoveChoice.name": "Tidewater Harbour", "Move.name": "Tidewater Harbour",
   activity: "Mat Pilates", space: "Studio 1", "ActivityForm.name": "Mat Pilates", "ActivityForm.kind": "class", "GroupForm.name": "Pilates", "SpaceForm.name": "Studio 1", "SpaceForm.kind": "studio", "BookingFee.what": "Mat Pilates",
   "SpotPlace.label": "A1", col_no: 1, row_no: 1, weekday: 1, "Hours.from": "09:00", "Hours.to": "17:00", minutes: 45, capacity: 12, turnover_minutes: 15, waitlist_size: 5, planned_sessions: 8,
   "MarkedAway.name": "Rafael Moss", "MarkedAway.uncovered": 2, "Timetable.uncovered": 2, "AwayPreview.name": "Rafael Moss", "AwayPreview.elsewhere": 1, ends_local: "2030-01-19T00:00", "Uncovered.name": "Mat Pilates", "Uncovered.kind": "class", "Uncovered.more": 4, "Uncovered.people": 11, "UncoveredClasses.total": 2,

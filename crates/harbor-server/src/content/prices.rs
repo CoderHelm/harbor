@@ -63,6 +63,7 @@ const PRICED: List = List {
     ),
     mine: "cardinality(r.clubs) = 0 OR r.clubs && {}",
     at: "cardinality(r.clubs) = 0 OR r.clubs && {}",
+    many: None,
     search: "lower(r.name) LIKE {}",
     short: "",
     fields: &[

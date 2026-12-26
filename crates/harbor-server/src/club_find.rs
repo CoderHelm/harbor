@@ -33,6 +33,7 @@ const CLUBS: List = List {
     from: "platform.club r",
     mine: "r.id = ANY({})",
     at: "r.id = ANY({})",
+    many: None,
     search: "lower(r.name) LIKE {}",
     short: "",
     fields: &[
