@@ -576,7 +576,9 @@ async fn records_of_every_kind_are_found_by_what_they_say(pool: PgPool) {
     let club = busiest(&pool).await;
     let rows = |p: &Value| p["rows"].as_array().unwrap().clone();
     let every = all(&boss, "content", "").await;
-    assert_eq!(every.len() as i64, number(&pool, "SELECT count(*) FROM catalog.item").await, "a record is one row");
+    // One whose only draft was thrown away has nothing left to say.
+    let told = "SELECT count(*) FROM catalog.item i WHERE EXISTS (SELECT 1 FROM catalog.draft WHERE item_id = i.id) OR EXISTS (SELECT 1 FROM catalog.version WHERE item_id = i.id)";
+    assert_eq!(every.len() as i64, number(&pool, told).await, "a record is one row");
     assert_eq!(every.iter().collect::<BTreeSet<_>>().len(), every.len());
     // A price is called after what it is for, and says its own amount.
     let price = &rows(&page(&boss, "content", "where=kind:any:price&where=state:any:live&sort=-price&limit=1").await)[0];

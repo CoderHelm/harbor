@@ -86,6 +86,10 @@ impl World {
         let done = imports::run_folder(&app, &files, "x", false, &actor()).await.unwrap();
         assert_eq!(serde_json::to_value(&done).unwrap()["state"], "done", "{}", serde_json::to_value(&done).unwrap());
         let club = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&app.pool).await.unwrap();
+        // The import leaves the billing with the system before. Here Harbor has taken it over.
+        let taken =
+            "SELECT platform.changing_hands(); UPDATE platform.run_by SET runner = 'here', charge_from = now() - interval '1 day' WHERE area = 'payments'";
+        sqlx::raw_sql(taken).execute(&app.pool).await.unwrap();
         let mut world = World { app, parts: Arc::new(Sample::default()), club, key: String::new(), id: Uuid::nil() };
         (world.id, world.key) = world.site(json!({ "may_join": true })).await;
         world
