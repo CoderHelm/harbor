@@ -673,3 +673,19 @@ async fn the_rules_are_a_list_to_search_sort_and_filter(pool: PgPool) {
     assert_eq!(office.ada.get("/v1/rules/marks").await.status, 200);
     assert_eq!(c.desk.get("/v1/rules/page").await.status, 403);
 }
+
+/// The desk is told the commitment that holds at its own club.
+#[sqlx::test]
+async fn the_desk_sees_the_commitment_of_its_club(pool: PgPool) {
+    let c = open(pool).await;
+    let office = Office::open(&c).await;
+    let price = json!({ "kind": "price", "values": { "product": SOLO, "amount": { "amount_minor": 4900, "currency": "USD" } } });
+    let price = ok(office.ada.post("/v1/content", price).await)["id"].as_str().unwrap().to_string();
+    office.publish(&price, json!({})).await;
+    office.publish(SOLO, json!({ "commitment_months": 12, "at_clubs": [{ "clubs": [NORTH], "commitment_months": 6 }] })).await;
+    for (club, months) in [(NORTH, 6), (SOUTH, 12)] {
+        let shown = ok(office.ada.get(&format!("/v1/desk/plans?club_id={club}")).await);
+        let solo = shown["plans"].as_array().unwrap().iter().find(|p| p["id"] == SOLO).unwrap().clone();
+        assert_eq!(solo["commitment_months"], json!(months), "{solo}");
+    }
+}

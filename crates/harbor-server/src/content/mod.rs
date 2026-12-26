@@ -80,6 +80,8 @@ fn still_written(kind: &str, ended: bool) -> Result<()> {
         (_, "debt_policy") => "What happens when somebody owes is set under Billing, Setup.",
         (_, "account_map") => "Accounts and tax are set under Billing, Setup.",
         (_, "booking_policy") => "Booking rules are set under Schedule, Set up.",
+        (_, "message") => "Messages are written under Members, Messages.",
+        (_, "document" | "form" | "requirement") => "Papers are written under Members, Signatures.",
         _ => "Nothing in Harbor follows it.",
     };
     Err(Error::conflict(format!("This is kept to read. {place}")))

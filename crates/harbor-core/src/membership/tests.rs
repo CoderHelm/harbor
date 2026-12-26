@@ -221,6 +221,25 @@ fn a_price_for_a_while_rides_on_the_one_under_it() {
 }
 
 #[test]
+fn a_price_is_told_with_each_one_after_it() {
+    let start = life("2030-01-01", 10_000);
+    let told = |l: &Life, day: &str| l.prices_from(d(day)).into_iter().map(|(on, minor)| (on.to_string(), minor)).collect::<Vec<_>>();
+    let is = |all: &[(&str, i64)]| all.iter().map(|(on, minor)| (on.to_string(), *minor)).collect::<Vec<_>>();
+    let mut l =
+        build(&start, &[change(1, "2030-02-01", price(PLAN, 6_000, Some("2030-04-30"))), change(2, "2030-06-01", price(PLAN, 11_000, None))]).unwrap().life;
+    assert_eq!(told(&l, "2030-01-15"), is(&[("2030-01-15", 10_000), ("2030-02-01", 6_000), ("2030-05-01", 10_000), ("2030-06-01", 11_000)]));
+    assert_eq!(told(&l, "2030-07-01"), is(&[("2030-07-01", 11_000)]));
+    assert_eq!(told(&l, "2029-06-01")[0], ("2030-01-01".to_string(), 10_000), "one still to begin costs what its first day costs");
+    // Nothing is told of the time after the last day.
+    l.ends_on = Some(d("2030-04-30"));
+    assert_eq!(told(&l, "2030-03-01"), is(&[("2030-03-01", 6_000)]));
+    assert_eq!(told(&l, "2031-01-01"), is(&[("2030-04-30", 6_000)]));
+    l.prices.clear();
+    l.extras.clear();
+    assert!(l.prices_from(d("2030-01-15")).is_empty(), "no price is not a price of nothing");
+}
+
+#[test]
 fn prices_set_before_it_was_moved_in_hold_on_their_days() {
     let set = |from: &str, to: Option<&str>, amount_minor| Price {
         from: d(from),

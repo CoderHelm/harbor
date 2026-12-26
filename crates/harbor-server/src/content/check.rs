@@ -25,7 +25,7 @@ pub struct Found {
     pub kind: String,
     pub title: String,
     pub field: Option<String>,
-    /// `needs_approval`, `not_finished`, `no_price`, `no_account`, `not_published`, `not_allowed`, `twice`, `changed`, `in_use` or `later`.
+    /// `needs_approval`, `not_finished`, `no_price`, `not_published`, `not_allowed`, `twice`, `changed`, `in_use` or `later`.
     pub code: String,
     pub message: String,
     /// Whether it has to be put right first. The rest is only worth knowing.

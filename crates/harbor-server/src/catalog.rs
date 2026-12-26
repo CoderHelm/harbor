@@ -9,8 +9,6 @@
 //! | What a plan costs somebody at a club on a day | [`price_for()`], or [`price_with_code()`] when they gave a code |
 //! | The clubs a plan opens | [`entitlements()`] |
 //! | The rule for a freeze or for leaving | [`rules()`], then [`Shelf::freeze()`] or [`Shelf::leaving()`] |
-//! | The paperwork somebody has to sign | [`requirements()`] |
-//! | The messages an occasion sets off | [`messages()`] |
 //! | One version exactly as it was | [`version()`] |
 //! | Today, at a club | [`today()`] |
 //!
@@ -309,10 +307,6 @@ impl Shelf {
         let kinds: BTreeSet<Uuid> = self.all("freeze_policy").flat_map(|v| v.ids("freeze_kind")).collect();
         kinds.into_iter().filter_map(|k| self.freeze(k, product)).chain(self.leaving(product)).collect()
     }
-
-    pub fn requirements(&self, product: Uuid) -> Vec<&Version> {
-        self.all("requirement").filter(|v| v.fits("products", product).is_some()).collect()
-    }
 }
 
 /// What an offer can ask of a person.
@@ -379,18 +373,6 @@ pub async fn entitlements(db: &mut PgConnection, product: Uuid, club: Uuid, on: 
 /// The rules for freezes, for leaving and for changing plan at a club on a day.
 pub async fn rules(db: &mut PgConnection, club: Uuid, on: NaiveDate) -> Result<Shelf> {
     Shelf::of(db, &["freeze_policy", "cancel_policy", "plan_change", "exception_rule"], club, on).await
-}
-
-/// Who has to sign what for this product. `document` points at the document or the form.
-pub async fn requirements(db: &mut PgConnection, product: Uuid, club: Uuid, on: NaiveDate) -> Result<Vec<Version>> {
-    Ok(Shelf::of(db, &["requirement"], club, on).await?.requirements(product).into_iter().cloned().collect())
-}
-
-/// The messages set off by an occasion, such as `payment_failed`.
-pub async fn messages(db: &mut PgConnection, when: &str, club: Uuid, on: NaiveDate) -> Result<Vec<Version>> {
-    let mut found = in_effect(db, &["message"], Some(club), on).await?;
-    found.retain(|m| m.text("when") == Some(when));
-    Ok(found)
 }
 
 /// One version exactly as it was published.

@@ -37,6 +37,8 @@ pub struct ExpectedPayment {
     /// What the sum is made of, line by line. They add up to it. A line that corrects days billed before says so in words, tax that
     /// is not in the prices is a line of its own, and so is credit that is used or left.
     pub parts: Vec<ExpectedPart>,
+    /// Tax that is in the sum already, where prices contain it. None when it is a line of its own, or when credit pays a part.
+    pub tax_included_minor: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]

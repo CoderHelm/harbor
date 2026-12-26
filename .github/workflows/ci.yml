@@ -189,6 +189,30 @@ jobs:
         if: failure()
         run: tail -n 200 "$RUNNER_TEMP/harbor.log" "$RUNNER_TEMP/demo.log" "$RUNNER_TEMP/teams.log"
 
+  packages:
+    name: Client and elements
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+        working-directory: packages
+      # The Rust job proves that openapi.json is what the program says.
+      - name: The client comes from the API description
+        working-directory: packages
+        run: npm run api && git diff --exit-code client/src/schema.d.ts
+      - name: Build, check and test
+        working-directory: packages
+        run: npm run build && npm run check && npm test && npm run size
+      - run: npm ci && npm run build
+        working-directory: examples/club-site
+
   infra:
     name: Infrastructure
     runs-on: ubuntu-latest
