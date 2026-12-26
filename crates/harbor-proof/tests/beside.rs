@@ -2,11 +2,11 @@
 //! charged, or somebody is shown who and how much.
 
 use anyhow::{Context, Result, ensure};
-use harbor_proof::bank::Next;
+use harbor_proof::bank::{Next, State};
 use harbor_proof::beside::Stop;
 use harbor_proof::relay::Cut;
 use harbor_proof::stopped::Saving;
-use harbor_proof::world::{Member, World, causes};
+use harbor_proof::world::{Member, PRICE, World, causes};
 use serde_json::json;
 
 fn members(n: usize) -> Vec<Member> {
@@ -120,8 +120,13 @@ async fn the_old_system_ran_after_its_last_files() -> Result<()> {
 async fn nobody_billed_the_month_before_the_club_changed_hands() -> Result<()> {
     let mut w = World::open_beside(members(2)).await?;
     w.until("2031-04-02", true).await?;
+    let from = w.now()?;
     w.hand_over(None, Stop::Really).await?;
     w.harbor_run().await?;
+    for n in 0..2 {
+        let taken = w.ended_since(n, from).await?;
+        ensure!(taken == [(State::Taken, PRICE)], "nobody billed April, and Harbor was to charge Ada{n} for all of it: {taken:?}");
+    }
     w.proven().await
 }
 

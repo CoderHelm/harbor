@@ -242,6 +242,17 @@ async fn stripe_stored(State(s): State<Shared>, headers: HeaderMap, Path(id): Pa
     if bearer(&headers).is_none() { signed_out() } else { answer(s.bank().stripe_stored(&id)) }
 }
 
+/// One of the lists of what was told. The last word of the address says which.
+async fn stripe_told(State(s): State<Shared>, headers: HeaderMap, uri: axum::http::Uri, Query(asked): Query<Vec<(String, String)>>) -> Response {
+    let what = uri.path().rsplit('/').next().unwrap_or_default();
+    s.bank_for(&bearer(&headers).unwrap_or_default()).map(|b| b.stripe_told(what, &asked, Utc::now())).map_or_else(signed_out, answer)
+}
+
+async fn stripe_thing(State(s): State<Shared>, headers: HeaderMap, uri: axum::http::Uri, Path(id): Path<String>) -> Response {
+    let what = uri.path().rsplit('/').nth(1).unwrap_or_default();
+    s.bank_for(&bearer(&headers).unwrap_or_default()).map(|b| b.stripe_thing(what, &id, Utc::now())).map_or_else(signed_out, answer)
+}
+
 /// Nothing is ever paid out in the stories that go this way.
 async fn stripe_nothing() -> Response {
     answer((200, json!({ "object": "list", "data": [], "has_more": false })))
@@ -273,7 +284,8 @@ async fn report(State(s): State<Shared>, headers: HeaderMap, Path((merchant, fil
         return signed_out();
     }
     let batch = file.strip_prefix("settlement_detail_report_batch_").and_then(|f| f.strip_suffix(".csv")).and_then(|n| n.parse().ok());
-    match batch.and_then(|b| s.bank().report(&merchant, b)) {
+    let disputes = s.bank().dispute_report(&merchant, &file);
+    match disputes.or_else(|| batch.and_then(|b| s.bank().report(&merchant, b))) {
         Some(text) => ([("content-type", "text/csv")], text).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
@@ -437,6 +449,12 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/checkout/sessions/{id}", get(stripe_page_now))
         .route("/v1/checkout/sessions/{id}/expire", post(stripe_close_page))
         .route("/v1/setup_intents/{id}", get(stripe_stored))
+        .route("/v1/events", get(stripe_told))
+        .route("/v1/disputes", get(stripe_told))
+        .route("/v1/radar/early_fraud_warnings", get(stripe_told))
+        .route("/v1/disputes/{id}", get(stripe_thing))
+        .route("/v1/radar/early_fraud_warnings/{id}", get(stripe_thing))
+        .route("/v1/refunds/{id}", get(stripe_thing))
         .route("/v1/payouts", get(stripe_nothing))
         .route("/v1/balance_transactions", get(stripe_nothing))
         .route("/bank/proxy", get(move || async move { Json(proxy) }))

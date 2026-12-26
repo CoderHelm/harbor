@@ -94,6 +94,8 @@ pub struct Cloud {
     /// The bucket answers nothing about files whose names begin like this.
     broken: Mutex<&'static str>,
     secret: Mutex<String>,
+    /// The functions that are still of the release from before.
+    of_before: Mutex<&'static [&'static str]>,
     /// The only way out to Stripe, which leads to the stand-in.
     proxy: Mutex<Option<String>>,
     functions: HashMap<&'static str, Function>,
@@ -345,6 +347,7 @@ impl Cloud {
             clock: Clock::open()?,
             files: Mutex::default(),
             secret: Mutex::new(keys.to_string()),
+            of_before: Mutex::default(),
             proxy: Mutex::default(),
             functions,
             post: Mutex::default(),
@@ -372,6 +375,14 @@ impl Cloud {
     /// Functions that start from now on reach Stripe through this.
     pub(crate) fn goes_out_by(&self, proxy: &str) {
         *hold(&self.proxy) = Some(proxy.into());
+    }
+
+    /// Only these functions are of the release from before, from the next event on. What works on one now ends it.
+    pub(crate) fn of_before(&self, roles: &'static [&'static str]) {
+        *hold(&self.of_before) = roles;
+        for f in self.functions.values() {
+            hold(&f.idle).clear();
+        }
     }
 
     fn number(&self) -> String {
@@ -469,7 +480,8 @@ impl Cloud {
             .with_state(seat);
         let (name, falls) = (format!("{role}-{}", self.made.fetch_add(1, Ordering::Relaxed)), Arc::new(Notify::new()));
         hold(&self.fallible).insert(name.clone(), falls.clone());
-        let mut c = program(&PathBuf::from(setting("PROOF_HARBOR")?), &self.clock.path)?;
+        let which = if hold(&self.of_before).contains(&role) { "PROOF_BEFORE" } else { "PROOF_HARBOR" };
+        let mut c = program(&PathBuf::from(setting(which)?), &self.clock.path)?;
         c.env("AWS_LAMBDA_RUNTIME_API", listen(app).await?)
             .env("AWS_LAMBDA_FUNCTION_NAME", role)
             .env("AWS_LAMBDA_FUNCTION_MEMORY_SIZE", "1024")

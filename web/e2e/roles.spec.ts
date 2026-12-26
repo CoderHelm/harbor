@@ -1,4 +1,5 @@
 import { expect, type Page, type Response } from "@playwright/test";
+import { claim } from "./own";
 import { signIn, test } from "./sign-in";
 
 const roles = ["Club manager", "Front desk", "Member services", "Finance", "Schedule manager", "Coach", "Content editor", "Content approver", "Read only"];
@@ -76,7 +77,7 @@ async function payer(page: Page) {
   for (const { id } of people) {
     const p = await (await page.request.get(`/v1/people/${id}`)).json() as { memberships: { id: string; state: string; payer_id: string }[] };
     const held = p.memberships.find((m) => m.state === "active" && m.payer_id === id);
-    if (held) return { id, membership: held.id };
+    if (held && claim(id)) return { id, membership: held.id };
   }
   throw new Error("Nobody owes for a membership of their own");
 }

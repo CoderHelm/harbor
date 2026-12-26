@@ -2,7 +2,7 @@
 //! thing. It keeps a book of its own of what every card was charged. What the documentation
 //! leaves open is said where it is decided.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
@@ -124,6 +124,8 @@ pub enum Next {
     LoseAnswer,
     /// The request never arrives.
     LoseRequest,
+    /// It is turned down with this code before any bank is asked, so nothing is in the book.
+    TurnDown(String),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -176,10 +178,23 @@ pub enum Event {
         key: String,
         merchant: String,
     },
+    /// A kind of card is not switched on for the account, so each request to charge one is turned down. Or it is again.
+    KindOff {
+        method: String,
+        off: bool,
+    },
     /// This key opens nothing, until a company has it.
     KeyIsWrong(String),
     /// The notices that were not sent yet wait until this is taken back. Later ones go out as usual.
     NoticesWait(bool),
+    /// The notices that were not sent yet never arrive.
+    NoticesLost,
+    /// The disputes and reports of fraud since the last time go into a file, and a notice says where it is.
+    DisputeReport,
+    /// Something about a payment that no documentation speaks of.
+    SomethingNew {
+        payment: String,
+    },
     /// So many requests for a refund never get an answer. They are `done` all the same, or never arrive.
     RefundsLost {
         many: u32,
@@ -379,6 +394,7 @@ pub struct Bank {
     pub(crate) readers: Readers,
     companies: Vec<Company>,
     wrong_keys: Vec<String>,
+    kinds_off: HashSet<String>,
     /// The company that is asking, of which 0 is the first.
     asker: usize,
     refunds_lost: (u32, bool),
@@ -395,6 +411,11 @@ pub struct Bank {
     refunds_unchecked: bool,
     /// Notices that were not taken yet, in the order they were made.
     pub outbox: Vec<Notice>,
+    /// All it ever said, whether or not it arrived.
+    pub said: Vec<Notice>,
+    /// How much of that the last report of disputes had.
+    disputes_told: usize,
+    dispute_reports: Vec<(String, String)>,
     kept_back: Vec<Notice>,
     of_debits: OfDebits,
     made: u64,
@@ -420,6 +441,7 @@ impl Default for Bank {
             readers: Readers::default(),
             companies: Vec::new(),
             wrong_keys: Vec::new(),
+            kinds_off: HashSet::new(),
             asker: 0,
             refunds_lost: (0, false),
             keys: HashMap::new(),
@@ -432,6 +454,9 @@ impl Default for Bank {
             name_originals: true,
             refunds_unchecked: false,
             outbox: Vec::new(),
+            said: Vec::new(),
+            disputes_told: 0,
+            dispute_reports: Vec::new(),
             kept_back: Vec::new(),
             of_debits: OfDebits::default(),
             made: 0,
@@ -603,7 +628,7 @@ impl Bank {
         let day = rows.last()?.at.format("%Y-%m-%d %H:%M:%S");
         let first = &rows.first()?.psp;
         let currency = &self.book.charges.iter().find(|c| c.psp == *first)?.currency;
-        let money = |minor: i64| if currency == "JPY" { minor.to_string() } else { format!("{}.{:02}", minor / 100, minor % 100) };
+        let money = |minor: i64| money(minor, currency);
         // A column holds either what left or what came.
         let sides = |minor: i64| if minor < 0 { (money(-minor), String::new()) } else { (String::new(), money(minor)) };
         let mut out = String::from(
@@ -634,7 +659,7 @@ impl Bank {
 
     /// Puts a notice about a payment in the outbox. It says success, unless told otherwise.
     pub(crate) fn tell(&mut self, c: &Charge, event: &str, psp: &str, about: About, now: DateTime<Utc>) {
-        self.outbox.push(Notice {
+        self.says(Notice {
             merchant: c.merchant.clone(),
             event: event.into(),
             psp: psp.into(),
@@ -729,6 +754,12 @@ impl Bank {
             self.book.not_held.push(token.into());
             return no(422, "800", "Contract not found");
         };
+        if self.kinds_off.contains(&method) {
+            return self.keep(key, request, now, no(422, "905_1", "Could not find an acquirer account for this kind"));
+        }
+        if let Some(Next::TurnDown(code)) = next {
+            return self.keep(key, request, now, no(422, code, "This cannot be done now"));
+        }
         let (psp, reference) = (self.number(), text(request, "/reference"));
         let refusal = if let Some(Next::Refuse(code)) = next { Some(code.clone()) } else { None };
         // The page about bank debits could not be read. That they are answered with Received is a guess.
@@ -900,6 +931,66 @@ impl Bank {
         }
     }
 
+    fn says(&mut self, n: Notice) {
+        self.said.push(n.clone());
+        self.outbox.push(n);
+    }
+
+    /// One file for each merchant account, with a row for each step that is told of in a notice as well.
+    fn report_disputes(&mut self, now: DateTime<Utc>) -> Result<(), String> {
+        let new: Vec<(Notice, &str)> = self.said[self.disputes_told..].iter().filter_map(|n| Some((n.clone(), record_of(&n.event)?))).collect();
+        self.disputes_told = self.said.len();
+        let merchants: BTreeSet<&str> = new.iter().map(|(n, _)| n.merchant.as_str()).collect();
+        if merchants.is_empty() {
+            return Err("nothing was disputed since the last report".into());
+        }
+        for merchant in merchants {
+            let mut out = String::from(
+                "Company Account,Merchant Account,Psp Reference,Merchant Reference,Payment Method,Record Date,Dispute Currency,Dispute Amount,Record Type,Dispute PSP Reference,Dispute Reason,Payment Currency,CB Reason Code,NoF Reason Code\n",
+            );
+            for (n, record) in new.iter().filter(|(n, _)| n.merchant == merchant) {
+                let payment = if n.original.is_empty() { self.book.disputes.iter().find(|d| d.psp == n.psp).map_or("", |d| &d.payment) } else { &n.original };
+                let (code, words) = n.reason.split_once(' ').filter(|_| *record == "Chargeback").unwrap_or(("", &n.reason));
+                out += &format!(
+                    "Tidewater,{merchant},{payment},{},{},{},{},{},{record},{},{words},{},{code},{}\n",
+                    n.reference,
+                    n.method,
+                    n.at.format("%Y-%m-%d %H:%M:%S"),
+                    n.currency,
+                    money(n.amount, &n.currency),
+                    n.psp,
+                    n.currency,
+                    if n.event == FRAUD { "6" } else { "" }
+                );
+            }
+            let file = format!("dispute_report_{}.csv", self.dispute_reports.len() + 1);
+            let url = format!("{}/reports/download/MerchantAccount/{merchant}/{file}", self.address);
+            self.dispute_reports.push((format!("{merchant}/{file}"), out));
+            self.says(Notice {
+                merchant: merchant.into(),
+                event: "REPORT_AVAILABLE".into(),
+                psp: file,
+                original: String::new(),
+                reference: String::new(),
+                amount: 0,
+                currency: String::new(),
+                success: true,
+                method: String::new(),
+                reason: url,
+                shopper: String::new(),
+                stored: None,
+                page: None,
+                at: now,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn dispute_report(&self, merchant: &str, file: &str) -> Option<String> {
+        let name = format!("{merchant}/{file}");
+        self.dispute_reports.iter().find(|(n, _)| *n == name).map(|(_, text)| text.clone())
+    }
+
     /// Each currency is paid out by itself, with a report of its own.
     fn pay_out(&mut self, now: DateTime<Utc>) -> Result<(), String> {
         let mut paid_out = 0;
@@ -913,7 +1004,7 @@ impl Bank {
             paid_out += 1;
             let file = format!("settlement_detail_report_batch_{}.csv", self.batches);
             let url = format!("{}/reports/download/MerchantAccount/{}/{file}", self.address, c.merchant);
-            self.outbox.push(Notice {
+            self.says(Notice {
                 merchant: c.merchant,
                 event: "REPORT_AVAILABLE".into(),
                 psp: file,
@@ -963,7 +1054,7 @@ impl Bank {
     fn stored_on_page(&mut self, token: String, method: String, last_four: String, now: DateTime<Utc>) -> Result<(), String> {
         let page = self.pages.pop().ok_or("no page is open")?;
         let psp = self.number();
-        self.outbox.push(Notice {
+        self.says(Notice {
             merchant: page.merchant.clone(),
             event: "AUTHORISATION".into(),
             psp,
@@ -989,7 +1080,7 @@ impl Bank {
             Event::StoredIsGone { token } => {
                 let s = self.stored.iter().find(|s| s.token == token).cloned().ok_or("nothing is stored under this")?;
                 let psp = self.number();
-                self.outbox.push(Notice {
+                self.says(Notice {
                     merchant: s.merchant,
                     event: GONE.into(),
                     psp,
@@ -1039,12 +1130,25 @@ impl Bank {
                     self.companies.push(Company { key, merchant });
                 }
             }
+            Event::KindOff { method, off: true } => {
+                self.kinds_off.insert(method);
+            }
+            Event::KindOff { method, off: false } => {
+                self.kinds_off.remove(&method);
+            }
             Event::KeyIsWrong(key) => self.wrong_keys.push(key),
             Event::DebitsSay(what) => self.of_debits = what,
             Event::NoticesWait(true) => self.kept_back.append(&mut self.outbox),
             Event::NoticesWait(false) => {
                 self.kept_back.append(&mut self.outbox);
                 self.outbox = std::mem::take(&mut self.kept_back);
+            }
+            Event::NoticesLost => self.outbox.clear(),
+            Event::DisputeReport => self.report_disputes(now)?,
+            Event::SomethingNew { payment } => {
+                let (c, psp) = (self.book.charges[self.charge_at(&payment)?].clone(), self.number());
+                let about = About { original: &payment, reference: &c.reference, amount: c.amount, success: true, reason: "" };
+                self.tell(&c, "SOMETHING_NEW", &psp, about, now);
             }
             Event::RefundsLost { many, done } => self.refunds_lost = (many, done),
             Event::KeysRefusedAfterNext { hours } => self.refuses_after_next = Some(TimeDelta::hours(hours)),
@@ -1191,6 +1295,21 @@ pub(crate) const GONE: &str = "recurring.token.disabled";
 
 /// The notice that passes on what a card holder told the bank.
 pub(crate) const FRAUD: &str = "NOTIFICATION_OF_FRAUD";
+
+/// What a report of disputes calls something that a notice tells of.
+fn record_of(event: &str) -> Option<&'static str> {
+    Some(match event {
+        "CHARGEBACK" => "Chargeback",
+        "SECOND_CHARGEBACK" => "SecondChargeback",
+        "CHARGEBACK_REVERSED" => "ChargebackReversed",
+        FRAUD => "NotificationOfFraud",
+        _ => return None,
+    })
+}
+
+fn money(minor: i64, currency: &str) -> String {
+    if currency == "JPY" { minor.to_string() } else { format!("{}.{:02}", minor / 100, minor % 100) }
+}
 
 /// Signs an item over its eight fields, as the documentation describes.
 pub fn sign(n: &Notice, key: &[u8]) -> String {

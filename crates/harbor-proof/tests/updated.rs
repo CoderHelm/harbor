@@ -8,7 +8,7 @@ use harbor_proof::bank::{Event, Next, State};
 use harbor_proof::beside::Stop;
 use harbor_proof::page::{Habits, OnPage};
 use harbor_proof::stopped::Saving;
-use harbor_proof::world::{Member, PRICE, World, causes, causes_between, token};
+use harbor_proof::world::{Member, PRICE, World, causes, token};
 use serde_json::json;
 
 const LOCKER: i64 = 5_000;
@@ -315,13 +315,35 @@ async fn a_refusal_that_was_read_before_the_run_holds_up_nothing() -> Result<()>
     all_is_paid(w, 2).await
 }
 
+/// Only the server of the release from before hears that a payment is disputed, and it knows of no card that has to wait.
+#[tokio::test]
+async fn a_dispute_that_only_the_older_server_heard_of_holds_the_card() -> Result<()> {
+    let mut w = World::open_under_the_older(vec![Member::card(), Member::card()]).await?;
+    w.bill().await?;
+    w.until("2031-03-31", true).await?;
+    w.minutes(24 * 60)?;
+    w.one_is_updated_while_the_other_works(false).await?;
+    w.bank(Event::Chargeback { payment: w.last_taken(1).await?, reason: "fraudulent".into() }).await?;
+    w.bar(1, "the member disputed a charge on it")?;
+    // The notices still go to the older one.
+    w.deliver().await?;
+    w.the_older_stops().await?;
+    let asked = w.now()?;
+    w.bill().await?;
+    assert_eq!(w.ended_since(0, asked).await?, [(State::Taken, PRICE)], "the other member has nothing to do with it");
+    assert_eq!(w.ended_since(1, asked).await?, [], "the card was charged although a payment with it is disputed");
+    ensure!(!w.lists_with(1).await?.is_empty(), "April waits, and nobody is told");
+    w.days(8).await?;
+    w.proven().await
+}
+
 /// Something is wrong with what was written down for one member, so it can never be read.
 #[tokio::test]
 async fn a_refusal_that_cannot_be_read_holds_up_nobody_else() -> Result<()> {
     causes("a request failed", 6)?;
     // The server says it once, and every command and night again.
-    causes_between("could not be read", 3, 60)?;
-    causes_between("what=\"earlier payments that failed\"", 1, 20)?;
+    causes("could not be read", 19)?;
+    causes("what=\"earlier payments that failed\"", 5)?;
     let mut w = one_refusal_is_unread().await?;
     w.refuses(Saving::Cause, 1).await?;
     // Each night says it, and sets off the alarm for this part of the work and no other.
@@ -408,7 +430,7 @@ async fn an_update_that_was_taken_back_comes_again() -> Result<()> {
 #[tokio::test]
 async fn a_charge_that_was_not_saved_is_never_sent_and_does_not_vanish() -> Result<()> {
     // The run and staff, and then the nights.
-    causes_between("the database saved no payment and did not say why", 3, 40)?;
+    causes("the database saved no payment and did not say why", 16)?;
     let mut w = World::open(vec![Member::card(), Member::card()]).await?;
     w.bill().await?;
     w.until("2031-04-01", true).await?;

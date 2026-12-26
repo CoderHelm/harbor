@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 
 use crate::bank::{Back, Charge, Event, Next, State, Stored};
 use crate::old::KEY as OLD_KEY;
-use crate::world::{Account, ELSEWHERE, FINANCE, MERCHANT, Member, OTHER_KEY, OTHERS, World, list, number, shopper, string, token};
+use crate::person::{Person, Press};
+use crate::world::{Account, ELSEWHERE, FINANCE, MERCHANT, Member, OTHER_KEY, OTHERS, Reply, World, list, number, shopper, string, token};
 
 /// The first club is there already, and bills everybody a month in dollars.
 pub const FIRST: usize = 0;
@@ -156,6 +157,8 @@ pub struct Places {
     pub w: World,
     clubs: Vec<String>,
     accounts_there: Vec<String>,
+    /// Harbor's number for the account of the first club whose key is wrong.
+    waits_for_its_key: Option<String>,
     pub months: Vec<Month>,
 }
 
@@ -250,15 +253,18 @@ impl Places {
         }
         sqlx::query("DELETE FROM platform.run_by").execute(&w.pool).await.context("making the clubs Harbor's own")?;
 
-        let mut p = Self { clubs: vec![w.club.clone()], accounts_there: vec![w.provider_account.clone()], months: Vec::new(), w };
+        let mut p = Self { clubs: vec![w.club.clone()], accounts_there: vec![w.provider_account.clone()], waits_for_its_key: None, months: Vec::new(), w };
         for c in others {
             let (id,): (String,) = sqlx::query_as("SELECT id::text FROM platform.club WHERE name = $1").bind(c.name).fetch_one(&p.w.pool).await?;
             let part = p.w.provider_part_at(c.account);
             let set = p.w.post_as(FINANCE, &format!("/v1/clubs/{id}/billing"), part).await?.done()?;
             let on = list(&set["providers"]).iter().find(|a| a["state"] == "on").map(|a| string(a, "/id"));
             let on = on.context("no provider is on")?;
-            if c.key_is_good && c.merchant() == OTHERS {
-                p.w.own_address.push((OTHERS.into(), on.clone()));
+            if c.key_is_good && c.merchant() != MERCHANT {
+                p.w.own_address.push((c.merchant().into(), on.clone()));
+            }
+            if !c.key_is_good {
+                p.waits_for_its_key.get_or_insert_with(|| on.clone());
             }
             p.accounts_there.push(on);
             p.clubs.push(id);
@@ -377,13 +383,67 @@ impl Places {
         .fetch_all(&self.w.pool)
         .await?;
         let (counted,): (i64,) = sqlx::query_as(
-            "SELECT count(*) FROM billing.payment_failure f JOIN billing.account a ON a.id = f.account_id WHERE a.club_id = $1::uuid AND f.next <> 'nobodys_fault'",
+            "SELECT count(*) FROM billing.payment_failure f JOIN billing.account a ON a.id = f.account_id
+             WHERE a.club_id = $1::uuid AND f.lifted_at IS NULL AND f.next <> 'nobodys_fault'",
         )
         .bind(&self.clubs[club])
         .fetch_one(&self.w.pool)
         .await?;
         ensure!(told.is_empty() && counted == 0, "THE MEMBERS PAY FOR A FAULT OF THE CLUB: {told:?}, and {counted} tries of theirs were counted");
         Ok(())
+    }
+
+    /// No request to charge at these clubs comes to an answer, or all do again.
+    pub async fn requests_wait(&self, on: bool) -> Result<()> {
+        for m in self.months.iter().filter(|m| m.club != FIRST) {
+            self.w.bank(Event::ChargesWait { token: m.token(), on }).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn until_each_was_sent(&self) -> Result<()> {
+        for _ in 0..600 {
+            let there: BTreeMap<String, u32> = self.w.http.get(format!("{}/bank/door", self.w.provider.url)).send().await?.json().await?;
+            if self.months.iter().filter(|m| m.club != FIRST).all(|m| there.get(&m.token()).is_some_and(|came| *came > 0)) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!("not every club asked the provider, so this story shows nothing")
+    }
+
+    fn again(&self, club: usize, runs: &[String]) -> Press {
+        Press::new(format!("/v1/clubs/{}/billing/works-again", self.clubs[club]), json!({ "runs": runs }))
+    }
+
+    /// Somebody says that the provider accepts the key of this club again, and lets these runs go on.
+    pub async fn works_again(&self, who: &Person, club: usize, runs: &[String]) -> Result<Reply> {
+        self.w.press(who, &self.again(club, runs)).await
+    }
+
+    pub async fn no_key_says_that_it_works(&self, key: &str, club: usize, runs: &[String]) -> Result<()> {
+        let said = self.w.press_with_key(key, &self.again(club, runs)).await?;
+        ensure!(said.status == 403, "a key said that the provider accepts a club again: {} {}", said.status, said.body);
+        Ok(())
+    }
+
+    /// Harbor offers to let these runs go on and no others, with what they are to take.
+    pub async fn only_these_go_on(&self, club: usize, runs: &[String], sum: i64) -> Result<()> {
+        let offered = self.w.get(&format!("/v1/clubs/{}/billing/works-again", self.clubs[club])).await?;
+        let mut there: Vec<String> = list(&offered["runs"]).iter().map(|r| string(r, "/run_id")).collect();
+        let mut wanted = runs.to_vec();
+        there.sort();
+        wanted.sort();
+        ensure!(there == wanted, "these are to go on: {wanted:?}, and Harbor offers {offered}");
+        ensure!(offered["sums"] == json!([{ "currency": "USD", "amount_minor": sum }]), "they are to take {sum}, and Harbor says {offered}");
+        ensure!(number(&offered, "/payers") == runs.len() as i64, "one payer waits in each of them, and Harbor says {offered}");
+        Ok(())
+    }
+
+    /// How many lines in Activity say that a run went on.
+    pub async fn times_resumed(&self, run: &str) -> Result<i64> {
+        let sql = "SELECT count(*) FROM platform.audit_log WHERE action = 'billing_run.resumed' AND subject_id = $1::uuid";
+        Ok(sqlx::query_scalar(sql).bind(run).fetch_one(&self.w.pool).await?)
     }
 
     pub async fn runs(&self, runs: &[String]) -> Result<Value> {
@@ -395,8 +455,11 @@ impl Places {
     }
 
     /// The key of the club with the wrong one opens an account at last, in which the cards are known.
-    pub async fn key_is_right(&self) -> Result<()> {
+    pub async fn key_is_right(&mut self) -> Result<()> {
         self.w.bank(Event::Company { key: OTHER_KEY.into(), merchant: OTHERS.into() }).await?;
+        // What that account has to say arrives at a club that uses it, and all clubs with its key hear it there.
+        let there = self.waits_for_its_key.take().context("no club waits for its key")?;
+        self.w.own_address.push((OTHERS.into(), there));
         for m in self.months.iter().filter(|m| m.club != FIRST) {
             self.w.bank(Event::Store(m.stored_at(OTHERS))).await?;
         }

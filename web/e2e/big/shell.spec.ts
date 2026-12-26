@@ -168,3 +168,41 @@ for (const look of ["light", "dark"] as const) for (const width of [390, 1440]) 
   await page.waitForTimeout(300);
   expect(await problems(page)).toEqual([]);
 });
+
+for (const width of [1440, 390]) test(`the line about who charges stands where the heading does, ${width} wide`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await world(page, { role: "administrator" });
+  await page.route("**/v1/billing/nobody-charges", (r) => r.fulfill({ json: [{ club_id: "club-0-3", club: "Tidewater North Shore", currency: "USD", memberships: 212, monthly_minor: 2_140_000, since: "2026-12-01T00:00:00Z", why: "nobody_said" }] }));
+  for (const to of ["/billing", "/owed", "/invoices", "/payments", "/matching"]) {
+    await page.goto(to);
+    const line = page.locator(".who-charges").first(), heading = page.getByRole("heading", { level: 1 });
+    await expect(line).toBeVisible();
+    await expect(heading).toBeVisible();
+    // The words themselves, since a box can have room inside.
+    const left = (e: Element) => { const words = document.createRange(); words.selectNodeContents(e); return words.getBoundingClientRect().left; };
+    expect(Math.abs((await line.evaluate(left)) - (await heading.evaluate(left))), to).toBeLessThanOrEqual(1);
+    // What fills the screen still ends with it.
+    const under = await page.evaluate(() => { const whole = document.querySelector(".whole"); return whole ? whole.getBoundingClientRect().bottom - innerHeight : 0; });
+    expect(under, to).toBeLessThanOrEqual(1);
+  }
+});
+
+test("a filled button stays as easy to read under the mouse", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.goto("/settings/keys/new");
+    const button = page.getByRole("button", { name: "Add key", exact: true });
+    const look = () => button.evaluate((b) => { const s = getComputedStyle(b); return { opacity: s.opacity, background: s.backgroundColor }; });
+    for (const kind of ["main", "blue"]) {
+      await button.evaluate((b, kind) => { b.setAttribute("class", `button ${kind}`); }, kind);
+      await page.mouse.move(0, 0);
+      const rest = await look();
+      await button.hover();
+      const over = await look();
+      expect(over.opacity).toBe("1");
+      expect(over.background).not.toBe(rest.background);
+      expect(await problems(page, ".button")).toEqual([]);
+    }
+  }
+});

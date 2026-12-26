@@ -32,7 +32,7 @@ async fn every_message_comes_twice() -> Result<()> {
     cloud.post("jobs", &[Post::Repeated, Post::Twice, Post::Repeated, Post::Twice, Post::Repeated, Post::Twice]);
     w.bill().await?;
     w.days(2).await?;
-    assert_eq!(taken(&w).await?, 3);
+    ensure!(taken(&w).await? == 3, "the provider took {} payments of 3", taken(&w).await?);
     w.proven().await
 }
 
@@ -167,6 +167,24 @@ async fn a_message_is_lost() -> Result<()> {
 }
 
 /// Staff press twice while the first press is still in a queue.
+/// The provider has been asked and says nothing yet. A second press at that moment asks it for nothing.
+#[tokio::test]
+async fn staff_press_twice_while_the_provider_says_nothing() -> Result<()> {
+    let Some((mut w, _)) = club(1).await? else { return Ok(()) };
+    w.next(0, vec![Next::Refuse("12".into())]).await?;
+    w.bill().await?;
+    w.bank(Event::AnswersWait { on: true }).await?;
+    let (a, b) = tokio::join!(w.press_to_charge(0, PRICE, None), w.press_to_charge(0, PRICE, None));
+    let went = [a?.went()?, b?.went()?];
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    w.bank(Event::AnswersWait { on: false }).await?;
+    w.quiet().await?;
+    ensure!(taken(&w).await? == 1, "staff pressed twice, and the provider took {} payments", taken(&w).await?);
+    ensure!(went.iter().filter(|w| **w).count() == 1, "one of the two was to be refused: {went:?}");
+    w.days(2).await?;
+    w.proven().await
+}
+
 #[tokio::test]
 async fn staff_press_again_while_a_charge_waits_in_a_queue() -> Result<()> {
     let Some((mut w, cloud)) = club(1).await? else { return Ok(()) };
@@ -222,6 +240,26 @@ async fn is_done_once(mut w: World, asks: &Asks) -> Result<()> {
     w.bank(Event::KeysRefused(false)).await?;
     asks.is_done_once(&mut w).await?;
     w.proven().await
+}
+
+/// The provider did it, the function stops right before it saves that, and its message is handed over again at once.
+async fn is_asked_again(refund: bool) -> Result<()> {
+    let Some((mut w, cloud, asks)) = about_to_ask(refund).await? else { return Ok(()) };
+    cloud.stop_before_saving(1, false);
+    asks.press(&mut w).await?;
+    w.quiet().await?;
+    ensure!(cloud.stopped_before_saving() == 1, "no function was stopped, so this story shows nothing");
+    is_done_once(w, &asks).await
+}
+
+#[tokio::test]
+async fn a_charge_nobody_saved_is_not_made_twice() -> Result<()> {
+    is_asked_again(false).await
+}
+
+#[tokio::test]
+async fn a_refund_nobody_saved_is_not_given_twice() -> Result<()> {
+    is_asked_again(true).await
 }
 
 /// How much later somebody gets the message again.
@@ -309,6 +347,48 @@ async fn two_hear_different_answers(refund: bool, refusal_last: bool) -> Result<
     held?;
     ensure!(asks.done(&w).await? == 1, "it was not done once, so this story shows nothing");
     is_done_once(w, &asks).await
+}
+
+/// The same for the charge of a run. The refusal is about the club, so the run stops and the charge counts as never tried,
+/// though the other function was told that it was taken. Once the key works, the run must not take the month again.
+async fn two_hear_different_answers_in_a_run(refusal_last: bool) -> Result<()> {
+    let Some((mut w, cloud)) = club(1).await? else { return Ok(()) };
+    let run = w.preview().await?;
+    w.bank(Event::KeysRefusedAfterNext { hours: 24 }).await?;
+    w.bank(Event::AnswersHeld { refusals: true, others: true }).await?;
+    cloud.post("payments", &[Post::Twice]);
+    let provider = w.provider_side();
+    let both = async {
+        provider.answers_ready(2).await?;
+        provider.bank(Event::AnswersHeld { refusals: refusal_last, others: !refusal_last }).await?;
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        provider.bank(Event::AnswersHeld { refusals: false, others: false }).await
+    };
+    let (started, held) = tokio::join!(w.act(&run, json!({ "action": "start" })), both);
+    started?;
+    held?;
+    w.quiet().await?;
+    ensure!(taken(&w).await? == 1, "it was not taken once, so this story shows nothing");
+    w.bank(Event::KeysRefused(false)).await?;
+    let path = format!("/v1/clubs/{}/billing/works-again", w.club);
+    let waits = w.get(&path).await?;
+    let runs: Vec<_> = waits["runs"].as_array().into_iter().flatten().map(|r| r["run_id"].clone()).collect();
+    // Without a run that waits it may say that nothing is refused, which is right as well.
+    let said = w.at_the_desk(&path, json!({ "runs": runs })).await?;
+    ensure!(said.status < 300 || (said.status == 409 && runs.is_empty()), "the key works, and Harbor answers {}: {}", said.status, said.body);
+    w.finished(&run).await?;
+    w.days(2).await?;
+    ensure!(taken(&w).await? == 1, "one month was taken {} times", taken(&w).await?);
+    w.rest().await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_month_two_functions_ask_for_is_taken_once_when_one_hears_that_the_key_is_refused() -> Result<()> {
+    for refusal_last in [true, false] {
+        two_hear_different_answers_in_a_run(refusal_last).await.with_context(|| format!("the refusal comes last: {refusal_last}"))?;
+    }
+    Ok(())
 }
 
 #[tokio::test]

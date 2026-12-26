@@ -40,15 +40,18 @@ fi
 # An update begins with the program from before. It knows Stripe only, under one address and with a
 # certificate that has to be right, and a Mac trusts no other than those in its keychain. So these
 # stories are told on Linux.
-case " $parts " in *" updated "*) updated=yes ;; *) updated= ;; esac
-if [ "${PROOF_PATH:-}" = aws ] || ! grep -q "$story" "$here/tests/updated.rs"; then updated=; fi
+# On AWS the functions of that release are told of too, by the part rights.
+if [ "${PROOF_PATH:-}" = aws ]; then with=rights; else with=updated; fi
+case " $parts " in *" $with "*) updated=yes ;; *) updated= ;; esac
+if ! grep -q "$story" "$here/tests/$with.rs"; then updated=; fi
 if [ -n "$updated" ] && [ "$(uname)" != Linux ]; then
   echo "The stories of an update are told on Linux only, and are left out here."
   updated=
 fi
 if [ -n "$updated" ] && [ -z "${PROOF_BEFORE:-}" ]; then
   "$here/before.sh" "$work/before"
-  (cd "$work/before" && CARGO_TARGET_DIR="$target/before" "$cargo" build --locked -p harbor-server --bin harbor)
+  if [ "$with" = rights ]; then set -- --features aws; else set --; fi
+  (cd "$work/before" && CARGO_TARGET_DIR="$target/before" "$cargo" build --locked -p harbor-server "$@" --bin harbor)
   PROOF_BEFORE=$target/before/debug/harbor
 fi
 
@@ -130,7 +133,7 @@ else
   fi
   prove teams
 fi
-if [ -n "$updated" ]; then prove updated; fi
+if [ -n "$updated" ]; then prove "$with"; fi
 for word in ${PROOF_SKIP:-}; do set -- "$@" --skip "$word"; done
 prove stories "$@"
 prove readers "$@"
@@ -145,6 +148,9 @@ prove settlement "$@"
 # Only told when it is named. tally.py says why.
 prove files "$@"
 prove written_off "$@"
+prove while_asked "$@"
+prove refused "$@"
+prove unheard "$@"
 prove worlds "$@"
 prove beside "$@"
 prove companies_beside "$@"

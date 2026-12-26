@@ -78,7 +78,7 @@ jobs:
           - name: one_bill
             parts: one_bill steps
           - name: billed_again
-            parts: billed_again
+            parts: billed_again written_off
           # Builds the program from before the update as well, which no function on AWS is here.
           - path: server
             name: updated

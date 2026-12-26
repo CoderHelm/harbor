@@ -1176,6 +1176,13 @@ impl World {
         theirs.with_context(|| format!("nobody is told that {} owes anything", self.told[n].name))
     }
 
+    /// Nobody is told that a member is late, and they are let in.
+    pub async fn has_no_debt(&self, n: usize) -> Result<bool> {
+        let page = self.get(&format!("/v1/billing/debts?club_id={}&limit=200", self.club)).await?;
+        let mut theirs = list(&page["debts"]).iter().filter(|d| d["account_id"] == self.account(n));
+        Ok(theirs.all(|d| d["id"].is_null() && d["blocked_since"].is_null()))
+    }
+
     /// Another member pays a part of a membership from the first month on that is not billed yet.
     pub async fn split(&mut self, n: usize, other: usize, amount: i64) -> Result<()> {
         let (membership,): (String,) =
@@ -1902,6 +1909,10 @@ impl World {
             if matches!(string(&p, "/state").as_str(), "sent" | "unknown" | "pending") {
                 why.push("a payment without an answer".into());
             }
+        }
+        // The release from before has no list of what waits for a decision.
+        if !self.older && self.to_decide(n).await?.iter().any(|f| f["kind"] == "refused") {
+            why.push("a charge that the provider did not try".into());
         }
         let runs = self.get(&format!("/v1/billing/runs?club_id={}&kind=bill", self.club)).await?;
         // Days that Harbor leaves to another system count only with the amount the list gives. Two runs of a month list the same days.

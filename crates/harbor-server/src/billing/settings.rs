@@ -7,6 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::{NaiveDate, Utc};
+use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -90,8 +91,7 @@ impl Settings {
 
 /// The day it is somewhere.
 pub fn today(time_zone: &str) -> NaiveDate {
-    let zone: chrono_tz::Tz = time_zone.parse().unwrap_or(chrono_tz::UTC);
-    Utc::now().with_timezone(&zone).date_naive()
+    Utc::now().with_timezone(&Zone::of_club(time_zone)).date_naive()
 }
 
 /// A club whose bills are worked on. One that decided nothing yet gets the settings a club starts with.
@@ -118,6 +118,12 @@ pub async fn club(db: &mut PgConnection, id: Uuid) -> Result<Club> {
         }
     }
     as_it_is(db, id).await
+}
+
+/// The same for what makes a bill, which waits until the clock of the club is certain. What was paid or given back is always written down.
+pub async fn to_bill(db: &mut PgConnection, id: Uuid) -> Result<Club> {
+    crate::zones::certain(db, id).await?;
+    club(db, id).await
 }
 
 /// The same for a read, which leaves nothing behind.
@@ -211,6 +217,16 @@ pub struct ProviderAccount {
     pub version: i32,
     /// When it last sent word.
     pub last_notice_at: Option<chrono::DateTime<Utc>>,
+    /// Whether nothing has arrived for three days since Harbor took a payment with it. Then its notices do not reach Harbor.
+    pub silent: bool,
+    /// When Harbor last read the provider's own list, or its report of disputes, for what never arrived.
+    pub looked_at: Option<chrono::DateTime<Utc>>,
+    /// Why that did not work the last time.
+    pub look_failed: Option<String>,
+    /// What Harbor found that way in the last 30 days, and that had never arrived.
+    pub found: i64,
+    /// All notices so far about payments that Harbor did not take. Nothing follows from them.
+    pub left_out: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -276,8 +292,13 @@ async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettin
             .fetch_all(&mut *db)
             .await?;
     let providers = sqlx::query_as(
-        "SELECT id, provider, name, kinds, key_name, settings, state, version, (SELECT max(received_at) FROM billing.provider_notice WHERE provider_account_id = p.id) AS last_notice_at
-         FROM billing.provider_account p WHERE club_id = $1 ORDER BY state DESC, provider",
+        "SELECT id, provider, name, kinds, key_name, settings, state, version, (SELECT max(received_at) FROM billing.provider_notice WHERE provider_account_id = p.id AND NOT found) AS last_notice_at,
+           billing.silent(p.id) AS silent, coalesce(l.worked_at, (SELECT max(r.received_at) FROM billing.provider_account b JOIN billing.provider_notice r ON r.provider_account_id = b.id
+             WHERE r.kind = 'DISPUTE_REPORT' AND b.provider = p.provider AND b.key_name = p.key_name AND b.settings ->> 'merchant_account' IS NOT DISTINCT FROM p.settings ->> 'merchant_account')) AS looked_at, l.failure AS look_failed, n.found, n.left_out
+         FROM billing.provider_account p LEFT JOIN billing.provider_look l USING (provider, key_name),
+         LATERAL (SELECT (SELECT count(*) FROM billing.provider_notice WHERE provider_account_id = p.id AND found AND outcome <> 'left_out' AND received_at > now() - interval '30 days') AS found,
+           (SELECT count(*) FROM billing.provider_notice WHERE provider_account_id = p.id AND outcome IN ('not_ours', 'left_out')) AS left_out) n
+         WHERE club_id = $1 ORDER BY state DESC, provider",
     )
     .bind(id)
     .fetch_all(&mut *db)

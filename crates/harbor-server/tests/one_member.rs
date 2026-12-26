@@ -148,7 +148,7 @@ async fn who_plans_the_schedule_sees_no_money(pool: PgPool) {
     assert_eq!((&owing["count"], &owing["people"][0]["owes_minor"]), (&json!(1), &json!(w.owes(1).await)), "{owing}");
     let today = finance.get("/v1/overview").await.body;
     assert_eq!(today["clubs"][0]["monthly_minor"], json!(25_800), "{today}");
-    assert!(today["attention"].as_array().unwrap().contains(&json!({ "code": "owes", "count": 1 })), "{today}");
+    assert!(today["attention"].as_array().unwrap().contains(&json!({ "code": "owes", "filter": "owes:empty:no", "count": 1 })), "{today}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -184,7 +184,9 @@ async fn the_front_desk_is_refused_the_club_s_money_its_changes_and_its_settings
         format!("/v1/clubs/{club}/moving/payments"),
         "/v1/companies".into(),
         "/v1/membership-changes".into(),
+        "/v1/membership-changes/page".into(),
         "/v1/price-increases".into(),
+        "/v1/price-increases/page".into(),
         "/v1/reports".into(),
         "/v1/reports/overview".into(),
         "/v1/content/reviews".into(),

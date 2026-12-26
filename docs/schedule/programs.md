@@ -10,7 +10,7 @@ also: swim school term course enroll enrollment camp league team season level ch
 
 A program has one sign up for all its dates. Programs run in a season, such as a winter term.
 
-![Programs of a season, each with its ages, its day and time, and how many places are taken](../images/programs-light.webp)
+![Programs of a season, each with its ages, its day and time, and how many places are taken](../images/programs-wide-light.webp)
 
 ## Enroll a member
 

@@ -16,6 +16,8 @@ pub type Form = BTreeMap<String, String>;
 
 /// Shorter than at the other provider.
 const KEYS_LAST: TimeDelta = TimeDelta::hours(24);
+/// How long the list of events goes back.
+const EVENTS_LAST: TimeDelta = TimeDelta::days(30);
 
 fn of(form: &Form, name: &str) -> String {
     form.get(name).cloned().unwrap_or_default()
@@ -128,6 +130,7 @@ impl Bank {
         if self.book.refunds.iter().any(|r| r.psp == psp && r.state == Back::Refused) {
             // Here the answer says it, and there is no refund that a notice could be about.
             self.outbox.retain(|n| n.psp != psp);
+            self.said.retain(|n| n.psp != psp);
             return no(400, "charge_already_refunded", "The refund is more than what is left of the charge");
         }
         (200, self.refund_as_said(&psp))
@@ -185,6 +188,9 @@ impl Bank {
 
     /// `GET /checkout/sessions/{id}` of a page on which a bill is paid, with the payment in it.
     pub fn stripe_page_now(&self, id: &str, now: DateTime<Utc>) -> (u16, Value) {
+        if let Some(page) = self.stored_page(id) {
+            return (200, page);
+        }
         let (status, page) = self.read_page(id, now);
         if status != 200 {
             return refused((status, page));
@@ -220,6 +226,66 @@ impl Bank {
         (200, json!({ "id": id, "object": "setup_intent", "status": "succeeded", "payment_method": method }))
     }
 
+    /// All it told of what whoever asks may see, the newest first, for as long as it keeps that.
+    fn told(&self, since: i64, now: DateTime<Utc>) -> Vec<Value> {
+        let since = since.max((now - EVENTS_LAST).timestamp());
+        let own = |n: &&Notice| self.own_merchant().is_none_or(|m| m == n.merchant) && n.at.timestamp() >= since;
+        self.said.iter().rev().filter(own).map(|n| self.stripe_letter(n)).collect()
+    }
+
+    /// `GET /events`, `/disputes` and `/radar/early_fraud_warnings`.
+    pub fn stripe_told(&self, what: &str, asked: &[(String, String)], now: DateTime<Utc>) -> (u16, Value) {
+        if let Some(refused_keys) = self.refuses_keys() {
+            return refused(refused_keys);
+        }
+        let since = asked.iter().find(|(k, _)| k == "created[gte]").and_then(|(_, v)| v.parse().ok()).unwrap_or(0);
+        let types: Vec<&str> = asked.iter().filter(|(k, _)| k == "types[]").map(|(_, v)| v.as_str()).collect();
+        let data: Vec<Value> = if what == "events" {
+            self.told(since, now).into_iter().filter(|e| types.is_empty() || types.contains(&text(e, "/type").as_str())).collect()
+        } else {
+            self.things(what, now).into_iter().filter(|v| v["created"].as_i64().unwrap_or(0) >= since).collect()
+        };
+        (200, json!({ "object": "list", "data": data, "has_more": false }))
+    }
+
+    /// Each dispute or report of fraud as it stands now. These are kept for as long as the account is there.
+    fn things(&self, what: &str, now: DateTime<Utc>) -> Vec<Value> {
+        let kind = if what == "disputes" { "charge.dispute." } else { "radar.early_fraud_warning." };
+        let mut out: Vec<Value> = Vec::new();
+        for n in self.said.iter().rev().filter(|n| self.own_merchant().is_none_or(|m| m == n.merchant) && n.at <= now) {
+            let letter = self.stripe_letter(n);
+            if !text(&letter, "/type").starts_with(kind) || out.iter().any(|v| text(v, "/id") == n.psp) {
+                continue;
+            }
+            let mut thing = letter["data"]["object"].clone();
+            let first = self.said.iter().find(|f| f.psp == n.psp).unwrap_or(n);
+            thing["created"] = first.at.timestamp().into();
+            out.push(thing);
+        }
+        out
+    }
+
+    /// One thing by its number: `GET /disputes/{id}`, `/refunds/{id}` or `/radar/early_fraud_warnings/{id}`.
+    pub fn stripe_thing(&self, what: &str, id: &str, now: DateTime<Utc>) -> (u16, Value) {
+        if let Some(refused_keys) = self.refuses_keys() {
+            return refused(refused_keys);
+        }
+        let found = match what {
+            "refunds" => Some(self.refund_as_said(id)).filter(|r| !r.is_null()),
+            _ => self.things(what, now).into_iter().find(|v| text(v, "/id") == id),
+        };
+        found.map_or_else(|| no(404, "resource_missing", "There is no such thing"), |v| (200, v))
+    }
+
+    /// A page on which something was stored, as its notice shows it.
+    fn stored_page(&self, id: &str) -> Option<Value> {
+        self.said
+            .iter()
+            .rev()
+            .find(|n| n.stored.as_ref().is_some_and(|(token, _)| id == format!("cs_{token}")))
+            .map(|n| self.stripe_letter(n)["data"]["object"].clone())
+    }
+
     /// A notice as this provider sends it. Sent again, it has the same number.
     pub fn stripe_letter(&self, n: &Notice) -> Value {
         let dispute = |status: &str| {
@@ -246,7 +312,7 @@ impl Bank {
                 json!({ "id": n.psp, "object": "radar.early_fraud_warning", "payment_intent": n.original, "fraud_type": "made_with_stolen_card", "actionable": true }),
             ),
             ("AUTHORISATION", Some((token, _))) => {
-                let page = json!({ "mode": "setup", "status": "complete", "client_reference_id": n.reference, "customer": n.shopper, "setup_intent": format!("seti_{token}") });
+                let page = json!({ "id": format!("cs_{token}"), "object": "checkout.session", "mode": "setup", "status": "complete", "client_reference_id": n.reference, "customer": n.shopper, "setup_intent": format!("seti_{token}") });
                 ("checkout.session.completed", page)
             }
             ("PENDING", _) => ("payment_intent.processing", under_way()),
@@ -323,6 +389,26 @@ mod tests {
             assert_eq!(b.stripe_charge("k", "a", &charge("card"), now).unwrap().0, 200);
             assert_eq!(b.book.charges.len(), 1);
         }
+    }
+
+    #[test]
+    fn what_nobody_was_told_is_in_the_lists() {
+        let (mut b, now) = (bank("visa"), Utc::now());
+        let payment = text(&b.stripe_charge("k", "a", &charge("card"), now).unwrap().1, "/id");
+        b.happen(Event::Chargeback { payment: payment.clone(), reason: "fraudulent".into() }, now).unwrap();
+        b.happen(Event::FraudReported { payment: payment.clone() }, now).unwrap();
+        b.happen(Event::NoticesLost, now).unwrap();
+        assert!(b.outbox.is_empty());
+        let asked = |types: &[&str]| types.iter().map(|t| ("types[]".to_string(), (*t).to_string())).collect::<Vec<_>>();
+        let list = |b: &Bank, what: &str, types: &[&str], at| b.stripe_told(what, &asked(types), at).1["data"].as_array().unwrap().clone();
+        let events = list(&b, "events", &["charge.dispute.created", "radar.early_fraud_warning.created"], now);
+        assert_eq!(events.iter().map(|e| text(e, "/type")).collect::<Vec<_>>(), ["radar.early_fraud_warning.created", "charge.dispute.created"]);
+        assert_eq!(list(&b, "events", &[], now + TimeDelta::days(31)).len(), 0, "events are kept for a while only");
+        b.happen(Event::DisputeWon { payment: payment.clone() }, now).unwrap();
+        let disputes = list(&b, "disputes", &[], now + TimeDelta::days(31));
+        assert_eq!((disputes.len(), text(&disputes[0], "/status").as_str(), text(&disputes[0], "/payment_intent")), (1, "won", payment));
+        assert_eq!(b.stripe_thing("disputes", &text(&disputes[0], "/id"), now).1, disputes[0]);
+        assert_eq!(b.stripe_thing("refunds", "none", now).0, 404);
     }
 
     #[test]

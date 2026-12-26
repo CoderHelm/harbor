@@ -1,6 +1,8 @@
 //! What a late cancel or a no show costs. The booking says that there is a fee, and the next bill of whoever pays for the
 //! membership has it. The invoice line has a key made of the booking's id, and the database takes that key once.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -21,7 +23,7 @@ use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
-const KEY: &str = "booking:";
+pub(super) const KEY: &str = "booking:";
 
 fn key(booking: Uuid) -> String {
     format!("{KEY}{booking}")
@@ -45,7 +47,7 @@ pub(super) struct Fee {
     /// The own payer of the membership they came with. Empty when no person pays for them.
     pub account_id: Option<Uuid>,
     pub membership_id: Option<Uuid>,
-    club_id: Uuid,
+    pub club_id: Uuid,
     /// `not_billed` when the next bill has it, or why it never will by itself.
     reason: String,
 }
@@ -221,14 +223,23 @@ pub struct BookingFee {
     ///
     /// Harbor never bills the three in the middle by itself. Somebody bills them once, or lets them go.
     pub reason: String,
+    /// Why one that is to be given back has to wait, and what settles it: what was paid for the bill is disputed or on its way back.
+    pub waits: Option<String>,
 }
 
 /// Fees at a club, or of one payer, that are on no bill yet, and billed ones that are not owed any more.
 pub(super) async fn to_do(db: &mut PgConnection, club: Uuid, which: Which<'_>) -> Result<Vec<BookingFee>> {
+    #[derive(FromRow)]
+    struct Back {
+        #[sqlx(flatten)]
+        fee: BookingFee,
+        invoice_id: Uuid,
+        currency: String,
+    }
     let account = which.account;
-    let mut out: Vec<BookingFee> = sqlx::query_as(
+    let back: Vec<Back> = sqlx::query_as(
         "SELECT b.id AS booking_id, b.person_id, p.first_name || ' ' || p.last_name AS person, coalesce(s.title, a.name) AS what, s.on_date AS on, l.description = 'No show fee' AS missed,
-           l.net_minor + l.tax_minor AS amount_minor, 'give_back' AS reason
+           l.net_minor + l.tax_minor AS amount_minor, 'give_back' AS reason, NULL::text AS waits, i.id AS invoice_id, i.currency::text AS currency
          FROM billing.invoice_line l JOIN billing.invoice_standing i ON i.id = l.invoice_id JOIN bookings.booking b ON b.id = CASE WHEN l.once_key LIKE 'booking:%' THEN substr(l.once_key, 9)::uuid END
            JOIN bookings.session s ON s.id = b.session_id JOIN bookings.activity a ON a.id = s.activity_id JOIN people.person p ON p.id = b.person_id
          WHERE l.once_key LIKE 'booking:%' AND i.club_id = $1 AND ($2::uuid IS NULL OR i.account_id = $2) AND (b.penalty IS DISTINCT FROM 'fee' OR b.fee_minor IS NULL)
@@ -240,6 +251,12 @@ pub(super) async fn to_do(db: &mut PgConnection, club: Uuid, which: Which<'_>) -
     .bind(account)
     .fetch_all(&mut *db)
     .await?;
+    let bills: Vec<Uuid> = back.iter().map(|b| b.invoice_id).collect();
+    let behind = if bills.is_empty() { HashMap::new() } else { invoices::behind(db, &bills).await? };
+    let mut out: Vec<BookingFee> = back
+        .into_iter()
+        .map(|b| BookingFee { waits: behind.get(&b.invoice_id).and_then(|x| x.why_not_yet(b.fee.amount_minor, &b.currency)), ..b.fee })
+        .collect();
     out.extend(open(db, club, Which { refused: true, ..which }).await?.into_iter().map(|f| BookingFee {
         booking_id: f.booking_id,
         person_id: f.person_id,
@@ -249,6 +266,7 @@ pub(super) async fn to_do(db: &mut PgConnection, club: Uuid, which: Which<'_>) -
         missed: f.missed,
         amount_minor: f.amount_minor,
         reason: f.reason,
+        waits: None,
     }));
     Ok(out)
 }
@@ -282,7 +300,7 @@ pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     if fee.reason == "not_billed" {
         return Err(Error::conflict("This fee comes with the next bill by itself."));
     }
-    let club = settings::club(tx, fee.club_id).await?;
+    let club = settings::to_bill(tx, fee.club_id).await?;
     let (line, why) = (fee.line(&club), fee.reason.clone());
     let (account, _) = with_payers(tx, &club, vec![fee]).await?.remove(0);
     let payer = hold(tx, account).await?;
@@ -305,9 +323,12 @@ pub struct WaivedFee {
     pub booking_id: Uuid,
     /// Set when the fee was billed already. What was paid of it is then account credit.
     pub credit_note_id: Option<Uuid>,
+    /// Why a fee that was billed is not off the bill yet, and what settles it. It stays listed under `booking_fees` of the payer's
+    /// account and of the check after a run, until somebody gives it back.
+    pub waits: Option<String>,
 }
 
-/// Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`.
+/// Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill.
 #[utoipa::path(post, path = "/v1/bookings/{id}/waive-fee", operation_id = "waiveBookingFee", tag = "Billing", params(("id" = Uuid, Path)), request_body = WaiveFee,
     responses((status = 200, body = WaivedFee), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<WaiveFee>) -> Result<Answer> {
@@ -333,6 +354,7 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     .fetch_optional(&mut **tx)
     .await?;
     let actor = caller.actor();
+    let mut waits = None;
     let credit_note_id = match billed {
         Some((.., true)) => return Err(Error::conflict("This fee was given back already.")),
         Some((invoice, account, amount, false)) => {
@@ -341,9 +363,17 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             caller.just_proved()?;
             let club = settings::club(tx, payer.club_id).await?;
             limit(&caller, &club, amount)?;
-            let note = invoices::fee_back(tx, &club, &payer, invoice, id, why, &actor).await?;
-            debts::look(tx, &club, payer.id).await?;
-            Some(note)
+            waits = invoices::behind(tx, &[invoice]).await?.remove(&invoice).and_then(|b| b.why_not_yet(amount, &payer.currency));
+            match &waits {
+                // It was let go before, so there is nothing new to say.
+                Some(why) if !has_fee => return Err(Error::conflict(why.clone())),
+                Some(_) => None,
+                None => {
+                    let note = invoices::fee_back(tx, &club, &payer, invoice, id, why, &actor).await?;
+                    debts::look(tx, &club, payer.id).await?;
+                    Some(note)
+                }
+            }
         }
         None if !has_fee => return Err(Error::conflict("There is no fee on this booking.")),
         None => None,
@@ -355,10 +385,10 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     .bind(why)
     .fetch_one(&mut **tx)
     .await?;
-    let about = json!({ "reason": why, "credit_note_id": credit_note_id });
+    let about = json!({ "reason": why, "credit_note_id": credit_note_id, "waits": waits });
     audit(tx, &actor, "booking.fee_waived", ("booking", id), Some(person), None, Some(about)).await?;
     event(tx, &actor, "booking.fee_waived", ("booking", id), after, json!({ "person_id": person, "credit_note_id": credit_note_id })).await?;
     stops::here().await;
-    let answer = Answer::new(StatusCode::OK, after, &WaivedFee { booking_id: id, credit_note_id })?;
+    let answer = Answer::new(StatusCode::OK, after, &WaivedFee { booking_id: id, credit_note_id, waits })?;
     change.finish(&app, answer).await
 }

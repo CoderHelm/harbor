@@ -25,8 +25,9 @@ pub(crate) const GUESS: &str = "EXPLAIN (FORMAT JSON) SELECT 1";
 pub(crate) const FEW: i64 = 150_000;
 /// Up to here a list is counted. Above it the number is the database's estimate.
 const COUNTED: i64 = 10_000;
-/// How long counting may take, in milliseconds.
+/// How long counting may take, in milliseconds. What somebody searched or filtered for is counted to its end within the longer time.
 const COUNTS_FOR: i32 = 150;
+const COUNTS_FOUND_FOR: i32 = 300;
 /// The same for adding up money, which has no estimate to take its place.
 const SUMS_FOR: i32 = 2_000;
 const MARKS: i64 = 100;
@@ -94,10 +95,21 @@ impl<S: Send + Sync> FromRequestParts<S> for Ask {
     }
 }
 
+impl Ask {
+    /// Whether it filters or sorts by one of these fields.
+    pub fn uses(&self, fields: &[&str]) -> bool {
+        let filters = self.filters.iter().filter_map(|w| w.split(':').next());
+        let sort = self.sort.iter().flat_map(|s| s.split(',')).map(|s| s.trim().trim_start_matches('-'));
+        filters.chain(sort).any(|name| fields.contains(&name))
+    }
+}
+
 /// What a field holds, which decides the questions that can be asked about it.
 pub enum Holds {
     Id,
     OneOf(&'static [&'static str]),
+    /// Words that only the data knows.
+    Word,
     Number,
     /// An amount, which can only be compared in one currency.
     Money,
@@ -124,11 +136,16 @@ pub struct Field {
     join: &'static str,
     /// Holds for every row that has more than the smallest value. The others are left alone as long as they can be.
     some: &'static str,
+    /// The currency of an amount, or null where there is none. Amounts of two currencies are never compared: sorted by them, all
+    /// of one stand together, those of the currency most clubs use at the end that goes down.
+    of: &'static str,
+    /// Holds for the rows an amount can be compared with, where a list has rows of several currencies.
+    within: &'static str,
 }
 
 impl Field {
     pub const fn new(name: &'static str, holds: Holds) -> Self {
-        Self { name, holds, is: "", empty: "", sort: &[], join: "", some: "" }
+        Self { name, holds, is: "", empty: "", sort: &[], join: "", some: "", of: "", within: "" }
     }
     pub const fn is(mut self, sql: &'static str) -> Self {
         self.is = sql;
@@ -150,6 +167,14 @@ impl Field {
         self.some = sql;
         self
     }
+    pub const fn of(mut self, sql: &'static str) -> Self {
+        self.of = sql;
+        self
+    }
+    pub const fn within(mut self, sql: &'static str) -> Self {
+        self.within = sql;
+        self
+    }
 
     fn type_name(&self) -> &'static str {
         match self.holds {
@@ -163,7 +188,7 @@ impl Field {
 
 /// A list as its module describes it. The row is called `r` and has an `id`. In all of its parts `{at}` is the clubs that
 /// were asked for, or those the caller looks after, and null for every club. `{currency}` is the one amounts are in, or null.
-/// `{today}` is the day at these clubs.
+/// `{found}` is what the module found out before it asked, or null. `{today}` is the day at these clubs, and `{currencies}` their currencies, the one most clubs use last.
 pub struct List {
     pub name: &'static str,
     /// `{sample}` stands after a table that can be read in part to tell about where things lie.
@@ -180,7 +205,7 @@ pub struct List {
     /// The order when none is asked for.
     pub usual: &'static str,
     /// What is added up over the whole list, by currency: a name, and a question for currency and amount where `{from}` is where the rows come from.
-    pub sums: &'static [(&'static str, &'static str)],
+    pub sums: &'static [Adds],
 }
 
 enum Test {
@@ -195,7 +220,7 @@ enum Test {
 }
 
 struct By {
-    sql: &'static str,
+    sql: String,
     type_name: &'static str,
     down: bool,
     /// Whether it is shown as an age.
@@ -224,6 +249,15 @@ impl From<Key> for Line {
     }
 }
 
+/// What is added up over a whole list, by currency.
+pub struct Adds {
+    pub name: &'static str,
+    /// A question for currency and amount, where `{from}` is where the rows come from.
+    pub sql: &'static str,
+    /// Whether it says something about what these filters find. Nothing is added up in vain while somebody waits.
+    pub when: fn(&[String]) -> bool,
+}
+
 /// A question that was understood.
 pub struct Asked {
     list: &'static List,
@@ -235,13 +269,19 @@ pub struct Asked {
     /// Each word, and whether it is a short one.
     words: Vec<(String, bool)>,
     tests: Vec<Test>,
+    filters: Vec<String>,
     order: Vec<By>,
     joins: Vec<&'static str>,
     /// Holds for the rows that come first in this order, when the others all have the same value.
     first: &'static str,
+    /// Whether the first thing it is sorted by is the currency of what was asked for.
+    apart: bool,
     currency: Option<String>,
+    /// The currencies of these clubs, the one most clubs use last.
+    currencies: Vec<String>,
     zone: String,
     today: NaiveDate,
+    found: Option<serde_json::Value>,
     after: Option<Line>,
     before: Option<Line>,
     until: Option<Line>,
@@ -359,10 +399,14 @@ impl List {
                 }
                 Test::Words(field.is, words, how == "any")
             }
+            (Holds::Word, "any" | "none") => Test::Words(field.is, values(value), how == "any"),
             (Holds::Number | Holds::Money, "over" | "under") => {
                 let number = value.parse().map_err(|_| Error::invalid("where", format!("{value} is not a whole number.")))?;
                 if how == "over" && number >= 0 && !field.some.is_empty() {
                     tests.push(Test::Some(field.some));
+                }
+                if !field.within.is_empty() {
+                    tests.push(Test::Some(field.within));
                 }
                 Test::Number(field.is, if how == "over" { ">" } else { "<" }, number)
             }
@@ -391,6 +435,10 @@ impl List {
         self.from.contains("{sample}")
     }
 
+    fn has_amounts(&self) -> bool {
+        self.fields.iter().any(|f| !f.of.is_empty())
+    }
+
     fn has_money(&self) -> bool {
         self.fields.iter().any(|f| matches!(f.holds, Holds::Money))
     }
@@ -408,7 +456,8 @@ impl List {
         (if short { like(word)[1..].to_string() } else { like(word) }, short)
     }
 
-    fn order(&self, sort: &str) -> Result<(Vec<By>, Vec<&'static str>, &'static str)> {
+    /// `apart` is the currencies to keep apart, the one most clubs use last.
+    fn order(&self, sort: &str, apart: &[String]) -> Result<(Vec<By>, Vec<&'static str>, &'static str)> {
         let (mut order, mut joins, mut first) = (Vec::new(), Vec::new(), "");
         let names: Vec<&str> = sort.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
         if names.is_empty() || names.len() > 2 {
@@ -424,8 +473,17 @@ impl List {
                 first = field.some;
             }
             let age = matches!(field.holds, Holds::Age);
+            if !field.of.is_empty() && apart.len() > 1 {
+                let known = apart.iter().map(|c| format!("'{}'", c.replace('\'', "''"))).collect::<Vec<_>>().join(", ");
+                order.push(By {
+                    sql: format!("coalesce(array_position(ARRAY[{known}], ({})::text), 0)::bigint", field.of),
+                    type_name: "bigint",
+                    down,
+                    age: false,
+                });
+            }
             // The youngest was born last.
-            order.extend(field.sort.iter().map(|sql| By { sql, type_name: field.type_name(), down: down != age, age }));
+            order.extend(field.sort.iter().map(|sql| By { sql: sql.to_string(), type_name: field.type_name(), down: down != age, age }));
             joins.push(field.join);
         }
         Ok((order, joins, first))
@@ -445,19 +503,29 @@ impl List {
         .await?;
         let (money, filters): (Vec<&String>, Vec<&String>) = ask.filters.iter().partition(|w| self.has_money() && w.starts_with("currency:"));
         let sort = ask.sort.as_deref().unwrap_or(self.usual);
-        let (order, mut joins, first) = self.order(sort)?;
+        let mut joins = Vec::new();
         let mut tests = Vec::new();
         for filter in &filters {
             let (more, join) = self.test(filter, today)?;
             tests.extend(more);
             joins.push(join);
         }
-        joins.sort_unstable();
-        joins.dedup();
         let compares = filters
             .iter()
             .any(|w| self.field(w.split(':').next().unwrap_or_default()).is_some_and(|f| matches!(f.holds, Holds::Money)) && !w.contains(":empty:"));
-        let currency = if self.has_money() { currency(db, &money, clubs, compares).await? } else { None };
+        let sorted = self.field(sort.split(',').next().unwrap_or_default().trim().trim_start_matches('-'));
+        let by_amount = sorted.is_some_and(|f| !f.of.is_empty());
+        let (currencies, currency) = if self.has_money() || self.has_amounts() {
+            currency(db, &money, clubs, compares || (by_amount && ask.starts.is_some())).await?
+        } else {
+            (Vec::new(), None)
+        };
+        let keep_apart = if currency.is_none() { &currencies[..] } else { &[] };
+        let (order, more, first) = self.order(sort, keep_apart)?;
+        joins.extend(more);
+        joins.sort_unstable();
+        joins.dedup();
+        let apart = by_amount && keep_apart.len() > 1;
         if [&ask.after, &ask.before, &ask.starts].iter().filter(|p| p.is_some()).count() > 1 {
             return Err(Error::invalid("after", "Send one of after, before and starts."));
         }
@@ -476,8 +544,30 @@ impl List {
         let starts = ask.starts.as_deref().map(|v| start(&order[0], v, today)).transpose()?;
         let words = ask.search.as_deref().unwrap_or_default().to_lowercase().split_whitespace().take(WORDS).map(|w| self.word(w)).collect();
         let limit = ask.limit.unwrap_or(50).clamp(1, 200);
-        let mut asked =
-            Asked { list: self, mine, at, words, tests, order, joins, first, currency, zone, today, after, before, until, starts, limit, print, few: false };
+        let mut asked = Asked {
+            list: self,
+            mine,
+            at,
+            words,
+            tests,
+            filters: ask.filters.clone(),
+            order,
+            joins,
+            first,
+            apart,
+            currency,
+            currencies,
+            zone,
+            today,
+            found: None,
+            after,
+            before,
+            until,
+            starts,
+            limit,
+            print,
+            few: false,
+        };
         if !asked.words.is_empty() || !asked.tests.is_empty() || !self.walks() {
             let mut q = QueryBuilder::new(GUESS);
             asked.rows(&mut q);
@@ -493,24 +583,29 @@ fn years_before(day: NaiveDate, years: i32) -> NaiveDate {
     day.with_year(year).or_else(|| NaiveDate::from_ymd_opt(year, 2, 28)).unwrap_or(day)
 }
 
-/// The currency amounts are compared in: the one that was asked for, or the only one these clubs have.
-async fn currency(db: &mut PgConnection, asked: &[&String], clubs: Option<&Vec<Uuid>>, needed: bool) -> Result<Option<String>> {
-    let there: Vec<String> = sqlx::query_scalar("SELECT DISTINCT currency::text FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1) ORDER BY 1")
-        .bind(clubs)
-        .fetch_all(db)
-        .await?;
+/// The currencies of these clubs, the one most clubs use last, and the one amounts are compared in: the one that was asked for, or the only one there is.
+async fn currency(db: &mut PgConnection, asked: &[&String], clubs: Option<&Vec<Uuid>>, needed: bool) -> Result<(Vec<String>, Option<String>)> {
+    let there: Vec<String> = sqlx::query_scalar(
+        "SELECT currency::text FROM platform.club GROUP BY currency HAVING $1::uuid[] IS NULL OR bool_or(id = ANY($1)) ORDER BY count(*), currency DESC",
+    )
+    .bind(clubs)
+    .fetch_all(db)
+    .await?;
     let one = |text: &str| {
-        Error::invalid("where", format!("{text} Write one of {}, such as currency:any:{}.", there.join(", "), there.first().map_or("USD", String::as_str)))
+        let mut named = there.clone();
+        named.sort_unstable();
+        Error::invalid("where", format!("{text} Write one of {}, such as currency:any:{}.", named.join(", "), there.last().map_or("USD", String::as_str)))
     };
-    match asked {
-        [] if there.len() > 1 && needed => Err(one("Amounts can only be compared in one currency.")),
-        [] => Ok(there.into_iter().next().filter(|_| needed)),
+    let chosen = match asked {
+        [] if there.len() > 1 && needed => return Err(one("Amounts can only be compared in one currency.")),
+        [] => there.last().filter(|_| needed).cloned(),
         [text] => {
             let code = text.strip_prefix("currency:any:").map(str::to_uppercase).unwrap_or_default();
-            if code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase()) { Ok(Some(code)) } else { Err(one("Ask for one currency.")) }
+            if code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase()) { Some(code) } else { return Err(one("Ask for one currency.")) }
         }
-        _ => Err(one("Ask for one currency.")),
-    }
+        _ => return Err(one("Ask for one currency.")),
+    };
+    Ok((there, chosen))
 }
 
 /// The value a page starts from, as text the database can read.
@@ -539,9 +634,19 @@ fn took_too_long(e: &sqlx::Error) -> bool {
 }
 
 impl Asked {
+    /// Hands over what the database cannot work out by itself, for `{found}`.
+    pub fn with(self, found: serde_json::Value) -> Asked {
+        Asked { found: Some(found), ..self }
+    }
+
     /// The clubs that were asked for, or those the caller looks after. None is every club.
     pub fn clubs(&self) -> Option<&Vec<Uuid>> {
         self.at.as_ref().or(self.mine.as_ref())
+    }
+
+    /// The currencies of these clubs, the one most clubs use last.
+    pub fn currencies(&self) -> &[String] {
+        &self.currencies
     }
 
     /// The currency amounts are in, when there is one for all of them.
@@ -587,7 +692,9 @@ impl Asked {
             match (&rest[from..=to], value) {
                 ("{at}", _) => drop(q.push_bind(self.clubs().cloned())),
                 ("{currency}", _) => drop(q.push_bind(self.currency.clone())),
+                ("{currencies}", _) => drop(q.push_bind(self.currencies.clone())),
                 ("{today}", _) => drop(q.push_bind(self.today)),
+                ("{found}", _) => drop(q.push_bind(self.found.clone())),
                 ("{}", Some(value)) => drop(q.push_bind(value.clone())),
                 (other, _) => drop(q.push(other)),
             }
@@ -659,8 +766,8 @@ impl Asked {
     }
 
     /// Everything to sort by, and which way each goes in the order of the list. The id decides between equals.
-    fn columns(&self) -> Vec<(&'static str, bool)> {
-        let mut all: Vec<_> = self.order.iter().map(|b| (b.sql, b.down)).collect();
+    fn columns(&self) -> Vec<(&str, bool)> {
+        let mut all: Vec<_> = self.order.iter().map(|b| (b.sql.as_str(), b.down)).collect();
         all.push(("r.id", all.last().is_some_and(|l| l.1)));
         all
     }
@@ -738,7 +845,7 @@ impl Asked {
     async fn above(&self, db: &mut PgConnection, value: &str) -> Result<Option<Line>> {
         let by = &self.order[0];
         let mut q = self.keys();
-        q.push(" AND ").push(by.sql);
+        q.push(" AND ").push(&by.sql);
         match (by.type_name, by.down) {
             // Down to the end of that day.
             ("timestamptz", down) => {
@@ -749,7 +856,7 @@ impl Asked {
                 q.push(if down { " > CAST(" } else { " < CAST(" }).push_bind(value.to_string()).push(" AS ").push(name).push(")");
                 // Going down from M begins with the names in M.
                 if down && name == "text" {
-                    q.push(" AND NOT starts_with(").push(by.sql).push(", ").push_bind(value.to_string()).push(")");
+                    q.push(" AND NOT starts_with(").push(&by.sql).push(", ").push_bind(value.to_string()).push(")");
                 }
             }
         }
@@ -770,7 +877,7 @@ impl Asked {
         // Where all rows are found first, they are counted on the way.
         let top = self.after.is_none() && self.starts.is_none();
         let counts = self.few && self.first.is_empty() && top;
-        let ((line, mut rows, counted), total, sums) = tokio::try_join!(
+        let ((line, mut rows, counted), total, added) = tokio::try_join!(
             async {
                 let mut db = pool.acquire().await?;
                 if counts {
@@ -804,7 +911,8 @@ impl Asked {
         let more = rows.len() > limit;
         rows.truncate(limit);
         let next = rows.last().filter(|_| more).map(|l| self.cursor(l)).transpose()?;
-        let total = match (top, counted) {
+        let (sums, summed) = added.unzip();
+        let total = match (top, counted.or(summed.flatten())) {
             (true, _) if !more => Some(ListTotal { count: rows.len() as i64, exact: true }),
             (true, Some(count)) => Some(ListTotal { count, exact: true }),
             _ => total,
@@ -813,36 +921,56 @@ impl Asked {
         Ok((rows.iter().map(|r| r.id).collect(), ListPlace { next, prev, total, sums }))
     }
 
-    async fn sums(&self, pool: &PgPool) -> Result<Option<BTreeMap<String, Vec<Sum>>>> {
-        if self.list.sums.is_empty() {
+    /// The sums, the currency most clubs use first, and how many rows they are the sums of. What takes too long is left out.
+    async fn sums(&self, pool: &PgPool) -> Result<Option<(BTreeMap<String, Vec<Sum>>, Option<i64>)>> {
+        let wanted: Vec<&Adds> = self.list.sums.iter().filter(|a| (a.when)(&self.filters)).collect();
+        if wanted.is_empty() {
             return Ok(None);
         }
         let mut tx = pool.begin().await?;
         sqlx::query(crate::db::fixed(format!("SET LOCAL statement_timeout = {SUMS_FOR}"))).execute(&mut *tx).await?;
+        let known: Vec<String> =
+            sqlx::query_scalar("SELECT currency::text FROM platform.club GROUP BY currency ORDER BY count(*) DESC, currency").fetch_all(&mut *tx).await?;
         let mut all = BTreeMap::new();
-        for (name, sql) in self.list.sums {
+        for Adds { name, sql, .. } in wanted {
             let (before, after) = sql.split_once("{from}").unwrap_or((sql, ""));
             let mut q = QueryBuilder::new("");
             self.part(&mut q, before, None::<&i64>);
             self.rows(&mut q);
             self.part(&mut q, after, None::<&i64>);
             match q.build_query_as::<(String, i64)>().persistent(false).fetch_all(&mut *tx).await {
-                Ok(sums) => all.insert(name.to_string(), sums.into_iter().map(|(currency, amount_minor)| Sum { currency, amount_minor }).collect()),
-                Err(e) if took_too_long(&e) => return Ok(None),
+                Ok(mut sums) => {
+                    sums.sort_by_key(|(currency, _)| known.iter().position(|k| k == currency));
+                    all.insert(name.to_string(), sums.into_iter().map(|(currency, amount_minor)| Sum { currency, amount_minor }).collect());
+                }
+                Err(e) if took_too_long(&e) => return Ok(Some((all, None)).filter(|(all, _)| !all.is_empty())),
                 Err(e) => return Err(e.into()),
             };
         }
-        Ok(Some(all))
+        let mut q = QueryBuilder::new("SELECT count(*)");
+        self.rows(&mut q);
+        match q.build_query_scalar::<i64>().persistent(false).fetch_one(&mut *tx).await {
+            Ok(count) => Ok(Some((all, Some(count)))),
+            Err(e) if took_too_long(&e) => Ok(Some((all, None))),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Writes a question that counts what is found, however long that takes.
+    pub fn counts(&self, q: &mut QueryBuilder<Postgres>) {
+        q.push("SELECT count(*)");
+        self.rows(q);
     }
 
     async fn total(&self, pool: &PgPool) -> Result<ListTotal> {
+        let found = !self.words.is_empty() || !self.tests.is_empty();
         let mut tx = pool.begin().await?;
-        sqlx::query(crate::db::fixed(format!("SET LOCAL statement_timeout = {COUNTS_FOR}"))).execute(&mut *tx).await?;
+        sqlx::query(crate::db::fixed(format!("SET LOCAL statement_timeout = {}", if found { COUNTS_FOUND_FOR } else { COUNTS_FOR }))).execute(&mut *tx).await?;
         let mut q = QueryBuilder::new("SELECT count(*) FROM (SELECT 1");
         self.rows(&mut q);
-        q.push(" LIMIT ").push_bind(COUNTED + 1).push(") x");
+        q.push(" LIMIT ").push_bind(if found { i64::MAX } else { COUNTED + 1 }).push(") x");
         let least = match q.build_query_scalar::<i64>().persistent(false).fetch_one(&mut *tx).await {
-            Ok(count) if count <= COUNTED => return Ok(ListTotal { count, exact: true }),
+            Ok(count) if found || count <= COUNTED => return Ok(ListTotal { count, exact: true }),
             Ok(count) => count,
             Err(e) if took_too_long(&e) => 0,
             Err(e) => return Err(e.into()),
@@ -879,11 +1007,13 @@ impl Asked {
                 self.past(q, line, true);
             }
         };
+        // The currency says little about where one is.
+        let value_at = usize::from(self.apart);
         let mut first = None;
         if about.is_some() {
-            first = self.take(&mut db, self.keys(), false, 1).await?.pop().and_then(|l| l.keys.into_iter().next());
+            first = self.take(&mut db, self.keys(), false, 1).await?.pop().and_then(|l| l.keys.into_iter().nth(value_at));
         }
-        let top = format!("({})::text", self.order[0].sql);
+        let top = format!("({})::text", self.order[value_at].sql);
         let mut q = QueryBuilder::new(format!(
             "SELECT n, keys, id, below, many FROM (SELECT row_number() OVER w AS n, count(*) OVER () AS many, r.id, {} AS keys, lead({top}) OVER w AS below",
             self.keys_sql()
@@ -895,7 +1025,7 @@ impl Asked {
         q.push(", 1) = 0 ORDER BY n");
         let rows: Vec<(i64, Vec<String>, Uuid, Option<String>, i64)> = q.build_query_as().persistent(false).fetch_all(&mut *db).await?;
         if about.is_none() {
-            first = rows.first().and_then(|r| r.1.first().cloned());
+            first = rows.first().and_then(|r| r.1.get(value_at).cloned());
         }
         let top_of_it = self.after.as_ref().map(|l| self.cursor(l)).transpose()?;
         let mut marks: Vec<ListMark> = first.iter().map(|value| ListMark { position: 0, value: self.shown(Some(value)), after: top_of_it.clone() }).collect();

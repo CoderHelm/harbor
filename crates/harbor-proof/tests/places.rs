@@ -16,30 +16,6 @@ async fn clubs_that_bill_at_once_take_each_month_once() -> Result<()> {
     p.proven(&[0, 1, 2]).await
 }
 
-/// The key of one club is wrong. The two others bill as if it were not there. The third is told, and its members are
-/// not: for five nights nobody of them is a debtor, is written to or is kept out. Once the key is right, each of its
-/// months is taken once.
-#[tokio::test]
-async fn a_club_that_cannot_charge_stops_no_other() -> Result<()> {
-    let more = vec![Month::new(0, 1, "USD", 4_900), Month::new(1, 1, "USD", 4_900), Month::new(0, 2, "USD", 5_900), Month::new(2, 2, "USD", 5_900)];
-    let mut p = Places::open(3, &[Club::new("Tidewater South", "USD"), Club::new("Tidewater East", "USD").with_a_wrong_key()], more).await?;
-    let runs = [p.preview(2).await?, p.preview(0).await?, p.preview(1).await?];
-    p.goes_on(&runs[0]).await?;
-    p.all_start(&runs[1..]).await?;
-    p.finish(&runs[1..]).await?;
-    p.w.days(5).await?;
-    p.each_was_taken_once(&[0, 1]).await?;
-    p.no_member_hears_of_it(2).await?;
-    let stopped = &p.runs(&runs[..1]).await?[0];
-    ensure!(stopped["state"] != "done", "the run of a club without a key says it is done: {stopped}");
-
-    p.key_is_right().await?;
-    p.goes_on(&runs[0]).await?;
-    p.w.days(1).await?;
-    p.finish(&runs[..1]).await?;
-    p.proven(&[0, 1, 2]).await
-}
-
 /// Clubs in three currencies, one of which has no cents, and somebody who pays in all of them.
 #[tokio::test]
 async fn each_club_takes_and_gives_back_in_its_currency() -> Result<()> {

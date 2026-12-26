@@ -84,7 +84,19 @@ name = "steps"
 required-features = ["stories"]
 
 [[test]]
+name = "unheard"
+required-features = ["stories"]
+
+[[test]]
 name = "written_off"
+required-features = ["stories"]
+
+[[test]]
+name = "refused"
+required-features = ["stories"]
+
+[[test]]
+name = "while_asked"
 required-features = ["stories"]
 
 [[test]]
@@ -145,4 +157,8 @@ required-features = ["teams"]
 
 [[test]]
 name = "updated"
+required-features = ["updated"]
+
+[[test]]
+name = "rights"
 required-features = ["updated"]

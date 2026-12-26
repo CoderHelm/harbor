@@ -4,16 +4,16 @@ import { Failure } from "../api";
 import { clock, count } from "../format";
 import { Button } from "./button";
 import { Icon } from "./icon";
-import { Options } from "./pop";
+import { Menu, Options } from "./pop";
 import { parted } from "./words";
 
 /** The head of a page: its name, one plain fact, and at most one black button. `initials` is for the page of a person. */
-export function Page({ title, beside, views, about, actions, initials, fill, children }: { title: string; /** Beside the title, such as the arrows to another week. */ beside?: ReactNode; /** The views of a list, in one line with the title. */ views?: ReactNode; about?: ReactNode; actions?: ReactNode; initials?: string; /** Takes the whole height under the bar, and what is in it scrolls by itself. */ fill?: boolean; children: ReactNode }) {
+export function Page({ title, beside, views, about, standing, actions, initials, fill, children }: { title: string; /** Beside the title, such as the arrows to another week. */ beside?: ReactNode; /** The views of a list, in one line with the title. */ views?: ReactNode; about?: ReactNode; /** What is true of a person, with a dot between. What is empty is left out. */ standing?: ReactNode[]; actions?: ReactNode; initials?: string; /** Takes the whole height under the bar, and what is in it scrolls by itself. */ fill?: boolean; children: ReactNode }) {
   useEffect(() => { document.title = `${title} · Harbor`; }, [title]);
   const head = (
       <header className={initials ? "top person" : "top"}>
         {initials && <span className="initials" aria-hidden="true">{lettersOf(initials)}</span>}
-        <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && (typeof about === "string" ? <p>{parted(about)}</p> : <div className="standing">{about}</div>)}</div>
+        <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && <p>{parted(about)}</p>}{standing && <div className="standing">{standing.filter(Boolean).map((s, n) => <span key={n}>{s}</span>)}</div>}</div>
         {views}
         {actions && <div className="actions">{actions}</div>}
       </header>
@@ -67,10 +67,11 @@ export function ViewLine({ views, children }: { views: ListView[]; children?: Re
   );
 }
 
-/** Views of a list and tabs of a page. Each has its own address, so back works and a link opens the same one. */
+/** Views of a list and tabs of a page. Each has its own address, so back works and a link opens the same one. What is more than four stands behind one button. */
 export function Views({ label, items }: { label: string; items: { to: string; name: string; /** Only for work that waits for somebody, with the words for it: 3 to approve. */ waits?: { count: number; words: string }; on?: boolean; end?: boolean }[] }) {
-  const bar = useRef<HTMLElement>(null);
+  const bar = useRef<HTMLElement>(null), { pathname } = useLocation();
   useLine(bar);
+  const more = items.slice(MOST).map((t) => ({ name: t.name, to: t.to, on: t.on ?? (pathname === t.to || (!t.end && pathname.startsWith(`${t.to}/`))) })), here = more.find((t) => t.on);
   return (
     <nav
       className="views" aria-label={label} ref={bar}
@@ -80,10 +81,11 @@ export function Views({ label, items }: { label: string; items: { to: string; na
         if (to !== undefined) { e.preventDefault(); all[(to + all.length) % all.length]?.focus(); }
       }}
     >
-      {items.map((t) => {
+      {items.slice(0, MOST).map((t) => {
         const inside = <>{t.name}{t.waits && t.waits.count > 0 && <span className="waits"><span aria-hidden="true">{t.waits.count}</span><span className="hidden">, {t.waits.count} {t.waits.words}</span></span>}</>;
         return t.on === undefined ? <NavLink key={t.to} to={t.to} end={t.end} replace>{inside}</NavLink> : <Link key={t.to} to={t.to} replace aria-current={t.on ? "page" : undefined}>{inside}</Link>;
       })}
+      {more.length > 0 && <Menu look={here ? "tab here" : "tab"} end={false} label={here ? `More, now ${here.name}` : "More"} words={<>{here?.name ?? "More"}<Icon name="down" size={14} /></>} items={more} />}
     </nav>
   );
 }

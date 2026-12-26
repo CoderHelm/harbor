@@ -607,6 +607,10 @@ impl World {
     /// Whatever staff try in Harbor for somebody the old system charges. None of it may take money.
     pub async fn harbor_tries_to_charge(&self, n: usize) -> Result<()> {
         ensure!(!self.charge(n, PRICE, None).await?.went()?, "Harbor charged Ada{n}, whom the old system charges");
+        // They owe Harbor nothing, which is reason enough to refuse. Whoever means more than that is refused as well.
+        let more = json!({ "more_than_owed": true, "again": true });
+        let said = self.charge_also(n, PRICE, &uuid::Uuid::new_v4().to_string(), more).await?;
+        ensure!(!said.went()?, "Harbor charged Ada{n}, whom the old system charges, because somebody meant more than they owe");
         let run = self.post("/v1/billing/runs", json!({ "club_id": self.club, "month": self.today()? })).await?;
         if run.went()? {
             let run = string(&run.body, "/id");
