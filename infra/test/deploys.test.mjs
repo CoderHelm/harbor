@@ -52,7 +52,7 @@ const request = (name) => ({ "aws:RequestTag/harbor:install": name });
 function faults(from) {
   const found = [], r = filled({}, from), making = STAGES.map((Making) => filled({ Making }, from));
   const GITHUB = "token.actions.githubusercontent.com";
-  for (const [id, stage] of [["Website", "website"], ["Demo", "demo"], ["Hosted", "hosted"], ["Releases", "releases"]]) {
+  for (const [id, stage] of [["Website", "website"], ["Demo", "demo"], ["Hosted", "hosted"], ["Publisher", "releases"]]) {
     const [s, ...more] = r[id].AssumeRolePolicyDocument.Statement;
     const wanted = { StringEquals: { [`${GITHUB}:aud`]: "sts.amazonaws.com", [`${GITHUB}:sub`]: `repo:CoderHelm@272026698/harbor@1506397005:environment:${stage}` } };
     if (more.length || JSON.stringify(s.Condition) !== JSON.stringify(wanted) || s.Principal.Federated !== `arn:aws:iam::${ACCOUNT}:oidc-provider/${GITHUB}`) found.push(`trust of ${id}`);

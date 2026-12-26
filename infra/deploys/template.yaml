@@ -132,7 +132,7 @@ Resources:
                 Resource: [!Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:response-headers-policy/${SiteHeaders}"]
               - { Effect: Allow, Action: ["cloudfront:GetOriginAccessControl", "cloudfront:GetResponseHeadersPolicy"], Resource: ["*"] }
       Tags: [{ Key: Name, Value: "harbor-deploys-website-github" }]
-  Releases:
+  Publisher:
     Type: "AWS::IAM::Role"
     Condition: HasReleases
     Properties:
@@ -739,7 +739,7 @@ Resources:
               - !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/harbor-hosted"
 Outputs:
   WebsiteRole: { Condition: HasWebsite, Description: "AWS_ROLE in the environment website", Value: { "Fn::GetAtt": [Website, Arn] } }
-  ReleasesRole: { Condition: HasReleases, Description: "AWS_ROLE in the environment releases", Value: { "Fn::GetAtt": [Releases, Arn] } }
+  ReleasesRole: { Condition: HasReleases, Description: "AWS_ROLE in the environment releases", Value: { "Fn::GetAtt": [Publisher, Arn] } }
   DemoRole: { Condition: HasDemo, Description: "AWS_ROLE in the environment demo", Value: { "Fn::GetAtt": [Demo, Arn] } }
   DemoServiceRole: { Condition: HasDemo, Description: "HARBOR_SERVICE_ROLE in the environment demo", Value: { "Fn::GetAtt": [DemoService, Arn] } }
   DemoBoundary: { Condition: HasDemo, Description: "HARBOR_BOUNDARY in the environment demo", Value: !Ref "DemoParts" }
