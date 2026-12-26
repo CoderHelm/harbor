@@ -11,6 +11,7 @@ use crate::error::Result;
 
 pub mod changes;
 pub mod effect;
+pub mod find;
 pub mod increases;
 pub mod join;
 pub mod reading;

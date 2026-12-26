@@ -851,6 +851,63 @@ async fn an_earlier_failure_is_read_later_when_its_payer_is_held(pool: PgPool) {
     assert_eq!(w.number(written).await, 2);
 }
 
+/// The step that begins the list of what is not read, while the release before it goes on writing.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nothing_falls_between_an_update_and_the_release_before_it(pool: PgPool) {
+    let w = waiting(pool, 4, "card").await;
+    let step = include_str!("../migrations/0088_what_was_never_told.sql");
+    let step = &step[step.find("CREATE TABLE billing.unread (").unwrap()..];
+    let before = "DROP TABLE billing.unread CASCADE; DROP FUNCTION billing.to_read CASCADE; DROP FUNCTION billing.mend_unread";
+    sqlx::raw_sql(before).execute(&w.pool).await.unwrap();
+    let refused = "UPDATE billing.payment SET state = 'declined', decline_code = '12 raw:51', settled_at = now() WHERE id = $1";
+    let disputed = "INSERT INTO billing.dispute (id, payment_id, provider_ref, amount_minor, counted_minor, state) SELECT gen_random_uuid(), id, id::text, amount_minor, 0, 'open' FROM billing.payment WHERE id = $1";
+    let mut payments = vec![];
+    for n in 0..4 {
+        payments.push(w.last(n).await.0);
+    }
+    let somebody_waits = async || {
+        for n in 0.. {
+            if lock_waits(&w.pool).await > 0 {
+                break;
+            }
+            assert!(n < 200, "nobody waited");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+
+    // One is saved before, two are written and not saved when the step begins, and one comes before the step is saved.
+    sqlx::query(refused).bind(payments[0]).execute(&w.pool).await.unwrap();
+    let mut older = w.pool.begin().await.unwrap();
+    sqlx::query(refused).bind(payments[1]).execute(&mut *older).await.unwrap();
+    sqlx::query(disputed).bind(payments[2]).execute(&mut *older).await.unwrap();
+    let mut update = w.pool.begin().await.unwrap();
+    let saved = async {
+        somebody_waits().await;
+        older.commit().await.unwrap();
+    };
+    tokio::join!(sqlx::raw_sql(step).execute(&mut *update), saved).0.unwrap();
+    let saved = async {
+        somebody_waits().await;
+        update.commit().await.unwrap();
+    };
+    tokio::join!(sqlx::query(disputed).bind(payments[3]).execute(&w.pool), saved).0.unwrap();
+    payments.sort();
+    let listed = async || sqlx::query_scalar::<_, Uuid>("SELECT payment_id FROM billing.unread_failure ORDER BY 1").fetch_all(&w.pool).await.unwrap();
+    assert_eq!(listed().await, payments);
+
+    // The look goes through all of them, however few it takes at a time.
+    sqlx::query("DELETE FROM billing.unread").execute(&w.pool).await.unwrap();
+    let (mut after, mut found) = (Uuid::nil(), vec![]);
+    loop {
+        let (upto, missing): (Option<Uuid>, Vec<Uuid>) =
+            sqlx::query_as("SELECT upto, missing FROM billing.mend_unread($1, 1)").bind(after).fetch_one(&w.pool).await.unwrap();
+        found.extend(missing);
+        let Some(upto) = upto else { break };
+        after = upto;
+    }
+    assert_eq!((found, listed().await), (payments.clone(), payments));
+}
+
 /// One payout of these lines, each with its kind, its reference and its amount.
 fn payout(lines: &[(&str, String, i64)]) -> About {
     let lines: Vec<PayoutLine> = lines
