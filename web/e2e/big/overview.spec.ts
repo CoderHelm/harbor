@@ -14,7 +14,7 @@ const panel = (page: Page) => page.locator("#beside .panel");
 async function open(page: Page, { at, path = "/", hold = 0, role = "administrator" }: { at?: string; path?: string; hold?: number; role?: Role } = {}) {
   await world(page, { role, at });
   const may = roles[role].at, seen = clubs.filter((c) => !may || may.includes(c.id));
-  await page.route((url) => url.pathname.startsWith("/v1/reports") || url.pathname === "/v1/regions" || (url.pathname === "/v1/people" && url.searchParams.has("standing")), async (route) => {
+  await page.route((url) => url.pathname.startsWith("/v1/reports") || url.pathname === "/v1/regions", async (route) => {
     const url = new URL(route.request().url());
     if (hold) await new Promise((done) => setTimeout(done, hold));
     // The server has no regions yet, so nothing on the page may ask for one.
@@ -23,7 +23,7 @@ async function open(page: Page, { at, path = "/", hold = 0, role = "administrato
     // As the server does, for a split that would read too many classes one by one.
     if (url.searchParams.get("by") === "coach" && !url.searchParams.has("scope") && url.searchParams.get("days") === "28")
       return route.fulfill({ status: 422, json: { type: "invalid", title: "Invalid", status: 422, field: "scope", detail: "These are too many classes to split this way. Choose one club or a shorter time." } });
-    await route.fulfill({ json: url.pathname === "/v1/people" ? { people: [], count: url.searchParams.get("standing") !== "owes" ? 0 : url.searchParams.get("club_id") ? 7 : 1000 } : reports(url.pathname.slice(4), url.searchParams, seen, NOW) });
+    await route.fulfill({ json: reports(url.pathname.slice(4), url.searchParams, seen, NOW) });
   });
   await page.goto(path);
 }
@@ -92,9 +92,46 @@ test("a day has a name, and the one that goes on is only chosen by hand", async 
 test("what waits is counted for the club that is chosen", async ({ page }) => {
   await open(page);
   const waits = page.getByRole("region", { name: "Needs attention" });
-  await expect(waits).toContainText("More than 1,000 people owe money");
+  const owing = async () => big(await waits.getByRole("link", { name: /owes? money/ }).locator("b").textContent());
+  const all = await owing();
+  expect(all).toBeGreaterThan(1000);
   await open(page, { at: "club-0-6" });
-  await expect(waits).toContainText("7 people owe money");
+  await expect.poll(owing).toBeLessThan(all / 100);
+});
+
+test("the balances stand beside the day, only for whoever sees the billing", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  const views = page.getByRole("navigation", { name: "Views" }), table = page.getByRole("grid", { name: "Clubs" });
+  await expect(views.getByRole("link")).toHaveText(["Yesterday", "Balances"]);
+  await expect(tile(page, "Joined")).toBeVisible();
+  await views.getByRole("link", { name: "Balances" }).click();
+  for (const name of [/^Overdue/, "People who owe", "No payment method", "Active", "Frozen", "Memberships a month"]) await expect(table.getByRole("columnheader", { name })).toBeVisible();
+  await expect(tile(page, "Joined")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Needs attention" })).toHaveCount(1);
+  // A club opens in the same view, and there the way back to the day is still beside it.
+  await table.locator(".row .lead a").first().click();
+  await expect(page).toHaveURL(/\/\?view=balances$/);
+  await expect(table.locator(".row")).toHaveCount(1);
+  await views.getByRole("link", { name: "Yesterday" }).click();
+  await expect(tile(page, "Joined")).toBeVisible();
+  // Finance sees no reports, so there is nothing to choose between.
+  await open(page, { role: "finance" });
+  await expect(table.getByRole("columnheader", { name: /^Overdue/ })).toBeVisible();
+  await expect(views).toHaveCount(0);
+});
+
+test("the front desk opens on the desk, and neither the overview nor a report is there", async ({ page }) => {
+  await open(page, { role: "front-desk" });
+  await expect(page).toHaveURL(/\/desk$/);
+  await page.goto("/members");
+  const menu = page.getByRole("navigation", { name: "Menu" });
+  await expect(menu.getByRole("link").first()).toBeVisible();
+  for (const name of ["Overview", "Reports"]) await expect(menu.getByText(name, { exact: true })).toHaveCount(0);
+  for (const path of ["/reports/members", REPORT, "/reports/coaches"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: "You cannot see this page" })).toBeVisible();
+  }
 });
 
 test("the page says once how many clubs are compared, and why not the others", async ({ page }) => {
@@ -210,7 +247,7 @@ test("days that are still being added up say when to look again, and a shorter s
 });
 
 test("who may not plan classes sees no coaches, and the attendance page is clean for a screen reader", async ({ page }) => {
-  await open(page, { path: `${REPORT}?by=coach`, role: "front-desk" });
+  await open(page, { path: `${REPORT}?by=coach`, role: "analyst" });
   await expect(page.getByRole("navigation", { name: "Split by" }).getByRole("button", { name: "Coach" })).toHaveCount(0);
   await expect(page.getByRole("columnheader", { name: "Class", exact: true })).toBeVisible();
   for (const [wide, high] of [[1440, 900], [390, 844]] as const) {

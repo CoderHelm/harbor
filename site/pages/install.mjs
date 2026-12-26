@@ -25,7 +25,7 @@ export function install({ asset, code }) {
 <form id="questions" data-releases="${ADDRESS}" novalidate>
 ${question("Region", "Where the database and the files are. Choose one near your clubs. It cannot be changed later.", `<div class="field"><label for="region">AWS region</label><select id="region" name="region">${REGIONS.map(([id, name]) => option(id, `${name} (${id})`, id === "us-east-1")).join("")}</select></div>
 <p class="note" id="firewall" hidden>Outside us-east-1, Harbor is installed without the firewall, and it cannot make a certificate for your domain by itself.</p>`)}
-${question("Address", "What staff and members type to open Harbor.", `<div class="answers">
+${question("Address", "What your staff type to open Harbor.", `<div class="answers">
 ${answer("address", "aws", "An address from AWS", "Free and ready at once. It looks like d1234abcd.cloudfront.net.", true)}
 ${answer("address", "zone", "A domain in Route 53", "Its zone is in the same AWS account. Harbor makes the certificate and the records.")}
 ${answer("address", "certificate", "A domain somewhere else", "You make the certificate first, and add one record at the end.")}
@@ -53,8 +53,8 @@ ${question("Name", "", field("stage", "Install name", "Everything Harbor makes i
 </form>
 <aside aria-label="Your install">
 <h2>Cost per month</h2>
-<dl id="parts"><div><dt>Database</dt><dd>$43.80</dd></div><div><dt>Firewall</dt><dd>$8.00</dd></div><div><dt>Secrets</dt><dd>$0.80</dd></div><div><dt>Alarms</dt><dd>$3.50</dd></div></dl>
-<p class="total"><span>Fixed parts</span><span id="total">$56.10</span></p>
+<dl id="parts"><div><dt>Database</dt><dd>$43.80</dd></div><div><dt>Firewall</dt><dd>$8.00</dd></div><div><dt>Secrets</dt><dd>$0.80</dd></div><div><dt>Alarms</dt><dd>$3.80</dd></div></dl>
+<p class="total"><span>Fixed parts</span><span id="total">$56.40</span></p>
 <p class="small">You pay AWS. Storage and use come on top. These are the prices of us-east-1, read in December 2026, before tax. <a href="/docs/costs/">How this is worked out</a></p>
 <div class="launch"><a class="button main" id="launch" target="_blank" rel="noopener noreferrer" hidden>Launch stack</a><button class="button main" id="launch-off" type="button">Launch stack</button>
 <p class="small" id="state" role="status">This button needs JavaScript. You can install from a terminal instead.</p></div>
@@ -87,7 +87,7 @@ ${question("Name", "", field("stage", "Install name", "Everything Harbor makes i
 
 <section class="other"><div><h2>Install from a terminal</h2>
 <p>With Node.js 20 and the AWS CLI. It asks the same things, shows what it is about to do and waits for a yes.</p>${line("npx -y github:CoderHelm/harbor", "terminal")}</div>
-<div><h2>Check the template first</h2>
+<div id="check" hidden><h2>Check the template first</h2>
 <p>CloudFormation fetches the template from Amazon S3. This compares it with the hash in the signed release on GitHub. The two lines have to be the same.</p>
 ${line(`curl -fsSL ${ADDRESS}/VERSION/harbor.json | shasum -a 256\ncurl -fsSL https://github.com/CoderHelm/harbor/releases/download/VERSION/SHA256SUMS | grep harbor.json`)}
 <p>The template holds the hash of the program, and the install refuses any other. <a href="/docs/install/#check-the-signature">Check the signature</a></p></div></section>

@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::attendance::{LED, key, reach};
 use super::numbers::{ATTENDANCE, CANCELLED, find};
-use super::{moment, reaches, scope};
+use super::{hours, may, moment, reaches, scope};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Result};
@@ -122,7 +122,7 @@ pub async fn report_rows(State(app): State<App>, caller: Caller, Query(q): Query
         return Err(Error::invalid("from", "Choose a span of 1 day to 52 weeks."));
     }
     let days: Vec<NaiveDate> = from.iter_days().take_while(|d| *d <= q.day).collect();
-    let mine = caller.clubs(number.needs)?;
+    let mine = if taught { hours(&caller)? } else { may(&caller, number.needs)? };
     let split = if !taught && let Some(("coach", _)) = only_key { reach(&caller, "coach")?.1 } else { None };
     let people = if classes { None } else { caller.clubs("people.read")? };
     let after: Option<Cursor> = match q.after.as_deref() {

@@ -305,10 +305,18 @@ async fn done_as_before(w: &World, account: usize, day: i32, action: &str) {
 }
 
 /// The tables as they were before the change that is tried here.
-const BEFORE: &str = "DROP FUNCTION billing.set_steps, billing.same_steps, billing.steps_left, billing.say_what_was_done CASCADE;
+const BEFORE: &str = "DROP TABLE billing.owing, billing.owing_rules CASCADE;
+    DO $$ DECLARE f regprocedure; BEGIN
+      FOR f IN SELECT oid::regprocedure FROM pg_proc WHERE pronamespace = 'billing'::regnamespace AND proname LIKE 'owing\\_%' LOOP
+        EXECUTE 'DROP FUNCTION ' || f || ' CASCADE';
+      END LOOP;
+    END $$;
+    DROP FUNCTION billing.keep_owing, billing.sure_until, billing.last_try, billing.try_allowed(uuid, text),
+      billing.not_tried(billing.debt_case, text), billing.needs_person(billing.debt_case, text) CASCADE;
+    DROP FUNCTION billing.set_steps, billing.same_steps, billing.steps_left, billing.say_what_was_done CASCADE;
     ALTER TABLE billing.debt_step DROP COLUMN set_at, DROP COLUMN place, DROP COLUMN became;
     ALTER TABLE billing.debt_step_done DROP COLUMN action, DROP COLUMN message, DROP COLUMN after_days;
-    DELETE FROM _sqlx_migrations WHERE version = 30";
+    DELETE FROM _sqlx_migrations WHERE version IN (30, 63)";
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_update_repeats_nothing_on_its_first_day(pool: PgPool) {
@@ -340,6 +348,9 @@ async fn an_update_repeats_nothing_on_its_first_day(pool: PgPool) {
     save_as_before(&w, &second[1..]).await;
 
     MIGRATIONS.run(&w.pool).await.unwrap();
+    harbor::db::grant(&w.pool).await.unwrap();
+    assert_eq!(w.number("SELECT count(*) FROM billing.owing WHERE club_id = $1 AND open_minor > 0").await, 2);
+    assert_eq!(w.number("SELECT count(*) FROM billing.owing_off($1)").await, 0);
     sqlx::query("DELETE FROM platform.outbox_event").execute(&w.pool).await.unwrap();
     night(&w).await;
     assert_eq!(noticed(&w).await, told(&["still_owed"], 0), "only what was not done yet");

@@ -77,8 +77,6 @@ function OneField(one: One) {
       return <DateField {...around} value={text || null} onChange={(d) => set(d ?? undefined)} />;
     case "time":
       return <Input {...around} className="few" type="time" value={text} onChange={(e) => set(e.target.value)} />;
-    case "slug":
-      return <Labelled {...around}>{(its) => <span className="with-unit before"><span aria-hidden="true">/</span><input {...its} value={text} autoCapitalize="none" spellCheck={false} onChange={(e) => set(slug(e.target.value))} /></span>}</Labelled>;
     case "choice":
       return f.options!.length <= 4
         ? <Group {...around} optional={false}>{({ labelledBy }) => <div className="tick-list">{f.options!.map((o) => <label key={o.value} className="tick"><input type="radio" name={labelledBy} checked={value === o.value} onChange={() => set(o.value)} />{o.label}</label>)}</div>}</Group>
@@ -117,7 +115,6 @@ function OneField(one: One) {
 }
 
 const singular = (unit?: string | null) => (unit === "people" ? "person" : unit?.replace(/s$/, ""));
-export const slug = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/^\/+/, "").replace(/[\s_]+/g, "-").replace(/[^a-z0-9/-]/g, "");
 
 function Writing({ field: f, value, set, error }: One) {
   const [picking, setPicking] = useState<((id: string) => void) | null>(null);

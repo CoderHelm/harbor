@@ -18,7 +18,7 @@ const sourceName = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "
 export function Match({ id, onSaved }: { id: string; onSaved: (saved: Schemas["Import"]) => void }) {
   const q = useQuery({ queryKey: ["mapping", id], queryFn: () => ask(api.GET("/v1/imports/{id}/mapping", { params: { path: { id } } })), staleTime: Infinity, gcTime: 0 });
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
-  return q.data ? <Matching id={id} mapping={q.data} onSaved={onSaved} /> : <Loading rows={10} />;
+  return q.data ? <Matching id={id} mapping={q.data as Mapping} onSaved={onSaved} /> : <Loading rows={10} />;
 }
 
 function Matching({ id, mapping, onSaved }: { id: string; mapping: Mapping; onSaved: (saved: Schemas["Import"]) => void }) {
@@ -122,8 +122,8 @@ function File({ table, mapping, needs, onChange }: { table: Table; mapping: Mapp
             </div>
           )}
           {advice.map((n) => <p key={n.field}>{n.message}</p>)}
-          <ul className="columns-of" aria-label={`Columns of ${table.name}`}>{sketch.columns.filter((c) => first.has(c.heading)).map(row)}</ul>
-          {rest.length > 0 && <details open={first.size === 0}><summary>{many(rest.length, "column")} Harbor did not match</summary><ul className="columns-of">{rest.map(row)}</ul></details>}
+          <ul className="matches" aria-label={`Columns of ${table.name}`}>{sketch.columns.filter((c) => first.has(c.heading)).map(row)}</ul>
+          {rest.length > 0 && <details open={first.size === 0}><summary>{many(rest.length, "column")} Harbor did not match</summary><ul className="matches">{rest.map(row)}</ul></details>}
           {unsure && (
             <div className="dates">
               <Pick label="Dates like 03/04/2030 mean" value={table.dates ?? "month_first"} onChange={(v) => onChange({ ...table, dates: v as Table["dates"] })} hint={needs.find((n) => n.field === "dates")?.message}>

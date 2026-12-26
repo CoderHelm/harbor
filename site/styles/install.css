@@ -40,6 +40,7 @@
 .install-page .stops { margin-top: 36px; }
 .install-page .made dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px 56px; margin-top: 28px; } .install-page .made dt { font-weight: 600; color: var(--ink); } .install-page .made dd { margin-top: 4px; }
 .install-page .other { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px 56px; } .install-page .other p { margin-block: 12px 20px; } .install-page .other .code + p { margin: 16px 0 0; }
+.install-page .other .code:has(> .copy) pre { padding: 46px 16px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @media (max-width: 1240px) {
   .install-page .setup { grid-template-columns: minmax(0, 1fr) 340px; gap: 40px 48px; } .install-page fieldset { grid-template-columns: minmax(0, 1fr); } .install-page fieldset > * { grid-column: 1; } .install-page legend { margin-bottom: 8px; }

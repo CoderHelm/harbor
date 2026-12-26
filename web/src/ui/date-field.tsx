@@ -17,7 +17,7 @@ export function DateField({ label, hint, error, optional, name, value, start, on
   label: ReactNode; hint?: ReactNode; error?: string; optional?: boolean; name?: string; value?: string | null; /** What it holds at first, in a form that keeps its own values. */ start?: string | null;
   onChange?: (day: string | null) => void; known?: boolean; quick?: { name: string; day: string }[]; /** Today at the club it is about, when that is another than the one chosen at the top. */ from?: string;
 }) {
-  const here = useToday(), from = given ?? here;
+  const from = useToday(undefined, given);
   const [own, setOwn] = useState<string | null>(start ?? null);
   const day = value === undefined ? own : value;
   const [text, setText] = useState(day ? date(day) : "");
@@ -82,7 +82,7 @@ export function Calendar({ at, day, chosen, today: now, onChoose, onClose, onLea
   const weeks = [0, 7, 14, 21, 28, 35].map((n) => days.slice(n, n + 7)).filter((w) => w.some((d) => d.slice(0, 7) === hand.slice(0, 7)));
   return (
     <Pop at={at} onClose={onLeave} role="dialog" aria-label="Choose a day" className="calendar" onKeyDown={press} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) onLeave(); }}>
-      <header><IconButton icon="back" label="The month before" onClick={() => setHand(addMonths(hand, -1))} /><h3 id={id} aria-live="polite">{month(hand, true)}</h3><IconButton icon="next" label="The month after" onClick={() => setHand(addMonths(hand, 1))} /></header>
+      <header><IconButton icon="back" label="The month before" onClick={() => setHand(addMonths(hand, -1))} /><b id={id} aria-live="polite">{month(hand, true)}</b><IconButton icon="next" label="The month after" onClick={() => setHand(addMonths(hand, 1))} /></header>
       <table role="grid" aria-labelledby={id} ref={box}>
         <thead><tr>{[0, 1, 2, 3, 4, 5, 6].map((n) => <th key={n} scope="col" abbr={dayName((week + n) % 7, "long")}>{dayName((week + n) % 7, "short").slice(0, 2)}</th>)}</tr></thead>
         <tbody>

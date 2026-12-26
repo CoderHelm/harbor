@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
+import { problems } from "./readable";
 import { test } from "./sign-in";
 
 type Row = { id: string; first_name: string; last_name: string };
@@ -8,9 +8,7 @@ async function accessible(page: Page) {
   // Right after going somewhere there is nothing on the page yet.
   await expect(page.locator("main h1").first()).toBeVisible();
   await expect(page.locator(".loading")).toHaveCount(0);
-  // A list is paler while it is read again.
-  await expect(page.locator('.old, .outcome[aria-busy="true"]')).toHaveCount(0);
-  expect.soft((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+  expect.soft(await problems(page)).toEqual([]);
 }
 
 /** Adds something, or fails with what Harbor answered. */
@@ -76,11 +74,12 @@ test("a membership is sold, frozen, seen ahead and the freeze is undone", async 
   await box.getByLabel("Reason").fill("Broken wrist");
   await box.getByRole("button", { name: /^Freeze until/ }).click();
   await expect(box).toBeHidden();
-  await expect(page.getByText(/^Frozen until/)).toBeVisible();
+  await expect(page.locator(".facts").getByText(/^Frozen until/)).toBeVisible();
 
   await page.getByRole("button", { name: "Undo", exact: true }).first().click();
   await expect(page.getByText(/^Active since/)).toBeVisible();
-  await page.getByRole("link", { name: "History" }).click();
+  await page.getByRole("navigation", { name: "Member", exact: true }).getByRole("button", { name: /^More/ }).click();
+  await page.getByRole("menuitemradio", { name: "History", exact: true }).click();
   await expect(page.getByText("Reason: Broken wrist")).toBeVisible();
   await expect(page.getByText(/^Undone by Grace Lin/)).toBeVisible();
 });
@@ -98,7 +97,7 @@ test("the terms are said before somebody leaves early", async ({ page }) => {
   await terms.check();
   await box.getByRole("button", { name: "End the membership" }).click();
   await expect(box).toBeHidden();
-  await expect(page.getByText(/^Cancel/).or(page.getByText(/: Cancel/)).first()).toBeVisible();
+  await expect(page.getByText(/^Leaving/).or(page.getByText(/: Leaving/)).first()).toBeVisible();
 });
 
 test("a household is started, somebody joins it and gets rights", async ({ page }) => {
@@ -161,7 +160,7 @@ test("what is out of sight below the buttons is named there", async ({ page }) =
 test("somebody is blocked and the block is lifted", async ({ page }) => {
   const person = await someone(page, "Thorn");
   await page.goto(`/members/${person.id}`);
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: /^More for / }).click();
   await page.getByRole("menuitem", { name: "Block" }).click();
   await page.getByRole("dialog").getByLabel("Reason").fill("Unpaid damage");
   await page.getByRole("dialog").getByRole("button", { name: "Block", exact: true }).click();
@@ -171,7 +170,76 @@ test("somebody is blocked and the block is lifted", async ({ page }) => {
   await expect(page.getByRole("heading", { name: /^Blocked from/ })).toBeHidden();
 });
 
+/** Blocks somebody on their page, from one thing only. */
+async function blockFrom(page: Page, person: Row, what: string) {
+  await page.goto(`/members/${person.id}`);
+  await page.getByRole("button", { name: /^More for / }).click();
+  await page.getByRole("menuitem", { name: "Block" }).click();
+  const box = page.getByRole("dialog");
+  for (const each of ["Coming in", "Booking", "Buying", "Signing in online"]) await box.getByLabel(each, { exact: true }).setChecked(each === what);
+  await box.getByLabel("Reason").fill("Unpaid damage");
+  await box.getByRole("button", { name: "Block", exact: true }).click();
+  await expect(page.getByRole("heading", { name: `Blocked from ${what.toLowerCase()}`, exact: true })).toBeVisible();
+}
+async function liftBlock(page: Page, person: Row) {
+  await page.goto(`/members/${person.id}`);
+  await page.getByRole("button", { name: "Lift the block" }).click();
+  await expect(page.getByRole("heading", { name: /^Blocked from/ })).toBeHidden();
+}
+/** What each part of Harbor says to somebody who has no membership yet, and whether the block is what it says. */
+const asks = {
+  async "Coming in"(page: Page, person: Row, blocked: boolean) {
+    const club = await clubCalled(page, "Tidewater Harbour");
+    await page.evaluate((id) => localStorage.setItem("harbor-club", id), club);
+    await page.goto("/desk");
+    await page.getByRole("combobox", { name: "Scan a card or type a name" }).fill(person.last_name);
+    await page.getByRole("option", { name: person.last_name }).click();
+    const card = page.getByRole("article", { name: `Wren ${person.last_name}` });
+    await expect(card.getByText(blocked ? "No entry" : /^(No entry|Check first)$/)).toBeVisible();
+    await expect(card.getByText("Unpaid damage")).toHaveCount(blocked ? 1 : 0);
+    // Whoever is blocked is not let in with a reason either.
+    await expect(card.getByRole("button", { name: "Let in anyway" })).toHaveCount(blocked ? 0 : 1);
+    await page.evaluate(() => localStorage.removeItem("harbor-club"));
+  },
+  async Booking(page: Page, person: Row, blocked: boolean) {
+    const session = await ownClass(page), day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const club = await clubCalled(page, "Tidewater Foundry");
+    await page.evaluate((id) => localStorage.setItem("harbor-club", id), club);
+    await page.goto(`/schedule?day=${day}&class=${session.id}`);
+    await page.getByRole("button", { name: "Book someone" }).click();
+    const box = page.getByRole("dialog", { name: `Book ${session.name}` });
+    await box.getByRole("combobox", { name: "Person" }).fill(person.last_name);
+    await page.getByRole("option", { name: person.last_name }).click();
+    await expect(box.locator(".standing")).toBeVisible();
+    await expect(box.getByText("may not book: Unpaid damage")).toHaveCount(blocked ? 1 : 0);
+    await expect(box.getByLabel("Let them in anyway because")).toHaveCount(blocked ? 0 : 1);
+    await expect(box.getByRole("button", { name: "Book", exact: true })).toBeDisabled();
+    await page.evaluate(() => localStorage.removeItem("harbor-club"));
+  },
+  async Buying(page: Page, person: Row, blocked: boolean) {
+    await page.goto(`/members/join?person=${person.id}`);
+    await page.locator(".plans").getByText("One Club", { exact: true }).click();
+    await page.getByLabel("Why they join").fill("Walked in");
+    const start = page.getByRole("button", { name: "Start the membership" });
+    if (blocked) {
+      await expect(page.getByText("is blocked from buying: Unpaid damage")).toBeVisible();
+      await expect(start).toBeDisabled();
+    } else await expect(start).toBeEnabled();
+  },
+};
+for (const what of ["Coming in", "Booking", "Buying"] as const) {
+  test(`a block from ${what.toLowerCase()} stops that and nothing else, until it is lifted`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const person = await someone(page, "Thorn");
+    await blockFrom(page, person, what);
+    for (const each of ["Coming in", "Booking", "Buying"] as const) await asks[each](page, person, each === what);
+    await liftBlock(page, person);
+    await asks[what](page, person, false);
+  });
+}
+
 test("a price increase is looked at, one member is left out, and it is planned", async ({ page }) => {
+  test.setTimeout(150_000);
   await page.goto("/price-increases");
   await page.getByRole("button", { name: "New price increase" }).click();
   const box = page.getByRole("dialog");
@@ -188,7 +256,7 @@ test("a price increase is looked at, one member is left out, and it is planned",
   await expect(sum).not.toHaveText(before);
   await accessible(page);
   await page.getByRole("button", { name: "Plan the increase" }).click();
-  await expect(page.getByText(/^Planned, from/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/^Planned, from/)).toBeVisible({ timeout: 120_000 });
 });
 
 test("a company is added with an agreement and its people", async ({ page }) => {

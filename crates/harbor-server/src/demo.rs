@@ -8,10 +8,11 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use crate::app::App;
+use crate::db::fixed;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
 use crate::memberships::today_in;
-use crate::{billing, content, demo_memberships, demo_staff, schedule};
+use crate::{billing, content, demo_desk, demo_memberships, demo_staff, developer, schedule};
 
 /// What the invented files say they come from.
 const SOURCE: &str = "tidewater-old";
@@ -116,11 +117,38 @@ pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Res
     if !mistakes {
         Box::pin(demo_memberships::more(app, staff)).await?;
     }
+    Box::pin(demo_desk::front_desk(app)).await?;
     Box::pin(billing::demo::fill(app)).await?;
+    demo_desk::asks_about_bills(&app.pool).await?;
     Box::pin(schedule::demo::seed(app)).await?;
+    if staff {
+        Box::pin(developer::demo::add(&app.pool)).await?;
+    }
     // It adds its editor and its approver where they are not among the staff.
     Box::pin(content::demo::tidewater(app)).await?;
+    // What the invented past holds sets nothing off. What happens from here on does.
+    sqlx::query("UPDATE platform.outbox_event SET routed_at = now() WHERE routed_at IS NULL").execute(&app.pool).await?;
     Ok(import)
+}
+
+/// Hundreds of invented clubs, written straight into an empty database. It goes round the rules of the tables, which only a
+/// superuser may.
+pub async fn large(pool: &PgPool, people: usize) -> Result<()> {
+    let used: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.club) OR EXISTS (SELECT 1 FROM people.person)").fetch_one(pool).await?;
+    if used {
+        return Err(Error::conflict("There are clubs or people in this database. The large demo needs an empty one."));
+    }
+    let mut db = pool.acquire().await?;
+    // All of it is one transaction, so a run that stops leaves nothing behind.
+    // Classes are most of the work. A few people need only a few weeks of them.
+    let (busy, back, ahead) = if people < 100_000 { (2, 1, 1) } else { (26, 8, 2) };
+    let sql = format!(
+        "SET large.people = {people}; SET large.busy = {busy}; SET large.back = {back}; SET large.ahead = {ahead}; SET large.bills = 2;\n{}",
+        include_str!("demo_large.sql")
+    );
+    sqlx::raw_sql(fixed(sql)).execute(&mut *db).await?;
+    sqlx::raw_sql("VACUUM (PARALLEL 0, ANALYZE)").execute(&mut *db).await?;
+    Ok(())
 }
 
 /// Refuses a database that holds a club or a person who is not Tidewater's, so an install
@@ -255,7 +283,9 @@ fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) 
             } else {
                 ""
             };
-            let id = f.add("people", "P", &[&first, last, "", &born.to_string(), category, club, "active", &joined_text]);
+            // In one home nobody wrote down a birth date, and staff said that they are adults.
+            let (born, adult) = if homes == 3 && !child { (String::new(), "true") } else { (born.to_string(), "") };
+            let id = f.add("people", "P", &[&first, last, "", &born, adult, category, club, "active", &joined_text]);
             Person { id, first }
         };
         let grown: Vec<Person> = (0..adults).map(|_| person(&mut f, &mut d, false)).collect();
@@ -386,8 +416,8 @@ fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) 
     }
     if mistakes {
         let (a, club) = ("P-00001", clubs[0].as_str());
-        f.add("people", "P", &["Wrong", "Birthday", "", "03/14/1988", "", club, "active", ""]);
-        let bad = f.add("people", "P", &["", "Noname", "", "", "", club, "active", ""]);
+        f.add("people", "P", &["Wrong", "Birthday", "", "03/14/1988", "", "", club, "active", ""]);
+        let bad = f.add("people", "P", &["", "Noname", "", "", "", "", club, "active", ""]);
         f.add("contacts", "K", &[&bad, "email", "someone@example.com", "", "", "", "", "", "", "", ""]);
         f.add("contacts", "K", &[a, "email", "not an email", "", "", "", "", "", "", "", ""]);
         f.add("contacts", "K", &[a, "email", "second.primary@example.com", "", "", "", "", "", "", "", "true"]);

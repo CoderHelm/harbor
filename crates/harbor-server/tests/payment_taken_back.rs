@@ -28,7 +28,7 @@ fn named(payment: Uuid, name: &str, amount: i64, state: &str) -> About {
     let About::Dispute { payment_ref, reason, .. } = dispute(payment, amount, state) else { unreachable!() };
     let provider_ref = if name == "capture" { format!("capture:{payment_ref}") } else { name.into() };
     let code = Some(if name == "capture" { "capture_failed" } else { "R01" }.into());
-    About::Dispute { payment_ref, provider_ref, amount_minor: amount, state: state.into(), reason, code }
+    About::Dispute { payment_ref, provider_ref, amount_minor: amount, state: state.into(), reason, code, answer_by: None }
 }
 
 async fn told(w: &World, about: About) {

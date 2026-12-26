@@ -1,16 +1,17 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Navigate, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { clock, count, many, weekdayDate } from "../../format";
 import type { List } from "../../lists";
-import { useScope } from "../../scope";
+import { useClubAsked, useScope } from "../../scope";
 import { useMay } from "../../session";
-import { Bone, type Col, ColumnsButton, Icon, Loading, Page, Panel, Pop, Slow, State, Table, useLayout } from "../../ui";
+import { Bone, type Col, ColumnsButton, Icon, Loading, Page, Panel, Pop, Slow, State, Table, useLayout, ViewLine } from "../../ui";
 import { addDays } from "../../ui/dates";
+import { Balances } from "../balances";
 import { SetUpToday, useSetup } from "../set-up";
-import { Today } from "../today";
+import { NothingYet } from "../today";
 import { WhoCharges } from "../who-charges";
 import { Attention } from "./attention";
 import { DayPicker } from "./day";
@@ -24,10 +25,27 @@ const ALL = "all";
 
 /** How yesterday went, at every club and at each of them. */
 export function Overview() {
-  const sees = useMay("memberships.read", "schedule.read"), { all } = useScope(), begun = useBegun();
+  const { all } = useScope(), begun = useBegun(), asked = useClubAsked(), balances = useSearchParams()[0].get("view") === "balances";
+  const reports = useMay("reports.read"), counted = useMay("memberships.read", "schedule.read"), bills = useMay("billing.read");
+  if (asked) return <Navigate to={balances ? BALANCES : "/"} replace />;
   if (begun === undefined) return <Page title="Overview"><Loading rows={6} /></Page>;
-  // Without a club or a member, or without a right to any number, there is only what waits for somebody.
-  return sees && all.length && begun ? <Day /> : <Today />;
+  if (!all.length || !begun) return <NothingYet clubs={all.length} />;
+  const day = reports && counted, views = day && bills ? <ViewLine views={[{ key: "day", name: "Yesterday", to: "/", on: !balances }, { key: "balances", name: "Balances", to: BALANCES, on: balances }]} /> : undefined;
+  return day && !(bills && balances) ? <Day views={views} /> : <Standing views={views} bills={bills} />;
+}
+const BALANCES = "/?view=balances";
+
+/** What is owed at each club, and what waits for somebody. */
+function Standing({ views, bills }: { views?: ReactNode; bills: boolean }) {
+  const { all, param, kind, id } = useScope();
+  return (
+    <Page title="Overview" views={views} fill={kind !== "club"}>
+      <div className={kind === "club" ? "balances" : "balances whole-text"}>
+        <div className="report-top"><WhoCharges /><SetUpToday /><Attention club={kind === "club" ? id : ""} /></div>
+        {bills && <Balances clubs={all} scope={param} />}
+      </div>
+    </Page>
+  );
 }
 
 /** Whether anybody is a member yet. Only whoever still sets Harbor up is asked, since the guide is their first page until then. */
@@ -38,7 +56,7 @@ function useBegun() {
   return !left || !people.data || people.data.people.length > 0;
 }
 
-function Day() {
+function Day({ views }: { views?: ReactNode }) {
   const scope = useScope(), today = useToday();
   const [params, setParams] = useSearchParams();
   const asked = params.get("day") ?? undefined, by: Against = params.get("vs") === "year" ? "year" : "week";
@@ -68,7 +86,7 @@ function Day() {
   const table = kept.current;
   const row = q.data?.clubs.find((c) => c.id === open);
   return (
-    <Page title="Overview" fill={!one} beside={q.data && !one && <ComparedClubs of={q.data} />} actions={<DayPicker day={day} today={today} usual={usual} onChange={(d) => put({ day: d })} />}>
+    <Page title="Overview" views={views} fill={!one} beside={q.data && !one && <ComparedClubs of={q.data} />} actions={<DayPicker day={day} today={today} usual={usual} onChange={(d) => put({ day: d })} />}>
       <div className="report-top">
         <WhoCharges />
         <SetUpToday />

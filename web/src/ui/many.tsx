@@ -1,7 +1,8 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { read } from "../api";
 import { count } from "../format";
+import { useKept } from "../kept";
 import { Button } from "./button";
 import { Dialog } from "./dialog";
 import { Icon } from "./icon";
@@ -28,7 +29,7 @@ export function Many<T extends { id: string }>({ title, list, action, set = {}, 
   const key = ["bulk", action, JSON.stringify([select, set])];
   const dry = useQuery({ queryKey: key, queryFn: ask("can", 5), enabled: ready, placeholderData: (was) => was, staleTime: 0 });
   const more = useQuery({ queryKey: [...key, open], queryFn: ask(open!, LONG), enabled: ready && open !== undefined });
-  const go = useMutation({ mutationFn: () => read(`/v1/bulk/${action}`, {}, { select, set }, "POST"), onSuccess: () => { toast(done); onClose(); } });
+  const go = useKept((_: void, key) => read(`/v1/bulk/${action}`, {}, { select, set }, "POST", key), () => { toast(done); onClose(); });
   // What is shown for the fields of a moment ago does not count for the button.
   const its = dry.data, can = ready && !dry.isPlaceholderData ? its?.can : undefined;
   const those = (total: number) => more.data ? <><Lines rows={more.data.rows} open />{total > LONG && <p className="hint">The first {LONG} of {count(total)}.</p>}</> : more.error ? <State error={more.error} again={() => more.refetch()} /> : <p className="hint">One moment</p>;

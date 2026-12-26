@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { problems } from "./readable";
 import { goTo } from "./sign-in";
 
 /** `harbor serve --demo`, beside the install the other tests use. */
@@ -32,8 +32,7 @@ async function works(name: string) {
       await page.screenshot({ path: `shots/demo-${name}-${width}-${colorScheme}.png`, fullPage: true });
       // Soft, so every width is looked at. The test still fails.
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
-      const { violations } = await new AxeBuilder({ page }).analyze();
-      expect.soft(violations.map((v) => `${width} ${colorScheme}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+      expect.soft((await problems(page)).map((v) => `${width} ${colorScheme}: ${v}`)).toEqual([]);
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -139,7 +138,8 @@ test("somebody frozen, a household and a company that helps pay are there to be 
   const settled = async () => { await expect(page.getByRole("heading", { level: 1 })).toBeVisible(); await expect(page.locator(".loading")).toHaveCount(0); };
   await page.goto("/members?standing=frozen");
   await settled();
-  await page.getByRole("table", { name: "Members" }).getByRole("link").first().click();
+  await page.getByRole("grid", { name: "Members" }).locator(".row .lead a").first().click();
+  await page.getByRole("link", { name: "Open the full page" }).click();
   await expect(page.getByText(/^Frozen (until|since) /).first()).toBeVisible();
   await settled();
   await works("frozen");
@@ -171,23 +171,24 @@ const pictures = async () => {
 };
 
 test("what the invented clubs sell and say is there with its pictures", async () => {
-  for (const [name, path] of [["website", "/website"], ["images", "/images"]] as const) {
-    await page.goto(path);
-    await expect(page.locator(".loading")).toHaveCount(0);
-    await pictures();
-    await works(name);
-  }
-  await expect(page.getByText("up to 5 MB")).toBeVisible();
-  await page.goto("/website");
-  await page.getByRole("table").getByRole("link", { name: "About Tidewater" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("About Tidewater");
-  await page.getByLabel("In one sentence").fill("Four clubs, one card.");
-  await expect(page.locator(".saving")).toContainText("Saved");
-  await expect(page.getByRole("complementary", { name: "Preview" })).toContainText("Four clubs, one card.");
+  await page.goto("/images");
+  await expect(page.locator(".loading")).toHaveCount(0);
   await pictures();
-  await works("page");
+  await works("images");
+  await expect(page.getByText("up to 5 MB")).toBeVisible();
+  await page.evaluate(() => localStorage.removeItem("harbor-club"));
+  await page.goto("/settings/club-hours");
+  await page.getByRole("grid").getByRole("link", { name: "Tidewater Foundry" }).click();
+  await page.getByRole("link", { name: "Edit hours" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tidewater Foundry");
+  await page.getByLabel("Phone").fill("+1 303 555 0144");
+  await expect(page.locator(".saving")).toContainText("Saved");
+  await expect(page.getByRole("complementary", { name: "Preview" })).toContainText("+1 303 555 0144");
+  await pictures();
+  await works("club");
   await page.goto("/plans");
-  await page.getByRole("table").getByRole("link", { name: "All Clubs" }).click();
+  await page.getByRole("grid").getByRole("link", { name: "All Clubs" }).click();
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
   await expect(page.getByRole("complementary", { name: "Preview" })).toBeVisible();
   await pictures();
   await works("plan");
@@ -233,7 +234,7 @@ test("the invented export is moved in, from its own headings to its members", as
   await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 30_000 });
 });
 
-const roles = [["Regional manager", "Nora Whitfield", "/"], ["Club manager", "Maya Lund", "/"], ["Front desk", "Jo Ek", "/"], ["Billing", "Ines Duarte", "/owed"], ["Coach", "Priya Santoro", "/my-day"], ["Administrator", "Grace Lin", "/"]] as const;
+const roles = [["Regional manager", "Nora Whitfield", "/"], ["Club manager", "Maya Lund", "/"], ["Front desk", "Jo Ek", "/desk"], ["Billing", "Ines Duarte", "/owed"], ["Coach", "Priya Santoro", "/my-day"], ["Administrator", "Grace Lin", "/"]] as const;
 const become = async (from: string, to: string) => {
   await page.getByRole("button", { name: `Viewing as ${from}. Change` }).click();
   await page.getByRole("menuitemradio", { name: to }).click();
@@ -253,6 +254,22 @@ test("a visitor can take every role, and each opens on its own first page", asyn
       // On any day of the week.
       await expect(page.getByRole("table", { name: "Your classes" }).getByRole("button", { name: /Boxing Basics/ }).first()).toBeVisible();
     }
+    if (job === "Front desk") {
+      const menu = page.getByRole("navigation", { name: "Menu" });
+      // Checking in fills the screen, so the menu is looked at from the page next to it.
+      await page.goto("/entries");
+      await expect(menu.getByRole("link")).toHaveText(["Front desk", "Check-ins", "Sales", "Stock", "Calendar", "Members", "Signatures"]);
+      await expect(page.getByRole("link", { name: /^Approvals/ })).toHaveCount(0);
+      for (const to of ["/billing", "/owed", "/invoices", "/payments", "/matching", "/companies", "/coming", "/plans", "/changes", "/images", "/settings/tax-codes", "/billing-setup", "/moving-payments", "/activity"]) {
+        await page.goto(to);
+        await expect(page.getByRole("heading", { name: "You cannot see this page" }), to).toBeVisible();
+      }
+      const answers = await page.evaluate(async () => Object.fromEntries(await Promise.all(
+        ["billing/debts", "billing/runs", "unpaid/page", "invoices", "payments", "companies", "membership-changes", "content/reviews", "content/images", "audit-log", "roles"].map(async (path) => [path, (await fetch(`/v1/${path}`)).status] as const),
+      )));
+      expect(new Set(Object.values(answers)), JSON.stringify(answers)).toEqual(new Set([403]));
+      await page.goto(first);
+    }
     await works(job.toLowerCase().replace(" ", "-"));
     was = job;
   }
@@ -260,6 +277,37 @@ test("a visitor can take every role, and each opens on its own first page", asyn
   await expect(page.getByRole("menuitemradio")).toHaveCount(roles.length);
   await works("roles");
   await page.keyboard.press("Escape");
+});
+
+test("the front desk opens with people in line, and a sample card is scanned like any other", async () => {
+  await page.goto("/?as=front-desk");
+  await expect(page).toHaveURL("/desk");
+  await expect(page.getByRole("heading", { level: 1, name: "Front desk" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "People" }).getByRole("listitem").first()).toBeVisible();
+  // Two who may come in, one who may not, and something from the shelf.
+  for (const what of ["active", "frozen", "active", "shelf"]) {
+    const heard = page.waitForResponse((r) => r.url().endsWith("/v1/desk/scan"));
+    await page.getByRole("button", { name: "Scan a sample card" }).click();
+    const answer = (await (await heard).json()) as { kind: string; card?: { first_name: string; last_name: string; decision: { allowed: boolean } }; item?: { name: string } };
+    if (what === "shelf") {
+      expect(answer.kind).toBe("item");
+      await expect(page.getByRole("complementary", { name: "Sell" })).toContainText(answer.item!.name);
+      break;
+    }
+    expect(answer.kind).toBe("person");
+    if (what === "frozen") expect(answer.card!.decision.allowed).toBe(false);
+    await expect(page.getByRole("heading", { level: 2, name: `${answer.card!.first_name} ${answer.card!.last_name}` })).toBeVisible();
+    if (what === "frozen") await works("desk-refused");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("heading", { name: "Ready to scan" })).toBeVisible();
+  }
+  // What was tried is ticked off in the list of things to try.
+  await page.getByRole("button", { name: "Try this, 4 left" }).click();
+  await expect(page.getByRole("menuitem", { name: /Scan a member/ })).toContainText("Done");
+  await works("desk-try-this");
+  await page.keyboard.press("Escape");
+  await page.goto("/members?as=administrator");
+  await expect(page.getByRole("button", { name: "Viewing as Administrator. Change" })).toBeVisible();
 });
 
 test("every entry of the menu opens a page, whoever looks", async () => {
@@ -277,7 +325,8 @@ test("every entry of the menu opens a page, whoever looks", async () => {
   for (const [job, , first] of roles) {
     await become(was, job);
     was = job;
-    await page.goto(first);
+    // The desk fills the screen, so its menu is looked at from the page next to it.
+    await page.goto(first === "/desk" ? "/entries" : first);
     await expect(menu.getByRole("link").first()).toBeVisible();
     const all = new Set(await entries()), settings = new Set<string>();
     if (all.has("/settings")) {
@@ -288,7 +337,7 @@ test("every entry of the menu opens a page, whoever looks", async () => {
     for (const to of all) {
       const refused: string[] = [];
       // A club without a last run of its old system is told so with a 404, and the page says what to bring.
-      const hear = (r: { status: () => number; url: () => string }) => { if ([403, 404, 500].includes(r.status()) && !/\/v1\/(regions|jobs)$|\/moving\/last-run$/.test(new URL(r.url()).pathname)) refused.push(`${r.status()} ${new URL(r.url()).pathname}`); };
+      const hear = (r: { status: () => number; url: () => string }) => { if ([403, 404, 500].includes(r.status()) && !/\/v1\/(regions|jobs|bulk|views)$|\/moving\/last-run$/.test(new URL(r.url()).pathname)) refused.push(`${r.status()} ${new URL(r.url()).pathname}`); };
       page.on("response", hear);
       await page.goto(to);
       await expect(page.getByRole("heading", { level: 1 }), `${job}: ${to}`).toBeVisible();
@@ -308,9 +357,9 @@ test("every entry of the menu opens a page, whoever looks", async () => {
 });
 
 test("a change of role keeps the page if the new role may see it, and a link can name the role", async () => {
-  await page.goto("/members?standing=frozen");
+  await page.goto("/members?view=frozen");
   await become("Administrator", "Front desk");
-  await expect(page).toHaveURL("/members?standing=frozen");
+  await expect(page).toHaveURL("/members?view=frozen");
   await become("Front desk", "Coach");
   await expect(page).toHaveURL("/my-day");
   await page.goto("/invoices?as=billing");

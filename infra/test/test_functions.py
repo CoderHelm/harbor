@@ -309,6 +309,20 @@ class Updater(unittest.TestCase):
         self.assertEqual(self.installed()["alarms"]["confirmed"], 1)
         self.cfn.create_change_set.assert_not_called()
 
+    def test_a_look_that_cannot_be_written_down_never_stops_an_update(self):
+        put = self.aws["s3"].put_object
+
+        def refuse(**kw):
+            if kw["Key"] == "updates/install.json":
+                raise Missing("SlowDown")
+            return put(**kw)
+
+        with mock.patch.object(self.it.s3, "put_object", side_effect=refuse):
+            status = self.ask("v1.1.0")
+        self.assertNotIn(("files", "updates/install.json"), self.aws["s3"].files)
+        self.assertEqual(status["state"], "updating")
+        self.cfn.execute_change_set.assert_called_once()
+
     def ask(self, version):
         return self.request({"version": version, "by": "Ada"})
 

@@ -207,7 +207,6 @@ pub async fn tidewater(app: &App) -> Result<()> {
     let mut d = Demo { db: &mut tx, kinds, ids, writer: kofi, second: petra, today };
     Box::pin(sold(&mut d)).await?;
     Box::pin(rules(&mut d)).await?;
-    Box::pin(paperwork(&mut d)).await?;
     Box::pin(words(&mut d)).await?;
     Box::pin(under_way(&mut d)).await?;
     tx.commit().await?;
@@ -275,7 +274,6 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         d.live(word, "pack", 140, values).await?;
     }
     for (word, name, about, charged) in [
-        ("joining", "Joining fee", "Your card, a tour and a first hour with a coach.", "joining"),
         ("guest", "Guest for a day", "Bring a friend. They get the whole club.", "guest"),
         ("noshow", "Missed class", "When a place stays empty and somebody was waiting for it.", "no_show"),
     ] {
@@ -295,7 +293,6 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         ("p_court", "court", 4_000),
         ("p_pack10", "pack10", 85_000),
         ("p_pack5", "pack5", 20_000),
-        ("p_joining", "joining", 4_900),
         ("p_guest", "guest", 2_500),
         ("p_noshow", "noshow", 1_000),
         ("p_goggles", "goggles", 1_850),
@@ -322,7 +319,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         "newyear",
         "offer",
         12,
-        json!({ "name": "New year, no joining fee", "change": "percent", "percent": 100, "products": [d.id("joining")], "member_months_max": 0, "code": "LANTERN",
+        json!({ "name": "New year, bring a friend for free", "change": "percent", "percent": 100, "products": [d.id("guest")], "code": "LANTERN",
             "starts_on": d.today - Days::new(12), "ends_on": d.today + Days::new(40) }),
     )
     .await?;
@@ -389,97 +386,17 @@ async fn rules(d: &mut Demo<'_>) -> Result<()> {
             { "when": "no_show", "from_time": 3, "what": "pause", "pause_days": 7 }] }),
     )
     .await?;
-    for (word, name, when, days, by, marketing, subject, body) in [
-        (
-            "m_failed",
-            "A payment did not go through",
-            "payment_failed",
-            None,
-            vec!["email", "text"],
-            false,
-            "Your payment to {club_name}",
-            vec![
-                "Hello {first_name},",
-                "We could not take {amount} for {plan_name} on {date}. Nothing changes for now. We will try again in three days.",
-                "Has your card changed? Tell us at the front desk or in the app.",
-            ],
-        ),
-        (
-            "m_welcome",
-            "Welcome",
-            "joined",
-            None,
-            vec!["email"],
-            false,
-            "Welcome to {club_name}, {first_name}",
-            vec![
-                "Hello {first_name},",
-                "You are in. Pick up your card at the front desk, any day from six in the morning.",
-                "- Bring something with your photo on it - The first hour with a coach is on us - The pool is quietest at eleven",
-            ],
-        ),
-        (
-            "m_document",
-            "Something to sign",
-            "document_due",
-            Some(7),
-            vec!["email"],
-            false,
-            "One thing to sign before your next visit",
-            vec!["Hello {first_name},", "Your waiver runs out on {date}. It takes about two minutes to sign the new one."],
-        ),
-        ("m_birthday", "Birthday", "birthday", None, vec!["email"], true, "Happy birthday, {first_name}", vec!["Bring a friend this week. They come in free."]),
-    ] {
-        let values = json!({ "name": name, "when": when, "days": days, "by": by, "marketing": marketing, "subject": subject, "body": text(&body) });
-        d.live(word, "message", 139, values).await?;
-    }
     d.live(
         "debt",
         "debt_policy",
         139,
         json!({ "name": "When a payment fails", "smallest": usd(500), "steps": [
-            { "after_days": 0, "action": "message", "message": d.id("m_failed") },
+            { "after_days": 0, "action": "message" },
             { "after_days": 3, "action": "retry" },
             { "after_days": 10, "action": "call" },
             { "after_days": 21, "action": "stop_entry" }] }),
     )
     .await
-}
-
-async fn paperwork(d: &mut Demo<'_>) -> Result<()> {
-    let agreement = text(&[
-        "This is the agreement between {member_name} and {club_name} for {plan_name}, at {price}.",
-        "# Paying",
-        "You pay ahead for each month. If a payment fails we write to you and try again after three days. We never charge a fee for a failed payment.",
-        "# Pausing and leaving",
-        "You can freeze twice a year, for up to ninety days each time. To leave, tell us thirty days ahead, at the desk or online.",
-        "# Looking after each other",
-        "- Shoes that are clean and dry - Weights back where they were - Under twelve only with a grown up",
-        "Signed by {signer_name} on {today}.",
-    ]);
-    d.live("agreement", "document", 139, json!({ "name": "Membership agreement", "use": "contract", "body": agreement })).await?;
-    let waiver = text(&[
-        "I, {signer_name}, know that swimming and training carry some risk, for me and for {member_name}, born {birth_date}.",
-        "I have told the club about anything a coach should know. I will ask when I am not sure how something works.",
-        "This does not take away any right I have when the club has been careless.",
-    ]);
-    d.live("waiver", "document", 139, json!({ "name": "Pool and gym waiver", "use": "waiver", "body": waiver })).await?;
-    d.live(
-        "health",
-        "form",
-        139,
-        json!({ "name": "Before you train", "intro": "Four questions, so your coach knows where to start. Only coaches see the answers.", "questions": [
-            { "question": "Has a doctor ever told you to be careful with exercise?", "answer": "yes_no", "must": true },
-            { "question": "Is there an injury we should know about?", "answer": "long" },
-            { "question": "How often do you move now?", "answer": "one_of", "choices": ["Hardly ever", "Once or twice a week", "Most days"], "must": true },
-            { "question": "What would you like to be able to do by summer?", "answer": "long" }] }),
-    )
-    .await?;
-    let plans = d.all(&["all", "one", "family", "offpeak", "annual"]);
-    d.live("r_agreement", "requirement", 139, json!({ "document": d.id("agreement"), "products": plans, "signer": "payer", "before": "joining" })).await?;
-    d.live("r_waiver", "requirement", 139, json!({ "document": d.id("waiver"), "signer": "guardian", "before": "entry", "renew_months": 12 })).await?;
-    let coached = d.all(&["training", "pack10"]);
-    d.live("r_health", "requirement", 139, json!({ "document": d.id("health"), "products": coached, "signer": "member", "before": "booking" })).await
 }
 
 async fn words(d: &mut Demo<'_>) -> Result<()> {
@@ -537,65 +454,6 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
             "other_days": [{ "on": holiday - Days::new(1), "opens": "06:00", "closes": "14:00", "why": "Christmas Eve" }, { "on": holiday, "closed": true, "why": "Christmas Day" }] });
         d.live(word, "club_details", 130, values).await?;
     }
-    let body = text(&[
-        "We close early on Christmas Eve and take one day off. The pool opens again the morning after.",
-        "- Christmas Eve: 06:00 to 14:00 - Christmas Day: closed - The day after: 08:00 to 20:00",
-        "The front desk answers messages on all three days.",
-    ]);
-    d.live(
-        "holiday",
-        "news",
-        6,
-        json!({ "title": "Holiday opening hours", "summary": "We close early on Christmas Eve and take one day off.", "image": d.id("water"), "pinned": true,
-            "ends_on": holiday + Days::new(2), "body": body }),
-    )
-    .await?;
-    let body = text(&["From six to eight every weekday all six lanes are for swimming lengths: two slow, two steady, two fast."]);
-    d.live(
-        "lanes",
-        "news",
-        20,
-        json!({ "title": "Two more lanes before breakfast", "summary": "The pool at Harbour now opens all six lanes at six.", "image": d.id("hall"),
-            "clubs": [d.id("harbour")], "body": body }),
-    )
-    .await?;
-    for (word, name, path, about, picture, body) in [
-        (
-            "about",
-            "About Tidewater",
-            "about",
-            "Four clubs and one membership.",
-            Some("gym"),
-            vec![
-                "Tidewater began in 1998 with one pool in an old customs house. There are four clubs now, and that pool is still in use every day.",
-                "# How we run things",
-                "- Every coach is on our staff - Children are welcome everywhere but the sauna - You can leave with a month's notice",
-            ],
-        ),
-        (
-            "school",
-            "Swim school",
-            "swim-school",
-            "From first splash to a racing dive.",
-            Some("water"),
-            vec![
-                "Lessons run every day after school and on Saturday mornings, with four children to a coach.",
-                "# Where to start",
-                "Come to a free try out on the first Saturday of the month. A coach watches your child swim and says which group fits.",
-            ],
-        ),
-        (
-            "visit",
-            "Come and look around",
-            "visit",
-            "A tour takes twenty minutes.",
-            None,
-            vec!["Walk in any day between nine and six. Ask for the duty manager and wear whatever you like."],
-        ),
-    ] {
-        let image = picture.map(|p| d.id(p));
-        d.live(word, "page", 130, json!({ "title": name, "path": path, "summary": about, "image": image, "body": text(&body) })).await?;
-    }
     Ok(())
 }
 
@@ -605,21 +463,9 @@ async fn under_way(d: &mut Demo<'_>) -> Result<()> {
     let until = (next - d.today).num_days();
     // Set to come by itself.
     d.live("p_court", "price", -until, json!({ "product": d.id("court"), "amount": usd(4_400) })).await?;
-    d.live(
-        "spring",
-        "news",
-        -until,
-        json!({ "title": "Rowing is back in April", "summary": "Boats, coaches and a warm boathouse at North Shore.", "image": d.id("rowers"), "clubs": [d.id("north")],
-            "body": text(&["Learn in a week of evenings, then row with the crew on Sundays. No need to have been in a boat before."]) }),
-    )
-    .await?;
-    // Three things that go out together.
+    // Two that go out together.
     d.draft("p_one", "price", json!({ "amount": usd(13_400) })).await?;
     d.draft("p_all", "price", json!({ "amount": usd(19_500) })).await?;
-    let body = text(&[
-        "Two of our prices go up a little, the first time in three years. If you are a member today you keep the price you have until your next renewal.",
-    ]);
-    d.draft("prices", "page", json!({ "title": "Our prices this year", "path": "prices", "summary": "What changes, and why.", "body": body })).await?;
     let release = Uuid::now_v7();
     sqlx::query("INSERT INTO catalog.release (id, name, starts_on, created_by) VALUES ($1, 'Prices for the new year', $2, $3)")
         .bind(release)
@@ -627,7 +473,7 @@ async fn under_way(d: &mut Demo<'_>) -> Result<()> {
         .bind(&d.writer)
         .execute(&mut *d.db)
         .await?;
-    let together = d.all(&["p_one", "p_all", "prices"]);
+    let together = d.all(&["p_one", "p_all"]);
     sqlx::query("UPDATE catalog.draft SET release_id = $1 WHERE item_id = ANY($2)").bind(release).bind(together).execute(&mut *d.db).await?;
     d.ask("p_one", "Five dollars more, as we said in the budget meeting. Foundry keeps its own price.").await?;
     d.answer("p_all", true, None).await?;
@@ -636,8 +482,5 @@ async fn under_way(d: &mut Demo<'_>) -> Result<()> {
     d.ask("freeze", "People with a long injury keep asking for four months.").await?;
     d.draft("student", "offer", json!({ "name": "Students", "change": "percent", "percent": 20, "products": d.all(&["one", "offpeak"]), "max_age": 26 }))
         .await?;
-    d.answer("student", false, Some("Everybody of 26 and under would get this, student or not. Can we ask for a code instead?")).await?;
-    d.draft("sauna", "news", json!({ "title": "The sauna is being rebuilt", "image": d.id("lockers"), "clubs": [d.id("harbour")] })).await?;
-    let summary = "We close early on Christmas Eve and take one day off. The pool opens an hour later than the gym.";
-    d.draft("holiday", "news", json!({ "summary": summary })).await
+    d.answer("student", false, Some("Everybody of 26 and under would get this, student or not. Can we ask for a code instead?")).await
 }

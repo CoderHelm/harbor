@@ -55,7 +55,8 @@ jobs:
           POSTGRES_USER: harbor
           POSTGRES_PASSWORD: harbor
         ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
+        # The usual 64 MB ran out in a run where many tests failed, and hid why they did.
+        options: --shm-size 256m --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -169,8 +170,8 @@ jobs:
           curl --retry 90 --retry-delay 1 --retry-connrefused -fsS -H "Host: teams.localhost:4627" http://127.0.0.1:4627/v1/health
           psql "$DATABASE_URL" -qc "CREATE DATABASE harbor_new"
           export HARBOR_NEW_DATABASE="${DATABASE_URL%/*}/harbor_new"
-          DATABASE_URL="$HARBOR_NEW_DATABASE" HARBOR_FILES="$RUNNER_TEMP/new-files" ./target/debug/harbor serve --listen 127.0.0.1:4637 > "$RUNNER_TEMP/new.log" 2>&1 &
-          curl --retry 90 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4637/v1/health
+          DATABASE_URL="$HARBOR_NEW_DATABASE" HARBOR_FILES="$RUNNER_TEMP/new-files" ./target/debug/harbor serve --listen 127.0.0.1:4647 > "$RUNNER_TEMP/new.log" 2>&1 &
+          curl --retry 90 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4647/v1/health
           npm --prefix web test
       - name: Every page as a picture
         if: ${{ !cancelled() }}
@@ -191,6 +192,30 @@ jobs:
       - name: What Harbor said
         if: failure()
         run: tail -n 200 "$RUNNER_TEMP/harbor.log" "$RUNNER_TEMP/demo.log" "$RUNNER_TEMP/teams.log"
+
+  packages:
+    name: Client and elements
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+        working-directory: packages
+      # The Rust job proves that openapi.json is what the program says.
+      - name: The client comes from the API description
+        working-directory: packages
+        run: npm run api && git diff --exit-code client/src/schema.d.ts
+      - name: Build, check and test
+        working-directory: packages
+        run: npm run build && npm run check && npm test && npm run size
+      - run: npm ci && npm run build
+        working-directory: examples/club-site
 
   infra:
     name: Infrastructure

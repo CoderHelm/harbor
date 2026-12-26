@@ -5,7 +5,7 @@ import api, { ask, Failure, type Schemas } from "../api";
 import { frontDoor, HOSTED } from "../hosting";
 import { keepSession } from "../session";
 import { arrived } from "./settings/door";
-import { Button, Failed, Logo } from "../ui";
+import { Button, Failed, Logo, TextButton } from "../ui";
 import "./sign-in.css";
 
 type Purpose = Schemas["Purpose"];
@@ -74,14 +74,16 @@ export function SignIn() {
     else if (token) ask(api.POST("/v1/session", { body: { token } })).then(() => finish("sign_in"), failed);
   }, [client, go]);
 
-  const start = (way: string) => {
-    localStorage.setItem(lastWay, way);
+  const start = (way: string, keep = true) => {
+    if (keep) localStorage.setItem(lastWay, way);
     setWorking(true);
     setError(undefined);
     leave("sign_in", way).catch((e) => { setError(e); setWorking(false); });
   };
   const last = localStorage.getItem(lastWay);
   const ways = (options.data?.ways ?? []).toSorted((a, b) => Number(b.id === last) - Number(a.id === last));
+  // During an update the server may not say it yet.
+  const silent = options.data?.not_answering ?? [];
   const aside = Boolean(sessionStorage.getItem(beside));
   const content = () => {
     if (closing) return <p role="status">Done. You can close this window. <a className="link" href="/">Go to Harbor</a></p>;
@@ -91,6 +93,8 @@ export function SignIn() {
     return (
       <>
         {ways.length > 0 && <div className="ways">{ways.map((w, n) => <Button key={w.id} kind={n === 0 ? "main" : "plain"} onClick={() => start(w.id)}>{w.kind === "password" ? "Use your email and password" : `Continue with ${w.name}`}</Button>)}</div>}
+        {silent.length > 0 && <p role="status">{silent.join(" and ")} does not answer at the moment. Try again in a few minutes{options.data.emergency && ", or use the emergency sign in if you are the emergency administrator"}.</p>}
+        {options.data.emergency === "password" && <p className="quiet"><TextButton onClick={() => start("password", false)}>Emergency sign in</TextButton></p>}
         {!ways.length && options.data.links && !HOSTED && (
           <>
             <p>Sign in with a one time link. Make one where Harbor is running:</p>

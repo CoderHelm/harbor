@@ -30,6 +30,8 @@ A rule says when people can book and what it costs to change one's mind. Several
 
 A fee goes on the member's next bill.
 
+![Three booking rules, with who may book, when booking opens and what it costs to cancel late](../images/booking-rules-wide-light.webp)
+
 ## Qualifications for coaches
 
 Add what a coach needs for a class, such as lifeguard. Harbor then offers cover only to coaches who have it, and asks for a reason when you choose somebody without it.

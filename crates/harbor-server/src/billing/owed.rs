@@ -113,17 +113,26 @@ pub(super) async fn billed_once(db: &mut PgConnection, all: &[Known]) -> Result<
     Ok(found.into_iter().collect())
 }
 
+/// A membership `m` that may owe something at a club for the days from `first` to `last`.
+fn may_owe(club: &str, first: &str, last: &str) -> String {
+    format!(
+        "{at} AND m.starts_on <= {last} AND NOT (m.state = 'ended' AND m.ends_on IS NULL)
+           AND (m.ends_on IS NULL OR m.ends_on >= {first} OR EXISTS (SELECT 1 FROM memberships.membership_change c WHERE c.membership_id = m.id AND c.state <> 'undone' AND c.details ->> 'what' = 'buy_out'
+             AND NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = 'once:' || c.id)))",
+        at = AT_CLUB.replace("$1", club)
+    )
+}
+
+/// The first day of the month before. A bill looks one month back at most, and somebody has to look at anything older.
+fn floor_of(first: NaiveDate) -> NaiveDate {
+    first - Months::new(1)
+}
+
 /// What each membership of a club owes for the month that `month` is in. `only` narrows it to some memberships.
 pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Since, only: Option<&[Uuid]>) -> Result<Vec<Owed>> {
     let (first, last) = month_of(month);
-    // One month back at most. Somebody has to look at anything older.
-    let floor = if since == Since::Never { first } else { first - Months::new(1) };
-    let sql = format!(
-        "SELECT m.id FROM memberships.membership m WHERE {AT_CLUB} AND m.starts_on <= $3 AND ($4::uuid[] IS NULL OR m.id = ANY($4)) AND NOT (m.state = 'ended' AND m.ends_on IS NULL)
-           AND (m.ends_on IS NULL OR m.ends_on >= $2 OR EXISTS (SELECT 1 FROM memberships.membership_change c WHERE c.membership_id = m.id AND c.state <> 'undone' AND c.details ->> 'what' = 'buy_out'
-             AND NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = 'once:' || c.id)))
-         ORDER BY m.id"
-    );
+    let floor = if since == Since::Never { first } else { floor_of(first) };
+    let sql = format!("SELECT m.id FROM memberships.membership m WHERE {} AND ($4::uuid[] IS NULL OR m.id = ANY($4)) ORDER BY m.id", may_owe("$1", "$2", "$3"));
     let ids: Vec<Uuid> = sqlx::query_scalar(crate::db::fixed(sql)).bind(club).bind(floor).bind(last).bind(only).fetch_all(&mut *db).await?;
     let mut out = Vec::new();
     for some in ids.chunks(500) {
@@ -134,6 +143,42 @@ pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Si
         for k in &all {
             let billed = billed.get(&k.membership_id).map(Vec::as_slice).unwrap_or_default();
             of(k, club, (floor, last), since, billed, from_day.get(&k.membership_id).copied(), &done, &names, &mut out);
+        }
+    }
+    Ok(out)
+}
+
+/// For each club, month and membership that is asked about, whether [`owed`] finds something there. All of them in one go.
+pub(super) async fn owe(db: &mut PgConnection, asked: &[(Uuid, NaiveDate, Uuid)]) -> Result<Vec<bool>> {
+    let mut out = vec![false; asked.len()];
+    let sql = format!(
+        "SELECT x.n - 1 FROM unnest($1::uuid[], $2::uuid[], $3::date[], $4::date[]) WITH ORDINALITY x(id, club_id, first, last, n) JOIN memberships.membership m ON m.id = x.id
+         WHERE {} ORDER BY x.n",
+        may_owe("x.club_id", "x.first", "x.last")
+    );
+    for (at, some) in asked.chunks(500).enumerate() {
+        let days = |month| (floor_of(month_of(month).0), month_of(month).1);
+        let may: Vec<i64> = sqlx::query_scalar(crate::db::fixed(sql.clone()))
+            .bind(some.iter().map(|a| a.2).collect::<Vec<_>>())
+            .bind(some.iter().map(|a| a.0).collect::<Vec<_>>())
+            .bind(some.iter().map(|a| days(a.1).0).collect::<Vec<_>>())
+            .bind(some.iter().map(|a| days(a.1).1).collect::<Vec<_>>())
+            .fetch_all(&mut *db)
+            .await?;
+        let mut ids: Vec<Uuid> = may.iter().map(|n| some[*n as usize].2).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let all = known(db, &ids).await?;
+        let (billed, done) = behind(db, &all).await?;
+        let all: HashMap<Uuid, &Known> = all.iter().map(|k| (k.membership_id, k)).collect();
+        let from_day = harbor_from(db, &ids).await?;
+        for n in may {
+            let (club, month, id) = some[n as usize];
+            let Some(k) = all.get(&id) else { continue };
+            let billed = billed.get(&id).map(Vec::as_slice).unwrap_or_default();
+            let mut found = Vec::new();
+            of(k, club, days(month), Since::LastBilled, billed, from_day.get(&id).copied(), &done, &HashMap::new(), &mut found);
+            out[at * 500 + n as usize] = found.iter().any(|o| o.amount() != 0);
         }
     }
     Ok(out)

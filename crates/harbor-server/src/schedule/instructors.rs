@@ -18,6 +18,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
+use crate::documents::{PICTURES, download, kind_of};
 use crate::error::{Error, Problem, Result};
 
 const MAX_PHOTO: usize = 1_000_000;
@@ -328,16 +329,6 @@ async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, bo
     change.finish(&app, answer).await
 }
 
-/// What a picture is, by its first bytes. A file's name or label proves nothing.
-fn picture(bytes: &[u8]) -> Option<&'static str> {
-    match bytes {
-        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
-        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
-        _ => None,
-    }
-}
-
 /// An instructor's photo.
 #[utoipa::path(get, path = "/v1/instructors/{id}/photo", operation_id = "readInstructorPhoto", tag = "Instructors", params(("id" = Uuid, Path)),
     responses((status = 200, content_type = "image/*", body = Vec<u8>), (status = 404, body = Problem)))]
@@ -347,8 +338,7 @@ pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
     let row: Option<(Option<String>,)> = sqlx::query_as("SELECT photo_key FROM bookings.instructor WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
     let key = row.and_then(|r| r.0).ok_or_else(|| Error::not_found("photo"))?;
     let bytes = app.files.get(&key).await?.ok_or_else(|| Error::not_found("photo"))?;
-    let kind = picture(&bytes).ok_or_else(|| Error::not_found("photo"))?;
-    Ok(([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "private, max-age=300")], bytes).into_response())
+    Ok(([(header::CACHE_CONTROL, "private, max-age=300")], download("photo", PICTURES, bytes)?).into_response())
 }
 
 /// Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte.
@@ -356,7 +346,7 @@ pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
     request_body(content = Vec<u8>, content_type = "image/*"), responses((status = 204), (status = 422, body = Problem)))]
 pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, bytes: Bytes) -> Result<StatusCode> {
     caller.need_any(&["schedule.write"])?;
-    if bytes.len() > MAX_PHOTO || picture(&bytes).is_none() {
+    if bytes.len() > MAX_PHOTO || kind_of(&bytes, PICTURES).is_none() {
         return Err(Error::invalid("photo", "Choose a JPEG, PNG or WebP picture of at most one megabyte."));
     }
     may_change(&caller, &one(&mut *app.pool.acquire().await?, id).await?, "instructor")?;
@@ -762,19 +752,22 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
     let who = q.instructor_id.or(own);
     // Somebody else's day is a part of the schedule of their clubs.
     let clubs = if who == own { None } else { caller.clubs("schedule.read")? };
-    let Some(who) = who else {
+    let instructor = match who {
+        Some(who) => Some(one(&mut db, who).await?),
+        None => None,
+    };
+    if let Some(i) = &instructor {
+        seen(i, &clubs)?;
+    }
+    // Without a club there is no clock to go by, and nothing to teach.
+    let (Some(who), Some(club)) = (who, instructor.as_ref().and_then(|i| i.club_ids.first().copied())) else {
         let date = match q.date {
             Some(date) => date,
             None => crate::db::today(&mut db, None).await?,
         };
-        return Ok(Json(MyDay { instructor: None, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new() }));
+        return Ok(Json(MyDay { instructor, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new() }));
     };
-    let instructor = one(&mut db, who).await?;
-    seen(&instructor, &clubs)?;
-    let zone = match instructor.club_ids.first() {
-        Some(club) => site(&mut db, *club).await?.zone,
-        None => chrono_tz::UTC,
-    };
+    let zone = site(&mut db, club).await?.zone;
     let date = q.date.unwrap_or_else(|| time::today(zone));
     let monday = date - chrono::Days::new(time::weekday(date) as u64 - 1);
     let (from, to) = time::span(zone, monday, monday + chrono::Days::new(6));
@@ -784,7 +777,7 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
     let sessions = week.into_iter().filter(|s| s.on_date == date).collect();
     let mut covers = super::cover::open_for(&mut db, who).await?;
     covers.retain(|c| clubs.as_ref().is_none_or(|at| at.contains(&c.club_id)));
-    Ok(Json(MyDay { instructor: Some(instructor), date, sessions, busy_days, covers }))
+    Ok(Json(MyDay { instructor, date, sessions, busy_days, covers }))
 }
 
 /// A session given to someone without a current qualification, and why.
@@ -815,14 +808,4 @@ pub async fn exceptions(State(app): State<App>, caller: Caller) -> Result<Json<V
     .fetch_all(&app.pool)
     .await?;
     Ok(Json(rows))
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_picture_is_known_by_what_it_holds() {
-        assert_eq!(super::picture(&[0xff, 0xd8, 0xff, 0xe0, 1]), Some("image/jpeg"));
-        assert_eq!(super::picture(b"<svg onload=alert(1)>"), None);
-        assert_eq!(super::picture(b""), None);
-    }
 }

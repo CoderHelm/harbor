@@ -2,7 +2,7 @@
 // address of the AWS console, which only the visitor's own browser opens. test/install.test.mjs reads this file too.
 
 /** What AWS charges in us-east-1, as docs/costs.md works it out. */
-export const PRICE = { unit: 0.12, hours: 730, firewall: 8, secrets: 0.8, alarms: 3.5 };
+export const PRICE = { unit: 0.12, hours: 730, firewall: 8, secrets: 0.8, alarms: 3.8 };
 const VERSION = /^v\d+\.\d+\.\d+$/;
 const HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const ZONE = /^Z[A-Z0-9]{1,31}$/;
@@ -95,7 +95,9 @@ function start(form) {
     off.hidden = Boolean(ready);
     if (ready) link.href = launchLink(a, releases, version); else link.removeAttribute("href");
     at("state").textContent = !looked ? "Looking for the newest release." : !version ? "The newest release could not be found, so this button is off. You can install from a terminal instead." : ready ? `Opens AWS with Harbor ${version}, in ${a.region}.` : "Answer the questions about the address and the name first.";
-    for (const out of document.querySelectorAll("[data-version]")) out.textContent = out.dataset.version.replaceAll("VERSION", version ?? "v1.2.3");
+    // Without a release there is no template to check, and no version to name.
+    at("check").hidden = !version;
+    if (version) for (const out of document.querySelectorAll("[data-version]")) out.textContent = out.dataset.version.replaceAll("VERSION", version);
     at("terminal").textContent = `npx -y github:CoderHelm/harbor --region ${a.region}${bad.stage ? "" : ` --name ${a.stage}`}`;
   }
 

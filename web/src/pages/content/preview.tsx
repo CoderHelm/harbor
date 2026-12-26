@@ -4,7 +4,7 @@ import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { date, every, local, many, money } from "../../format";
 import { Choose, DateField, Facts, Failed, Loading, PersonField, type Someone, Sum, TextButton } from "../../ui";
-import { type Block, type Field, image, type Item, type Kind, same, type Values } from "./data";
+import { type Block, image, type Item, type Kind, same, type Values } from "./data";
 import { Rich } from "./rich";
 import { sent } from "./saving";
 
@@ -76,21 +76,17 @@ function Shown(look: Look) {
       {!["price", "offer"].includes(kind.code) && <><h3>{s ? `What it says on ${s.title}` : seen.title || kind.name}</h3><Told facts={seen.facts} /></>}
     </>;
   }
-  if (kind.code === "message") return <Message look={look} />;
-  if (kind.code === "form") return <Form look={look} />;
   if (kind.code === "club_details") return <ClubPage look={look} />;
   const body = kind.fields.find((f) => f.type === "rich");
   if (body) {
     const blocks = values[body.name] as Block[] | undefined;
-    const fill = body.fill?.length ? (t: string) => filled(t, seen.fill, body) : undefined;
     return (
-      <div className={kind.public ? "site" : "site paper"}>
+      <div className="site">
         {text("image") && <img className="top-image" src={image(text("image")!, 1600)} alt="" />}
         <div className="article">
           <h2>{text(kind.title_from) || <span className="quiet">Title</span>}</h2>
-          {kind.public && text("summary") && <p className="opening">{text("summary")}</p>}
-          {blocks?.length ? <Rich blocks={blocks} fill={fill} /> : <p className="quiet">Nothing written yet.</p>}
-          {kind.code === "document" && <p className="signature"><span>{seen.fill.signer_name ?? "Signature"}</span><span>{date(seen.on)}</span></p>}
+          {text("summary") && <p className="opening">{text("summary")}</p>}
+          {blocks?.length ? <Rich blocks={blocks} /> : <p className="quiet">Nothing written yet.</p>}
         </div>
       </div>
     );
@@ -99,16 +95,6 @@ function Shown(look: Look) {
 }
 
 const Told = ({ facts }: { facts: Schemas["ContentFact"][] }) => facts.length ? <Facts rows={facts.map((f) => [f.label, local(f.value)])} /> : <p className="quiet">Nothing filled in yet.</p>;
-
-/** Words in braces as they turn out for this person, or by their name when nobody was chosen. */
-function filled(text: string, fill: Record<string, string>, field: Field): ReactNode {
-  return text.split(/(\{\w+\})/).map((part, n) => {
-    const word = /^\{(\w+)\}$/.exec(part)?.[1];
-    if (!word) return part;
-    const known = fill[word];
-    return known ? <b key={n} className="put-in">{local(known)}</b> : <b key={n} className="put-in quiet">{field.fill?.find((f) => f.value === word)?.label ?? word}</b>;
-  });
-}
 
 function Amount({ sold }: { sold: Sold }) {
   const p = sold.then, cadence = every[String(sold.values.billing_cadence ?? "")];
@@ -172,37 +158,6 @@ function Included({ sold }: { sold?: Sold | null }) {
       {sold.allows.length > 0 && <section><h3>What it allows</h3><ul className="allowed">{sold.allows.map((a) => <li key={a.id}>{a.title}</li>)}</ul></section>}
       {sold.rules.map((r) => <section key={r.id}><h3>{r.title}</h3><Told facts={r.facts} /></section>)}
     </>
-  );
-}
-
-function Message({ look: { seen, values, kind } }: { look: Look }) {
-  const subject = kind.fields.find((f) => f.name === "subject")!, body = kind.fields.find((f) => f.name === "body")!;
-  return (
-    <div className="site mail">
-      <p className="quiet">{seen.fill.club_name}<br />To {seen.fill.member_name ?? "a member"}</p>
-      <h2>{values.subject ? filled(String(values.subject), seen.fill, subject) : <span className="quiet">Subject</span>}</h2>
-      <div className="article"><Rich blocks={values.body as Block[] | undefined} fill={(t) => filled(t, seen.fill, body)} /></div>
-    </div>
-  );
-}
-
-function Form({ look: { values } }: { look: Look }) {
-  const questions = (values.questions as Values[] | undefined) ?? [];
-  return (
-    <div className="site paper">
-      <div className="article">
-        <h2>{String(values.name ?? "")}</h2>
-        {values.intro ? <p className="opening">{String(values.intro)}</p> : null}
-        <ol className="questions">
-          {questions.map((q, n) => (
-            <li key={n}>
-              <b>{String(q.question ?? "Question")}</b>{q.must !== true && <span className="quiet"> optional</span>}
-              {q.answer === "yes_no" || q.answer === "one_of" ? <span className="answers">{(q.answer === "yes_no" ? ["Yes", "No"] : (q.choices as string[] | undefined) ?? []).map((c) => <span key={c}><i aria-hidden="true" />{c}</span>)}</span> : <span className={q.answer === "long" ? "blank tall" : "blank"} aria-hidden="true" />}
-            </li>
-          ))}
-        </ol>
-      </div>
-    </div>
   );
 }
 

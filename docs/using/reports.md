@@ -1,7 +1,7 @@
 ---
 description: Read memberships, attendance and coaches' hours over several weeks, and open what is behind each number.
 order: 6
-who: Roles that can see memberships, the schedule, or change the schedule
+who: Any role that can see reports, such as Club manager or Finance
 also: reports statistics analytics growth churn retention fill rate no-shows payroll hours chart
 ---
 
@@ -15,7 +15,7 @@ With these steps you compare several weeks with the ones before, and see the peo
 4. Choose what to compare with: the weeks just before, or the same weeks last year.
 5. Press a row to see what it is made of. **All together** opens the whole.
 
-![Attendance by class, with a line over four weeks and a row for each class](../images/attendance-light.webp)
+![Attendance by class, with a line over four weeks and a row for each class](../images/attendance-wide-light.webp)
 
 Only days that can be compared count in a change. If a club was not open in both spans, the page says how many clubs were.
 
@@ -42,7 +42,7 @@ Rooms and coaches are read class by class. With many clubs that covers fewer wee
 
 ## Coaches' hours
 
-It counts classes, courses and appointments that were held and are over, with cover and pay. The pay is the one in **Calendar**, **Coaches**, **Hours and pay**, at the rate of each day. Classes without a rate are counted beside it and are not in the pay.
+Whoever changes the schedule sees this report too. It counts classes, courses and appointments that were held and are over, with cover and pay. The pay is the one in **Calendar**, **Coaches**, **Hours and pay**, at the rate of each day. Classes without a rate are counted beside it and are not in the pay.
 
 ## When a report is still being added up
 

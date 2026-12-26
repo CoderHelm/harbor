@@ -9,14 +9,14 @@ also: join buy signup new membership start plan contract
 
 The membership starts on the day you choose, and you see the first payment before you confirm the sale.
 
-1. Open the person and choose **More**, **Sell a membership**. Or press **Sell a membership** on **Members**, and find or add the person there.
+1. Open the person and press **Sell a membership**, or **Renew** if they had one before. If they have one now, press the three dots at the top, then **Sell a membership**. Or press **Sell a membership** on **Members**, and find or add the person there.
 2. Choose the club and the plan. Under each plan is how many people it covers and for how long they agree to stay.
 3. Choose the first day, and who pays.
 4. If the plan covers more than one person, add the others.
 5. Write why they join, such as a visit or a friend.
 6. Read **What it costs**, and press **Start the membership**.
 
-![Selling a membership: the member, the club and the plans with their prices](../images/sell-light.webp)
+![Selling a membership: the member, the club and the plans with their prices](../images/sell-wide-light.webp)
 
 What is owed goes on the next bill. Harbor takes no payment at this step.
 

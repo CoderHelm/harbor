@@ -12,7 +12,7 @@ pub struct Number {
     pub name: &'static str,
     /// What is counted, in one or two sentences to show beside the number.
     pub about: &'static str,
-    /// The permission it takes, at every club it counts.
+    /// The permission it takes beside `reports.read`, at every club it counts.
     pub needs: &'static str,
     /// What comes with it.
     pub also: &'static [Also],

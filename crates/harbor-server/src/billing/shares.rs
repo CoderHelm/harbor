@@ -615,11 +615,11 @@ async fn view(db: &mut PgConnection, membership: Uuid, here: Uuid) -> Result<Mem
 #[utoipa::path(get, path = "/v1/memberships/{id}/shares", operation_id = "readShares", tag = "Billing", params(("id" = Uuid, Path)),
     responses((status = 200, body = MembershipShares), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<MembershipShares>> {
-    caller.need_any(&["billing.read"])?;
+    caller.need_any(&["accounts.read"])?;
     let mut db = app.pool.acquire().await?;
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM memberships.membership WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
     let club = club.ok_or_else(|| Error::not_found("membership"))?;
-    caller.need_of("billing.read", club, "membership")?;
+    caller.need_of("accounts.read", club, "membership")?;
     Ok(Json(view(&mut db, id, club).await?))
 }
 

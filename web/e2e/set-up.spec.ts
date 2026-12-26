@@ -4,7 +4,7 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 import { harbor } from "./sign-in";
 
 /** `harbor serve` with an empty database of its own, beside the one the other tests use. */
-const base = process.env.HARBOR_NEW_URL ?? "http://127.0.0.1:4637";
+const base = process.env.HARBOR_NEW_URL ?? "http://127.0.0.1:4647";
 const env = { ...process.env, DATABASE_URL: process.env.HARBOR_NEW_DATABASE ?? process.env.DATABASE_URL };
 const trouble: string[] = [];
 let ada: Page, ben: Page;
@@ -74,11 +74,11 @@ async function hours(name: string, club: string) {
 test("the first page is the guide, with the first step that is not done open", async () => {
   await expect(ada.getByRole("heading", { level: 1, name: "Welcome to Harbor" })).toBeVisible();
   // Outside AWS there is no address, no alarm and no backup to look at.
-  await expect(ada.locator(".guide h2")).toHaveText(["Your people", "Your club"]);
-  await expect(ada.locator(".guide li")).toHaveCount(7);
+  await expect(ada.locator(".guide h2")).toHaveText(["Your people", "Your club", "Your front desk"]);
+  await expect(ada.locator(".guide li")).toHaveCount(11);
   await expect(row("A second administrator")).toHaveAttribute("aria-expanded", "true");
   await works("first-day");
-  await ada.getByRole("link", { name: "7 steps left" }).click();
+  await ada.getByRole("link", { name: "11 steps left" }).click();
   await expect(ada.getByRole("heading", { level: 1, name: "Set up Harbor" })).toBeVisible();
   await works("step");
 });
@@ -97,9 +97,9 @@ test("a second administrator is invited, and counts once they were in", async ({
   ben = await into(browser, "ben@example.com", "Ben Hart");
   // Nobody presses anything: the open page finds it by itself.
   await expect(inside()).toContainText("Ada Moss and Ben Hart have signed in as administrators.", { timeout: 20_000 });
-  await expect(ada.getByRole("link", { name: "6 steps left" })).toBeVisible();
+  await expect(ada.getByRole("link", { name: "10 steps left" })).toBeVisible();
   // It is written down for every other page as well, long before the hourly work.
-  expect(await ada.evaluate(async () => (await (await fetch("/v1/session")).json()).setup)).toEqual({ left: 6, finished: false });
+  expect(await ada.evaluate(async () => (await (await fetch("/v1/session")).json()).setup)).toEqual({ left: 10, finished: false });
   await ada.getByRole("button", { name: "Go on: Staff sign-in" }).click();
   await expect(row("Staff sign-in")).toHaveAttribute("aria-expanded", "true");
   await expect(ada.getByRole("region", { name: "Set up Harbor" })).toHaveCount(0);
@@ -189,6 +189,39 @@ test("the demo provider is connected, and a membership is sold and paid", async 
   await expect.poll(async () => (await ask<{ steps: { code: string; state: string }[] }>(ada, "GET", "/v1/setup")).steps.find((s) => s.code === "test_payment")!.state).toBe("done");
   await ada.goto("/set-up");
   await expect(row("A test payment")).toContainText("Done");
+});
+
+test("the front desk gets a place, ways to pay, a waiver and messages", async () => {
+  await opens("Desks and doors", "No desk or door yet: Tidewater North.");
+  await ada.getByRole("link", { name: "Add a desk or a door" }).click();
+  await ada.getByRole("button", { name: "Add a desk or a door" }).click();
+  await ada.getByRole("dialog").getByLabel("Name").fill("Front desk");
+  await ada.getByRole("dialog").getByRole("button", { name: "Add", exact: true }).click();
+  await expect(ada.getByRole("dialog")).toHaveCount(0);
+  await opens("Ways to pay", "Nothing can be paid at the desk yet: Tidewater North.");
+  await ada.getByRole("link", { name: "Choose ways to pay" }).click();
+  await ada.getByRole("button", { name: /^Switch on/ }).first().click();
+  await expect(ada.getByRole("button", { name: /^Switch off/ })).toHaveCount(1);
+
+  await opens("Waivers and contracts", "There is nothing to sign yet.");
+  await ada.getByRole("link", { name: "Write a text" }).click();
+  await expect(ada.getByRole("button", { name: "Write a text" })).toBeVisible();
+  const { id } = await ask<{ id: string }>(ada, "POST", "/v1/document-templates", { name: "Waiver", kind: "waiver", title: "Waiver", body: "At your own risk." });
+  await ask(ada, "POST", `/v1/document-templates/${id}/publish`, {}, 1);
+  await opens("Waivers and contracts", "Nobody has to sign anything yet.");
+  await ada.getByRole("link", { name: "Choose who signs" }).click();
+  await expect(ada.getByRole("button", { name: "Require a signature" })).toBeVisible();
+  await ask(ada, "POST", "/v1/document-requirements", { template_id: id });
+
+  await opens("Messages to members", "No messages to members yet: Tidewater North.");
+  await works("front-desk");
+  await ada.getByRole("link", { name: "Set up messages" }).click();
+  await expect(ada.getByRole("heading", { name: "Ways to send" })).toBeVisible();
+  const [club] = await ask<{ id: string }[]>(ada, "GET", "/v1/clubs");
+  const rule = await ask<object>(ada, "GET", `/v1/message-rules?club_id=${club!.id}`);
+  await ask(ada, "PUT", "/v1/message-rules", { ...rule, postal: "1 Harbor Road", sends_from: new Date().toISOString() });
+  await ada.goto("/set-up");
+  for (const name of ["Desks and doors", "Ways to pay", "Waivers and contracts", "Messages to members"]) await expect(row(name)).toContainText("Done");
 });
 
 test("when the rest is left for later the first page is about the club, and the guide stays in Settings", async () => {

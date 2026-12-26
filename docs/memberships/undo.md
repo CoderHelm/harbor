@@ -13,7 +13,7 @@ A planned change takes effect by itself on its day. Until then you can undo it, 
 
 **For everybody:** open **Members**, **Scheduled changes**. It lists what is planned by day, with who planned it and why. Choose a kind at the top to see only freezes, or only price changes.
 
-![Scheduled changes: two freezes and two changes of plan, each with its day](../images/coming-light.webp)
+![Scheduled changes: two freezes and two changes of plan, each with its day](../images/coming-wide-light.webp)
 
 If a line says **Will not happen**, something changed since it was planned. The reason stands beside it.
 

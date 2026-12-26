@@ -6,23 +6,11 @@ mod common;
 
 use std::sync::Arc;
 
-use common::provider::{CLIENT, Provider, SECRET};
+use common::provider::{CLIENT, HOME, Provider, SECRET, trip, with_passwords};
 use common::{Browser, Client, Reply, app};
 use harbor::app::App;
-use harbor::directory::{Accounts, Directory, Keep, Kept};
-use harbor::signin::{Install, PasswordPage};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-
-const HOME: &str = "https://harbor.example.com";
-
-/// Goes to the sign-in page and comes back.
-async fn trip(b: &Browser, p: &Provider, purpose: &str, way: Option<&str>) -> Reply {
-    let begun = b.post("/v1/session/begin", json!({ "purpose": purpose, "way": way, "address": HOME })).await;
-    assert_eq!(begun.status, 200, "{}", begun.body);
-    let (state, code) = p.visit(begun.body["url"].as_str().unwrap());
-    b.post("/v1/session/return", json!({ "state": state, "code": code })).await
-}
 
 async fn role(app: &App, name: &str) -> String {
     sqlx::query_scalar::<_, uuid::Uuid>("SELECT id FROM platform.role WHERE name = $1").bind(name).fetch_one(&app.pool).await.unwrap().to_string()
@@ -439,16 +427,30 @@ async fn another_site_cannot_do_anything_with_a_session(pool: PgPool) {
     let cookie = format!("harbor={}", admin.token());
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut asked = 0;
-    // These are opened with the secret of a link, and never look at who is signed in.
-    let by_secret = ["/v1/method-links/read", "/v1/method-links/open", "/v1/method-links/back"];
-    for (path, methods) in spec["paths"].as_object().unwrap().iter().filter(|p| !by_secret.contains(&p.0.as_str())) {
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        // How an app trades its own codes. It takes no session.
+        if path.starts_with("/v1/oauth/") {
+            continue;
+        }
+        // Whoever has a link to sign or to pay with, a code to stop news or the key of a machine needs no session, so one adds nothing.
+        let no_session = ["/v1/machine/", "/v1/sign/", "/v1/unsubscribe/", "/v1/method-links/"].iter().any(|p| path.starts_with(p))
+            || path == "/v1/sign"
+            || path.ends_with("/word");
+        // A member's own routes do not look at a session at all.
+        let refused = if path == "/v1/me" || path.starts_with("/v1/me/") { 401 } else { 403 };
         let path = path.replace("{id}", &id).replace("{rule}", &id);
         for method in methods.as_object().unwrap().keys().filter(|m| *m != "get") {
-            let r = Client::new(&app)
-                .with("cookie", &cookie)
-                .send(&method.to_uppercase(), &path, Some(json!({ "token": "x", "state": "x", "purpose": "sign_in", "address": HOME })))
-                .await;
-            assert_eq!(r.status, 403, "{method} {path}");
+            let ask = async |c: Client| {
+                c.send(&method.to_uppercase(), &path, Some(json!({ "token": "x", "state": "x", "purpose": "sign_in", "address": HOME }))).await
+            };
+            let r = ask(Client::new(&app).with("cookie", &cookie)).await;
+            if no_session {
+                let without = ask(Client::new(&app)).await;
+                assert_eq!((r.status, &r.body), (without.status, &without.body), "{method} {path} looks at a session");
+                assert!(r.status.is_client_error(), "{method} {path}: {}", r.status);
+            } else {
+                assert_eq!(r.status, refused, "{method} {path}");
+            }
             asked += 1;
         }
     }
@@ -471,31 +473,6 @@ async fn proof_of_a_second_step_is_insisted_on(pool: PgPool) {
     assert_eq!(trip(&Browser::new(&app), &p, "sign_in", Some(&id)).await.status, 403);
     p.person(json!({}));
     assert_eq!(trip(&Browser::new(&app), &p, "sign_in", Some(&id)).await.status, 200);
-}
-
-/// The same install as on AWS, where people have password accounts and links do not work.
-fn with_passwords(mut app: App, p: &Provider) -> App {
-    let page = PasswordPage {
-        authorize_url: format!("{}/authorize", p.issuer),
-        sign_out_url: format!("{HOME}/out"),
-        add_passkey_url: format!("{HOME}/passkey"),
-        client_id: CLIENT.into(),
-    };
-    let harbor::files::Files::Folder(folder) = &app.files else { panic!() };
-    let kept = Kept {
-        kind: "password".into(),
-        issuer: p.issuer.clone(),
-        client_id: CLIENT.into(),
-        authorize_url: page.authorize_url.clone(),
-        token_url: format!("{}/token", p.issuer),
-        keys_url: format!("{}/keys", p.issuer),
-        person_url: None,
-        in_form: false,
-        secret: Some(SECRET.into()),
-    };
-    app.directory = Some(Arc::new(Directory::new(Keep::Folder(folder.join("secrets")), Accounts::None, Some(kept), true).unwrap()));
-    app.sign_in = Arc::new(Install { password: Some(page), links: false, first_admin: Some("Grace@Tidewater.example.com".into()) });
-    app
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
