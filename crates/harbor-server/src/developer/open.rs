@@ -2,7 +2,6 @@
 //! Behind that, whether members can sign in is off until somebody switches it on, and until then their routes answer
 //! like an address Harbor does not have.
 
-use axum::Extension;
 use axum::extract::{Request, State};
 use axum::http::Uri;
 use axum::middleware::Next;
@@ -10,9 +9,9 @@ use axum::response::{IntoResponse, Response};
 use sqlx::PgPool;
 use utoipa::openapi::OpenApi;
 
-use super::{door, parts};
+use super::door;
 use crate::app::App;
-use crate::error::{Error, Result};
+use crate::error::Result;
 
 const CLOSED: &[&str] = &["/v1/me", "/v1/oauth", "/v1/public", "/v1/apps", "/v1/member-sign-in", "/elements", "/.well-known/oauth-authorization-server"];
 
@@ -51,15 +50,18 @@ pub async fn is_on(pool: &PgPool) -> Result<bool> {
 }
 
 /// Lets nobody to the routes of members before somebody has switched them on.
-pub async fn once_switched_on(State(app): State<App>, parts: Option<Extension<parts::Shared>>, request: Request, next: Next) -> Response {
-    let path = request.uri().path();
-    if !is_for_members(path) {
-        return next.run(request).await;
+pub async fn once_switched_on(State(app): State<App>, mut request: Request, next: Next) -> Response {
+    if is_for_members(request.uri().path()) {
+        match is_on(&app.pool).await {
+            Ok(true) => {}
+            Ok(false) => *request.uri_mut() = nobodys(request.uri()),
+            Err(e) => return e.into_response(),
+        }
     }
-    match is_on(&app.pool).await {
-        Ok(true) => next.run(request).await,
-        Ok(false) if path.starts_with("/v1/") => Error::not_found("page").into_response(),
-        Ok(false) => crate::web::page(parts, request.uri().clone()).await,
-        Err(e) => e.into_response(),
-    }
+    next.run(request).await
+}
+
+/// An address of the same kind that Harbor does not have.
+fn nobodys(uri: &Uri) -> Uri {
+    Uri::from_static(if uri.path().starts_with("/v1/") { "/v1/nothing-here" } else { "/.well-known/nothing-here" })
 }

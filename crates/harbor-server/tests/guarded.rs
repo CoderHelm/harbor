@@ -282,7 +282,8 @@ async fn a_link_is_over_when_its_signer_turns_out_to_be_a_child(pool: PgPool) {
     let una = person(&p.app.pool, p.club, "Una", "1990-01-01").await;
     sqlx::query("UPDATE people.person SET birth_date = NULL WHERE id = $1").bind(una).execute(&p.app.pool).await.unwrap();
     let path = format!("/v1/people/{una}/adult");
-    let say = async |adult: bool| p.staff.send("PUT", &path, Some(json!({ "adult": adult, "how": "Saw an identity card" }))).await.status.as_u16();
+    let desk = p.signed_in().await;
+    let say = async |adult: bool| desk.staff.send("PUT", &path, Some(json!({ "adult": adult, "how": "Saw an identity card" }))).await.status.as_u16();
     assert_eq!(say(true).await, 200);
     let phone = opened(&p, una).await;
     assert_eq!(phone.get("/v1/sign").await.status, 200);
@@ -445,7 +446,7 @@ async fn twice(p: &Place) -> Uuid {
 async fn made_one(p: &Place, other: Uuid) {
     let both = p.staff.get(&format!("/v1/people/{}/merge/{other}", p.ada)).await.body;
     let body = json!({ "other_id": other, "other_version": both["other"]["version"], "reason": "Same card and address" });
-    let done = p.if_match(both["keep"]["version"].as_i64().unwrap() as i32, "POST", &format!("/v1/people/{}/merge", p.ada), body).await;
+    let done = p.signed_in().await.if_match(both["keep"]["version"].as_i64().unwrap() as i32, "POST", &format!("/v1/people/{}/merge", p.ada), body).await;
     assert_eq!(done.status, 200, "{}", done.body);
 }
 
@@ -616,7 +617,7 @@ async fn papers_that_are_being_deleted_stop_a_merge(pool: PgPool) {
         assert!(both["stops"][0]["text"].as_str().unwrap().contains("are being deleted"), "{both}");
         let body = json!({ "other_id": other, "other_version": both["other"]["version"], "reason": "Same card" });
         let version = both["keep"]["version"].as_i64().unwrap() as i32;
-        let refused = p.if_match(version, "POST", &format!("/v1/people/{}/merge", p.ada), body).await;
+        let refused = p.signed_in().await.if_match(version, "POST", &format!("/v1/people/{}/merge", p.ada), body).await;
         assert_eq!(refused.status, 409, "{}", refused.body);
         assert!(refused.body["detail"].as_str().unwrap().contains("are being deleted"), "{}", refused.body);
         sqlx::query("DELETE FROM documents.forget_request").execute(db).await.unwrap();

@@ -574,6 +574,8 @@ async fn a_guardian_signs_from_the_first_day_at_the_club_to_the_last(pool: PgPoo
                 .execute(&p.app.pool)
                 .await
                 .unwrap();
+            // Other days are for somebody at the club to confirm.
+            sqlx::query("UPDATE people.relationship SET confirmed = true").execute(&p.app.pool).await.unwrap();
             let r = ask(&p, p.leo).await;
             assert_eq!(r.status.as_u16(), if may { 201 } else { 409 }, "{zone} from {from} to {to}: {}", r.body);
         }

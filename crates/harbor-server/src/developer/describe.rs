@@ -241,6 +241,8 @@ fn render(spec: &Value) -> HashMap<String, String> {
     }
     groups[TAGS.len()..].sort_by(|a, b| a.0.cmp(&b.0));
     let office = groups.split_off(TAGS.len());
+    // What this server does not answer has no heading either.
+    groups.retain(|g| !g.1.is_empty());
     let mut first = format!("<section id=\"start\"><h2>Start here</h2><p>{}</p></section>", prose(text(&spec["info"], "description")));
     for group in &groups {
         section(&mut first, spec, group);
