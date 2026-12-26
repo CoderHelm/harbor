@@ -27,6 +27,11 @@ pub struct Post<'a> {
     pub actor: &'a Value,
 }
 
+/// The kinds of posting that can leave a payer with less to pay. A page they have open is closed after each of these, which
+/// tests/pay_links.rs goes through.
+pub const LESS_TO_PAY: &[&str] =
+    &["correction", "credit_given", "credit_note", "desk_return", "gift_card", "payment", "refund_forgiven", "refund_returned", "there_after_all", "write_off"];
+
 /// Posts lines of (ledger account, payer, amount), with debits above zero and credits below.
 /// The database refuses lines that do not balance, and a second posting for the same thing.
 pub async fn post(tx: &mut PgConnection, p: Post<'_>, lines: &[(&str, Option<Uuid>, i64)]) -> Result<()> {
@@ -34,6 +39,11 @@ pub async fn post(tx: &mut PgConnection, p: Post<'_>, lines: &[(&str, Option<Uui
     if lines.is_empty() {
         return Ok(());
     }
+    debug_assert!(
+        LESS_TO_PAY.contains(&p.kind) || lines.iter().all(|l| l.1.is_none() || lines.iter().filter(|o| o.1 == l.1).map(|o| o.2).sum::<i64>() >= 0),
+        "{} leaves a payer with less to pay, and is not in the list of those",
+        p.kind
+    );
     let txn = Uuid::now_v7();
     sqlx::query("INSERT INTO billing.ledger_txn (id, club_id, kind, source_id) VALUES ($1, $2, $3, $4)")
         .bind(txn)
