@@ -119,22 +119,24 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
 }
 
 /** The prices of plans in a run that are far above what they cost before. One answer holds for everybody who pays the price. */
-export function PriceQuestions({ run: r }: { run: Schemas["BillingRun"] }) {
-  const can = useCan(r.club_id), zone = useZone(r.club_id);
-  const say = useDo((body: Schemas["AnswerPrice"], key) => ask(api.POST("/v1/billing/runs/{id}/prices", { params: { path: { id: r.id } }, headers: key, body })), (_, body) => toast(body.is_right ? "Confirmed. Harbor bills them by itself." : "Nobody is billed at this price. Correct it, and Harbor bills them by itself."));
-  if (r.kind !== "bill") return null;
-  return r.prices.map((p) => {
-    const price = money(p.price_minor, r.currency), send = (is_right: boolean) => () => { if (!say.isPending) say.mutate({ plan_id: p.plan_id, price_minor: p.price_minor, is_right }); };
-    const who = p.changed_by && `Changed by ${p.changed_by}${p.changed_at && zone ? ` on ${momentIn(p.changed_at, zone)}` : ""}.`;
-    return (
-      <Now key={`${p.plan_id} ${p.price_minor}`} problem title={`${p.plan} ${p.was_minor ? `went from ${money(p.was_minor, r.currency)} to ${price}` : `costs ${price}`} at ${many(p.members, "member")}. ${p.wrong_by ? "The price is wrong." : "Is that right?"}`} action={can("billing.write") && <>{!p.wrong_by && <Button busy={say.isPending} onClick={send(false)}>No</Button>}<Button kind="main" busy={say.isPending} onClick={send(true)}>{p.wrong_by ? "It is right" : "Yes"}</Button></>}>
-        <p>{p.first_day && `From ${date(p.first_day)}. `}{who}</p>
-        <p>{p.wrong_by ? `${p.wrong_by} said so. They are billed once the price is corrected.` : "They are not billed until somebody answers. Everybody else is."}</p>
-        <Wrong error={say.variables?.plan_id === p.plan_id ? say.error : null} />
-        <WhoCan to="answer" needs={["billing.write"]} club={r.club_id} />
-      </Now>
-    );
-  });
+export const PriceQuestions = ({ run: r }: { run: Schemas["BillingRun"] }) => (r.kind === "bill" ? r.prices.map((p) => <PriceQuestion key={`${p.plan_id} ${p.price_minor}`} run={r} price={p} />) : null);
+
+function PriceQuestion({ run: r, price: p }: { run: Schemas["BillingRun"]; price: Schemas["PriceQuestion"] }) {
+  const can = useCan(r.club_id), zone = useZone(r.club_id), price = money(p.price_minor, r.currency);
+  const say = useDo(
+    (is_right: boolean, key) => ask(api.POST("/v1/billing/runs/{id}/prices", { params: { path: { id: r.id } }, headers: key, body: { plan_id: p.plan_id, price_minor: p.price_minor, is_right } })),
+    (now) => toast(now.prices.some((x) => x.plan_id === p.plan_id && x.price_minor === p.price_minor) ? "Nobody is billed at this price. Correct it, and Harbor bills them by itself." : "Confirmed. Harbor bills them by itself."),
+  );
+  const send = (is_right: boolean) => () => { if (!say.isPending) say.mutate(is_right); };
+  const title = `${p.plan} ${p.was_minor ? `went from ${money(p.was_minor, r.currency)} to ${price}` : `costs ${price}`} at ${many(p.members, "member")}. ${p.wrong_by ? "The price is wrong." : "Is that right?"}`;
+  return (
+    <Now problem title={title} action={can("billing.write") && <>{!p.wrong_by && <Button busy={say.isPending} onClick={send(false)}>No</Button>}<Button kind="main" busy={say.isPending} onClick={send(true)}>{p.wrong_by ? "It is right" : "Yes"}</Button></>}>
+      <p>{p.first_day && `From ${date(p.first_day)}. `}{p.changed_by && `Changed by ${p.changed_by}${p.changed_at && zone ? ` on ${momentIn(p.changed_at, zone)}` : ""}.`}</p>
+      <p>{p.wrong_by ? `${p.wrong_by} said so. They are billed once the price is corrected.` : "They are not billed until somebody answers. Everybody else is."}</p>
+      <Wrong error={say.error} />
+      <WhoCan to="answer" needs={["billing.write"]} club={r.club_id} />
+    </Now>
+  );
 }
 
 /** The same questions for a run that is only known by its id. */

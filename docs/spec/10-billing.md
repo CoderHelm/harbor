@@ -132,7 +132,7 @@ A new price of a plan is one question for everybody who pays it: "Gold went from
 A person with `billing.write` who signed in within the last ten minutes answers, and the answer stands in **Activity**.
 
 - **Yes:** the same run goes on and bills them. The answer holds for that price from then on, and a new price is asked about again.
-- **No:** nobody is billed at that price. They stay listed until the price is corrected, and Harbor bills them the next day.
+- **No:** nobody is billed at that price. They stay listed until the price is corrected, and Harbor bills them the next day. A price that is on no bill yet can be undone on the page of the member, also after its first day. When it is only changed from a later day on, the days before are asked about at the member.
 
 A key cannot answer. A yes to a price is no yes to the total of the month, which has its own limit.
 

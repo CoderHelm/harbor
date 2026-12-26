@@ -548,13 +548,32 @@ async fn after_a_no_nobody_is_billed_until_the_price_is_corrected(pool: PgPool) 
     let held = w.get(&format!("/v1/billing/runs/{}/items?state=held", run["id"].as_str().unwrap())).await;
     assert!(held["count"] == 2 && held["items"][0]["note"].as_str().unwrap().starts_with("A person said that this price is wrong"), "{held}");
 
+    // Both are taken back on the page of the member, after their first day.
+    sqlx::query("UPDATE memberships.membership_change SET made_at = made_at - interval '40 days'").execute(&w.pool).await.unwrap();
+    let undo = async |n: usize| {
+        let sql = "SELECT c.id, m.version FROM memberships.membership_change c JOIN memberships.membership m ON m.id = c.membership_id WHERE m.id = $1 AND c.kind = 'price'";
+        let (id, version): (Uuid, i32) = sqlx::query_as(sql).bind(membership(&w, n).await).fetch_one(&w.pool).await.unwrap();
+        send(&w.desk, "POST", &format!("/v1/membership-changes/{id}/undo"), json!({}), Some(version.into())).await
+    };
     for n in 0..2 {
-        new_price_of(&w, n, PRICE).await;
+        let r = undo(n).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     }
     a_day_later(&w).await;
     work(&w).await;
     assert_eq!(w.provider_took().await, PRICE * 6);
     w.sound().await;
+
+    // Once it is on a bill it stays, and a new price is a change of its own.
+    let next = month().0 + Months::new(1);
+    let plan_id =
+        sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE id = $1").bind(membership(&w, 3).await).fetch_one(&w.pool).await.unwrap();
+    change(&w, 3, month().0, What::Price { plan_id, amount_minor: PRICE + 100, reason: "list_price".into(), note: None, approved_by: None, until: None }).await;
+    sqlx::query("UPDATE memberships.membership_change SET made_at = made_at - interval '40 days' WHERE state <> 'undone'").execute(&w.pool).await.unwrap();
+    let billed: Option<NaiveDate> =
+        sqlx::query_scalar("SELECT billed_through FROM memberships.membership WHERE id = $1").bind(membership(&w, 3).await).fetch_one(&w.pool).await.unwrap();
+    assert_eq!(billed, next.pred_opt());
+    assert_eq!(undo(3).await.status, StatusCode::CONFLICT);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -580,9 +599,26 @@ async fn a_price_that_is_answered_before_the_hour_holds_nobody_up(pool: PgPool) 
     assert!(run["state"] == "ready" && run["prices"] == json!([]) && run["stopped"].as_str().unwrap().contains("900 percent"), "{run}");
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_at_a_wrong_price_are_asked_about_also_when_it_was_corrected_after_them(pool: PgPool) {
+    let w = world(app(pool), &["good"; 6]).await;
+    on_and_due(&w).await;
+    new_price(&w, PRICE * 10).await;
+    let plan_id =
+        sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE id = $1").bind(membership(&w, 0).await).fetch_one(&w.pool).await.unwrap();
+    let what = What::Price { plan_id, amount_minor: PRICE, reason: "list_price".into(), note: None, approved_by: None, until: None };
+    change(&w, 0, month().0 + Duration::days(9), what).await;
+    work(&w).await;
+    assert_eq!(w.provider_took().await, PRICE * 5);
+    let item = aside(&w, &run_of(&w).await).await;
+    let price = &item["raised"][0];
+    assert_eq!((price["price_minor"].as_i64(), price["from"].as_str()), (Some(PRICE * 10), Some(month().0.to_string().as_str())), "{item}");
+}
+
 /// Puts some payers on a plan of their own, at a price they were billed at before.
 async fn gold(w: &World, who: std::ops::Range<usize>, minor: i64) {
     let plan = Uuid::now_v7();
+    sqlx::query("INSERT INTO catalog.item (id, kind) VALUES ($1, 'plan')").bind(plan).execute(&w.pool).await.unwrap();
     sqlx::query("INSERT INTO catalog.plan SELECT (jsonb_populate_record(NULL::catalog.plan, to_jsonb(p) || jsonb_build_object('id', $1, 'name', 'Gold'))).* FROM catalog.plan p WHERE id = (SELECT plan_id FROM memberships.membership WHERE id = $2)")
         .bind(plan)
         .bind(membership(w, 0).await)
@@ -764,6 +800,10 @@ async fn backup(w: &mut World) -> World {
     let copy = format!("by_copy_{}", Uuid::now_v7().simple());
     program(&w.app).await.pool.close().await;
     w.pool.close().await;
+    // Nothing runs any more, and a connection of the test itself may still be there.
+    let mut other: PgConnection = options.clone().database("postgres").connect().await.unwrap();
+    sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1").bind(&name).execute(&mut other).await.unwrap();
+    other.close().await.unwrap();
     let mut server: PgConnection = options.clone().database("postgres").connect().await.unwrap();
     let mut done = Err(sqlx::Error::PoolClosed);
     for _ in 0..50 {
@@ -817,6 +857,8 @@ async fn a_copy_from_before_a_person_started_the_run_does_not_bill_the_month_aga
     assert!(runs::bill(&program(&w.app).await, run, None).await.unwrap());
     all_once(&w).await;
 
+    // Whoever worked it out is not looking at it any more.
+    sqlx::query("UPDATE billing.run SET created_at = created_at - interval '2 days'").execute(&copy.pool).await.unwrap();
     due(&copy, Duration::minutes(1)).await;
     stands_still(&copy, PRICE * 2).await;
     nobody_billed(&copy).await;
@@ -1045,7 +1087,7 @@ async fn a_wrong_price_in_the_list_is_no_measure_for_itself(pool: PgPool) {
     let item = Uuid::now_v7();
     sqlx::query("INSERT INTO catalog.item (id, kind) VALUES ($1, 'price')").bind(item).execute(&w.pool).await.unwrap();
     sqlx::query(
-        "INSERT INTO catalog.version (id, item_id, number, title, body, clubs, starts_on, origin, written_by, published_by) VALUES ($1, $2, 1, 'Gold', $3, '{}', '2020-01-01', 'harbor', '[]', '{}')",
+        "INSERT INTO catalog.version (id, item_id, number, title, body, clubs, starts_on, origin, written_by, published_by) VALUES ($1, $2, 1, 'Gold', $3, '{}', '2020-01-01', 'import', '[]', '{}')",
     )
     .bind(Uuid::now_v7())
     .bind(item)

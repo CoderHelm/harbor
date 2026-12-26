@@ -116,8 +116,9 @@ fn middle(mut all: Vec<i64>) -> i64 {
 pub(super) async fn raised(db: &mut PgConnection, club: &Club, now: &[Owed], last: NaiveDate) -> Result<Found> {
     let mut prices: HashMap<Uuid, (&Owed, i64)> = HashMap::new();
     for o in now.iter().filter(|o| o.what == For::Plan) {
-        if let Some(l) = o.lines.iter().rev().find(|l| l.item == Item::Membership) {
-            prices.insert(o.membership_id, (o, l.whole_minor));
+        // The highest of the month, since a price that was corrected later still counts for the days before.
+        if let Some(price) = o.lines.iter().filter(|l| l.item == Item::Membership).map(|l| l.whole_minor).max() {
+            prices.insert(o.membership_id, (o, price));
         }
     }
     let paid = last_paid(db, &prices, last).await?;
@@ -159,13 +160,16 @@ pub(super) async fn raised(db: &mut PgConnection, club: &Club, now: &[Owed], las
         .bind(&about)
         .fetch_all(&mut *db)
         .await?;
+    let begins = |o: &Owed, price: i64| o.prices.iter().filter(|p| p.1 == price).map(|p| p.0).max();
+    let days: Vec<NaiveDate> = found.values().map(|f| begins(f.0, f.1).unwrap_or(last)).collect();
     type Who = (Uuid, Option<String>, Option<DateTime<Utc>>, bool);
     let who: Vec<Who> = sqlx::query_as(
-        "SELECT DISTINCT ON (membership_id) membership_id, made_by ->> 'name', made_at, increase_id IS NOT NULL FROM memberships.membership_change
-         WHERE membership_id = ANY($1) AND kind IN ('price', 'change_plan', 'transfer_club') AND state IN ('scheduled', 'done') AND effective_on <= $2 ORDER BY membership_id, number DESC",
+        "SELECT DISTINCT ON (c.membership_id) c.membership_id, c.made_by ->> 'name', c.made_at, c.increase_id IS NOT NULL
+         FROM unnest($1::uuid[], $2::date[]) f(id, day) JOIN memberships.membership_change c ON c.membership_id = f.id
+         WHERE c.kind IN ('price', 'change_plan', 'transfer_club') AND c.state IN ('scheduled', 'done') AND c.effective_on <= f.day ORDER BY c.membership_id, c.effective_on DESC, c.number DESC",
     )
     .bind(&ids)
-    .bind(last)
+    .bind(&days)
     .fetch_all(db)
     .await?;
     let who: HashMap<Uuid, Who> = who.into_iter().map(|w| (w.0, w)).collect();
@@ -187,7 +191,7 @@ pub(super) async fn raised(db: &mut PgConnection, club: &Club, now: &[Owed], las
             price_minor: price,
             was_minor: was,
             plan_minor: cost,
-            from: o.prices.iter().map(|p| p.0).max(),
+            from: begins(o, price),
             whole_plan: with_plan || listed(o.plan_id) == Some(price) || same[&(o.plan_id, price)] > 1,
             changed_by,
             changed_at,

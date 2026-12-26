@@ -9,6 +9,8 @@ also: revert take back mistake planned upcoming scheduled coming changes
 
 A planned change takes effect by itself on its day. Until then you can undo it, and only a line in the history remains.
 
+A new price can also be undone after its day, until it is on a bill. Open the person, then their history, and press **Undo** beside it.
+
 **For one member:** open the person. What is ahead stands with the membership. Press **Undo** beside it.
 
 **For everybody:** open **Members**, **Scheduled changes**. It lists what is planned by day, with who planned it and why. Choose a kind at the top to see only freezes, or only price changes.
