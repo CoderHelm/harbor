@@ -27,6 +27,8 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 | An invoice is issued | `receivable` | `income`, or the account of the line, and `tax` |
 | A card or bank payment is taken | `clearing` | `receivable`, and `credit` for what is paid ahead |
 | Cash or a check is taken | `undeposited` | `receivable`, `credit` |
+| Something is sold at the desk | `undeposited`, or `receivable` when it goes on an account | `desk_sales`, `tax` |
+| A drawer is counted and does not agree | `undeposited`, `drawer_difference` | the same two, by which way it is off |
 | A payout reaches the bank | `bank`, `fees` | `clearing` |
 | Cash and checks are deposited | `bank` | `undeposited` |
 | A refund is given | `receivable`, `credit` | `clearing`, `undeposited` or `bank` |
@@ -37,6 +39,8 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 | A debt is given up | `write_offs` | `receivable` |
 | A credit note takes off what was written off | the account of the line, `tax` | `write_offs` |
 | A payment is disputed | `disputes` | `clearing` |
+
+Cash taken at a desk stays with its drawer. Once the drawer is counted, **Matching** lists it as one sum to bring to the bank, with checks and wires from sales beside it. Cash given back for a payment, also from the billing screens, comes out of the drawer that is open at the desk that took it. Without an open drawer there the refund is refused.
 
 **Billing** then **Settings** shows each account with its balance. The journal by account and day can be taken out as CSV, from the screen or `GET /v1/billing/journal.csv`.
 
@@ -250,14 +254,14 @@ Every provider's code leads to one cause, and the cause to what happens. The lis
 
 ## Unpaid bills
 
-A payment that is turned down opens a debt at once. Any other bill opens one after the club's days of grace. The steps that follow are rows the club can change: after how many days to try again, to say that a message is due, to block, or to hand it to a person. A new club starts with these:
+A payment that is turned down opens a debt at once. Any other bill opens one after the club's days of grace. The steps that follow are rows the club can change: after how many days to try again, to say that a message is due, to ask at the door, or to hand it to a person. A new club starts with these:
 
 | Days | Step |
 | --- | --- |
 | 0 | Message `payment_failed` |
 | 3, 7 | Try again |
 | 8 | Message `still_owed` |
-| 14 | Block |
+| 14 | Check first at the door |
 | 21 | Hand it to a person |
 
 - Each step is taken once. That stays so when the steps are changed: a step that is moved, or taken out and put back, is still the same step, and whoever had it does not get it again.
@@ -272,10 +276,11 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 | Closed, expired, wrong number, tried too often | Nothing is charged | Add another way to pay | On day 21 |
 | No permission, a dispute, a question from the bank, an unknown code | Nothing is charged | What the bank looks into. Never that a payment was declined | At once |
 
-- Harbor does not send the messages itself. It writes the event `debt.message_due` with the cause, for a rule on the event bus to act on, and the debt has the words to say as `to_say`. The bank's own words are shown to staff and never sent.
+- A payment that did not work has a message of its own, sent when the bank says so. On the later days for a message Harbor writes the event `debt.message_due` with the cause, and the message Still owed starts from it. A debt that no payment opened gets Still owed on the first day too. Both go out once the club sends messages, and say what the payer can do in the words that staff see as `to_say`. The bank's own words are shown to staff and never sent.
 - Where trying again could not take any money, the page asks for a card and says why.
 - A promise to pay holds the steps back until its day has passed.
-- Paying ends the debt and lifts the block at once.
+- From the step `block` on, the door answers `owes` and the desk says "Check first" with the sum. Staff let the person in with a reason, which is logged as `door.opened_by_hand`. A door without staff stays closed and sends the person to the desk. A club without that step does not ask, also for debts that reached it before.
+- Paying ends the debt and what the door asks at once.
 - A debt is written off only when somebody other than the person who asked approves it.
 - What was written off was never paid, so a credit note on that bill never gives it back. The write off gets smaller first, and only what was really paid for the bill becomes account credit. Money that a card holder disputes, or that a refund on its way takes back, does not become credit until that has ended. The invoice says how much can come off now, and why the rest has to wait.
 - **Who owes is one number.** Today, Members and Owed count the same people: everybody with an account that has something unpaid, at the club it is owed to. What is not due yet counts too, and account credit does not, because it pays what is owed as soon as it is given. Somebody who owes at two clubs is one person with two lines. Companies are counted beside the people. The database keeps one row for each of them, written together with what changed it, so that the list is as fast with sixty thousand as with ten. It is only for lists and counts. What is charged, held back or written to somebody is asked of the ledger itself. Once a day every row is compared with the ledger, and one that differs is put right and written to the log as an error.
@@ -308,7 +313,7 @@ Each counts at the clubs a person has it for. A record of another club answers a
 
 ## Events
 
-`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived`, `billing.nobody_charges`, `billing.returns_high`, `billing_run.trouble`, `payment.pending_long`, `payment.needs_a_person`, `old_payment.needs_a_person`, `notice.needs_a_person`, `payment_method.renewed`, `payment_method.new_details` and others by the same pattern. They carry ids, and the cause where there is one, and no names or amounts.
+`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.coming`, `payment.differs`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived`, `billing.nobody_charges`, `billing.returns_high`, `billing_run.trouble`, `payment.pending_long`, `payment.needs_a_person`, `old_payment.needs_a_person`, `notice.needs_a_person`, `payment_method.renewed`, `payment_method.new_details` and others by the same pattern. They carry ids, and the cause where there is one, and no names or amounts.
 
 Several payers can use one bank account. When a permission is taken back or an account turns out to be closed, Harbor stops it for all of them. It knows that accounts are the same from what the provider said when they were stored, or when they were last looked up with **Look them all up** on the page that moves payments. For an account that was stored before Harbor kept this and never looked up since, only the payer whose debit came back is stopped. A look at the provider counts from the next debit that comes back.
 

@@ -29,6 +29,53 @@ async fn overdue(db: &mut PgConnection, account: Uuid, before: NaiveDate) -> Res
     Ok(sqlx::query_scalar("SELECT billing.overdue($1, $2)").bind(account).bind(before).fetch_one(db).await?)
 }
 
+/// The days a club waits after a bill was due, when it has not said otherwise. The same as in its settings.
+const GRACE: i32 = 3;
+
+/// A bill that was due before this day is late for the club. The steps for a debt and the desk both go by it.
+fn late_before(today: NaiveDate, grace_days: i32) -> NaiveDate {
+    today - Days::new(grace_days.max(0) as u64)
+}
+
+/// What a payer should have paid by yesterday and has not.
+#[derive(FromRow)]
+pub struct Overdue {
+    pub account_id: Uuid,
+    pub minor: i64,
+    /// The part of it for which the days of grace are over too.
+    pub late_minor: i64,
+    /// The day the oldest of it was due. None for a balance that came over without a bill.
+    pub since: Option<NaiveDate>,
+}
+
+/// Which of these payers of a club have something overdue. A payment on its way counts as paid, for the oldest first, and nothing
+/// is overdue while a later day is agreed, as with the steps. Whoever still pays in another system is left out, because it may be
+/// paid there.
+pub async fn overdue_of(db: &mut PgConnection, club: Uuid, accounts: &[Uuid], today: NaiveDate) -> Result<Vec<Overdue>> {
+    if accounts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let grace: Option<i32> = sqlx::query_scalar("SELECT grace_days FROM billing.club_settings WHERE club_id = $1").bind(club).fetch_optional(&mut *db).await?;
+    Ok(sqlx::query_as(
+        "SELECT a.id AS account_id, v.minor, greatest(0, billing.overdue(a.id, $3) - w.minor) AS late_minor, (SELECT min(x.due_on) FROM (
+             SELECT coalesce(t.due_on, i.due_on) AS due_on FROM billing.invoice_standing i LEFT JOIN billing.installment_plan p ON p.invoice_id = i.id
+             LEFT JOIN LATERAL (SELECT n.due_on FROM (SELECT due_on, sum(amount_minor) OVER (ORDER BY position) AS through FROM billing.installment WHERE plan_id = p.id) n
+               WHERE n.through > p.total_minor - i.open_minor ORDER BY n.through LIMIT 1) t ON true
+             WHERE i.account_id = a.id AND i.open_minor > 0 AND billing.late(i.id, $2) > 0
+             UNION ALL SELECT due_on FROM billing.old_invoice WHERE account_id = a.id AND open_minor > 0 AND due_on < $2) x) AS since
+         FROM billing.account a
+         CROSS JOIN LATERAL (SELECT coalesce(sum(amount_minor), 0)::bigint AS minor FROM billing.payment WHERE account_id = a.id AND state IN ('sent', 'unknown', 'pending')) w
+         CROSS JOIN LATERAL (SELECT billing.overdue(a.id, $2) - w.minor AS minor) v
+         WHERE a.id = ANY($1) AND v.minor > 0 AND platform.may_charge(a.club_id, a.person_id)
+           AND NOT EXISTS (SELECT 1 FROM billing.debt_case d WHERE d.account_id = a.id AND d.state = 'open' AND d.promised_on >= $2)",
+    )
+    .bind(accounts)
+    .bind(today)
+    .bind(late_before(today, grace.unwrap_or(GRACE)))
+    .fetch_all(db)
+    .await?)
+}
+
 /// Opens or closes a payer's debt after something changed. The payer must be held.
 pub async fn look(tx: &mut PgConnection, club: &Club, account: Uuid) -> Result<()> {
     let due = overdue(tx, account, club.today + Days::new(1)).await?;
@@ -53,7 +100,7 @@ pub async fn look(tx: &mut PgConnection, club: &Club, account: Uuid) -> Result<(
     .fetch_one(&mut *tx)
     .await?;
     let turned_down = collect == "charge" && matches!(last.as_deref(), Some("declined" | "missed"));
-    let grace = club.today - Days::new(club.settings.grace_days as u64);
+    let grace = late_before(club.today, club.settings.grace_days);
     if turned_down || overdue(tx, account, grace).await? > 0 {
         open(tx, club, account).await?;
     }
@@ -103,7 +150,7 @@ async fn close(tx: &mut PgConnection, account: Uuid, case: Uuid, state: &str) ->
 pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     let c = settings::to_bill(&mut *app.pool.acquire().await?, club).await?;
     let mut went = super::runs::held_back(app, &c).await;
-    let grace = c.today - Days::new(c.settings.grace_days as u64);
+    let grace = late_before(c.today, c.settings.grace_days);
     // Not while a run is still working on them.
     let late: Vec<Uuid> = sqlx::query_scalar(
         "SELECT a.id FROM billing.account a WHERE a.club_id = $1 AND platform.may_charge(a.club_id, a.person_id) AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id AND state = 'open')
@@ -343,6 +390,10 @@ pub struct Debt {
     pub cannot_charge: Option<String>,
     #[serde(skip)]
     pub not_tried: Option<String>,
+    /// Whether the provider said something about an earlier payment that nobody has looked at. Only known for one account.
+    #[serde(skip)]
+    #[sqlx(skip)]
+    pub news: bool,
     #[serde(skip)]
     pub kind: String,
     /// The next step that will be taken. Trying again is left out when it could not take any money.

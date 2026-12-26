@@ -3,11 +3,13 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
-use harbor::app::{App, Job, Work, openapi, router};
+use harbor::address::Address;
+use harbor::app::{App, Job, Work, openapi, router, router_with};
 use harbor::asking::{Asking, ENDS_WITHIN};
+use harbor::developer::sample::Sample;
 use harbor::directory::{Accounts, Directory, Keep, Question};
 use harbor::files::Files;
-use harbor::hosted::front::{self, Address, Demo};
+use harbor::hosted::front::{self, Demo};
 use harbor::hosted::teams::address::Base;
 use harbor::hosted::teams::front::Hostname;
 use harbor::hosted::teams::operator::Ask;
@@ -15,7 +17,7 @@ use harbor::hosted::teams::{self, Login, Parts, Teams};
 use harbor::hosted::{Limits, keeper};
 use harbor::imports::{self, Counts};
 use harbor::signin::Install;
-use harbor::{auth, db, demo, export};
+use harbor::{auth, db, demo, export, seal};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
 use harbor_core::format;
 use serde_json::json;
@@ -45,6 +47,12 @@ enum Command {
         store: Store,
         #[arg(long, env = "HARBOR_LISTEN", default_value = "127.0.0.1:4600")]
         listen: String,
+        /// Let webhooks reach private addresses, such as a program you are building on this machine.
+        #[arg(long)]
+        allow_private_webhooks: bool,
+        /// Answer a club's website with invented classes, prices and bills. For building a website, never for a club.
+        #[arg(long, conflicts_with = "demo")]
+        sample_parts: bool,
         /// The address people open Harbor at, such as https://harbor.example.com. Links are built from it.
         #[arg(long, env = "HARBOR_URL")]
         url: Option<String>,
@@ -123,6 +131,11 @@ enum Command {
     },
     /// Print the API description.
     Openapi,
+    /// Look at the whole audit log for a row that was changed, added late or taken away.
+    CheckAudit {
+        #[command(flatten)]
+        store: Store,
+    },
     /// Remove old uploads, answers and sessions.
     Tidy {
         #[command(flatten)]
@@ -255,10 +268,12 @@ fn start() -> anyhow::Result<()> {
 
 async fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve { store, listen, url, demo, teams, sign_up } => {
+        Command::Serve { store, listen, allow_private_webhooks, sample_parts, url, demo, teams, sign_up } => {
+            harbor::outside::ALLOW_PRIVATE.store(allow_private_webhooks, std::sync::atomic::Ordering::Relaxed);
             let mut app = open(&store, Work::Here).await?;
             app.address = url.map(|u| Arc::from(u.trim_end_matches('/'))).filter(|u: &Arc<str>| !u.is_empty());
             db::migrate(&app.pool).await?;
+            harbor::messages::setup::note_address(&app).await?;
             if demo {
                 return serve_demo(app, &listen).await;
             }
@@ -271,6 +286,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id, state) in left {
                 app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
             }
+            tokio::spawn(app.clone().keep_sending());
             let turns: Vec<uuid::Uuid> =
                 sqlx::query_scalar("SELECT id FROM platform.move_turn WHERE state IN ('switching', 'returning')").fetch_all(&app.pool).await?;
             for id in turns {
@@ -284,16 +300,6 @@ async fn run(command: Command) -> anyhow::Result<()> {
                     if let Err(e) = follow.run(Job::Follow, None).await {
                         tracing::error!(error = %e, "looking for deliveries failed");
                     }
-                }
-            });
-            // Weekly patterns keep making their sessions for as long as Harbor runs.
-            let keep = app.clone();
-            tokio::spawn(async move {
-                loop {
-                    if let Err(e) = keep.start(Job::Schedule).await {
-                        tracing::error!(error = %e, "the schedule could not be carried on");
-                    }
-                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
                 }
             });
             harbor::moving_payments::proving::carry_on(&app).await?;
@@ -322,10 +328,24 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id,) in increases {
                 app.start(Job::PriceIncrease(id)).await?;
             }
+            // Weekly patterns keep making their sessions for as long as Harbor runs.
+            let keep = app.clone();
+            tokio::spawn(async move {
+                loop {
+                    if let Err(e) = keep.start(Job::Schedule).await {
+                        tracing::error!(error = %e, "the schedule could not be carried on");
+                    }
+                    if let Err(e) = keep.start(Job::Remind).await {
+                        tracing::error!(error = %e, "nobody was reminded");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+                }
+            });
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
             let asking = app.asking.clone();
-            axum::serve(listener, router(app)).with_graceful_shutdown(told_to_stop()).await?;
+            let service = if sample_parts { router_with(app, Arc::new(Sample::default())) } else { router(app) };
+            axum::serve(listener, service.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(told_to_stop()).await?;
             end(asking).await;
         }
         Command::Teams { store, base, what } => {
@@ -389,6 +409,14 @@ async fn run(command: Command) -> anyhow::Result<()> {
             println!("Wrote {rows} rows to {}.", folder.display());
         }
         Command::Openapi => println!("{}", serde_json::to_string_pretty(&openapi())?),
+        Command::CheckAudit { store } => {
+            let broken = seal::check_all(&open(&store, Work::Caller).await?).await?;
+            for s in &broken {
+                println!("Something between {} and {} is not as it was written.", s.since, s.until);
+            }
+            anyhow::ensure!(broken.is_empty(), "the audit log does not fit {} of its seals", broken.len());
+            println!("The audit log fits all its seals.");
+        }
         Command::Tidy { store } => open(&store, Work::Caller).await?.run(Job::Tidy, None).await?,
     }
     Ok(())
@@ -440,15 +468,7 @@ async fn serve_demo(app: App, listen: &str) -> anyhow::Result<()> {
     });
     let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("could not listen on {listen}"))?;
     tracing::info!("The demo is running at http://{}", listener.local_addr()?);
-    let routes = front::router(demo).layer(axum::middleware::from_fn(
-        |axum::extract::ConnectInfo(from): axum::extract::ConnectInfo<std::net::SocketAddr>,
-         mut request: axum::extract::Request,
-         next: axum::middleware::Next| async move {
-            request.extensions_mut().insert(Address(from.ip().to_string()));
-            next.run(request).await
-        },
-    ));
-    let service = routes.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    let service = front::router(demo).into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, service).with_graceful_shutdown(told_to_stop()).await?;
     end(asking).await;
     Ok(())

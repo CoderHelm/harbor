@@ -41,6 +41,12 @@ A key has the permissions you give it, at the clubs you give it. A club that joi
 | `schedule.read` | See the schedule |
 | `schedule.write` | Change the schedule |
 | `bookings.write` | Book, cancel and check in |
+| `desk.use` | See the front desk: who came in, sales and stock. Count the stock, write down deliveries, and make guest passes |
+| `access.manage` | See entry rules, doors and machines, and add a door |
+| `documents.read` | See signed papers |
+| `documents.write` | Ask for signatures, and add or take off files |
+| `messages.send` | Write and send messages |
+| `webhooks.manage` | Choose the addresses that hear events |
 | `imports.run` | Move data in. What changes what somebody pays at a club that Harbor charges is loaded by a person |
 | `export.read` | Take a copy of everything |
 | `audit.read` | See activity |
@@ -57,9 +63,9 @@ A key stands for a program, never for a person. So it cannot do what a member or
 - **Taking money.** Charging a card or bank account on file, charging a debt, a card reader, paying with a gift card, installments, and which payment method is charged. Marking a payment as reviewed.
 - **Giving money back.** Refunds, credit, credit notes, gift cards as a present, and waiving a fee.
 - **What somebody owes.** Billing a booking fee, merging two people, companies with their agreements and lists, tax and the other billing settings, and who shares a bill.
-- **The club itself.** Staff, roles, regions, keys, how staff sign in, the emergency administrator, updates, billing runs, write offs and the payment provider.
+- **The club itself.** Staff, roles, regions, keys, how staff sign in, the emergency administrator, updates, billing runs, write offs, the payment provider, how messages leave, and how long papers are kept.
 
-A key can preview a sale or a change, and record a payment that was taken elsewhere.
+A key can preview a sale or a change, and record a payment that was taken elsewhere. A machine at a door reads codes with [a key of its own](../spec/04-api-and-events.md#permissions), not with an API key.
 
 Where it depends on the account, the answer is `403` too, and says why:
 
@@ -69,6 +75,19 @@ Where it depends on the account, the answer is `403` too, and says why:
 - **A way to pay.** A key can start storing a card. For a bank account, send the payer a link, so that they agree to it themselves.
 
 What `memberships.sell`, `memberships.write`, `memberships.except` and `billing.refund` are for takes a person, so no key can be given them. Neither can `schedule.own`, which shows a coach their own classes.
+
+## At the front desk
+
+| | A key with the right | A person |
+| --- | --- | --- |
+| Coming in | Reads entries, guests and who waits. Makes a guest pass | Scans, lets in or turns away, undoes an entry, and reads the entry code of a member |
+| Sales and money | Reads sales and drawers | Sells, takes a payment, takes items back, opens and counts a drawer |
+| Stock | Counts it, and writes down deliveries | Sets prices, adds and retires items, writes off, and moves stock to another club |
+| Doors | Reads the rules and the doors, and adds a door | Changes the rules, cards and machines, and closes a door |
+| Papers | Asks for a signature, adds files, and writes down papers signed in the system before | Says that somebody is an adult or may sign for a child, and approves a text |
+| Messages | Writes and sends them | Decides how they leave and in whose name |
+
+A paper that a key writes down names the key, and says that it was signed elsewhere. It cannot be dated after today, and a key adds none for a text the person signed in Harbor.
 
 ## Repeat a request safely
 

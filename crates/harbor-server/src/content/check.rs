@@ -102,8 +102,9 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
         }
         if d.retires {
             for v in after.iter().filter(|v| v.kind != "account_map") {
-                let Some(k) = kinds.get(&v.kind) else { continue };
-                // A price goes quiet with its plan. A signature rule without its document would be broken.
+                // What is only kept to read holds nothing back.
+                let Some(k) = kinds.get(&v.kind).filter(|k| !k.ended) else { continue };
+                // A price goes quiet with its plan. A rule that names something else would be left without it.
                 if content::links(k, &v.values).iter().any(|(_, to, id)| *id == d.item_id && !to.iter().any(|t| kinds.get(t).is_some_and(|t| t.sold))) {
                     let who = if overlaps(&mine, &v.clubs) { v.title.as_str() } else { "A record of another club" };
                     say("in_use", None, format!("{who} still uses this. Change that first."));
