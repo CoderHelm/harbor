@@ -285,7 +285,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
           {Boolean(error) && <Failed error={error} />}
           {centre()}
         </div>
-        <Sell club={club} atDesk={atDesk} card={card ?? undefined} lines={basket} onChange={setBasket} onClose={() => setSelling(false)} onDrawer={() => setPanel("drawer")} onSold={() => { if (person) read(person); }} key={person ?? "nobody"} />
+        <Sell club={club} atDesk={atDesk} card={card ?? undefined} lines={basket} onChange={setBasket} onClose={() => setSelling(false)} onDrawer={() => setPanel("drawer")} onSold={() => { if (person) read(person); }} onShow={() => setSelling(true)} key={person ?? "nobody"} />
       </div>
       {panel === "guest" && <GuestDialog club={club} host={card ? { id: card.person_id, name: `${card.first_name} ${card.last_name}` } : null} onClose={close} onDone={(g) => { close(); refresh(); guest(g); }} />}
       {leaving && (
