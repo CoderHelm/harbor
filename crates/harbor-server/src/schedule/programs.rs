@@ -17,6 +17,7 @@ use super::bookings::Refusal;
 use super::patterns::{self, Gap, NewPattern, Pattern};
 use super::sessions::{self, Assign, Make, SESSION, Session};
 use super::{By, Said, begin, day, differences, event, filled, full, lock_schedule, optional, rules, site, teams, time, within};
+use crate::access::blocked;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
@@ -714,8 +715,8 @@ async fn ask(db: &mut PgConnection, o: &Offering, season: &Season, person: Uuid,
             no("level", true, format!("{name} has not passed {needed} yet."));
         }
     }
-    for reason in rules::blocks(db, person, today).await? {
-        no("blocked", true, format!("{name} may not book: {reason}"));
+    for (_, reason) in blocked(db, o.club_id, &[person], "book", today).await? {
+        no("blocked", false, format!("{name} may not book: {reason}"));
     }
     let (document,): (Option<String>,) =
         sqlx::query_as("SELECT document_needed FROM bookings.activity WHERE id = $1").bind(o.activity_id).fetch_one(&mut *db).await?;

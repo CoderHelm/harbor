@@ -459,11 +459,12 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             SELECT id, name, time_zone, currency, country FROM jsonb_to_recordset($1) r(id uuid, name text, time_zone text, currency text, country text)
             ON CONFLICT (id) DO UPDATE SET name = excluded.name, time_zone = excluded.time_zone, currency = excluded.currency, country = excluded.country,
               version = t.version + 1, updated_at = now() RETURNING id, version"],
-        "people" => &["INSERT INTO people.person AS t (id, first_name, last_name, preferred_name, birth_date, category, home_club_id, status, joined_on)
-            SELECT id, first_name, last_name, preferred_name, birth_date, category, home_club_id, coalesce(status, 'active'), joined_on
-            FROM jsonb_to_recordset($1) r(id uuid, first_name text, last_name text, preferred_name text, birth_date date, category text, home_club_id uuid, status text, joined_on date)
+        "people" => &["INSERT INTO people.person AS t (id, first_name, last_name, preferred_name, birth_date, adult_said, category, home_club_id, status, joined_on)
+            SELECT id, first_name, last_name, preferred_name, birth_date, adult_said, category, home_club_id, coalesce(status, 'active'), joined_on
+            FROM jsonb_to_recordset($1) r(id uuid, first_name text, last_name text, preferred_name text, birth_date date, adult_said boolean, category text, home_club_id uuid, status text, joined_on date)
             ON CONFLICT (id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, preferred_name = excluded.preferred_name,
-              birth_date = excluded.birth_date, category = excluded.category, home_club_id = excluded.home_club_id, status = excluded.status, joined_on = excluded.joined_on,
+              -- files that do not have it take nothing back
+              birth_date = excluded.birth_date, adult_said = coalesce(excluded.adult_said, t.adult_said), category = excluded.category, home_club_id = excluded.home_club_id, status = excluded.status, joined_on = excluded.joined_on,
               version = t.version + 1, updated_at = now() RETURNING id, version"],
         "old_ids" => &["INSERT INTO people.person_external_ref AS t (id, person_id, system, value)
             SELECT id, person_id, system, value FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, system text, value text)

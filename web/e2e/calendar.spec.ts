@@ -4,7 +4,7 @@ import { openClub } from "./full-club";
 
 /** The calendar at its full size, against an invented club: no server answers here. */
 type Sent = { method: string; path: string; body: Record<string, unknown> }[];
-const wide = { width: 1728, height: 1050 };
+const wide = { width: 1728, height: 1050 }, phone = { width: 390, height: 844 };
 const start = async (page: Page, path: string, size = wide) => {
   await page.setViewportSize(size);
   const { sent } = (await openClub(page)) as unknown as { sent: Sent };
@@ -578,4 +578,95 @@ test("booking for a member works for everyone on a phone", async ({ page }) => {
   expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
   await page.locator(".cal-item").last().click();
   await expect(page.getByRole("button", { name: "Book Chloe" })).toBeVisible();
+});
+
+/** The coaches come from the server, and what is typed is answered when `answer` is called. */
+async function slowCoaches(page: Page, size = wide) {
+  const names = ["Avery Lane", "Mira Birch", "Theo Marsh", "Mira Cole", ...Array.from({ length: 26 }, (_, n) => `Coach ${n + 1}`)], rows = names.map((name, n) => ({ id: `00000000-0000-7000-8000-00000000f0${n + 10}`, name }));
+  const waiting: (() => void)[] = [];
+  await start(page, "/schedule", size);
+  await page.route("**/v1/find/coaches?**", async (route) => {
+    const search = new URL(route.request().url()).searchParams.get("search") ?? "";
+    if (search) await new Promise<void>((done) => { waiting.push(done); });
+    await route.fulfill({ json: { rows: rows.filter((r) => r.name.toLowerCase().includes(search.toLowerCase())) } }).catch(() => undefined);
+  });
+  await page.getByRole("button", { name: "New class" }).click();
+  const coach = page.getByRole("dialog").getByRole("button", { name: "Coach", exact: true }), list = page.getByRole("listbox", { name: "Coach" });
+  return {
+    coach, list,
+    type: async (text: string) => { await coach.click(); await expect(list.getByRole("option")).toHaveCount(30); await page.keyboard.type(text); },
+    asked: () => expect.poll(() => waiting.length).toBe(1),
+    answer: () => { for (const go of waiting.splice(0)) go(); },
+  };
+}
+
+test("a press on a name counts while the search is under way", async ({ page }) => {
+  const { coach, list, type, asked, answer } = await slowCoaches(page);
+  await type("mira");
+  await asked();
+  await expect(list).toHaveClass("old");
+  await list.getByRole("option", { name: "Theo Marsh" }).click();
+  await expect(coach).toHaveText("Theo Marsh");
+  answer();
+});
+
+test("a press on a name counts when the answer comes in the middle of it", async ({ page }) => {
+  const { coach, list, type, asked, answer } = await slowCoaches(page);
+  await type("mira c");
+  await asked();
+  const at = await middle(list.getByRole("option", { name: "Mira Cole" }));
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  answer();
+  await expect(list).toHaveAttribute("aria-busy", "false");
+  await page.mouse.up();
+  await expect(coach).toHaveText("Mira Cole");
+});
+
+test("the answer is shown once a press is let go beside the list", async ({ page }) => {
+  const { coach, list, type, asked, answer } = await slowCoaches(page);
+  await type("mira");
+  await asked();
+  const at = await middle(list.getByRole("option", { name: "Theo Marsh" }));
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  answer();
+  await expect(list).toHaveAttribute("aria-busy", "false");
+  await expect(list.getByRole("option")).toHaveCount(30);
+  await page.mouse.move(4, 4);
+  await page.mouse.up();
+  await expect(list.getByRole("option")).toHaveText([/Mira Birch/, /Mira Cole/]);
+  await expect(coach).toHaveText("Nobody yet");
+});
+
+test.describe("with a finger", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: phone });
+  test("the list scrolls and shows the answer after it, and a tap chooses", async ({ page }) => {
+    const { coach, list, type, asked, answer } = await slowCoaches(page, phone);
+    await type("mira");
+    await asked();
+    const at = await middle(list.getByRole("option", { name: "Coach 4", exact: true }));
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (what: "touchStart" | "touchMove" | "touchEnd", y?: number) => cdp.send("Input.dispatchTouchEvent", { type: what, touchPoints: y === undefined ? [] : [{ x: at.x, y }] });
+    await touch("touchStart", at.y);
+    for (const by of [10, 30, 60, 100, 140]) await touch("touchMove", at.y - by);
+    await expect.poll(() => list.evaluate((l) => l.scrollTop)).toBeGreaterThan(40);
+    answer();
+    await expect(list.getByRole("option")).toHaveText([/Mira Birch/, /Mira Cole/]);
+    await touch("touchEnd");
+    await expect(coach).toHaveText("Nobody yet");
+    await list.getByRole("option", { name: "Mira Cole" }).tap();
+    await expect(coach).toHaveText("Mira Cole");
+  });
+});
+
+test("Enter right after the last letter takes what was typed, not what stood there before", async ({ page }) => {
+  const { coach, list, type, asked, answer } = await slowCoaches(page);
+  await type("theo");
+  await page.keyboard.press("Enter");
+  await asked();
+  await expect(list).toBeVisible();
+  answer();
+  await expect(coach).toHaveText("Theo Marsh");
+  await expect(list).toBeHidden();
 });

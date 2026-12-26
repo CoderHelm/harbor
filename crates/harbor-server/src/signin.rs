@@ -82,7 +82,7 @@ fn password_way() -> Way {
     Way { id: PASSWORD.into(), name: "Email and password".into(), kind: PASSWORD.into() }
 }
 
-#[utoipa::path(get, path = "/v1/session/options", operation_id = "signInOptions", tag = "Session", responses((status = 200, body = SignInOptions)))]
+#[utoipa::path(get, path = "/v1/session/options", operation_id = "signInOptions", tag = "Session", security(()), responses((status = 200, body = SignInOptions)))]
 pub async fn options(State(app): State<App>) -> Result<Json<SignInOptions>> {
     let (only, needed): (bool, bool) =
         sqlx::query_as("SELECT directory_only, directory_only OR EXISTS (SELECT 1 FROM platform.role WHERE needs_directory) FROM platform.sign_in_setting")
@@ -234,7 +234,7 @@ fn link_used_up(app: &App) -> &'static str {
 }
 
 /// Go to a sign-in page. The browser is remembered, and only it can come back.
-#[utoipa::path(post, path = "/v1/session/begin", operation_id = "beginSignIn", tag = "Session", request_body = Begin,
+#[utoipa::path(post, path = "/v1/session/begin", operation_id = "beginSignIn", tag = "Session", security(()), request_body = Begin,
     responses((status = 200, body = Trip), (status = 401, body = Problem), (status = 404, body = Problem)))]
 pub async fn begin(State(app): State<App>, method: Method, headers: HeaderMap, Json(body): Json<Begin>) -> Result<Response> {
     auth::same_site(&method, &headers)?;
@@ -356,7 +356,7 @@ struct Attempt {
 }
 
 /// Come back from a sign-in page.
-#[utoipa::path(post, path = "/v1/session/return", operation_id = "finishSignIn", tag = "Session", request_body = Return,
+#[utoipa::path(post, path = "/v1/session/return", operation_id = "finishSignIn", tag = "Session", security(()), request_body = Return,
     responses((status = 200, body = Arrived), (status = 202, body = Arrived), (status = 401, body = Problem), (status = 403, body = Problem)))]
 pub async fn come_back(State(app): State<App>, method: Method, headers: HeaderMap, Json(body): Json<Return>) -> Result<Response> {
     auth::same_site(&method, &headers)?;
@@ -639,7 +639,7 @@ async fn may_add(db: &mut PgConnection, session: &Here, attempt: &Attempt, who: 
         return Ok(());
     }
     let (waits,): (bool,) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1 AND r.needs_directory)",
+        "SELECT EXISTS (SELECT 1 FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id WHERE h.staff_user_id = $1 AND h.identity_id IS NULL AND r.needs_directory)",
     )
     .bind(session.staff)
     .fetch_one(db)
@@ -776,7 +776,7 @@ pub struct LinkSignIn {
 }
 
 /// Sign in with a link that works once.
-#[utoipa::path(post, path = "/v1/session", operation_id = "signInWithLink", tag = "Session", request_body = LinkSignIn,
+#[utoipa::path(post, path = "/v1/session", operation_id = "signInWithLink", tag = "Session", security(()), request_body = LinkSignIn,
     responses((status = 204), (status = 401, body = Problem)))]
 pub async fn sign_in(State(app): State<App>, headers: HeaderMap, Json(body): Json<LinkSignIn>) -> Result<Response> {
     // A team gives none out itself. The front door makes one for whoever made the team, and the
@@ -1090,7 +1090,7 @@ pub struct SignedOut {
     pub go_to: Option<String>,
 }
 
-#[utoipa::path(delete, path = "/v1/session", operation_id = "signOut", tag = "Session", responses((status = 200, body = SignedOut)))]
+#[utoipa::path(delete, path = "/v1/session", operation_id = "signOut", tag = "Session", security(()), responses((status = 200, body = SignedOut)))]
 pub async fn sign_out(State(app): State<App>, method: Method, headers: HeaderMap) -> Result<Response> {
     auth::same_site(&method, &headers)?;
     // A locked session can be signed out of as well.
@@ -1146,6 +1146,8 @@ pub struct OwnRole {
     pub about: String,
     /// Null is every club.
     pub clubs: Option<Vec<Uuid>>,
+    /// The region it is over, which these clubs are in.
+    pub region: Option<String>,
     /// The directory group it came from.
     pub group: Option<String>,
 }
@@ -1167,10 +1169,9 @@ pub async fn profile(State(app): State<App>, Someone(caller): Someone) -> Result
     let staff = caller.person()?;
     let Caller::Staff { session, name, email, .. } = caller else { return Err(Error::signed_out()) };
     let roles = sqlx::query_as(
-        "SELECT r.name, r.about, g.clubs, NULL::text AS \"group\" FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1
-         UNION ALL SELECT r.name, r.about, g.clubs, COALESCE(NULLIF(g.label, ''), g.group_value) FROM platform.staff_session s
-         JOIN platform.staff_identity i ON i.id = s.identity_id JOIN platform.group_rule g ON g.provider_id = i.provider_id AND g.group_value = ANY(i.groups)
-         JOIN platform.role r ON r.id = g.role_id WHERE s.id = $2 ORDER BY 1",
+        "SELECT r.name, r.about, h.clubs, g.name AS region, h.by_group AS \"group\" FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id
+         LEFT JOIN platform.region g ON g.id = h.region_id WHERE h.staff_user_id = $1
+           AND (h.identity_id IS NULL OR h.identity_id = (SELECT identity_id FROM platform.staff_session WHERE id = $2)) ORDER BY 1, 4 NULLS FIRST, 5 NULLS FIRST",
     )
     .bind(staff)
     .bind(session)
