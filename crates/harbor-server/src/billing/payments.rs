@@ -3427,7 +3427,26 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         ));
     }
     limit(&caller, &club, before + amount)?;
-    let (actor, refund) = (caller.actor(), Uuid::now_v7());
+    let ask = give_back(tx, &payer, &pay, (amount, body.owes_less), why, &caller.actor()).await?;
+    let payment = one(tx, id).await?;
+    let answer = Answer::new(StatusCode::CREATED, payment.row.version, &payment)?;
+    let answer = change.finish(&app, answer).await?;
+    if let Some(ask) = ask {
+        send_saved(&app, ask).await;
+    }
+    fresh(&app, answer).await
+}
+
+/// Writes down that a payment or a part of it is given back. What it returns is asked of the provider once this is saved.
+pub(super) async fn give_back(
+    tx: &mut PgConnection,
+    payer: &Payer,
+    pay: &Pay,
+    (amount, owes_less): (i64, bool),
+    why: &str,
+    actor: &Value,
+) -> Result<Option<Ask>> {
+    let (id, refund, actor) = (pay.id, Uuid::now_v7(), actor.clone());
     let through = pay.provider_account_id.zip(pay.provider_ref.clone());
     let asked_at: DateTime<Utc> = sqlx::query_scalar(
         "INSERT INTO billing.refund (id, payment_id, account_id, amount_minor, currency, reason, owes_less, state, actor, settled_at)
@@ -3439,14 +3458,14 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     .bind(amount)
     .bind(&pay.currency)
     .bind(why)
-    .bind(body.owes_less)
+    .bind(owes_less)
     .bind(if through.is_some() { "sent" } else { "done" })
     .bind(&actor)
-    .fetch_one(&mut **tx)
+    .fetch_one(&mut *tx)
     .await?;
     audit(tx, &actor, "refund.asked", ("payment", id), payer.person_id, None, Some(json!({ "amount_minor": amount, "currency": pay.currency, "reason": why })))
         .await?;
-    let ask = match through {
+    Ok(match through {
         Some((account, payment_ref)) => {
             let account = where_it_was_asked(tx, account, id).await?;
             let what = What::Refund(RefundAsk { reference: refund, payment_ref, amount_minor: amount, currency: pay.currency.clone(), asked_at });
@@ -3457,24 +3476,17 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 payment_id: id,
                 amount_minor: amount,
                 reason: why.into(),
-                owes_less: body.owes_less,
+                owes_less,
                 state: "done".into(),
                 actor,
                 created_at: asked_at,
                 provider_ref: None,
                 version: 1,
             };
-            gave_back(tx, &payer, &pay, refund, &back).await?;
+            gave_back(tx, payer, pay, refund, &back).await?;
             None
         }
-    };
-    let payment = one(tx, id).await?;
-    let answer = Answer::new(StatusCode::CREATED, payment.row.version, &payment)?;
-    let answer = change.finish(&app, answer).await?;
-    if let Some(ask) = ask {
-        send_saved(&app, ask).await;
-    }
-    fresh(&app, answer).await
+    })
 }
 
 /// How much of the gift cards a payment paid for has been used. That part is never given back.

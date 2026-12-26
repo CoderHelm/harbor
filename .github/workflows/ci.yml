@@ -22,10 +22,21 @@ jobs:
     name: Workflow security
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      demo-past: ${{ steps.look.outputs.demo-past }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      # Decided here because this part always runs. HEAD^1 is main before this change.
+      - name: Whether the demo with its past has to run
+        id: look
+        run: |
+          changed=$(git diff --name-only HEAD^1)
+          past=false
+          if [ "$GITHUB_EVENT_NAME" = push ] || grep -qE '^(crates|web/e2e)/.*(demo|billing|hosted)|^crates/harbor-server/migrations/|^\.github/workflows/ci\.yml$' <<< "$changed"; then past=true; fi
+          echo "demo-past=$past" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -188,6 +199,56 @@ jobs:
       - name: What Harbor said
         if: failure()
         run: tail -n 200 "$RUNNER_TEMP/harbor.log" "$RUNNER_TEMP/demo.log" "$RUNNER_TEMP/teams.log"
+
+  # On main always, and before that only for a change that can break it, because making the past takes minutes.
+  # The demo is deployed from a commit of main on which everything here is green, this part too.
+  demo-past:
+    name: The demo with its past
+    needs: workflows
+    if: needs.workflows.outputs.demo-past == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services: *database
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # What a test writes is gone with the machine, so nothing waits for the disk.
+      - name: A database that is not kept
+        run: |
+          for off in fsync full_page_writes synchronous_commit; do psql "$DATABASE_URL" -qc "ALTER SYSTEM SET $off = off"; done
+          psql "$DATABASE_URL" -qc "SELECT pg_reload_conf()"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci && npm run build
+        working-directory: web
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: In a browser
+        run: |
+          ./target/debug/harbor serve --demo --past --listen 127.0.0.1:4617 > "$RUNNER_TEMP/demo.log" 2>&1 &
+          curl --retry 900 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4617/v1/health
+          grep "invented data for the day" "$RUNNER_TEMP/demo.log"
+          npm --prefix web test -- e2e/demo.spec.ts
+      - name: Every day and every amount
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --test demo_past -- --include-ignored
+      - name: Its pages as pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: demo-past
+          path: web/shots
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: What Harbor said
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP/demo.log"
 
   infra:
     name: Infrastructure

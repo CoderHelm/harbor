@@ -212,7 +212,7 @@ async fn api() -> Result<(), lambda_http::Error> {
     let install: Arc<str> = [var("HARBOR_ALARMS"), var("HARBOR_INSTALL")].into_iter().flatten().find(|name| !name.is_empty()).unwrap_or_default().into();
     let routes = match base()? {
         Some(base) => teams::front::router(teams(&database, app, base, 2, 8, false)?),
-        None if is_demo() => front::router(Demo::new(app, Limits::default(), 2, 2)),
+        None if is_demo() => front::router(Demo::new(app, Limits::public(), 2, 2)),
         None => router(app),
     };
     let service = routes.layer(axum::middleware::from_fn(move |mut request: Request, next: Next| {
@@ -243,7 +243,7 @@ async fn api() -> Result<(), lambda_http::Error> {
 /// Runs the jobs whose files woke it, or what a clock asked for. The hourly clock names no job and means the tidy.
 async fn worker() -> Result<(), lambda_runtime::Error> {
     let (database, app) = open(4).await?;
-    let demo = is_demo().then(|| Demo::new(app.clone(), Limits::default(), 4, 1));
+    let demo = is_demo().then(|| Demo::new(app.clone(), Limits::public(), 4, 1));
     let many = base()?.map(|base| teams(&database, app.clone(), base, 4, 2, true)).transpose()?;
     let (database, app, demo, many) = (&database, &app, &demo, &many);
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
@@ -305,7 +305,7 @@ async fn migrate() -> Result<(), lambda_runtime::Error> {
         if is_demo() {
             // Refuses when there is a real club here, and with it the change that turned the demo on.
             let app = app_of(&database, Files::Bucket { client: aws_sdk_s3::Client::new(&database.config), bucket: var("HARBOR_BUCKET")?, lists: true })?;
-            let next = keeper::keep(&app, &Limits::default(), true).await.map_err(anyhow::Error::from)?;
+            let next = keeper::keep(&app, &Limits::public(), true).await.map_err(anyhow::Error::from)?;
             app.files.put(NEXT, serde_json::to_vec(&next)?).await?;
         }
         let mut more = false;
@@ -349,7 +349,7 @@ async fn keeper() -> Result<(), lambda_runtime::Error> {
             database.pool.close().await;
             return Ok(json!({}));
         }
-        let next = keeper::keep(&app, &Limits::default(), false).await.map_err(anyhow::Error::from)?;
+        let next = keeper::keep(&app, &Limits::public(), false).await.map_err(anyhow::Error::from)?;
         app.files.put(NEXT, serde_json::to_vec(&next)?).await?;
         database.pool.close().await;
         Ok::<_, lambda_runtime::Error>(json!({}))

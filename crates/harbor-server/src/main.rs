@@ -52,6 +52,9 @@ enum Command {
         /// Refused when the database holds a real club.
         #[arg(long)]
         demo: bool,
+        /// Give the clubs of the demo half a year of billing. Making them takes some minutes longer.
+        #[arg(long, requires = "demo")]
+        past: bool,
         /// Hold many teams, each with a database of its own, below this address: teams.localhost:4600.
         #[arg(long, value_name = "ADDRESS", conflicts_with = "demo")]
         teams: Option<String>,
@@ -255,12 +258,12 @@ fn start() -> anyhow::Result<()> {
 
 async fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve { store, listen, url, demo, teams, sign_up } => {
+        Command::Serve { store, listen, url, demo, past, teams, sign_up } => {
             let mut app = open(&store, Work::Here).await?;
             app.address = url.map(|u| Arc::from(u.trim_end_matches('/'))).filter(|u: &Arc<str>| !u.is_empty());
             db::migrate(&app.pool).await?;
             if demo {
-                return serve_demo(app, &listen).await;
+                return serve_demo(app, &listen, past).await;
             }
             if let Some(base) = teams {
                 return serve_teams(app, &store, &base, sign_up, &listen).await;
@@ -425,8 +428,8 @@ async fn end(asking: Asking) {
     }
 }
 
-async fn serve_demo(app: App, listen: &str) -> anyhow::Result<()> {
-    let limits = Limits::default();
+async fn serve_demo(app: App, listen: &str, past: bool) -> anyhow::Result<()> {
+    let limits = Limits { past, ..Limits::default() };
     keeper::keep(&app, &limits, true).await?;
     let asking = app.asking.clone();
     let demo = Demo::new(app.clone(), limits.clone(), 4, 8);

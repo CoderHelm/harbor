@@ -1,7 +1,7 @@
 //! Tidewater: an invented group of clubs with invented members. Nobody in it is real.
 //! The same size and day always give the same files.
 
-use chrono::{Datelike, Days, Months, NaiveDate};
+use chrono::{DateTime, Datelike, Days, Months, NaiveDate, Utc};
 use harbor_core::check::Folder;
 use harbor_core::format::{self, FILES};
 use serde_json::json;
@@ -15,7 +15,9 @@ use crate::memberships::today_in;
 use crate::{billing, content, demo_memberships, demo_staff, schedule};
 
 /// What the invented files say they come from.
-const SOURCE: &str = "tidewater-old";
+pub const SOURCE: &str = "tidewater-old";
+/// The club that has not moved to Harbor yet.
+pub const NOT_MOVED: &str = "Tidewater North Shore";
 /// The same for an invented person who was added at the desk and is in no file.
 pub const DESK: &str = "tidewater-desk";
 const CLUBS: &[(&str, &str)] = &[
@@ -87,6 +89,11 @@ const NOTES: &[&str] = &[
     "Happy to be contacted about the masters group.",
     "Needs step free access to the pool.",
 ];
+
+/// The day the invented data is for: the day at the club where it begins last, so nothing lies ahead of the day anywhere.
+pub fn day_at(now: DateTime<Utc>) -> NaiveDate {
+    CLUBS.iter().map(|(_, zone)| today_in(zone, now)).min().unwrap_or_else(|| today_in("UTC", now))
+}
 
 /// Puts all of Tidewater into this database.
 pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
