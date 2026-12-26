@@ -2832,6 +2832,9 @@ pub struct PaymentRow {
     /// Somebody let go of it, and nobody knows how it ended.
     #[serde(skip)]
     pub let_go: bool,
+    /// The provider turned the club down, or everybody alike, and never looked at it.
+    #[serde(skip)]
+    pub untried: bool,
     #[serde(skip)]
     pub disputed: bool,
     #[serde(skip)]
@@ -2919,6 +2922,7 @@ impl PaymentRow {
             _ if self.let_go => "Somebody let go of it",
             _ if self.missing_since.is_some() => "The money is missing",
             _ if self.collects_until.is_some() => "Not collected yet",
+            "missed" if self.untried => "Provider refused the club",
             "missed" => "Never sent",
             "declined" => match self.decline_code.as_deref().map_or(Cause::Unknown, |code| cause(&self.how, code)) {
                 Cause::Provider => "Provider problem",
@@ -3008,6 +3012,7 @@ pub(super) fn rows() -> String {
            p.currency::text AS currency, p.state, {standing} AS standing, p.cause, p.decline_text, p.reference, p.look, p.found_ref, {COLLECTS_UNTIL} AS collects_until, {MISSING_SINCE} AS missing_since, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
            (SELECT time_zone FROM platform.club WHERE id = p.club_id) AS time_zone, {late} AS late, p.terminal_id, {asked_at} AS asked_at, {asked_with} AS asked_with, p.decline_code,
            EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id AND f.code = 'let_go') AND p.state <> 'paid' AS let_go,
+           p.state = 'missed' AND EXISTS (SELECT 1 FROM billing.untried k WHERE k.payment_id = p.id) AS untried,
            EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open') AS disputed,
            EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'lost' AND d.counted_minor > 0) AS taken_back,
            coalesce((SELECT 'cancelled' FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'lost' AND d.provider_ref LIKE 'cancelled:%' LIMIT 1),
