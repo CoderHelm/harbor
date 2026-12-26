@@ -24,28 +24,31 @@ const restOf = (n: Numbers) => n.email_undecided + n.too_young + n.other_clubs;
 
 /** Imports that brought rights over others, each with a page of its own. */
 export const useImports = () => useQuery({ queryKey: ["emails-to-confirm", "imports"], queryFn: () => ask(api.GET("/v1/rights-to-confirm")), refetchOnMount: "always", refetchInterval: (x) => (x.state.data?.some((i) => i.running) ? 3_000 : false) });
+const left = (i: Import) => (i.running ? `Being confirmed, ${count(i.ready)} left` : numbers(i.ready, i.left_out));
 /** One line for each, beside the title. Of many only the newest, and the others behind a button. */
-export function FromImports({ all }: { all: Import[] }) {
-  const [open, setOpen] = useState(false), first = all.length > 2 ? 1 : 2;
-  const line = (i: Import) => <li key={i.id}><div><span>Import</span> <Link className="link" to={`/emails-to-confirm/${i.id}`}>{i.name}</Link></div><span>{i.running ? `Being confirmed, ${count(i.ready)} left` : numbers(i.ready, i.left_out)}</span></li>;
+export function FromImports({ all, onAll }: { all: Import[]; onAll: () => void }) {
+  const first = all.length > 2 ? 1 : 2;
   return (
     <div className="from-imports">
-      <ul aria-label="Rights from an import">{all.slice(0, first).map(line)}{all.length > first && <li><TextButton onClick={() => setOpen(true)}>{count(all.length - first)} more imports</TextButton></li>}</ul>
-      {open && (
-        <Dialog title="Rights from an import" wide onClose={() => setOpen(false)}>
-          <ul className="plain-rows">
-            {all.map((i) => (
-              <li key={i.id}>
-                <div className="stacked"><Link className="link" to={`/emails-to-confirm/${i.id}`}>{i.name}</Link><small>{[i.finished_at && `Loaded on ${date(i.finished_at.slice(0, 10))}`, i.by && `by ${i.by}`].filter(Boolean).join(" ")}</small></div>
-                <span>{i.running ? `Being confirmed, ${count(i.ready)} left` : numbers(i.ready, i.left_out)}</span>
-              </li>
-            ))}
-          </ul>
-        </Dialog>
-      )}
+      <ul aria-label="Rights from an import">
+        {all.slice(0, first).map((i) => <li key={i.id}><div title={i.name}><span>Import</span> <Link className="link" to={`/emails-to-confirm/${i.id}`}>{i.name}</Link></div><span>{left(i)}</span></li>)}
+        {all.length > first && <li><TextButton onClick={onAll}>{count(all.length - first)} more imports</TextButton></li>}
+      </ul>
     </div>
   );
 }
+export const AllImports = ({ all, onClose }: { all: Import[]; onClose: () => void }) => (
+  <Dialog title="Rights from an import" wide onClose={onClose}>
+    <ul className="plain-rows">
+      {all.map((i) => (
+        <li key={i.id}>
+          <div className="stacked"><Link className="link" to={`/emails-to-confirm/${i.id}`}>{i.name}</Link><small>{[i.finished_at && `Loaded on ${date(i.finished_at.slice(0, 10))}`, i.by && `by ${i.by}`].filter(Boolean).join(" ")}</small></div>
+          <span>{left(i)}</span>
+        </li>
+      ))}
+    </ul>
+  </Dialog>
+);
 
 const columns: Col<Row>[] = [
   { key: "may", name: "May", width: 220, cell: (r) => <Does rights={r.rights} />, phone: "below" },

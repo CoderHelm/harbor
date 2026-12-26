@@ -6,7 +6,7 @@ import { count, date, many } from "../format";
 import { useKept } from "../kept";
 import { Button, type Bulk, type Col, Dialog, Failed, Field, type FilterField, ListPage, Panel, TextButton, toast, type View } from "../ui";
 import { EmailChange } from "./email-change";
-import { Does, FromImports, kinds, useImports } from "./imported-rights";
+import { AllImports, Does, FromImports, kinds, useImports } from "./imported-rights";
 import { club, Facts, options, useColumns } from "./lists/shared";
 import { list, seen } from "./memberships/data";
 import { can } from "./memberships/household";
@@ -20,6 +20,8 @@ type Refused = Schemas["EmailProblem"] & { name: string };
 const may = (p: One, r: Right) => `${p.name} may ${can(r.rights)} for ${r.name}${r.ends_on ? ` until ${date(r.ends_on)}` : ""}.`;
 /** Whom it is about. While an email is open nothing of it is theirs yet, and otherwise only the rights that wait. */
 const others = (p: One) => [...new Set([...p.rights.map((r) => r.name), ...(p.emails.length ? [...p.acts_for, ...p.pays_for] : [])])];
+/** The others they act for, beside those named with the rights that wait. Two of them can have the same name. */
+const besides = (p: One) => { const names = [...p.acts_for]; for (const r of p.rights) { const at = names.indexOf(r.name); if (at >= 0) names.splice(at, 1); } return names; };
 const does = (p: One) => (p.emails.length ? p.may : p.rights.flatMap((r) => r.rights));
 const few = (names: string[]) => (names.length > 1 ? `${names[0]} and ${count(names.length - 1)} more` : names[0]);
 const blocks: Record<string, string> = { child: "Under 18", club: "Another club has a say" };
@@ -47,18 +49,18 @@ const fields: FilterField[] = [
 /** Whoever reads such an email could act for somebody else, so nothing is chosen at first and all of it is shown again before it is confirmed. */
 export function EmailsToConfirm() {
   const client = useQueryClient(), columns = useColumns(all), imports = useImports();
-  const [asking, setAsking] = useState<{ people: One[]; done: () => void }>(), [change, setChange] = useState<string>(), [end, setEnd] = useState<{ of: One; right: Right }>();
+  const [asking, setAsking] = useState<{ people: One[]; done: () => void }>(), [change, setChange] = useState<string>(), [end, setEnd] = useState<{ of: One; right: Right }>(), [every, setEvery] = useState(false);
   const again = () => { for (const key of ["emails-to-confirm", "list", "person", "people", "family", "audit"]) void client.invalidateQueries({ queryKey: [key] }); };
   const bulk: Bulk<One>[] = [{ name: "Confirm", action: "", may: (p) => !p.why, run: ({ rows, clear }) => setAsking({ people: rows, done: clear }) }];
   return (
     <>
       <ListPage<One>
         list="emails-to-confirm" title="Emails and rights" noun={["member", "members"]} hint="Name or email" sort="first" always={["apart:is:yes"]} first={{ name: "Person", width: 210, sort: "name", cell: (p) => p.name }}
-        columns={columns} views={views} fields={fields} bulk={bulk} to={(p) => `/members/${p.id}`} actions={imports.error ? <span className="problem" role="alert">The imports could not be read. <TextButton onClick={() => imports.refetch()}>Try again</TextButton></span> : imports.data && imports.data.length > 0 && <FromImports all={imports.data} />}
+        columns={columns} views={views} fields={fields} bulk={bulk} to={(p) => `/members/${p.id}`} actions={imports.error ? <span className="problem" role="alert">The imports could not be read. <TextButton onClick={() => imports.refetch()}>Try again</TextButton></span> : imports.data && imports.data.length > 0 && <FromImports all={imports.data} onAll={() => setEvery(true)} />} more={imports.data?.length ? [{ name: "Rights from an import", do: () => setEvery(true) }] : []}
         empty={{ title: imports.data?.length ? "Nothing to look at one by one" : "Everything is confirmed", children: "Members who act or pay for others show here, with an email or a right that nobody at the club has confirmed. Until somebody does, they do nothing for the others." }}
         panel={(p, close) => (
           <Panel key={p.id} title={p.name} about={p.club} to={`/members/${p.id}`} follows onClose={close} foot={!p.why && <Button kind="main" onClick={() => setAsking({ people: [p], done: close })}>Confirm</Button>}>
-            <Facts rows={[["Born", p.birth_date ? date(p.birth_date) : "Not known"], ["Acts for", list.format(p.acts_for)], ["Pays for", list.format(p.pays_for)], ["Brought by", p.from_a_program && "A key, a feed or a script"]]} />
+            <Facts rows={[["Born", p.birth_date ? date(p.birth_date) : "Not known"], ["Acts for", list.format(besides(p))], ["Pays for", list.format(p.pays_for)], ["Brought by", p.from_a_program && "A key, a feed or a script"]]} />
             {p.why && <p className="hint">{p.why === "child" ? `${p.name} is under 18, so nobody can confirm that they sign or pay for somebody. End the right, or correct the birth date.` : "Another club looks after them or somebody they act for. Whoever looks after members at all of these clubs can confirm this."}</p>}
             {(p.emails.length > 0 || p.shared.length > 0) && <h3>Email</h3>}
             <ul className="plain-rows">
@@ -71,6 +73,7 @@ export function EmailsToConfirm() {
           </Panel>
         )}
       />
+      {every && imports.data && <AllImports all={imports.data} onClose={() => setEvery(false)} />}
       {asking && <Confirm people={asking.people} onDone={() => { asking.done(); again(); }} onClose={() => setAsking(undefined)} />}
       {change && <Change id={change} onClose={() => { setChange(undefined); again(); }} />}
       {end && <End {...end} onClose={() => { setEnd(undefined); again(); }} />}

@@ -74,7 +74,7 @@ async function imported(page: Page) {
   const waits = Array.from({ length: 41 }, (_, i) => i < 11 ? row(1_240 + i) : { ...row(2_000 + 3 * i), why: i === 13 ? "child" : "" }).map((r, i) => {
     const mail = `${i > 11 && i < 15 ? "family" : r.holder.toLowerCase().replace(/[^a-z]+/g, ".")}@example.com`, open = r.why !== "club" && i % 4 !== 3, right = open && i % 5 === 4 ? [] : [{ id: r.id, version: 1, person_id: r.person_id, name: r.person, rights: r.rights, ends_on: null, why: r.why || null }];
     return {
-      id: r.holder_id, name: r.holder, birth_date: "1985-04-02", club: r.club, email: mail, emails: open ? [mail] : [], shared: mail.startsWith("family") ? [{ email: mail, people: 3 }] : [], may: r.rights, acts_for: [r.person], pays_for: right.length ? [] : [r.person],
+      id: r.holder_id, name: r.holder, birth_date: "1985-04-02", club: r.club, email: mail, emails: open ? [mail] : [], shared: mail.startsWith("family") ? [{ email: mail, people: 3 }] : [], may: r.rights, acts_for: [r.person, ...(i === 12 ? [person(77).name] : [])], pays_for: right.length ? [] : [r.person],
       from_a_program: i < 2, why: r.why === "club" || r.why === "child" ? r.why : null, rights: i === 12 ? [...right, { id: "tie-more", version: 2, person_id: person(77).id, name: person(77).name, rights: ["view", "book_for"], ends_on: "2027-06-30", why: null }] : right,
     };
   });
@@ -188,7 +188,20 @@ test("emails and rights are one table, with a panel for each member and ticks fo
   await expect(panel.getByRole("link", { name: "3 people have this email" })).toHaveAttribute("href", /search=family%40example\.com/);
   await expect(panel.getByRole("button", { name: /^End it/ })).toHaveCount(2);
   await expect(panel.getByRole("button", { name: `Change the email of ${waits[12]!.name}` })).toBeVisible();
+  await expect(panel.getByText("Acts for")).toHaveCount(0);
   await look(page, "rights-panel");
+  // The import gives way to the views, and never the other way round.
+  for (const width of [1440, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(page.getByRole("link", { name: "Members and families" })).toBeVisible({ visible: width === 1440 });
+    expect(await page.locator(".view-line").evaluate((line) => line.scrollWidth - line.clientWidth), `a view is cut off at ${width}`).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `shots/rights-panel-${width}.png` });
+  }
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Rights from an import" }).click();
+  await expect(page.getByRole("dialog").getByRole("link", { name: "Members and families" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1728, height: 1000 });
   expect(await problems(page)).toEqual([]);
   await row(13).getByRole("link").click();
   const other = page.getByRole("complementary", { name: waits[13]!.name });
