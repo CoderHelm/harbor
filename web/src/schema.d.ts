@@ -12133,6 +12133,8 @@ export interface components {
             file: string;
             /** Format: int64 */
             rows: number;
+            /** @description All of it in a sentence. */
+            text: string;
         };
         /** @description A day on which other hours count, such as a holiday. */
         OtherDay: {

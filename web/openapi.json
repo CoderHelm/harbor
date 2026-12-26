@@ -39318,7 +39318,8 @@
           "club",
           "club_currency",
           "currency",
-          "rows"
+          "rows",
+          "text"
         ],
         "properties": {
           "club": {
@@ -39338,6 +39339,10 @@
           "rows": {
             "type": "integer",
             "format": "int64"
+          },
+          "text": {
+            "type": "string",
+            "description": "All of it in a sentence."
           }
         }
       },

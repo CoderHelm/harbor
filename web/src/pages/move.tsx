@@ -158,8 +158,7 @@ export function Import() {
           </>}
         >
           <p>{[fresh && `${count(fresh)} new`, changed && `${count(changed)} changed`, same && `${count(same)} the same as before`, kept && `${count(kept)} changed in Harbor since`].filter(Boolean).join(", ")}.{refused > 0 && " Refused rows are listed below with the reason. Fix them in your old system's export and send it again, or load the rest now."}{writes === 0 && " Loading changes no record. Harbor compares everything again, and lists what did not come in."}</p>
-          {i.held_why.map((w) => <p key={w}><Problem>{local(w)}</Problem></p>)}
-          {i.other_currency.map((o) => <p key={`${o.file} ${o.club} ${o.currency}`}><Problem>{o.file === "clubs" ? `${o.club} is in ${o.currency} in these files, and in ${o.club_currency} in Harbor.` : `${many(o.rows, "row")} of ${o.file}.csv at ${o.club} ${o.rows === 1 ? "is" : "are"} in ${o.currency}. The club charges in ${o.club_currency}.`}</Problem></p>)}
+          {[...new Set([...i.held_why, ...i.other_currency.map((o) => o.text)])].map((w) => <p key={w}><Problem>{local(w)}</Problem></p>)}
           {i.other_currency.length > 0 && <label className="tick"><input type="checkbox" checked={right} onChange={(e) => setRight(e.target.checked)} />I have looked, and these currencies are right</label>}
           {ending && <label className="tick"><input type="checkbox" checked={last} onChange={(e) => setLast(e.target.checked)} />This is the last import for {ending.name} before the switch</label>}
           {kept > 0 && <label className="tick"><input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />Replace the {many(kept, "record")} that staff changed in Harbor</label>}

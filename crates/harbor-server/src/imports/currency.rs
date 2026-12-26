@@ -24,6 +24,19 @@ pub struct OtherCurrency {
     pub club_currency: String,
     pub currency: String,
     pub rows: i64,
+    /// All of it in a sentence.
+    pub text: String,
+}
+
+impl OtherCurrency {
+    fn new(file: &str, club: &str, club_currency: &str, currency: &str, rows: i64) -> Self {
+        let text = match (file, rows) {
+            ("clubs", _) => format!("{club} is in {currency} in these files, and in {club_currency} in Harbor."),
+            (_, 1) => format!("1 row of {file}.csv at {club} is in {currency}. The club charges in {club_currency}."),
+            _ => format!("{rows} rows of {file}.csv at {club} are in {currency}. The club charges in {club_currency}."),
+        };
+        Self { file: file.into(), club: club.into(), club_currency: club_currency.into(), currency: currency.into(), rows, text }
+    }
 }
 
 struct Club {
@@ -63,7 +76,7 @@ pub(super) async fn look(db: &mut PgConnection, checked: &Checked, links: &Links
         };
         // A delivery leaves a club alone that was changed in Harbor. Somebody who loads files can replace it.
         if says != currency && (*follows || !by_itself) {
-            found.push(OtherCurrency { file: "clubs".into(), club: name.clone(), club_currency: currency.clone(), currency: says.into(), rows: 1 });
+            found.push(OtherCurrency::new("clubs", name, currency, says, 1));
         }
         if *follows {
             clubs.insert(&row.id, Club { id: Some(id), name: name.clone(), currency: says.into() });
@@ -90,7 +103,7 @@ pub(super) async fn look(db: &mut PgConnection, checked: &Checked, links: &Links
         .fetch_one(&mut *db)
         .await?;
         if !known {
-            found.push(OtherCurrency { file: file.into(), club: club.name.clone(), club_currency: club.currency.clone(), currency: currency.into(), rows });
+            found.push(OtherCurrency::new(file, &club.name, &club.currency, currency, rows));
         }
     }
     Ok(found)
@@ -100,12 +113,12 @@ pub(super) async fn look(db: &mut PgConnection, checked: &Checked, links: &Links
 pub(super) async fn settle(db: &mut PgConnection, batch: Uuid, right: bool, actor: &Value) -> Result<()> {
     let asked: Option<Value> = sqlx::query_scalar("SELECT other_currency FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&mut *db).await?;
     let asked: Vec<OtherCurrency> = asked.map(serde_json::from_value).transpose()?.unwrap_or_default();
-    let Some(first) = asked.first() else { return Ok(()) };
+    if asked.is_empty() {
+        return Ok(());
+    }
     if !right {
-        let detail = format!(
-            "These files have amounts in {} for {}, which charges in {}. Look at the import under Move data, and say there that it is right or send other files. Nothing was loaded.",
-            first.currency, first.club, first.club_currency
-        );
+        let found: Vec<&str> = asked.iter().map(|o| o.text.as_str()).collect();
+        let detail = format!("{} Look at the import under Move data, and say there that it is right or send other files. Nothing was loaded.", found.join(" "));
         return Err(Error::Told(Box::new(Problem { kind: "other_currency".into(), status: 409, detail, field: Some("currencies_right".into()) })));
     }
     sqlx::query("UPDATE platform.import_batch SET other_currency = '[]' WHERE id = $1").bind(batch).execute(&mut *db).await?;

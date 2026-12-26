@@ -557,6 +557,15 @@ async fn a_delivery_that_looks_odd_waits_and_changes_nothing(pool: PgPool) {
         crate::common::program(&app).await.run(Job::Follow, None).await.unwrap();
     }
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.outbox_event WHERE type = 'import.late'").fetch_one(&pool).await.unwrap(), 1);
+
+    // Nobody is there to see a wrong currency in a delivery, so it waits for somebody.
+    let euros = clubs(&[("memberships", "50.00,USD", "50.00,EUR"), ("balances", "20.00,USD", "20.00,EUR")]);
+    let euros = send("6", euros, json!({ "taken_at": "2030-01-01T10:20:00Z" })).await;
+    let told = |file: &str| format!("1 row of {file}.csv at Tidewater North is in EUR. The club charges in USD.");
+    assert_eq!((&euros["state"], &euros["held_why"]), (&json!("ready"), &json!([told("balances"), told("memberships")])), "{euros}");
+    let load = format!("/v1/imports/{}/load", euros["id"].as_str().unwrap());
+    assert_eq!(boss.send("POST", &load, Some(json!({}))).await.status, 409);
+    assert_eq!(boss.send("POST", &load, Some(json!({ "currencies_right": true }))).await.status, 202);
 }
 
 /// Harbor with regular updates. The first starts no jobs, so whatever it should start is lost. The second does its own work.

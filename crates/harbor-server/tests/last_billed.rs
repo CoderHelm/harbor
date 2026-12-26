@@ -208,6 +208,7 @@ async fn an_export_says_never_only_where_harbor_knows_it(pool: PgPool) {
 /// Billed as it stands, a wrong column would ask everybody for the right number in the wrong money.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn another_currency_than_the_clubs_is_loaded_only_after_a_person_said_so(pool: PgPool) {
+    const ONE: &str = "1 row of memberships.csv at Tidewater a is in EUR. The club charges in USD.";
     let app = app(pool.clone());
     let boss = someone(&app, &["imports.run"]).await;
     let through = month().1.to_string();
@@ -227,11 +228,11 @@ async fn another_currency_than_the_clubs_is_loaded_only_after_a_person_said_so(p
     };
 
     let no = run_folder(&app, &in_euros("Ben"), "files", false, &actor()).await.err().unwrap().to_string();
-    assert!(no.contains("EUR for Tidewater a, which charges in USD"), "{no}");
+    assert!(no.contains(ONE), "{no}");
     let id = batch().await;
     let at = format!("/v1/imports/{id}/load");
     let asked = boss.get(&format!("/v1/imports/{id}")).await.body;
-    let one = json!([{ "file": "memberships", "club": "Tidewater a", "club_currency": "USD", "currency": "EUR", "rows": 1 }]);
+    let one = json!([{ "file": "memberships", "club": "Tidewater a", "club_currency": "USD", "currency": "EUR", "rows": 1, "text": ONE }]);
     assert_eq!((&asked["state"], &asked["other_currency"]), (&json!("ready"), &one), "{asked}");
     let no = boss.send("POST", &at, Some(json!({}))).await;
     assert_eq!((no.status.as_u16(), &no.body["field"]), (409, &json!("currencies_right")), "{}", no.body);
@@ -248,7 +249,7 @@ async fn another_currency_than_the_clubs_is_loaded_only_after_a_person_said_so(p
     let mut moved = files(&[]);
     moved.insert("clubs.csv".into(), b"id,name,time_zone,currency,country\nCa,Tidewater a,America/New_York,EUR,US\n".to_vec());
     let no = run_folder(&app, &moved, "files", false, &actor()).await.err().unwrap().to_string();
-    assert!(no.contains("EUR for Tidewater a, which charges in USD"), "{no}");
+    assert!(no.contains("Tidewater a is in EUR in these files, and in USD in Harbor."), "{no}");
     let now: String = sqlx::query_scalar("SELECT currency::text FROM platform.club").fetch_one(&pool).await.unwrap();
     assert_eq!(now, "USD");
 }

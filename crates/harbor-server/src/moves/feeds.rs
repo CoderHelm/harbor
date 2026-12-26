@@ -102,7 +102,7 @@ fn sizes(counts: Option<Value>) -> Result<HashMap<String, i64>> {
 /// What is odd about a delivery that was just checked.
 async fn odd(db: &mut PgConnection, batch: Uuid) -> Result<Vec<String>> {
     let row = sqlx::query(
-        "SELECT b.source, b.whole, b.taken_at, b.preview, coalesce(b.other_currency, '[]') <> '[]' AS other_currency, f.source AS feed, f.shrink_percent,
+        "SELECT b.source, b.whole, b.taken_at, b.preview, ARRAY(SELECT o ->> 'text' FROM jsonb_array_elements(b.other_currency) o) AS other_currency, f.source AS feed, f.shrink_percent,
            (SELECT max(o.taken_at) FROM platform.import_batch o WHERE o.source = f.source AND o.state IN ('loading', 'done') AND o.id <> b.id) AS newest,
            (SELECT o.preview FROM platform.import_batch o WHERE o.source = f.source AND o.state = 'done' AND o.whole AND o.id <> b.id ORDER BY o.finished_at DESC LIMIT 1) AS before
          FROM platform.import_batch b JOIN platform.feed f ON f.id = b.feed_id WHERE b.id = $1",
@@ -115,9 +115,7 @@ async fn odd(db: &mut PgConnection, batch: Uuid) -> Result<Vec<String>> {
     if source != feed {
         why.push(format!("These files are from {source}, not from {feed}."));
     }
-    if row.get("other_currency") {
-        why.push("Some amounts are in another currency than their club's.".into());
-    }
+    why.append(&mut row.get("other_currency"));
     let (taken, newest): (Option<DateTime<Utc>>, Option<DateTime<Utc>>) = (row.get("taken_at"), row.get("newest"));
     if let (Some(taken), Some(newest)) = (taken, newest)
         && taken <= newest
