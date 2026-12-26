@@ -2923,6 +2923,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/desk/sales/ended": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * How a sale ended whose answer was lost, asked with its `Idempotency-Key`. Asking makes no sale and takes no money.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["askAboutSale"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/desk/sales/marks": {
         parameters: {
             query?: never;
@@ -10034,7 +10054,7 @@ export interface components {
             quantity: number;
             /**
              * Format: int64
-             * @description The price the clerk saw. The sale is refused if it has changed since.
+             * @description The price the clerk saw, which is the member's own for a member who has one. The sale is refused if it has changed since.
              */
             unit_minor: number;
         };
@@ -11650,6 +11670,8 @@ export interface components {
             last_in?: string | null;
             last_name: string;
             loans: components["schemas"]["Loan"][];
+            /** @description The plans by which they pay a member's price here today. Empty when they pay the usual one. */
+            member_of: string[];
             payers: components["schemas"]["Payer"][];
             /** Format: uuid */
             person_id: string;
@@ -13337,6 +13359,17 @@ export interface components {
             /** Format: int64 */
             total_minor: number;
         };
+        /** @description A price for members. It goes by the person the sale is for, not by who pays. */
+        ItemRate: {
+            readonly plan?: string | null;
+            /**
+             * Format: uuid
+             * @description Empty for every member.
+             */
+            plan_id?: string | null;
+            /** Format: int64 */
+            price_minor: number;
+        };
         ItemTerms: {
             barcodes: string[];
             category?: string | null;
@@ -13353,6 +13386,8 @@ export interface components {
             on_hand?: number | null;
             /** Format: int64 */
             price_minor: number;
+            /** @description What members pay here instead. Left out, it stays as it is, and an empty list ends it. */
+            rates?: components["schemas"]["ItemRate"][] | null;
             /**
              * Format: int32
              * @description Hundredths of a percent, added to the price.
@@ -19072,6 +19107,18 @@ export interface components {
             lines: components["schemas"]["SaleLine"][];
             payments: components["schemas"]["SalePayment"][];
         };
+        SaleAsked: {
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: uuid
+             * @description Who sent the sale. Nobody else hears how it ended.
+             */
+            sent_by: string;
+        };
+        SaleEnded: {
+            sale?: components["schemas"]["Sale"] | null;
+        };
         SaleHead: {
             by?: string | null;
             club: string;
@@ -19112,6 +19159,11 @@ export interface components {
             id: string;
             /** Format: uuid */
             item_id: string;
+            /**
+             * Format: int64
+             * @description The usual price, when a member paid less.
+             */
+            list_minor?: number | null;
             name: string;
             /** Format: int64 */
             off_minor: number;
@@ -19739,6 +19791,8 @@ export interface components {
             on_hand: number;
             /** Format: int64 */
             price_minor: number;
+            /** @description What members pay for it here, when that is less than the price. */
+            rates: components["schemas"]["ItemRate"][];
             /**
              * Format: int64
              * @description How many were sold at this club in the last 30 days. Only in the list of what a club sells.
@@ -31734,6 +31788,66 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    askAboutSale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaleAsked"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaleEnded"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
