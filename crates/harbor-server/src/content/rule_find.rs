@@ -59,6 +59,7 @@ const RULES: List = List {
     from: RULES_FROM,
     mine: AT,
     at: AT,
+    many: None,
     search: "lower(r.name) LIKE {}",
     short: "",
     fields: &[
