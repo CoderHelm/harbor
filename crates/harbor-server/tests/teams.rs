@@ -1641,7 +1641,7 @@ async fn sales_and_prices_stay_in_their_team_also_when_the_ids_are_the_same(pool
     let [one, two, three, four] = std::array::from_fn(|_| Uuid::now_v7());
     bring_members(&of_a, ids, [(one, "49.00"), (two, "90.00")]).await;
     bring_members(&of_b, ids, [(three, "61.00"), (four, "99.00")]).await;
-    let all: Vec<String> = auth::PERMISSIONS.iter().map(|p| p.to_string()).collect();
+    let all: Vec<String> = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect();
     let key_a = auth::create_key(&of_a.pool, "everything", &all).await.unwrap();
     let key_b = auth::create_key(&of_b.pool, "everything", &all).await.unwrap();
     a.at("tidewater");

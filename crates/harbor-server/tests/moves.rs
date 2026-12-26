@@ -2436,8 +2436,8 @@ async fn every_paid_membership_that_was_refused_holds_the_switch_until_each_is_d
         "x1,solo\n".into(),
         // At the other club. Fay pays here too, so it is about both.
         good("s1").replace(",N,", ",S,").replace(",solo,", ",gold,"),
-        // Cy pays only there, so its own move has it.
-        good("s2").replace(",N,", ",S,").replace(",solo,", ",gold,").replace(",fay,", ",cy,"),
+        // Di pays only there, so its own move has it.
+        good("s2").replace(",N,", ",S,").replace(",solo,", ",gold,").replace(",fay,", ",di,"),
     ];
     load(&app, &with_rows(&rows)).await;
     pass(&boss, &north).await;
@@ -5244,14 +5244,17 @@ async fn a_move_can_be_read_in_every_state_and_reading_it_leaves_nothing_behind(
     let (n, m4, foods) = (id(&pool, "clubs", "N").await, id(&pool, "memberships", "m4").await, company(&pool, "Tidewater Foods").await);
     let half = half_for_fay(&pool, foods).await;
     // It came with the files, so nobody was asked who charges the company.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
     sqlx::query("INSERT INTO memberships.membership_share (membership_id, agreement_id, company_id, basis_points, starts_on) VALUES ($1, $2, $3, 5000, $4)")
         .bind(m4)
         .bind(half)
         .bind(foods)
         .bind(first)
-        .execute(&pool)
+        .execute(&mut *tx)
         .await
         .unwrap();
+    tx.commit().await.unwrap();
     let accounts = async || {
         sqlx::query_scalar::<_, Uuid>("SELECT id FROM billing.account WHERE company_id = $1 AND club_id = $2")
             .bind(foods)
