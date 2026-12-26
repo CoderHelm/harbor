@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::cell::RefCell;
+
 use axum::http::StatusCode;
 use chrono::{DateTime, Datelike, TimeZone, Utc};
 use common::club::Club;
@@ -5188,7 +5190,7 @@ async fn a_move_is_read_as_it_was_at_one_moment(pool: PgPool) {
 }
 
 /// Reads everything about a move that is made from one moment. No read may fail, and none may leave anything behind.
-async fn read_all(pool: &PgPool, boss: &Client, north: &str, turn: Option<&str>, state: &str) {
+async fn read_all(pool: &PgPool, boss: &Client, north: &str, turn: Option<&str>, state: &str, wrong: &RefCell<Vec<String>>) {
     let kept = async || {
         sqlx::query_scalar::<_, String>(
             "SELECT concat_ws(' ', (SELECT count(*) FROM billing.club_settings), (SELECT count(*) FROM billing.tax_category), (SELECT count(*) FROM billing.debt_step), (SELECT count(*) FROM billing.account))",
@@ -5216,20 +5218,23 @@ async fn read_all(pool: &PgPool, boss: &Client, north: &str, turn: Option<&str>,
         paths.push(format!("/v1/clubs/{club}/moving/ready?turn={turn}"));
         paths.push(format!("/v1/clubs/{club}/moving/open?turn={turn}"));
     }
-    let (before, mut wrong) = (kept().await, Vec::new());
+    let before = kept().await;
     for path in paths {
         let said = boss.get(&path).await;
         if said.status != 200 {
-            wrong.push(format!("{} {path}: {}", said.status, said.body));
+            wrong.borrow_mut().push(format!("{state}: {} {path}: {}", said.status, said.body));
         }
     }
-    assert_eq!(wrong, Vec::<String>::new(), "{state}");
-    assert_eq!(kept().await, before, "{state}: a read left something behind");
+    let after = kept().await;
+    if after != before {
+        wrong.borrow_mut().push(format!("{state}: reading left something behind, {before} became {after}"));
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_move_can_be_read_in_every_state_and_reading_it_leaves_nothing_behind(pool: PgPool) {
     let app = app(pool.clone());
+    let wrong = RefCell::new(Vec::new());
     let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     let mut files = export("fay", month(0), "80.00");
@@ -5266,16 +5271,16 @@ async fn a_move_can_be_read_in_every_state_and_reading_it_leaves_nothing_behind(
     let nobody_decided = async || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.club_settings").fetch_one(&pool).await.unwrap() == 0;
     assert!(nobody_decided().await && accounts().await.is_empty());
 
-    read_all(&pool, &boss, &north, None, "preparing").await;
+    read_all(&pool, &boss, &north, None, "preparing", &wrong).await;
     pass(&boss, &north).await;
     let run = async |state: &str| {
         settle_who_pays(&boss, &north).await;
         let asked = boss.send("POST", &format!("/v1/moves/{north}/turns"), Some(json!({ "what": "club" }))).await;
         assert_eq!(asked.status, 202, "{}", asked.body);
         let turn = asked.body["id"].as_str().unwrap().to_string();
-        read_all(&pool, &boss, &north, Some(&turn), &format!("switching {state}")).await;
+        read_all(&pool, &boss, &north, Some(&turn), &format!("switching {state}"), &wrong).await;
         crate::common::program(&app).await.run(Job::Turn(turn.parse().unwrap()), None).await.unwrap();
-        read_all(&pool, &boss, &north, Some(&turn), &format!("switched {state}, not confirmed")).await;
+        read_all(&pool, &boss, &north, Some(&turn), &format!("switched {state}, not confirmed"), &wrong).await;
         now(&boss, &north, &turn).await
     };
     let switched = run("the first time").await;
@@ -5283,11 +5288,11 @@ async fn a_move_can_be_read_in_every_state_and_reading_it_leaves_nothing_behind(
     let mark = boss.get(&format!("{path}/shares")).await.body["mark"].clone();
     let asked = boss.send("POST", &format!("{path}/back"), Some(json!({ "reason": "The doors do not open", "shares": mark }))).await;
     assert_eq!(asked.status, 202, "{}", asked.body);
-    read_all(&pool, &boss, &north, switched["id"].as_str(), "going back").await;
+    read_all(&pool, &boss, &north, switched["id"].as_str(), "going back", &wrong).await;
     crate::common::program(&app).await.run(Job::Turn(switched["id"].as_str().unwrap().parse().unwrap()), None).await.unwrap();
     let returned = now(&boss, &north, switched["id"].as_str().unwrap()).await;
     assert_eq!(returned["state"], "back", "{returned}");
-    read_all(&pool, &boss, &north, returned["id"].as_str(), "went back").await;
+    read_all(&pool, &boss, &north, returned["id"].as_str(), "went back", &wrong).await;
 
     pass(&boss, &north).await;
     let switched = run("again").await;
@@ -5308,10 +5313,11 @@ async fn a_move_can_be_read_in_every_state_and_reading_it_leaves_nothing_behind(
 
     here_from_now_on(&boss, &north, &switched).await;
     assert_eq!(accounts().await.iter().map(|a| json!(a)).collect::<Vec<_>>(), [listed["account_id"].clone()]);
-    read_all(&pool, &boss, &north, Some(turn), "confirmed").await;
+    read_all(&pool, &boss, &north, Some(turn), "confirmed", &wrong).await;
     let closed = boss.send("POST", &format!("/v1/moves/{north}/close"), Some(json!({ "reason": "This is only a test club." }))).await;
     assert_eq!((closed.status.as_u16(), &closed.body["state"]), (200, &json!("closed")), "{}", closed.body);
-    read_all(&pool, &boss, &north, Some(turn), "closed").await;
+    read_all(&pool, &boss, &north, Some(turn), "closed", &wrong).await;
+    assert_eq!(wrong.into_inner(), Vec::<String>::new());
 }
 
 /// How files reach a club that Harbor runs already.
