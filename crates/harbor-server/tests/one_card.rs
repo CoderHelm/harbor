@@ -270,7 +270,8 @@ async fn a_charge_that_the_provider_did_not_try_waits_only_at_its_own_club(pool:
     assert_eq!((s.near.number(waits).await, s.taken()), (1, 0));
     s.fake.books.lock().unwrap().stored = there;
     s.far.billed().await;
-    assert_eq!((s.far.last(0).await.1.as_str(), s.taken()), ("paid", 1), "no bank was asked, so nothing is known against the card");
+    assert_eq!((s.far.number(ASKED).await, s.taken()), (1, 1), "no bank was asked, so nothing is known against the card");
+    assert_eq!(s.far.last(0).await.1, "paid");
     assert_eq!((s.near.number(waits).await, s.far.number(HELD).await), (1, 0));
     s.sound().await;
 }
@@ -294,13 +295,15 @@ async fn news_about_a_charge_that_was_refused_holds_the_card_at_every_club(pool:
     s.far.billed().await;
     assert_eq!((s.far.number(ASKED).await, s.taken()), (0, 0), "money may have moved, so no club charges the card by itself");
 
-    // Nobody owes a debt for what may be paid.
+    // Nobody owes a debt for what may be paid, however late the bill is.
+    crate::common::age_bills(&s.near.pool, s.near.club, 30).await;
+    yesterday(&s.near).await;
     let debts = "SELECT count(*) FROM billing.debt_case WHERE club_id = $1";
     harbor::billing::debts::daily(&crate::common::program(&s.near.app).await, s.near.club).await.unwrap();
-    assert_eq!(s.near.number(debts).await, 0);
+    assert_eq!((s.near.number(debts).await, s.taken()), (0, 0));
     s.near.done("POST", &format!("/v1/billing/failures/{payment}"), json!({ "action": "allow", "reason": "The provider never took it" })).await;
     harbor::billing::debts::daily(&crate::common::program(&s.near.app).await, s.near.club).await.unwrap();
-    assert_eq!(s.near.number(debts).await, 1);
+    assert_eq!((s.near.number(debts).await, s.taken(), s.near.owes(0).await), (1, 1, 0), "it is a debt now, and is charged once");
     s.sound().await;
 }
 

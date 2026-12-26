@@ -184,8 +184,8 @@ async fn killed_at(app: &harbor::app::App, n: usize) -> bool {
     payments::loose_ends(&crate::common::program(app).await, w.club, None).await.unwrap();
     w.sound().await;
     for (account, owed) in owed.iter().enumerate() {
-        assert_eq!(paid_for(&w, account).await, *owed, "stop {n}: account {account}");
-        assert_eq!(w.owes(account).await, 0, "stop {n}: account {account}");
+        assert_eq!(paid_for(&w, account).await, *owed, "stop {n}");
+        assert_eq!(w.owes(account).await, 0, "stop {n}");
     }
     assert_eq!(corrections(&w).await.len(), 4, "stop {n}");
     // The one who left has no bill to come.

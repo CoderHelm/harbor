@@ -527,16 +527,17 @@ async fn saying_that_it_works_again_waits_for_an_answer_that_comes_in(pool: PgPo
     let mut answer = pool.begin().await.unwrap();
     sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(w.accounts[0]).execute(&mut *answer).await.unwrap();
     let again = format!("/v1/clubs/{}/billing/works-again", w.club);
-    let (said, wrote) = tokio::join!(w.ask("POST", &again, json!({})), async {
+    let (said, free) = tokio::join!(w.ask("POST", &again, json!({})), async {
         let waits = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')";
         while !sqlx::query_scalar::<_, bool>(waits).fetch_one(&pool).await.unwrap() {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        let wrote = sqlx::query("UPDATE billing.debt_case SET updated_at = now() WHERE account_id = $1").bind(w.accounts[0]).execute(&mut *answer).await;
-        if wrote.is_ok() { answer.commit().await } else { answer.rollback().await }.unwrap();
-        wrote
+        let free =
+            sqlx::query("SELECT 1 FROM billing.debt_case WHERE account_id = $1 FOR UPDATE NOWAIT").bind(w.accounts[0]).execute(&mut *answer).await.is_ok();
+        answer.rollback().await.unwrap();
+        free
     });
-    assert!(wrote.is_ok(), "{wrote:?}");
+    assert!(free, "whoever waits for the payer does not hold the debt yet");
     assert_eq!(said.status, StatusCode::OK, "{}", said.body);
     let after: i32 = sqlx::query_scalar(opened).bind(w.club).fetch_one(&pool).await.unwrap();
     assert!(after < before, "the days it was refused are taken off: {before}, {after}");
