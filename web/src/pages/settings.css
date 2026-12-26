@@ -40,6 +40,6 @@
   .people .list tbody .phone { grid-area: 1 / 2; padding: 0; border: 0; white-space: normal; }
   .tidy .list button.link { margin-block: -9px; }
   .matrix.two-wide tbody th { min-width: 0; } .matrix.two-wide thead th { min-width: 56px; }
-  .actions.end { flex-flow: column-reverse; align-items: stretch; }
+  .actions.end { flex-flow: column-reverse; align-items: stretch; } .ticks .tick { min-height: 44px; }
   .areas > div { grid-template-columns: minmax(0, 1fr); padding: 10px 0; } .areas > div > b { padding: 0; } .areas > div > :last-child { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 }

@@ -15,7 +15,7 @@ import { Contact, type Person } from "../lists/shared";
 type Row = { id: string; its: Schemas["Debt"] };
 
 /** What waits for somebody at the club. The list of who owes has no conditions for these. */
-export const besides = [["decide", "To decide"], ["person", "To call"], ["promised", "Promised"], ["blocked", "Blocked"], ["write_off", "Write offs"], ["all", "With companies"]].map(([filter, name]) => ({ to: `/owed?filter=${filter}`, name: name!, later: filter !== "decide" }));
+export const besides = [["decide", "To decide"], ["person", "To call"], ["promised", "Promised"], ["blocked", "Asked at the door"], ["write_off", "Write offs"], ["all", "With companies"]].map(([filter, name]) => ({ to: `/owed?filter=${filter}`, name: name!, later: filter !== "decide" }));
 
 const columns: Col<Row>[] = [
   { key: "club", name: "Club", width: 215, cell: ({ its: d }) => d.club, phone: "below" },

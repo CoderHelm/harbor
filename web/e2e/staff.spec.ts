@@ -137,6 +137,15 @@ test("what is wrong with a role is said at its field, and the first one has the 
   await expect(page.getByRole("group", { name: "Members", exact: true }).getByRole("checkbox", { name: "See", exact: true })).toBeFocused();
 });
 
+test("who signed in is in the activity when it is asked for", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/activity");
+  await expect(page.getByRole("row").nth(1)).toBeVisible();
+  await expect(page.getByRole("cell", { name: /^Signed in/ })).toHaveCount(0);
+  await page.getByLabel("Show sign ins").check();
+  await expect(page.getByRole("cell", { name: /^Signed in/ }).first()).toBeVisible();
+});
+
 test("a key is shown once", async ({ page }) => {
   await signIn(page);
   await page.goto("/settings/keys");

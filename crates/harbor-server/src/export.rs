@@ -24,7 +24,7 @@ use crate::imports::zip_up;
 pub(crate) fn query(file: &str) -> &'static str {
     match file {
         "clubs" => "SELECT id::text, name, time_zone, currency::text, country::text FROM platform.club ORDER BY platform.club.id",
-        "people" => "SELECT id::text, first_name, last_name, preferred_name, birth_date::text, category, home_club_id::text, status, joined_on::text FROM people.person ORDER BY person.id",
+        "people" => "SELECT id::text, first_name, last_name, preferred_name, birth_date::text, adult_said::text, category, home_club_id::text, status, joined_on::text FROM people.person ORDER BY person.id",
         "old_ids" => "SELECT id::text, person_id::text, system, value FROM people.person_external_ref ORDER BY person_external_ref.id",
         "contacts" => "SELECT id::text, person_id::text, kind, value, label, line1, line2, city, region, postal_code, country::text, is_primary::text FROM people.person_contact WHERE ended_at IS NULL ORDER BY person_contact.id",
         "households" => "SELECT id::text, name, primary_person_id::text FROM people.household ORDER BY household.id",
@@ -102,7 +102,12 @@ pub async fn folder(pool: &PgPool) -> anyhow::Result<(Folder, i64)> {
 
 pub async fn run(app: &App, id: Uuid) -> Result<()> {
     let made = async {
-        let (folder, rows) = folder(&app.pool).await?;
+        let person: Option<Uuid> =
+            sqlx::query_scalar("SELECT person_id FROM platform.export_person WHERE export_id = $1").bind(id).fetch_optional(&app.pool).await?;
+        let (folder, rows) = match person {
+            Some(person) => crate::keeping::everything(app, person).await?,
+            None => folder(&app.pool).await?,
+        };
         let bytes = tokio::task::spawn_blocking(move || zip_up(&folder)).await??;
         let key = format!("exports/{id}.zip");
         let size = bytes.len() as i64;
@@ -169,8 +174,13 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) 
 
 #[utoipa::path(get, path = "/v1/exports/{id}", operation_id = "readExport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Export), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Export>> {
-    caller.may_take_all()?;
-    let r = sqlx::query("SELECT * FROM platform.export WHERE id = $1").bind(id).fetch_optional(&app.pool).await?.ok_or_else(|| Error::not_found("export"))?;
+    caller.need("export.read")?;
+    let r = sqlx::query("SELECT e.*, p.person_id FROM platform.export e LEFT JOIN platform.export_person p ON p.export_id = e.id WHERE e.id = $1")
+        .bind(id)
+        .fetch_optional(&app.pool)
+        .await?;
+    may_see(&caller, r.as_ref().and_then(|r| r.get("person_id")))?;
+    let r = r.ok_or_else(|| Error::not_found("export"))?;
     let ready = r.get::<String, _>("state") == "done" && r.get::<Option<DateTime<Utc>>, _>("file_removed_at").is_none();
     Ok(Json(Export {
         id,
@@ -182,21 +192,43 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     }))
 }
 
-/// Where the zip lies, and what it is called, for a key or for somebody who proved who they are a moment ago.
-async fn zip(app: &App, caller: &Caller, id: Uuid) -> Result<(String, String)> {
-    caller.may_take_all()?;
-    caller.just_proved()?;
-    let key: Option<String> = sqlx::query_scalar("SELECT object_key FROM platform.export WHERE id = $1 AND state = 'done' AND file_removed_at IS NULL")
-        .bind(id)
-        .fetch_optional(&app.pool)
-        .await?;
+/// The copy of everything takes one permission, and what Harbor holds about one person another.
+fn may_see(caller: &Caller, person: Option<Uuid>) -> Result<()> {
+    if person.is_some() { caller.need("health.read") } else { caller.may_take_all() }
+}
+
+struct Zip {
+    id: Uuid,
+    key: String,
+    name: String,
+    /// Whose it is, when it is about one person.
+    person: Option<Uuid>,
+}
+
+/// Finds the zip for whoever may have it now. A key fetches the copy of everything, and never what is about one person.
+async fn zip(app: &App, caller: &Caller, id: Uuid) -> Result<Zip> {
+    caller.need("export.read")?;
+    let found: Option<(Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT CASE WHEN e.state = 'done' AND e.file_removed_at IS NULL THEN e.object_key END, p.person_id
+         FROM platform.export e LEFT JOIN platform.export_person p ON p.export_id = e.id WHERE e.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&app.pool)
+    .await?;
+    let (key, person) = found.unwrap_or_default();
+    may_see(caller, person)?;
+    if person.is_some() {
+        caller.proved_person()?
+    } else {
+        caller.just_proved()?
+    }
     let name = format!("harbor-{}-{}.zip", app.team.as_ref().map_or("export", |t| &t.address), Utc::now().format("%Y-%m-%d"));
-    Ok((key.ok_or_else(|| Error::not_found("export"))?, name))
+    Ok(Zip { id, key: key.ok_or_else(|| Error::not_found("export"))?, name, person })
 }
 
 /// Written down before anything is handed out.
-async fn fetched(app: &App, caller: &Caller, id: Uuid) -> Result<()> {
-    audit(&mut *app.pool.acquire().await?, &caller.actor(), "export.fetched", ("export", id), None, None, None).await
+async fn fetched(app: &App, caller: &Caller, zip: &Zip) -> Result<()> {
+    audit(&mut *app.pool.acquire().await?, &caller.actor(), "export.fetched", ("export", zip.id), zip.person, None, None).await
 }
 
 #[derive(Serialize, ToSchema)]
@@ -209,9 +241,9 @@ pub struct FileLink {
 #[utoipa::path(get, path = "/v1/exports/{id}/link", operation_id = "linkExport", tag = "Moving data", params(("id" = Uuid, Path)),
     responses((status = 200, body = FileLink), (status = 403, body = Problem), (status = 404, body = Problem)))]
 pub async fn link(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<FileLink>> {
-    let (key, name) = zip(&app, &caller, id).await?;
-    let Some(url) = app.files.link(&key, &name).await? else { return Ok(Json(FileLink { url: format!("/v1/exports/{id}/file") })) };
-    fetched(&app, &caller, id).await?;
+    let zip = zip(&app, &caller, id).await?;
+    let Some(url) = app.files.link(&zip.key, &zip.name).await? else { return Ok(Json(FileLink { url: format!("/v1/exports/{id}/file") })) };
+    fetched(&app, &caller, &zip).await?;
     Ok(Json(FileLink { url }))
 }
 
@@ -219,13 +251,13 @@ pub async fn link(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 #[utoipa::path(get, path = "/v1/exports/{id}/file", operation_id = "downloadExport", tag = "Moving data", params(("id" = Uuid, Path)),
     responses((status = 200, content_type = "application/zip", body = Vec<u8>), (status = 303, description = "Where the zip is"), (status = 403, body = Problem), (status = 404, body = Problem)))]
 pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
-    let (key, name) = zip(&app, &caller, id).await?;
-    if let Some(url) = app.files.link(&key, &name).await? {
-        fetched(&app, &caller, id).await?;
+    let zip = zip(&app, &caller, id).await?;
+    if let Some(url) = app.files.link(&zip.key, &zip.name).await? {
+        fetched(&app, &caller, &zip).await?;
         return Ok((StatusCode::SEE_OTHER, [(header::LOCATION, url)]).into_response());
     }
-    let bytes = app.files.get(&key).await?.ok_or_else(|| Error::not_found("export"))?;
-    fetched(&app, &caller, id).await?;
-    let named = format!("attachment; filename=\"{name}\"");
+    let bytes = app.files.get(&zip.key).await?.ok_or_else(|| Error::not_found("export"))?;
+    fetched(&app, &caller, &zip).await?;
+    let named = format!("attachment; filename=\"{}\"", zip.name);
     Ok(([(header::CONTENT_TYPE, "application/zip".to_string()), (header::CONTENT_DISPOSITION, named)], bytes).into_response())
 }

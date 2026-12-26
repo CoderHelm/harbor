@@ -269,7 +269,7 @@ A shared view can ask for something that you may not see, such as a club you do 
 
 ## Write a list to a file
 
-Send the question to `/v1/list-exports` as JSON. `list` is `people`, `unpaid`, `staff`, `instructors`, `content`, `prices` or `club-hours`.
+Send the question to `/v1/list-exports` as JSON. `list` is `people`, `unpaid`, `staff`, `instructors`, `content`, `prices`, `club-hours`, `desk/entries` or `stock`.
 
 ```http
 POST /v1/list-exports
@@ -283,7 +283,7 @@ The answer is `202` with a `job_id`. Read `/v1/jobs/{job_id}` until its `state` 
 - A column that needs a permission you do not have at all of these clubs is not in the file, such as what members owe. `columns_left_out` names it.
 - Text that a spreadsheet would run as a formula has a `'` in front of it. That includes phone numbers that start with `+`. Amounts and numbers stay numbers.
 - Harbor reads your permissions again when it writes the file and when you open it.
-- A file about people needs a sign in within the last ten minutes, once to ask for it and once to open it. Without one the answer is `403` with the type `prove_again`. `content`, `prices` and `club-hours` need none.
+- A file about people needs a sign in within the last ten minutes, once to ask for it and once to open it. Without one the answer is `403` with the type `prove_again`. `content`, `prices`, `club-hours` and `stock` need none.
 - `/v1/jobs/{job_id}/link` gives an address that a browser can download the file from. It is good for one minute.
 
 Views, exports and jobs belong to a person who signed in. An API key is answered with `403`.
@@ -297,6 +297,8 @@ Views, exports and jobs belong to a person who signed in. An API key is answered
 | Records | `name`, `kind`, `price`, `club`, `members`, `billed`, `starts_on`, `ends_on`, `changes_on`, `summary`, `state`, `changed_at`, `changed_by` |
 | Prices | `name`, `kind`, `club`, `lowest`, `highest`, `prices`, `clubs`, `missing`, `next_on` |
 | Club hours | `name`, `today`, `next_on`, `why`, `phone`, `changed_at`, `changed_by` |
+| Check-ins | `happened_at`, `name`, `number`, `answer`, `reason`, `note`, `point`, `how`, `club`, `by` |
+| Stock | `name`, `category`, `club`, `barcode`, `price`, `on_hand`, `low_at`, `missing` |
 
 `name` brings the number of the person with it, and a column with an amount brings its currency.
 

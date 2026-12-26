@@ -170,6 +170,10 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         Some(_) => "none_chosen",
         None => "none_stored",
     };
+    let mut debt = debts::of(db, id).await?;
+    if let Some(d) = &mut debt {
+        d.news = !payments::news_waits(db, &[id]).await?.is_empty();
+    }
     Ok(BillingAccount {
         id: b.id,
         club_id: b.club_id,
@@ -188,7 +192,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         methods,
         splits,
         booking_fees: fees::to_do(db, b.club_id, Which { account: Some(id), ..Which::default() }).await?,
-        debt: debts::of(db, id).await?,
+        debt,
         entries,
         provider: b.provider,
         version: b.version,

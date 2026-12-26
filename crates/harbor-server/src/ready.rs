@@ -29,7 +29,7 @@ pub struct Ready {
 }
 
 /// Whether Harbor can read its database. The answer is up to five seconds old, and is `503` when it cannot.
-#[utoipa::path(get, path = "/v1/ready", operation_id = "ready", tag = "Health", responses((status = 200, body = Ready), (status = 503, body = Ready)))]
+#[utoipa::path(get, path = "/v1/ready", operation_id = "ready", tag = "Health", security(()), responses((status = 200, body = Ready), (status = 503, body = Ready)))]
 pub async fn read(State(app): State<App>, last: Option<Extension<Last>>) -> Response {
     // A team's own Harbor has nowhere to keep it, and asks each time.
     let last = last.map(|l| l.0).unwrap_or_default();

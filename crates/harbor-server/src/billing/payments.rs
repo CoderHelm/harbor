@@ -1254,9 +1254,10 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
             .execute(&mut *tx)
             .await?;
             item_said(tx, &pay, "declined", Some(text)).await?;
-            failures::note(tx, &pay, heard).await?;
+            let cause = failures::note(tx, &pay, heard).await?;
             audit(tx, &actor, "payment.declined", ("payment", id), payer.person_id, None, Some(json!({ "code": code }))).await?;
-            event(tx, &actor, "payment.declined", ("payment", id), pay.version + 1, json!({ "account_id": payer.id, "code": code })).await?;
+            event(tx, &actor, "payment.declined", ("payment", id), pay.version + 1, json!({ "account_id": payer.id, "code": code, "cause": cause.name() }))
+                .await?;
             debts::look(tx, &club, payer.id).await
         }
         Outcome::Never => {
@@ -1597,6 +1598,8 @@ async fn gave_back(tx: &mut PgConnection, payer: &Payer, pay: &Pay, id: Uuid, ba
     rest -= from_corrections;
     let from = if matches!(pay.how.as_str(), "card" | "bank") {
         "clearing"
+    } else if crate::till::hand_out(tx, pay.id, id, amount).await? {
+        "undeposited"
     } else {
         let deposited: Option<i32> =
             sqlx::query_scalar("SELECT 1 FROM billing.deposit_payment WHERE payment_id = $1").bind(pay.id).fetch_optional(&mut *tx).await?;
@@ -1631,7 +1634,7 @@ async fn gave_back(tx: &mut PgConnection, payer: &Payer, pay: &Pay, id: Uuid, ba
         ("payment", pay.id),
         payer.person_id,
         None,
-        Some(json!({ "amount_minor": amount, "currency": pay.currency, "reason": back.reason, "with_id": id })),
+        Some(json!({ "amount_minor": amount, "currency": pay.currency, "reason": back.reason, "club_id": club.id, "with_id": id })),
     )
     .await?;
     event(tx, &back.actor, "payment.refunded", ("payment", pay.id), pay.version + back.version, json!({ "account_id": payer.id, "refund_id": id })).await?;
@@ -1853,7 +1856,7 @@ async fn says_more(tx: &mut PgConnection, pay: &Pay, about: &About) -> Result<bo
     })
 }
 
-const NOT_READ: &str = "The provider said something about this payment that Harbor could not act on. Look at it at the provider.";
+pub(super) const NOT_READ: &str = "The provider said something about this payment that Harbor could not act on. Look at it at the provider.";
 
 /// What nobody could act on, although it names a payment of Harbor, is never left lying quietly. The card is charged no more by
 /// itself until somebody at the club of the payment has looked. It is said once for each notice.
@@ -1891,6 +1894,16 @@ async fn unread(tx: &mut PgConnection, account: Uuid, notice: &str, about: &Abou
     Ok(true)
 }
 
+/// Takes the mark for news off a payment, once it has been read or somebody has looked at it.
+pub(super) async fn news_is_read(tx: &mut PgConnection, payment: Uuid) -> Result<()> {
+    sqlx::query("UPDATE billing.payment SET look = nullif(btrim(replace(look, $2, '')), ''), version = version + 1 WHERE id = $1 AND position($2 IN look) > 0")
+        .bind(payment)
+        .bind(NOT_READ)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
 /// Lets go of a card that was only held for news which has been read since.
 async fn read_after_all(tx: &mut PgConnection, account: Uuid, notice: &str) -> Result<()> {
     let payment: Option<Uuid> = sqlx::query_scalar(
@@ -1907,11 +1920,7 @@ async fn read_after_all(tx: &mut PgConnection, account: Uuid, notice: &str) -> R
     if more {
         return Ok(());
     }
-    sqlx::query("UPDATE billing.payment SET look = nullif(btrim(replace(look, $2, '')), ''), version = version + 1 WHERE id = $1 AND position($2 IN look) > 0")
-        .bind(payment)
-        .bind(NOT_READ)
-        .execute(&mut *tx)
-        .await?;
+    news_is_read(tx, payment).await?;
     sqlx::query(
         "UPDATE billing.payment_failure SET lifted_at = now(), lifted_by = $2, lifted_why = 'What the provider said was read later.', updated_at = now()
          WHERE payment_id = $1 AND kind = 'news' AND lifted_at IS NULL",
@@ -1922,6 +1931,9 @@ async fn read_after_all(tx: &mut PgConnection, account: Uuid, notice: &str) -> R
     .await?;
     Ok(())
 }
+
+/// Whether news about payment `p` that Harbor could not act on still waits for somebody. The text on the payment can be replaced meanwhile, this cannot.
+const NEWS_WAITS: &str = "EXISTS (SELECT 1 FROM billing.provider_notice n JOIN billing.payment_failure f ON f.payment_id = n.payment_id WHERE n.payment_id = p.id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop'))";
 
 /// Sets off the alarm while a notice about a payment could not be acted on and nobody has looked.
 pub async fn left_unread(app: &App) -> Result<()> {
@@ -3173,8 +3185,12 @@ pub(crate) async fn within_bill(tx: &mut PgConnection, payer: &Payer, bill: Uuid
 
 /// Closes the page a payer may have open, so that they do not pay there as well.
 pub(crate) async fn close_page(app: &App, caller: &Caller, account: Uuid) -> Result<()> {
+    close_page_with(app, caller, account, "billing.write").await
+}
+
+async fn close_page_with(app: &App, caller: &Caller, account: Uuid, right: &str) -> Result<()> {
     let payer = invoices::payer(&mut *app.pool.acquire().await?, account).await?;
-    caller.need_of("billing.write", payer.club_id, "account")?;
+    caller.need_of(right, payer.club_id, "account")?;
     pay_links::close(app, account).await
 }
 
@@ -3207,29 +3223,80 @@ pub(crate) async fn none_open(tx: &mut PgConnection, payer: &Payer, meant: bool)
     }
 }
 
+/// Closes the page a payer may have open before the desk takes their money.
+pub(crate) async fn close_page_for_desk(app: &App, account: Uuid) -> Result<()> {
+    pay_links::close(app, account).await
+}
+
+/// Which of these accounts have a payment that is owed again although the provider has said something else about it since. It
+/// may have been paid after all, so whoever does not work on bills takes nothing for it. It is over once somebody has looked.
+pub(crate) async fn news_waits(db: &mut PgConnection, accounts: &[Uuid]) -> Result<Vec<Uuid>> {
+    let sql = format!(
+        "SELECT DISTINCT p.account_id FROM billing.payment p WHERE p.account_id = ANY($1) AND {NEWS_WAITS}
+           AND (p.state IN ('declined', 'missed') OR EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.counted_minor > 0))"
+    );
+    Ok(sqlx::query_scalar(fixed(sql)).bind(accounts).fetch_all(db).await?)
+}
+
+/// Refuses money at the desk while `news_waits` for this payer. The payer must be held.
+pub(crate) async fn no_news(tx: &mut PgConnection, payer: &Payer) -> Result<()> {
+    if news_waits(tx, &[payer.id]).await?.is_empty() { Ok(()) } else { Err(Error::conflict(super::desk::HOLD)) }
+}
+
+/// The same refusal at the desk, where nobody can say that both are meant.
+pub(crate) async fn none_open_at_desk(tx: &mut PgConnection, payer: &Payer) -> Result<()> {
+    no_news(tx, payer).await?;
+    if let Some(asks) = pay_links::asks_for(tx, payer.id).await? {
+        return Err(page_open(payer, asks, " Take nothing until then."));
+    }
+    let open: Option<i64> = sqlx::query_scalar(
+        "SELECT amount_minor FROM billing.payment WHERE account_id = $1 AND state IN ('sent', 'unknown', 'pending') ORDER BY id DESC LIMIT 1",
+    )
+    .bind(payer.id)
+    .fetch_optional(tx)
+    .await?;
+    match open {
+        None => Ok(()),
+        Some(open) => Err(Error::conflict(format!(
+            "Another payment of {} {} is still on its way. Take nothing until it is known how it ended.",
+            harbor_core::money::format(open, &payer.currency),
+            payer.currency
+        ))),
+    }
+}
+
 /// Take a payment. One on file is charged, and the answer says how that went. On a hosted
 /// install the answer can take a few seconds: read the payment again while it is `sent`.
 #[utoipa::path(post, path = "/v1/payments", operation_id = "takePayment", tag = "Billing", request_body = NewPayment,
     responses((status = 201, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPayment>) -> Result<Answer> {
-    caller.need_any(&["billing.write"])?;
+    take_with(app, caller, headers, body, "billing.write", "POST /v1/payments").await
+}
+
+/// The same for whoever may take money at the desk. `right` is asked for at the club of the account.
+pub(crate) async fn take_with(app: App, caller: Caller, headers: HeaderMap, body: NewPayment, right: &str, route: &str) -> Result<Answer> {
+    caller.need_any(&[right])?;
+    let sight = Sight::of(&caller);
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000_000 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
     }
-    close_page(&app, &caller, body.account_id).await?;
-    let mut change = match crate::change::begin(&app, &caller, &headers, &body, "POST /v1/payments").await? {
+    close_page_with(&app, &caller, body.account_id, right).await?;
+    let mut change = match crate::change::begin(&app, &caller, &headers, &body, route).await? {
         crate::change::Begin::New(change) => change,
-        crate::change::Begin::Repeat(answer) => return fresh(&app, answer).await,
+        crate::change::Begin::Repeat(answer) => return fresh_for(&app, answer, |p| sight.payment(p)).await,
     };
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
-    caller.need_of("billing.write", payer.club_id, "account")?;
+    caller.need_of(right, payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     let actor = caller.actor();
     if body.how != "stored" {
         none_open(tx, &payer, body.even_if_open).await?;
     } else if let Some(asks) = pay_links::asks_for(tx, payer.id).await? {
         return Err(page_open(&payer, asks, ""));
+    }
+    if right != "billing.write" {
+        no_news(tx, &payer).await?;
     }
     as_seen(tx, &payer, &Meant { bill: body.invoice_id, amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again }).await?;
     not_too_much(tx, &club, &payer, body.invoice_id, body.amount_minor, body.more_than_owed, &actor).await?;
@@ -3277,23 +3344,29 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         Some(json!({ "amount_minor": body.amount_minor, "currency": payer.currency, "how": body.how })),
     )
     .await?;
-    let mut payment = one(tx, id).await?;
+    let mut payment = sight.payment(one(tx, id).await?);
     payment.note = change.stop_what_is_wrong(&app).await?.then(|| ASKING_NOW.into());
     let answer = Answer::new(StatusCode::CREATED, payment.row.version, &payment)?;
     let answer = change.finish(&app, answer).await?;
     if let Some(ask) = ask {
         send_saved(&app, *ask).await;
-        return fresh(&app, answer).await;
+        return fresh_for(&app, answer, |p| sight.payment(p)).await;
     }
     Ok(answer)
 }
 
 /// The same answer with the payment as it stands now, or as it stood when it was saved.
-pub(crate) async fn fresh(app: &App, mut answer: Answer) -> Result<Answer> {
+pub(crate) async fn fresh(app: &App, answer: Answer) -> Result<Answer> {
+    fresh_for(app, answer, |p| p).await
+}
+
+/// As `fresh`, with what whoever asks may see of it.
+async fn fresh_for(app: &App, mut answer: Answer, seen: impl FnOnce(Payment) -> Payment) -> Result<Answer> {
     if let Some(id) = answer.body.get("id").and_then(Value::as_str).and_then(|id| id.parse().ok()) {
         let now = async { one(&mut *app.pool.acquire().await?, id).await };
         match now.await {
             Ok(payment) => {
+                let payment = seen(payment);
                 answer.version = Some(payment.row.version);
                 answer.body = serde_json::to_value(payment)?;
             }
