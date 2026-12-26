@@ -248,6 +248,7 @@ pub const MADE: &[&str] = &[
     "season.created",
     "session.cancelled",
     "session.changed",
+    "session.covered",
     "session.created",
     "session.published",
     "sign_in.group_rule_added",
