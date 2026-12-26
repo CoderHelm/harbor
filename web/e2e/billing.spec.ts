@@ -327,7 +327,7 @@ test("a page to pay on that the desk closed says so, and asks for nothing", asyn
   await page.getByRole("button", { name: "Take payment" }).click();
   await dialog.getByLabel("How").selectOption("cash");
   await dialog.getByRole("button", { name: /^Record / }).click();
-  await expect(dialog.getByText(/Harbor is closing it/)).toBeVisible();
+  await expect(dialog.getByText(/The page to pay this is closed/)).toBeVisible();
 
   // The payer paid nothing there, and comes back to the link.
   await other.goto(`/pay${secret}`);
