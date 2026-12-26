@@ -466,9 +466,9 @@ async fn a_gift_card_is_not_used_for_more_than_is_owed_unless_that_is_meant(pool
         assert_eq!((on_gift_cards(&w).await, w.credit(0).await), (5_000, 0), "nothing was used");
     };
     // The card on file pays the bill in between.
-    invoice(&w, 0, 5_000).await;
-    refused(json!({ "code": card["code"], "amount_minor": 5_001 }), "50.00").await;
-    charge(&w, 0, 5_000).await;
+    invoice(&w, 0, 4_900).await;
+    refused(json!({ "code": card["code"], "amount_minor": 5_000 }), "49.00").await;
+    charge(&w, 0, 4_900).await;
     refused(json!({ "code": card["code"] }), "0.00").await;
     refused(json!({ "code": card["code"], "amount_minor": 5_000 }), "0.00").await;
     // Less is owed by now than somebody saw. Only that is used.

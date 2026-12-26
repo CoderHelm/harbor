@@ -1089,7 +1089,8 @@ async fn whatever_leaves_less_to_pay_closes_the_page(pool: PgPool) {
             }
             "a write off" => {
                 let debts = w.get(&format!("/v1/billing/debts?club_id={}", w.club)).await;
-                let debt = debts["debts"][0]["id"].as_str().unwrap();
+                let theirs = debts["debts"].as_array().unwrap().iter().find(|d| d["account_id"] == json!(payer)).unwrap();
+                let debt = theirs["id"].as_str().unwrap();
                 let asked = w.done("POST", &format!("/v1/billing/debts/{debt}/write-off"), json!({ "reason": "Moved abroad" })).await;
                 let path = format!("/v1/billing/write-offs/{}", asked["debt"]["write_off"]["id"].as_str().unwrap());
                 let other = with_person(&w.app, &["billing.read", "billing.refund"]).await;
