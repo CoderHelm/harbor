@@ -34298,7 +34298,7 @@ export interface operations {
     markEmailsToConfirm: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -34368,7 +34368,7 @@ export interface operations {
     pageEmailsToConfirm: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -50396,7 +50396,7 @@ export interface operations {
     markRightsToConfirm: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
@@ -50466,7 +50466,7 @@ export interface operations {
     pageRightsToConfirm: {
         parameters: {
             query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
                 scope?: string;
                 /** @description Words to look for. A row has to hold all of them. */
                 search?: string;
