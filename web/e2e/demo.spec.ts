@@ -73,21 +73,22 @@ test("the schedule opens on a club with classes, whatever day it is", async () =
   // The top is the one place that says the club, and this page shows one club only.
   const at = page.getByRole("button", { name: /^Shown: / });
   await expect(at).toHaveAccessibleName(/Tidewater Harbour/);
-  const days = page.getByRole("navigation", { name: "Days" }).getByRole("listitem").getByRole("link");
+  // A whole week by room, and each day of it opens from its head.
+  const days = page.locator(".cal-week-heads").getByRole("button");
   await expect(days).toHaveCount(7);
-  const classes = page.getByRole("main").getByRole("table").getByRole("rowheader");
-  await expect(classes.first()).toBeVisible();
+  await expect(page.locator(".cal-week [data-id]").first()).toBeVisible();
   await works("schedule-first");
   for (const club of ["Tidewater Harbour", "Tidewater North Shore", "Tidewater Lakeside", "Tidewater Foundry"]) {
     await page.evaluate(async (name) => {
       const clubs = (await (await fetch("/v1/clubs")).json()) as { id: string; name: string }[];
       localStorage.setItem("harbor-club", clubs.find((c) => c.name === name)!.id);
     }, club);
-    await page.goto("/schedule");
     for (let n = 0; n < 7; n++) {
+      await page.goto("/schedule?view=week");
+      const day = (await days.nth(n).locator("b").textContent())!;
       await days.nth(n).click();
-      await expect(days.nth(n)).toHaveAttribute("aria-current", "date");
-      await expect(classes.first(), `${club}, day ${n + 1}`).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(new RegExp(` ${day}$`));
+      await expect(page.locator(".cal-grid [data-id]").first(), `${club}, day ${n + 1}`).toBeVisible();
     }
   }
   // Elsewhere all clubs can be chosen again, and the schedule stays with the one used last.

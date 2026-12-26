@@ -442,6 +442,31 @@ async fn two_records_of_one_person_become_one_with_their_cards(pool: PgPool) {
     assert_eq!(cards, [("TOK1".to_string(), 2), ("TOK2".to_string(), 2)]);
 }
 
+/// Somebody writes down a failure the way a release does that does not read it, and the other club charges in that moment.
+async fn fails_while_the_other_club_charges(s: &Shared, payment: Uuid, failure: &'static str) {
+    let before = s.taken();
+    let said = payer_first(&s.near.pool, s.far.accounts[0], failure, payment, staff_charge(&s.far)).await;
+    assert_eq!((said.status, s.taken()), (StatusCode::CONFLICT, before), "the failure is on the list before anybody can charge");
+    assert_eq!(s.far.number(ASKED).await, 0);
+    s.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refusal_in_the_moment_of_a_charge_is_seen_by_it(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    let (payment, _) = unanswered(&s, &s.near).await;
+    let refused = "UPDATE billing.payment SET state = 'declined', decline_code = '12 raw:51', settled_at = now() WHERE id = $1";
+    fails_while_the_other_club_charges(&s, payment, refused).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_dispute_in_the_moment_of_a_charge_is_seen_by_it(pool: PgPool) {
+    let s = shared(pool, "TOK1").await;
+    s.near.billed().await;
+    let disputed = "INSERT INTO billing.dispute (id, payment_id, provider_ref, amount_minor, counted_minor, state) SELECT gen_random_uuid(), id, 'DIS1', amount_minor, 0, 'open' FROM billing.payment WHERE id = $1";
+    fails_while_the_other_club_charges(&s, s.near.last(0).await.0, disputed).await;
+}
+
 /// Holds the second payer and then wants the first, while `work` holds the first and wants the second. The database ends
 /// `work`, since the other one would wait for long. It has to be done all the same.
 async fn crossed<T>(s: &Shared, work: impl Future<Output = T>) -> T {

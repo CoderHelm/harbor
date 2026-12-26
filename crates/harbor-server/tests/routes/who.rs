@@ -367,11 +367,10 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "addBookingRule",
             "changeBookingRule",
             "withdrawCover",
-            "endInstructorAway",
+            "listUncovered",
             "endInstructorQualification",
             "addInstructor",
             "changeInstructor",
-            "addInstructorAway",
             "setInstructorHours",
             "setInstructorPhoto",
             "addInstructorQualification",
@@ -402,6 +401,8 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "changeSpace",
         ],
     ),
+    // A coach says when they are away themselves, and may ask others to take their own classes.
+    (&["Club manager", "Schedule manager", "Coach"], &["previewInstructorAway", "addInstructorAway", "endInstructorAway", "settleUncovered"]),
     // A report counts whole clubs. Whoever plans the classes sees who came to them, and nothing of memberships.
     (&["Club manager", "Finance", "Schedule manager"], &["listReportNumbers", "readReportOverview", "listReportUnusual", "readReportCoaches"]),
     (&["Club manager", "Finance"], &["readReportMembers", "readReportStaying", "listReportRows"]),

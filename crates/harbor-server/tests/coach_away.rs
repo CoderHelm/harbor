@@ -91,6 +91,7 @@ async fn why_somebody_is_away_is_for_few_eyes(pool: PgPool) {
     let reader = with_key(&t.app, &["schedule.read"]).await;
     let seen = reader.get(&path).await.body["away"][0].clone();
     assert_eq!((seen["starts_at"].is_string(), &seen["reason"]), (true, &Value::Null));
+    assert_eq!(reader.get(SETTLE).await.status, 403, "who is free, and why, is for whoever may give a class away");
     assert_eq!(t.get(&path).await["away"][0]["reason"], "Flu");
     let written: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE after::text ILIKE '%flu%'").fetch_one(&t.app.pool).await.unwrap();
     assert_eq!(written, 0);
