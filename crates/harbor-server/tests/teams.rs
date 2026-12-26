@@ -2510,7 +2510,7 @@ impl Same {
 }
 
 /// What a stand-in for a provider was asked, by what it was.
-fn asked(fake: &adyen_help::Fake) -> BTreeMap<&'static str, usize> {
+fn times_asked(fake: &adyen_help::Fake) -> BTreeMap<&'static str, usize> {
     let b = fake.books.lock().unwrap();
     [
         ("charges", b.taken.len()),
@@ -2559,7 +2559,7 @@ async fn a_team_asks_no_payment_provider_for_anything(pool: PgPool) {
         for job in [Job::Tidy, Job::Follow] {
             app.run(job, None).await.unwrap();
         }
-        assert!(asked(&fake).values().all(|n| *n == 0), "a provider was asked: {:?}", asked(&fake));
+        assert!(times_asked(&fake).values().all(|n| *n == 0), "a provider was asked: {:?}", times_asked(&fake));
         let paid = adyen_help::item("AUTHORISATION", "PSPNEW", "", &same.sent.to_string(), 900, true, json!({}));
         let r = v
             .post(&format!("/v1/payments/notices/{}", same.provider), json!({ "live": "false", "notificationItems": [{ "NotificationRequestItem": paid }] }))

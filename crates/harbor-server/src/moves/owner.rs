@@ -93,7 +93,7 @@ impl Reach {
 
     /// A row that says again what another one says.
     pub fn leave_out(&mut self, file: &'static str, id: String) {
-        self.0.entry(file).or_default().insert(id, Stand::NotChosen);
+        self.rows.entry(file).or_default().insert(id, Stand::NotChosen);
     }
 }
 

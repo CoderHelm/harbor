@@ -14,7 +14,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::bring::{self, Converted, Skipped};
 use harbor_core::check::{self, Checked, Folder, Known, Row, Severity};
 use harbor_core::format::{self, FILES, File, HARBOR_SOURCE, Kind};
-use harbor_core::shares::{self, Listed, Owing, Part, Payer, Pays, Prices, Unbilled, billed};
+use harbor_core::shares::{self, Owing, Part, Payer, Pays, Prices, Unbilled, billed};
 use harbor_core::zone::day_of_import;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,7 +29,6 @@ use crate::db::fixed;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::files::Upload;
 use crate::hosted;
-use crate::memberships::today_in;
 use crate::moves::balances::{self, Lost};
 use crate::moves::choose::Chosen;
 use crate::moves::classes;
@@ -2043,7 +2042,7 @@ async fn keep_balances(db: &mut PgConnection, batch: Uuid, checked: &Checked, or
         Some(Owing {
             line: r.line,
             id: r.id.clone(),
-            payer: payer.map(|(file, key)| Listed { file: file.into(), key: key.into() }),
+            payer: payer.map(|(file, key)| shares::Listed { file: file.into(), key: key.into() }),
             club: r.text("club_id").unwrap_or_default().into(),
             amount: harbor_core::money::format(amount_minor, &currency),
             currency,

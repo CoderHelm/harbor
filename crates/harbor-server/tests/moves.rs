@@ -5279,7 +5279,7 @@ async fn sent(app: &App, boss: &Client, by: By, files: &Folder) -> Value {
         let every = json!({ "every_minutes": 5, "full_every_days": 1, "shrink_percent": 20, "stopped": false });
         // The second time it is set up already.
         assert!([200, 428].contains(&boss.send("PUT", "/v1/feeds/old", Some(every)).await.status.as_u16()));
-        harbor::moves::feeds::put(app, "old", &files, true, Utc::now()).await.unwrap();
+        harbor::moves::feeds::put(app, "old", &files, true, Some(Utc::now())).await.unwrap();
         app.run(Job::Follow, None).await.unwrap();
         sqlx::query_scalar("SELECT id FROM platform.import_batch ORDER BY created_at DESC LIMIT 1").fetch_one(&app.pool).await.unwrap()
     } else {
