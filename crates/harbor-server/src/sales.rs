@@ -1,12 +1,12 @@
 //! Desk sales, returns, money toward a balance, and the cash drawer. Each posts a balanced ledger entry.
 //! Money toward a balance is a payment like any other in billing, which settles the oldest bill with it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -18,7 +18,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ledger::{Post, post};
 use crate::billing::payments::{self, ByHand, Meant, by_hand};
-use crate::billing::{invoices, settings};
+use crate::billing::{debts, invoices, settings};
 use crate::change::{self, Answer, audit, begin_change, event, refused};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
@@ -26,18 +26,16 @@ use crate::stock;
 use crate::tender::{self, Posting, Tender};
 use crate::till;
 
-/// The account of a payer at a club, made when it is their first charge there.
+/// The account of a payer at a club, made when it is their first charge there. One that is there is not held by this.
 async fn account(tx: &mut PgConnection, payer: Uuid, club: &Club) -> Result<Uuid> {
-    Ok(sqlx::query_scalar(
-        "INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (person_id, club_id, currency) DO UPDATE SET currency = excluded.currency RETURNING id",
-    )
-    .bind(Uuid::now_v7())
-    .bind(payer)
-    .bind(club.id)
-    .bind(&club.currency)
-    .fetch_one(tx)
-    .await?)
+    let made = "INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ($1, $2, $3, $4) ON CONFLICT (person_id, club_id, currency) DO NOTHING";
+    sqlx::query(made).bind(Uuid::now_v7()).bind(payer).bind(club.id).bind(&club.currency).execute(&mut *tx).await?;
+    Ok(sqlx::query_scalar("SELECT id FROM billing.account WHERE person_id = $1 AND club_id = $2 AND currency = $3")
+        .bind(payer)
+        .bind(club.id)
+        .bind(&club.currency)
+        .fetch_one(tx)
+        .await?)
 }
 
 /// Tax on an amount, half a unit up.
@@ -52,6 +50,15 @@ pub struct PayMethod {
     /// What the clerk must write down, when there is something.
     pub asks: Option<String>,
     pub switched_on: bool,
+}
+
+/// Whether a club takes money this way.
+pub async fn takes(db: &mut PgConnection, club: Uuid, method: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM desk.club_pay_method WHERE club_id = $1 AND method = $2)")
+        .bind(club)
+        .bind(method)
+        .fetch_one(db)
+        .await?)
 }
 
 async fn methods_at(db: &mut PgConnection, club: Uuid) -> Result<Vec<PayMethod>> {
@@ -135,7 +142,7 @@ pub struct PayWith {
     pub method: String,
     pub amount_minor: i64,
     pub reference: Option<String>,
-    /// Whose account is charged, for on account.
+    /// Whose account is charged or whose credit is used.
     pub payer_id: Option<Uuid>,
 }
 
@@ -173,7 +180,7 @@ pub struct SalePayment {
     pub amount_minor: i64,
     pub reference: Option<String>,
     pub payer: Option<String>,
-    /// Whose account was charged.
+    /// Whose account was charged, or whose credit was used.
     pub payer_id: Option<Uuid>,
     /// How much of it can still go back the same way.
     #[sqlx(default)]
@@ -301,21 +308,64 @@ async fn insert_sale(tx: &mut PgConnection, s: &NewSaleRow<'_>, actor: &Value) -
     Ok(())
 }
 
-/// Whether all of it goes back the way it came, and no more of each than came in.
-fn same_way(paid: &[SalePayment], back: &[PayWith]) -> bool {
-    let of = |method: &str, payer: Option<Uuid>| -> (i64, i64) {
-        let left = paid.iter().filter(|p| p.method == method && p.payer_id == payer).map(|p| p.left_minor).sum();
-        (left, back.iter().filter(|p| p.method == method && payer_of(p) == payer).map(|p| p.amount_minor).sum())
-    };
-    back.iter().all(|p| {
-        let (left, asked) = of(&p.method, payer_of(p));
-        asked <= left
-    })
+/// Whether no more goes back this way than came in, over every part that names it.
+fn fits(paid: &[SalePayment], back: &[PayWith], way: &PayWith) -> bool {
+    let left: i64 = paid.iter().filter(|p| p.method == way.method && p.payer_id == payer_of(way)).map(|p| p.left_minor).sum();
+    left >= back.iter().filter(|p| p.method == way.method && payer_of(p) == payer_of(way)).map(|p| p.amount_minor).sum()
 }
 
-/// Whose account it is, for what goes on one.
+/// Whose account it is, for what goes on one or is paid from its credit.
 fn payer_of(p: &PayWith) -> Option<Uuid> {
-    p.payer_id.filter(|_| p.method == "on_account")
+    p.payer_id.filter(|_| matches!(p.method.as_str(), "on_account" | "credit"))
+}
+
+/// The accounts this money goes on or comes from, held until the sale is saved. Always in one order, so two desks never
+/// wait for each other.
+async fn hold_accounts(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWith], came: Option<&[SalePayment]>) -> Result<BTreeMap<Uuid, Uuid>> {
+    let payers: BTreeSet<Uuid> = payments.iter().filter_map(payer_of).collect();
+    let mut accounts = BTreeMap::new();
+    if payers.is_empty() {
+        return Ok(accounts);
+    }
+    let person = sale.person.ok_or_else(|| Error::invalid("payer_id", "Choose the member first."))?;
+    let may: Vec<Uuid> = sqlx::query_scalar("SELECT desk.payers($1, $2)").bind(person).bind(sale.club.today()).fetch_one(&mut *tx).await?;
+    for payer in payers {
+        // What was paid from it goes back to it, also when they no longer pay for this person.
+        let known = came.is_some_and(|c| c.iter().any(|c| c.payer_id == Some(payer)));
+        if !known && !may.contains(&payer) {
+            return Err(Error::invalid("payer_id", "That account does not pay for this person."));
+        }
+        accounts.insert(payer, account(tx, payer, sale.club).await?);
+    }
+    let all: Vec<Uuid> = accounts.values().copied().collect();
+    sqlx::query("SELECT id FROM billing.account WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(all).execute(tx).await?;
+    Ok(accounts)
+}
+
+/// Refuses more credit than somebody can spend now. Their accounts are held.
+async fn enough_credit(tx: &mut PgConnection, club: &Club, payments: &[PayWith], accounts: &BTreeMap<Uuid, Uuid>) -> Result<()> {
+    let mut asked: BTreeMap<Uuid, i64> = BTreeMap::new();
+    for p in payments.iter().filter(|p| p.method == "credit") {
+        if let Some(account) = p.payer_id.and_then(|payer| accounts.get(&payer)) {
+            *asked.entry(*account).or_default() += p.amount_minor;
+        }
+    }
+    if asked.is_empty() {
+        return Ok(());
+    }
+    // Who charges them stands still until this is saved.
+    sqlx::query("SELECT platform.steady()").execute(&mut *tx).await?;
+    for (account, amount) in asked {
+        if !payments::may_charge(tx, account).await? {
+            return Err(Error::conflict(payments::NOT_OURS));
+        }
+        let there = invoices::credit_to_spend(tx, account).await?;
+        if amount > there {
+            let left = harbor_core::money::format(there, &club.currency);
+            return Err(Error::conflict(format!("Only {left} {} of this credit can be spent now. Look at the member again.", club.currency)));
+        }
+    }
+    Ok(())
 }
 
 /// Takes or gives back each part of the money, and answers with the ledger's side of it. `came` is what the
@@ -329,8 +379,10 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
     let on: Vec<String> = methods_at(tx, sale.club.id).await?.into_iter().filter(|m| m.switched_on).map(|m| m.code).collect();
     let mut out = Vec::new();
     // Accounts are held before the drawer everywhere, so two desks never wait for each other.
-    let mut payments: Vec<&PayWith> = payments.iter().collect();
-    payments.sort_by_key(|p| p.method == "cash");
+    let accounts = hold_accounts(tx, sale, payments, came).await?;
+    if came.is_none() {
+        enough_credit(tx, sale.club, payments, &accounts).await?;
+    }
     for p in payments {
         // What was paid with goes back with it, also when the club has stopped taking it or they no longer pay for them.
         let known = came.is_some_and(|c| c.iter().any(|c| c.method == p.method && c.payer_id == payer_of(p)));
@@ -342,17 +394,10 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
             return Err(Error::invalid("reference", "This looks like a payment card number. Never write one down."));
         }
         let drawer = if p.method == "cash" { open_drawer(tx, sale.point).await? } else { None };
-        let account = match (p.method.as_str(), p.payer_id) {
-            ("on_account", Some(payer)) => {
-                let person = sale.person.ok_or_else(|| Error::invalid("payer_id", "Choose the member first."))?;
-                let may: Vec<Uuid> = sqlx::query_scalar("SELECT desk.payers($1, $2)").bind(person).bind(sale.club.today()).fetch_one(&mut *tx).await?;
-                if !known && !may.contains(&payer) {
-                    return Err(Error::invalid("payer_id", "That account does not pay for this person."));
-                }
-                Some(account(tx, payer, sale.club).await?)
-            }
-            _ => None,
-        };
+        if p.method == "credit" && came.is_some_and(|c| !fits(c, payments, p)) {
+            return Err(Error::invalid("method", "Only what was paid with credit goes back as credit."));
+        }
+        let account = payer_of(p).and_then(|payer| accounts.get(&payer)).copied();
         // The very check they gave, unless it went to the bank or only part of it goes back.
         let hands_back: Option<Uuid> = if came.is_some() && matches!(p.method.as_str(), "check" | "wire") {
             sqlx::query_scalar(
@@ -591,7 +636,7 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         lines.push((l, was, off, line_tax));
     }
     // What came back already leaves nothing to give back, so that is said before how it was paid.
-    if !same_way(&sold.payments, &body.payments) {
+    if !body.payments.iter().all(|p| fits(&sold.payments, &body.payments, p)) {
         caller
             .need_at("billing.refund", sold.head.club_id)
             .map_err(|_| Error::forbidden("Refund it the way it was paid. Only someone who can issue refunds can use another way."))?;
@@ -633,6 +678,16 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let mut entries: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, -*n)).collect();
     entries.extend([("desk_sales", None, net), ("tax", None, tax)]);
     post(tx, sale.post("desk_return", "Desk return", &actor), &entries).await?;
+    let credited: BTreeSet<Uuid> = paid.iter().filter(|(p, _)| p.ledger_code == "credit").filter_map(|(p, _)| p.account).collect();
+    if !credited.is_empty() {
+        // Credit that came back pays what is owed meanwhile, as any credit does.
+        let billing = settings::club(tx, club.id).await?;
+        for account in credited {
+            let payer = invoices::hold(tx, account).await?;
+            invoices::use_credit(tx, &billing, &payer, &actor).await?;
+            debts::look(tx, &billing, account).await?;
+        }
+    }
     finish_sale(app, change, &caller, &sale, "sale.returned").await
 }
 
@@ -844,7 +899,20 @@ pub struct Drawer {
     pub note: Option<String>,
     pub closed_by: Option<String>,
     pub closed_at: Option<DateTime<Utc>>,
+    /// Whether its cash is in a deposit. Null when there was none to bring, and for whoever may not read the billing of the club.
+    pub banked: Option<bool>,
+    pub banked_on: Option<NaiveDate>,
+    /// What the deposit was written down with, such as the number of its slip.
+    pub banked_as: Option<String>,
 }
+
+impl Drawer {
+    /// What the bank got is for whoever reads the billing of the club.
+    fn seen_by(self, caller: &Caller) -> Self {
+        if caller.need_at("billing.read", self.club_id).is_ok() { self } else { Self { banked: None, banked_on: None, banked_as: None, ..self } }
+    }
+}
+
 /// Cash taken less cash given back since the drawer `d` was opened.
 const TAKEN: &str = "(coalesce((SELECT sum(CASE s.kind WHEN 'return' THEN -sp.amount_minor ELSE sp.amount_minor END) FROM desk.sale_payment sp JOIN desk.sale s ON s.id = sp.sale_id WHERE sp.drawer_id = d.id), 0)::bigint
       - coalesce((SELECT sum(amount_minor) FROM desk.drawer_refund WHERE drawer_id = d.id), 0)::bigint)";
@@ -852,8 +920,10 @@ const TAKEN: &str = "(coalesce((SELECT sum(CASE s.kind WHEN 'return' THEN -sp.am
 fn drawer_where(rest: &str) -> String {
     format!(
         "SELECT d.id, d.club_id, c.name AS club, c.time_zone, d.point_id, p.name AS point, d.currency::text AS currency, d.float_minor, d.opened_by->>'name' AS opened_by, d.opened_at,
-           d.expected_minor, d.counted_minor, d.note, d.closed_by->>'name' AS closed_by, d.closed_at, CASE WHEN d.closed_at IS NOT NULL THEN {TAKEN} END AS taken_minor
-         FROM desk.drawer d JOIN access.point p ON p.id = d.point_id JOIN platform.club c ON c.id = d.club_id WHERE {rest}"
+           d.expected_minor, d.counted_minor, d.note, d.closed_by->>'name' AS closed_by, d.closed_at, CASE WHEN d.closed_at IS NOT NULL THEN {TAKEN} END AS taken_minor,
+           CASE WHEN d.counted_minor <> d.float_minor THEN b.id IS NOT NULL END AS banked, b.received_on AS banked_on, b.reference AS banked_as
+         FROM desk.drawer d JOIN access.point p ON p.id = d.point_id JOIN platform.club c ON c.id = d.club_id
+           LEFT JOIN desk.deposit_part dp ON dp.drawer_id = d.id LEFT JOIN billing.deposit b ON b.id = dp.deposit_id WHERE {rest}"
     )
 }
 
@@ -876,7 +946,7 @@ pub async fn drawers(State(app): State<App>, caller: Caller, Query(q): Query<Dra
         Club::read(&mut *app.pool.acquire().await?, club).await?;
     }
     let differs = if q.differs { "AND d.counted_minor <> d.expected_minor" } else { "" };
-    Ok(Json(
+    let found: Vec<Drawer> =
         sqlx::query_as(crate::db::fixed(drawer_where(&format!(
             "($1::uuid IS NULL OR d.club_id = $1) AND ($2::uuid[] IS NULL OR d.club_id = ANY($2)) AND ($3::uuid[] IS NULL OR d.club_id = ANY($3) OR d.opened_by ->> 'id' = $4) {differs}
              ORDER BY d.closed_at DESC NULLS FIRST, d.id DESC LIMIT $5"
@@ -887,8 +957,8 @@ pub async fn drawers(State(app): State<App>, caller: Caller, Query(q): Query<Dra
         .bind(caller.id().to_string())
         .bind(if q.differs { 200_i64 } else { 20 })
         .fetch_all(&app.pool)
-        .await?,
-    ))
+        .await?;
+    Ok(Json(found.into_iter().map(|d| d.seen_by(&caller)).collect()))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1025,7 +1095,7 @@ pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     .await?;
     event(tx, &actor, "drawer.closed", ("drawer", id), 2, json!({ "club_id": club.id, "difference_minor": difference })).await?;
     let now: Drawer = sqlx::query_as(crate::db::fixed(drawer_where("d.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
-    change.finish(&app, Answer::unversioned(StatusCode::OK, &now)?).await
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &now.seen_by(&caller))?).await
 }
 
 #[cfg(test)]

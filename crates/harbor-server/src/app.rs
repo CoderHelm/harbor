@@ -33,8 +33,8 @@ use crate::{
 };
 use crate::{
     adults, billing, blocks, change, club_find, club_sets, companies, company_find, content, events, export, family, imports, keys, mapping, memberships,
-    merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, staff, staff_find, updates, watch,
-    web,
+    merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, setup, staff, staff_find, updates,
+    watch, web,
 };
 
 #[derive(Clone)]
@@ -281,7 +281,7 @@ impl App {
         };
         // A server with many teams has no shorter clock for what others are waited for.
         let follow = async { if self.team.is_some() { self.follow().await } else { Ok(()) } };
-        let steps: [Step<'_>; 12] = [
+        let steps: [Step<'_>; 13] = [
             Box::pin(tidy(self)),
             Box::pin(messages::setup::note_address(self)),
             Box::pin(follow),
@@ -300,6 +300,7 @@ impl App {
                 watch::look(self).await;
                 Ok(())
             }),
+            Box::pin(setup::keep(self)),
         ];
         let mut done = Ok(());
         for step in steps {
@@ -610,6 +611,9 @@ fn export_routes() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .routes(routes!(setup::read))
+        .routes(routes!(setup::ask))
+        .routes(routes!(setup::leave))
 }
 
 fn content_routes() -> OpenApiRouter<App> {

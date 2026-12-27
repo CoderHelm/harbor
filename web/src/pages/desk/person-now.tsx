@@ -7,6 +7,8 @@ import { Button, Dialog, Facts, Failed, Field, Icon, Menu, PersonField, type Som
 import { Say } from "../adult";
 import { inWords } from "../schedule/data";
 import { clockOf } from "../schedule/plan";
+import { useAddFile } from "./add-file";
+import type { What } from "./change";
 import { NextClasses } from "./classes";
 import { LastEntries } from "./last-entries";
 import { clockThere, Face, type Here, useChange } from "./common";
@@ -20,7 +22,7 @@ export type Answer = Omit<Schemas["ScanAnswer"], "entry"> & { entry?: Visit | nu
 type Card = Schemas["DeskCard"];
 type Club = Schemas["Club"];
 /** What opens over the desk for whoever stands there. */
-export type Panel = "freeze" | "unfreeze" | "join" | "photo" | "guest";
+export type Panel = "freeze" | "unfreeze" | "join" | "photo" | "guest" | "return" | What;
 type Its = { answer: Answer; club: Club; /** The desk this is done at. */ atDesk: Here; /** A card that was scanned and is nobody's yet. */ stray?: string; onAssigned: () => void; onRead: (id: string) => void; onOpen: (panel: Panel) => void; /** Something is in the basket, so Enter goes nowhere. */ selling?: boolean; onNext: () => void; onDone: (answer: Answer) => void; onClear: () => void; /** Another desk that has them. */ elsewhere?: string; onTakeOver: () => void };
 
 const letIn: Record<string, string[]> = {
@@ -55,7 +57,8 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onOp
   const title = useRef<HTMLHeadingElement>(null);
   const [asking, setAsking] = useState<"in" | "out" | "lend">();
   const settle = useSettle(card, club, atDesk, onRead);
-  const can = useCan(club.id), sells = can("memberships.sell"), overrules = can("memberships.except"), books = can("bookings.write");
+  const can = useCan(club.id), sells = can("memberships.sell"), overrules = can("memberships.except"), books = can("bookings.write"), changes = can("memberships.write") && !isOver(reason);
+  const files = useMay("documents.write"), file = useAddFile(id);
   const reread = () => onRead(id);
   const undo = async (e: Visit) => { await ask(api.POST("/v1/desk/entries/{id}/undo", { params: { path: { id: e.id } }, headers: onceFor(e.id, 1) })); onDone({ ...answer, entry: undefined, again: false }); };
   const write = useChange(async (body: { let_in: boolean; note?: string }, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: id, ...body } })), {
@@ -130,10 +133,12 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onOp
         {sells && !(refused && isOver(reason)) && joins}
         <Key k="G" onClick={() => onOpen("guest")}>Guest</Key>
         <Menu words="More" items={[
-          { name: "Open the member page", to: `/members/${id}` }, { name: "Take a photo", do: () => onOpen("photo") },
+          { name: "Open the member page", to: `/members/${id}` }, { name: "Take a photo", do: () => onOpen("photo") }, { name: "Return items", do: () => onOpen("return") }, ...(files ? [{ name: "Add a file", do: file.pick }] : []),
+          ...(changes ? [{ name: "Change plan", line: true, do: () => onOpen("plan") }, { name: "Add free days", do: () => onOpen("free") }, { name: "End the membership", do: () => onOpen("end") }] : []),
           ...(refused && !entry?.let_in ? [{ name: "Turn away", line: true, do: () => setAsking("out") }] : []),
         ]} />
       </footer>
+      {file.field}
       {(asking === "in" || asking === "out") && (
         <Reasons
           title={asking === "in" ? `Let ${card.first_name} in` : `Turn ${card.first_name} away`} does={asking === "in" ? "Let in" : "Turn away"} choices={asking === "in" ? letIn[reason] ?? ["Agreed with a manager", "Only today"] : turnedAway}
