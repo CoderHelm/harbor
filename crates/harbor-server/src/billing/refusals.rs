@@ -104,7 +104,7 @@ pub(super) async fn no_way(app: &App, db: &mut PgConnection, run: Uuid) -> Resul
          WHERE i.run_id = $1 AND i.how IN ('card', 'bank') AND i.total_minor > 0 AND i.state IN ('new', 'invoiced')",
     )
     .bind(run)
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
     if ways.iter().any(|(_, refused)| *refused) {
         return certain(db, run, REFUSED.into()).await.map(Some);

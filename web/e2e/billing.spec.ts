@@ -383,7 +383,7 @@ test("the next month is billed by itself, and nobody has to press anything", asy
 
   await page.goto("/billing-setup");
   await expect(page.getByText(/^On the 1st at 6:00.AM Harbor bills [A-Z][a-z]+ and charges the cards and bank accounts on file\.$/)).toBeVisible();
-  await page.getByRole("button", { name: "Change" }).first().click();
+  await page.getByRole("button", { name: "Change", exact: true }).first().click();
   await dialog.getByLabel("Day of the month").fill("31");
   await expect(dialog.getByText("From 1 to 28.")).toBeVisible();
   await dialog.getByLabel("Day of the month").fill("5");
