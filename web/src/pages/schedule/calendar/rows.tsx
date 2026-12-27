@@ -27,7 +27,7 @@ export function ClassRows({ label, sessions, now, kinds, look, sort, chosen, cho
     const of = by[key] ?? startOf;
     return sessions.toSorted((a, b) => { const x = of(a, kinds, now), y = of(b, kinds, now); return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * (down ? -1 : 1) || byStart(a, b); });
   }, [sessions, key, down, kinds, now]);
-  const list: List<Session> = useMemo(() => ({ row: (n: number) => rows[n], need: () => undefined, total: { count: rows.length, exact: true }, sums: undefined, markAt: () => undefined, placeOf: async () => 0, answers: sort, ready: true, busy: false, error: undefined, again: () => undefined, loaded: () => rows }), [rows, sort]);
+  const list: List<Session> = useMemo(() => ({ row: (n: number) => rows[n], need: () => undefined, total: { count: rows.length, exact: true }, sums: undefined, adding: undefined, add: () => undefined, markAt: () => undefined, placeOf: async () => 0, answers: sort, ready: true, busy: false, error: undefined, again: () => undefined, loaded: () => rows }), [rows, sort]);
   // A week that has begun opens at what is on now.
   useLayoutEffect(() => { const el = box.current!.querySelector<HTMLElement>("[role=grid]"), n = rows.findIndex((s) => endOf(s) > minutesOf(now)); if (el && key === "when" && !down && n > 0) el.scrollTop = n * 36; }, []);
   const select = (next: Selected) => choose!("all" in next ? new Set(rows.filter((r) => !next.except.has(r.id)).map((r) => r.id)) : next.ids);
