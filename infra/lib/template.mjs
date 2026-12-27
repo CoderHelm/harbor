@@ -308,7 +308,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   const pretends = allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/demo/*"));
   fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], inDemo: keeps, forMany: [...asATeam, ...looksAfter], DependsOn: ["Release", "BucketDoor"] });
   // Runs before the new program is put in place. Database changes always work with the release before.
-  custom("Migration", { Kind: "migrate", Version: version, Program: program, Demo: ref("Demo"), ServiceTimeout: when("HoldsMany", 3600, 890) }, { DependsOn: ["Migrate", "DatabaseUsers", "MigrateRole", "Files"] });
+  // The edge comes first, so that a new program finds what the edge says and nobody shares a limit during an update.
+  custom("Migration", { Kind: "migrate", Version: version, Program: program, Demo: ref("Demo"), ServiceTimeout: when("HoldsMany", 3600, 890) }, { DependsOn: ["Migrate", "DatabaseUsers", "MigrateRole", "Files", "Edge"] });
 
   const signInPage = "https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com";
   fn("Api", "api", {
@@ -328,9 +329,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     // 60 of them take 1,080 of the 1,669 that the database allows.
     // For one organization the helper sets it, because AWS refuses a limit in an account that has too little to spare.
     ReservedConcurrentExecutions: when("LimitsRequests", ref("RequestsAtOnce"), when("HoldsMany", 60)),
-    Timeout: 29, MemorySize: 1024, networked: true,
-    // The edge first, so that a new program finds what the edge says and nobody shares a limit during an update.
-    DependsOn: ["Migration", "Edge"],
+    Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends],
     statements: [connect("harbor_app"), canTellMissing],
     forOne: [allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "images", "documents"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/imports/images/*"), s3("files", "/documents/photos/*")]),

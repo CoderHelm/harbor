@@ -227,7 +227,7 @@ test("a bucket left by an earlier install is never in the way of a new one", () 
 });
 
 test("database changes run before the new program", () => {
-  for (const id of ["Api", "Worker"]) assert.ok([t.Resources[id].DependsOn].flat().includes("Migration"), id);
+  for (const id of ["Api", "Worker"]) assert.equal(t.Resources[id].DependsOn, "Migration");
   assert.ok(t.Resources.Migration.DependsOn.includes("DatabaseUsers"));
 });
 
@@ -299,7 +299,7 @@ test("the demo is off unless asked for, and leaves nothing of itself in a club's
   assert.deepEqual(named(["HoldsOne", "IsForAClub"], only), []);
   // Turning it on goes through the migration, which refuses a real club before anything else changes.
   assert.deepEqual(t.Resources.Migration.Properties.Demo, { Ref: "Demo" });
-  for (const id of ["Api", "Worker", "Keeper"]) assert.ok([t.Resources[id].DependsOn].flat().includes("Migration"), id);
+  for (const id of ["Api", "Worker", "Keeper"]) assert.equal(t.Resources[id].DependsOn, "Migration", id);
 });
 
 test("a demo has nothing that could reach a payment provider", () => {
@@ -335,7 +335,7 @@ test("a zone in the account is enough for an address, and an own certificate sti
 });
 
 test("in every kind of install the edge says who calls, on every way to the server", () => {
-  const { SayAddress, Edge, Api } = t.Resources;
+  const { SayAddress, Edge, Migration, Api } = t.Resources;
   assert.equal(SayAddress.Condition, undefined);
   for (const kind of [["HoldsOne", "IsForAClub"], ["HoldsOne", "IsForAClub", "HasHostname", "HasFirewall"], ["HoldsOne", "IsDemo", "MakesDatabases"], ["HoldsMany", "MakesDatabases", "HasHostname"]]) {
     const config = where(Edge.Properties.DistributionConfig, ...kind);
@@ -343,8 +343,9 @@ test("in every kind of install the edge says who calls, on every way to the serv
       assert.deepEqual(b.FunctionAssociations, [{ EventType: "viewer-request", FunctionARN: { "Fn::GetAtt": ["SayAddress", "FunctionMetadata.FunctionARN"] } }], `${kind} ${b.PathPattern}`);
     }
   }
-  // An update changes the edge first. Nothing the edge waits for may wait for the program in turn.
-  assert.ok(Api.DependsOn.includes("Edge"));
+  // An update changes the edge, then the database, then the program. Whatever the choices of an install are, nothing
+  // the edge waits for may wait for one of the others, so every reference counts here, also one behind a condition.
+  assert.ok(Migration.DependsOn.includes("Edge") && Api.DependsOn === "Migration");
   const named = (v) => (Array.isArray(v) ? v.flatMap(named) : v && typeof v === "object" ? [v.Ref, v["Fn::GetAtt"]?.[0], ...Object.values(v).flatMap(named)] : typeof v === "string" ? [...v.matchAll(/\$\{(\w+)[.}]/g)].map((m) => m[1]) : []);
   const before = new Set(), look = ["Edge"];
   for (let id = look.pop(); id; id = look.pop()) {
@@ -353,7 +354,7 @@ test("in every kind of install the edge says who calls, on every way to the serv
     look.push(...[t.Resources[id].DependsOn].flat(), ...named(t.Resources[id].Properties));
     look.splice(0, look.length, ...look.filter((x) => t.Resources[x]));
   }
-  assert.ok(before.has("SayAddress") && before.has("Gateway") && !before.has("Api"), [...before].join(" "));
+  assert.ok(before.has("SayAddress") && before.has("Gateway") && !before.has("Migration") && !before.has("Api"), [...before].join(" "));
 });
 
 test("Harbor is told the address the edge saw, never one a visitor sent", () => {
