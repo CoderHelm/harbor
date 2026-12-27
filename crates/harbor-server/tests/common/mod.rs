@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use harbor::address::Address;
+use harbor::address::{Address, EDGE_RAN, EDGE_SAW};
 use harbor::app::{App, Work, behind, router};
 use harbor::asking::Asking;
 use harbor::developer::{open, parts};
@@ -217,8 +217,10 @@ impl Client {
             None => r.body(Body::empty()),
         };
         let mut r = r.unwrap();
-        if r.headers().contains_key("x-forwarded-for") {
-            let from = Address::behind_the_edge(r.headers(), Some("198.51.100.7"));
+        if r.headers().contains_key(EDGE_SAW) {
+            let key = uuid::Uuid::now_v7().to_string();
+            r.headers_mut().insert(EDGE_RAN, key.parse().unwrap());
+            let from = Address::from_the_edge(r.headers(), &key);
             r.extensions_mut().insert(from);
         }
         let app = program(&self.app).await;
