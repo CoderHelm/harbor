@@ -30,7 +30,7 @@ A difference goes in the books with your note and your name.
 
 ## Who sees which drawer
 
-**Sales**, **Cash drawers** lists the drawers you opened yourself, the open one and the earlier ones. Whoever may see the club's billing, such as Club manager or Finance, sees the drawers of everybody.
+**Sales**, **Cash drawers** lists the drawers you opened yourself, the open one and the earlier ones. Whoever may see the club's billing, such as Club manager or Finance, sees the drawers of everybody, and beside each one the day its cash went to the bank, or that it has not been deposited yet. Whoever may change billing records the deposit under **Billing**, **Payouts**.
 
 **Sales**, **Did not add up** lists every drawer that was short or over, with the reason somebody wrote. It is for whoever may see the club's billing. **Activity** has the same, beside everything else that person did.
 

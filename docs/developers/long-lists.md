@@ -237,6 +237,7 @@ Without `sort`, the clubs where something waits for somebody come first.
 | --- | --- |
 | **`name`** | Only to sort by |
 | **`waits`** | `over`, `under`, `empty`: everything that waits for somebody, also payers a billing run left out and who still owe something for those days |
+| **`not_billed`** | `over`, `under`, `empty`: months nobody was billed for, one for each payer |
 | **`to_match`** | `over`, `under`, `empty`: payout lines and deposits that do not match, and payments that no payout has named in time |
 | **`to_deposit`** | `over`, `under`, `empty`: cash, checks and wires that are in no deposit |
 | **`last_payout`** | `from`, `to`, `empty` |

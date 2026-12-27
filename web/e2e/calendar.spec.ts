@@ -519,7 +519,7 @@ test("the calendar opened for a member books that member and leads back", async 
   await expect(theirs(page)).toBeVisible();
   await expect(at).toHaveAccessibleName(/Tidewater Pier/);
   // Whoever books moves nothing by accident.
-  for (const name of ["New class", "Publish", "Choose several"]) await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+  for (const name of ["Add a class", "Publish", "Choose several"]) await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
   await page.getByRole("radio", { name: "Day" }).click();
   await page.getByRole("button", { name: "Next day" }).click();
   await page.reload();
@@ -556,7 +556,7 @@ test("a class the member may not book says why, and the way out keeps the day an
   await expect(page).toHaveURL(/day=2027-01-14/);
   await expect(page).not.toHaveURL(/for=|at=/);
   await expect(page.getByRole("button", { name: /^Shown: / })).toHaveAccessibleName(/Tidewater Pier/);
-  await expect(page.getByRole("button", { name: "New class" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add a class" })).toBeVisible();
 });
 
 test("another club chosen while booking stays, and without the right to book nobody is booked", async ({ page }) => {
@@ -594,7 +594,7 @@ async function slowCoaches(page: Page, size = wide) {
     if (search) await new Promise<void>((done) => { waiting.push(done); });
     await route.fulfill({ json: { rows: rows.filter((r) => r.name.toLowerCase().includes(search.toLowerCase())) } }).catch(() => undefined);
   });
-  await page.getByRole("button", { name: "New class" }).click();
+  await page.getByRole("button", { name: "Add a class" }).click();
   const coach = page.getByRole("dialog").getByRole("button", { name: "Coach", exact: true }), list = page.getByRole("listbox", { name: "Coach" });
   return {
     coach, list,

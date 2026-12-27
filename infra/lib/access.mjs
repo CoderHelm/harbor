@@ -45,7 +45,8 @@ export function access() {
     allow("ses:SendEmail", [arn("ses", "identity/*"), arn("ses", `configuration-set/${NAME}`)]),
     allow("events:PutEvents", arn("events", `event-bus/${NAME}`)),
     allow("rds-db:connect", [arn("rds-db", "dbuser:*/harbor_app"), arn("rds-db", "dbuser:*/harbor_owner")]),
-    allow("rds-data:ExecuteStatement", arn("rds", `cluster:${NAME}`)),
+    allow(["rds-data:ExecuteStatement", "rds:DescribeDBClusters"], arn("rds", `cluster:${NAME}`)),
+    allow("sns:ListSubscriptionsByTopic", arn("sns", `${NAME}-alerts`)),
     // The database's own password, which RDS makes and keeps. Only the helper's role is also given it.
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", "secret:rds!cluster-*")),
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", `secret:${NAME}-payments-*`)),

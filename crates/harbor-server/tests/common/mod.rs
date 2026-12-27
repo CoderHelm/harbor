@@ -152,6 +152,7 @@ pub fn described() -> Vec<Described> {
             for part in about["parameters"].as_array().into_iter().flatten().filter(|p| p["in"] == "path") {
                 let value = match (part["schema"]["type"].as_str(), part["schema"]["format"].as_str()) {
                     (Some("string"), None | Some("uuid")) => NOBODY,
+                    (Some("string"), Some("date")) if part["name"] == "month" => "2030-01-01",
                     (Some("string"), Some("date")) => "2030-01-07",
                     (Some("integer"), _) => "320",
                     _ => panic!("say here what stands for {part} in {path}"),

@@ -134,6 +134,7 @@ async fn questions(pool: &PgPool) -> Vec<String> {
                 "limit=25".into(),
                 "limit=25&sort=-to_match,name".into(),
                 "limit=25&sort=-missing,name".into(),
+                "limit=25&where=not_billed:empty:no&sort=-not_billed,name".into(),
                 "limit=25&search=har".into(),
                 "limit=25&where=waits:empty:no".into(),
                 format!("scope=club:{club}"),
@@ -224,7 +225,9 @@ async fn every_list_answers_in_time() {
     .unwrap();
     let mut slow = Vec::new();
     for (who, name) in [(&everywhere, "everywhere"), (&one, "one club"), (&country, "a country")] {
-        for ask in questions(&pool).await {
+        // Setting Harbor up is for administrators only.
+        let guide = (name == "everywhere").then(|| "/v1/setup".to_string());
+        for ask in questions(&pool).await.into_iter().chain(guide) {
             // The first time also reads from the disk and prepares the question.
             let mut took = Vec::new();
             for _ in 0..=TIMES {
