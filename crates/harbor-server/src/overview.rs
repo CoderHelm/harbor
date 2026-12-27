@@ -11,7 +11,7 @@ use crate::app::App;
 use crate::auth::{Caller, overlap};
 use crate::error::{Error, Result};
 use crate::moving_payments::nobody::{self, NobodyCharges, billed_by, billed_monthly};
-use crate::people_find::{self, looked_after};
+use crate::people_find::{self, Attention, looked_after};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Totals {
