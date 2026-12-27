@@ -853,6 +853,25 @@ async fn money_toward_a_balance_is_a_payment_like_any_other(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_sale_on_account_is_a_payment_only_once_it_is_paid(pool: PgPool) {
+    let p = place(pool).await;
+    let (person, office) = (p.signed_in().await, with_person(&p.app, &["billing.read"]).await);
+    let balls = item(&p, "Balls", 500, 10).await;
+    p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 0 })).await;
+    let sale = json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "lines": [{ "item_id": balls, "quantity": 1, "unit_minor": 500 }],
+        "payments": [{ "method": "on_account", "amount_minor": 540, "payer_id": p.ada }] });
+    person.made("/v1/desk/sales", sale).await;
+    let listed = async || office.get("/v1/payments/page").await.body;
+    assert_eq!(listed().await["total"]["count"], 0, "it is owed, and nobody has paid");
+    p.made("/v1/desk/payments", json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "payments": [{ "method": "cash", "amount_minor": 540 }] }))
+        .await;
+    let paid = listed().await;
+    assert_eq!(paid["total"]["count"], 1);
+    let row = &paid["rows"][0];
+    assert_eq!((&row["how"], &row["standing"], &row["taken_minor"], &row["in_short"]), (&json!("cash"), &json!("paid"), &json!(540), &Value::Null));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn two_desks_that_see_the_same_debt_take_it_once(pool: PgPool) {
     let p = place(pool).await.signed_in().await;
     let db = &p.app.pool;
