@@ -44,11 +44,15 @@ export function Door({ session }: { session: Session }) {
     return () => provesWith(undefined);
   }, []);
   useEffect(() => {
-    const heard = (e: Event) => {
+    // It may be this very question that was refused. Asked again before it has ended, it would never end, and nobody would get to the sign in.
+    const who = () => client.invalidateQueries({ queryKey: ["session"] }, { cancelRefetch: false });
+    const heard = async (e: Event) => {
       const kind = (e as CustomEvent<string>).detail;
-      if (kind === "locked" || kind === "checking") setShut(kind);
-      // It may be this very question that was refused. Asked again from here it would never end, and nobody would get to the sign in.
-      else client.invalidateQueries({ queryKey: ["session"] }, { cancelRefetch: false });
+      if (kind === "locked" || kind === "checking") return setShut(kind);
+      const before = client.isFetching({ queryKey: ["session"] }) > 0;
+      await who();
+      // One that was under way may have been answered while there still was a session.
+      if (before && client.getQueryState(["session"])?.status === "success") await who();
     };
     window.addEventListener("harbor-door", heard);
     return () => window.removeEventListener("harbor-door", heard);
