@@ -119,11 +119,21 @@ test("what is done right after typing stays when the search comes", async ({ pag
   await expect(page).toHaveURL(/search=mo/);
   await expect(page).toHaveURL(/open=/);
   await expect(panel(page)).toBeVisible();
-  await page.goto("/");
+  await page.goto("/?view=balances");
   await expect(page.getByRole("grid", { name: "Clubs" }).locator(".row").first()).toBeVisible();
   await typeAndPress("#clubs-search", "a", '.list-part [role=columnheader][data-col="owing"] button');
   await expect(page).toHaveURL(/search=a/);
   await expect(page).toHaveURL(/sort=-?owing/);
+  // The numbers of the day are searched on the page itself, so that stays in its field.
+  await page.goto("/");
+  await expect(page.getByRole("grid", { name: "Clubs" }).locator(".row").first()).toBeVisible();
+  const field = page.getByRole("searchbox", { name: "Search clubs" });
+  await typeAndPress('.tool-row[aria-label="Clubs"] input[type=search]', "king", '[role=columnheader][data-col="joined"] button');
+  await expect(page).toHaveURL(/sort=-?joined/);
+  await expect(field).toHaveValue("king");
+  const names = page.getByRole("grid", { name: "Clubs" }).locator(".row .lead a");
+  await expect(names.first()).toContainText(/king/i);
+  expect((await names.allTextContents()).filter((n) => !/king/i.test(n))).toEqual([]);
 });
 
 test("one of 6,000 staff is found by name, and who waits for a role is one view", async ({ page }) => {
