@@ -15,7 +15,7 @@ use super::accounts::{origin, provider_for};
 use super::invoices::{Payer, hold};
 use super::payments::{self, NOT_OURS, Pay, Payment, question, send};
 use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, What};
-use super::{failures, harbor, provider_said, settings};
+use super::{failures, harbor, ledger, provider_said, settings};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, event};
@@ -90,15 +90,16 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     Answer::unversioned(StatusCode::CREATED, &PayLinkMade { url, amount_minor, currency: payer.currency, expires_at })
 }
 
-/// What a payer owes today, as the steps of a debt count it, less the credit they have.
+/// What a payer owes today, as the steps of a debt count it, less the credit that pays it.
 async fn due(db: &mut PgConnection, payer: &Payer) -> Result<i64> {
-    let sql = format!("SELECT {DUE} FROM billing.account a WHERE a.id = $1");
+    let sql = format!("SELECT {} FROM billing.account a WHERE a.id = $1", due_of_a());
     Ok(sqlx::query_scalar(fixed(sql)).bind(payer.id).fetch_one(db).await?)
 }
 
 /// The same for an account `a`.
-const DUE: &str = "greatest(0, billing.overdue(a.id, billing.today(a.club_id) + 1)
-  + coalesce((SELECT sum(e.amount_minor) FROM billing.ledger_entry e WHERE e.account_id = a.id AND e.ledger_code = 'credit'), 0))::bigint";
+fn due_of_a() -> String {
+    format!("greatest(0, billing.overdue(a.id, billing.today(a.club_id) + 1) - {})::bigint", ledger::free_credit_of("a.id"))
+}
 
 /// How long a payer has for a page. Nothing else is charged meanwhile.
 const OPEN_FOR: TimeDelta = TimeDelta::hours(1);
@@ -393,7 +394,8 @@ pub async fn follow(app: &App) -> Result<()> {
     // The books say what is owed by now, so whatever made it less closes the page.
     let too_much = format!(
         "SELECT p.id, p.account_id FROM billing.payment p JOIN billing.method_link l ON l.payment_id = p.id JOIN billing.account a ON a.id = p.account_id
-         WHERE p.cause = 'link' AND p.state = 'sent' AND l.closing_at IS NULL AND l.page_state IS DISTINCT FROM 'done' AND p.amount_minor > {DUE} ORDER BY p.id"
+         WHERE p.cause = 'link' AND p.state = 'sent' AND l.closing_at IS NULL AND l.page_state IS DISTINCT FROM 'done' AND p.amount_minor > {} ORDER BY p.id",
+        due_of_a()
     );
     let too_much: Vec<(Uuid, Uuid)> = sqlx::query_as(fixed(too_much)).fetch_all(&app.pool).await?;
     for (payment, account) in too_much {

@@ -1190,9 +1190,9 @@ async fn a_page_that_asks_for_no_more_than_is_owed_stays_open(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_settled_page_is_closed_when_the_provider_answers_again_and_a_late_payment_is_listed(pool: PgPool) {
     let (w, m, secret, page) = at_adyen(pool).await;
-    let bill = the_bill(&w).await;
+    let month = the_bill(&w).await;
     m.fake.books.lock().unwrap().down = true;
-    w.done("POST", &format!("/v1/invoices/{bill}/credit"), json!({ "reason": "Closed for the month" })).await;
+    w.done("POST", &format!("/v1/invoices/{month}/credit"), json!({ "reason": "Closed for the month" })).await;
     assert_eq!((w.owes(0).await, state(&w, &secret).await.as_str()), (0, "settled"));
     minutes_later(&w, 1).await;
     assert_eq!(closing(&w, page).await, (true, false));
@@ -1208,5 +1208,10 @@ async fn a_settled_page_is_closed_when_the_provider_answers_again_and_a_late_pay
     assert_eq!((told["state"].as_str(), told["twice_minor"].as_i64()), (Some("paid"), Some(PRICE)));
     assert!(told["look"].as_str().unwrap().starts_with("Paid twice: 129.00 USD is still on this account."));
     assert_eq!((w.owes(0).await, w.credit(0).await.abs()), (0, PRICE));
+    // That money waits for a person and pays nothing by itself, so a page for the next bill stays open.
+    bill(&w, LOCKER).await;
+    let (secret, page) = opened(&w).await;
+    minutes_later(&w, 5).await;
+    assert_eq!((state(&w, &secret).await.as_str(), closing(&w, page).await), ("ready", (false, false)));
     w.sound().await;
 }

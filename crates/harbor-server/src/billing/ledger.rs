@@ -100,15 +100,28 @@ pub async fn credit(db: &mut PgConnection, account: Uuid) -> Result<i64> {
 
 /// Credit from payments that were taken although less was owed or asked for, until somebody gave it back or kept it as credit.
 pub async fn held_back(db: &mut PgConnection, account: Uuid) -> Result<i64> {
-    let sql = format!(
-        "SELECT coalesce(sum(greatest(x.left_over - x.on_its_way, 0)), 0)::bigint FROM (
+    let held: i64 = sqlx::query_scalar(crate::db::fixed(format!("SELECT {}", left_over("$1")))).bind(account).fetch_one(&mut *db).await?;
+    if held == 0 { Ok(0) } else { Ok(held.min(credit(db, account).await?.max(0))) }
+}
+
+/// What such payments of an account left over.
+fn left_over(account: &str) -> String {
+    format!(
+        "(SELECT coalesce(sum(greatest(x.left_over - x.on_its_way, 0)), 0)::bigint FROM (
            SELECT {} AS left_over, (SELECT coalesce(sum(amount_minor), 0) FROM billing.refund WHERE payment_id = p.id AND state IN ('sent', 'unknown')) AS on_its_way
-           FROM billing.payment p WHERE p.account_id = $1 AND p.state = 'paid' AND {}) x",
+           FROM billing.payment p WHERE p.account_id = {account} AND p.state = 'paid' AND {}) x)",
         super::payments::twice(),
         super::payments::held_apart()
-    );
-    let held: i64 = sqlx::query_scalar(crate::db::fixed(sql)).bind(account).fetch_one(&mut *db).await?;
-    if held == 0 { Ok(0) } else { Ok(held.min(credit(db, account).await?.max(0))) }
+    )
+}
+
+/// `free_credit` in a query.
+pub(super) fn free_credit_of(account: &str) -> String {
+    let held = left_over(account);
+    format!(
+        "(SELECT CASE WHEN c.has > 0 THEN greatest(0, c.has - {held}) ELSE c.has END
+          FROM (SELECT coalesce(-sum(e.amount_minor), 0)::bigint AS has FROM billing.ledger_entry e WHERE e.account_id = {account} AND e.ledger_code = 'credit') c)"
+    )
 }
 
 /// The account credit that pays the next bill by itself.
