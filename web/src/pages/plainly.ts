@@ -2,7 +2,7 @@ import { local } from "../format";
 
 // The names of the import format as a person would say them. The spreadsheet of refused rows keeps the names.
 export const columns: Record<string, string> = {
-  id: "number", as_of: "day of the balance", at_time: "time", bill_email: "email for bills", billed_through: "last day billed", billing_cadence: "how often it is billed",
+  id: "number", adult_said: "mark for an adult", as_of: "day of the balance", at_time: "time", bill_email: "email for bills", billed_through: "last day billed", billing_cadence: "how often it is billed",
   birth_date: "birth date", booked_at: "time of the booking", cancel_reason: "reason for leaving", class_type_id: "type of class", club_id: "club", coach_id: "coach",
   commitment_ends_on: "end of the commitment", commitment_months: "months of commitment", company_id: "company", contact_email: "email of the contact", contact_name: "name of the contact",
   ends_on: "last day", expires_on: "day it expires", first_name: "first name", from_person_id: "first person", home_club_id: "home club", household_id: "household",
