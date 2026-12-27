@@ -76,8 +76,9 @@ async fn door(to: String, names: &[&str], encrypted: bool) -> Desk {
 
 struct Place {
     app: App,
-    /// Someone who may run imports.
+    /// A key that may run imports.
     staff: Client,
+    source: String,
     pool: PgPool,
     desk: Desk,
     database: String,
@@ -125,7 +126,7 @@ async fn beside(pool: PgPool, source: &str, recipe: &str, desk: Desk, database: 
     let dir = tempfile::tempdir().unwrap().keep();
     std::fs::write(dir.join("recipe.toml"), recipe).unwrap();
     std::fs::write(dir.join("ca.pem"), &desk.certificate).unwrap();
-    Place { app, staff, pool, desk, database, user, harbor, key, dir }
+    Place { app, staff, source: source.into(), pool, desk, database, user, harbor, key, dir }
 }
 
 impl Place {
@@ -178,6 +179,37 @@ impl Place {
         last
     }
 
+    /// The first delivery. Nobody has said yet who charges at these clubs, so nothing of it comes in before a person loads it.
+    async fn first(&self, change: impl FnOnce(&mut Command) -> &mut Command) {
+        self.moves().await;
+        self.fails(change, "A person has to look at it and load it.").await;
+        assert_eq!(self.count("platform.club").await, 0);
+        self.look_and_load().await;
+    }
+
+    /// Both clubs are going to move, and their current system charges there until then.
+    async fn moves(&self) {
+        let lead = Browser::staff(&self.app, "grace@tidewater.example", &[("Administrator", None)]).await;
+        let clubs = if self.source == "court-book" { ["Tidewater Courts North", "Tidewater Courts South"] } else { ["Tidewater Pier", "Tidewater Mission"] };
+        for club in clubs {
+            let about = json!({ "name": club, "source": self.source, "size": "small", "switch_on": "2099-06-01", "billing_day": 1 });
+            let begun = lead.post("/v1/moves", about).await;
+            assert_eq!(begun.status, 201, "{}", begun.body);
+        }
+    }
+
+    async fn look_and_load(&self) {
+        let lead = Browser::staff(&self.app, "grace@tidewater.example", &[("Administrator", None)]).await;
+        let held = self.staff.get(&format!("/v1/feeds/{}/deliveries", self.source)).await.body[0].clone();
+        assert_eq!((&held["state"], held["held_why"].as_array().map(Vec::len)), (&json!("ready"), Some(1)), "{held}");
+        let id = held["id"].as_str().unwrap();
+        let load = format!("/v1/imports/{id}/load");
+        assert_eq!(self.staff.send("POST", &load, Some(json!({ "files_sum": held["files_sum"] }))).await.status, 403, "a key never does");
+        let said = lead.post(&load, json!({ "files_sum": held["files_sum"] })).await;
+        assert_eq!(said.status, 202, "{}", said.body);
+        self.app.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
+    }
+
     async fn fails(&self, change: impl FnOnce(&mut Command) -> &mut Command, says: &str) {
         let (good, last) = self.run(change).await;
         assert!(!good && last.contains("  Failed. ") && last.contains(says), "{last}");
@@ -208,8 +240,7 @@ fn counts<'a>(import: &'a Value, file: &str) -> &'a Value {
 #[sqlx::test]
 async fn the_whole_way_with_the_same_counts_and_money(pool: PgPool) {
     let p = place(pool).await;
-    let last = p.bring().await;
-    assert!(last.contains("are in Harbor."), "{last}");
+    p.first(|c| c).await;
     for (theirs, ours) in [
         ("frontdesk.sites", "platform.club"),
         ("frontdesk.folk", "people.person"),
@@ -253,7 +284,7 @@ async fn the_whole_way_with_the_same_counts_and_money(pool: PgPool) {
 #[sqlx::test]
 async fn changes_come_alone_and_a_deletion_is_seen_in_a_full_read(pool: PgPool) {
     let p = place(pool).await;
-    p.bring().await;
+    p.first(|c| c).await;
     assert!(p.bring().await.contains("Nothing new there"), "the same data is not brought twice");
     assert_eq!(p.deliveries().await.len(), 1);
 
@@ -264,7 +295,8 @@ async fn changes_come_alone_and_a_deletion_is_seen_in_a_full_read(pool: PgPool) 
     )
     .await;
     p.refresh().await;
-    p.bring().await;
+    // From here on it comes in by itself, the new price of 9001 too: the current system charges there.
+    assert!(p.bring().await.contains("are in Harbor."));
     let part = &p.deliveries().await[0];
     assert_eq!(part["whole"], false);
     assert_eq!(p.count("platform.import_batch WHERE refreshed AND taken_at = (SELECT max(finished) FROM frontdesk.refreshes)").await, 1);
@@ -292,7 +324,7 @@ async fn a_read_that_breaks_off_sends_nothing(pool: PgPool) {
     // What a killed run left behind is not sent by the next one.
     std::fs::create_dir_all(p.dir.join("data/bring/harbour-desk")).unwrap();
     std::fs::write(p.dir.join("data/bring/harbour-desk/notes.csv"), "id\n1\n").unwrap();
-    p.bring().await;
+    p.first(|c| c).await;
     assert_eq!(p.count("people.person_note").await, 0);
     assert_eq!(p.count("people.person").await, 300);
 }
@@ -305,7 +337,7 @@ async fn two_never_run_together(pool: PgPool) {
     lock.lock().unwrap();
     p.fails(|c| c, "is still at work").await;
     lock.unlock().unwrap();
-    p.bring().await;
+    p.first(|c| c).await;
 }
 
 #[sqlx::test]
@@ -443,7 +475,7 @@ async fn courts(pool: PgPool) -> (Place, sqlx::MySqlPool) {
 #[ignore = "needs MariaDB or MySQL: run connect/mariadb.sh first"]
 async fn mariadb_and_mysql_are_read_the_same_way(pool: PgPool) {
     let (p, theirs) = courts(pool).await;
-    p.bring().await;
+    p.first(|c| c).await;
     assert_eq!((p.count("people.person").await, p.count("memberships.membership").await, p.count("people.person_note").await), (90, 90, 0));
     let cents: i64 = sqlx::query_scalar("SELECT CAST(sum(fee) * 100 AS SIGNED) FROM deal").fetch_one(&theirs).await.unwrap();
     let ours: i64 = sqlx::query_scalar("SELECT sum(amount_minor)::bigint FROM memberships.membership_price_line").fetch_one(&p.pool).await.unwrap();
@@ -483,8 +515,7 @@ async fn only_a_source_that_says_when_it_was_refreshed_is_known_to_be_that_fresh
     let (start, rest) = RECIPE.split_once("[fresh]").unwrap();
     let silent = format!("{start}{}", &rest[rest.find("\n[").unwrap()..]);
     std::fs::write(p.dir.join("silent.toml"), silent).unwrap();
-    let (good, last) = p.run(|c| c.env("HARBOR_RECIPE", "silent.toml")).await;
-    assert!(good, "{last}");
+    p.first(|c| c.env("HARBOR_RECIPE", "silent.toml")).await;
     assert_eq!(p.count("platform.import_batch WHERE taken_at IS NOT NULL AND NOT refreshed").await, 1);
 }
 
@@ -562,7 +593,10 @@ async fn harbor_reads_a_saved_connection_by_itself(pool: PgPool) {
     assert!(p.follow().await.is_empty());
 
     assert_eq!(ada.post(THERE, json!({ "do": "keep" })).await.status, 200);
-    let came = p.follow().await;
+    p.moves().await;
+    assert_eq!(p.follow().await.len(), 1);
+    p.look_and_load().await;
+    let came = p.deliveries().await;
     assert_eq!((came.len(), &came[0]["state"], &came[0]["whole"], &came[0]["reconcile"]["agrees"]), (1, &json!("done"), &json!(true), &json!(true)));
     assert_eq!(
         (p.count("people.person").await, p.count("memberships.membership").await),
@@ -749,7 +783,9 @@ async fn what_goes_wrong_there_is_shown_and_changes_nothing(pool: PgPool) {
     let ada = p.admin().await;
     assert_eq!(ada.send("PUT", THERE, None, Some(p.typed())).await.status, 200);
     assert_eq!(ada.post(THERE, json!({ "do": "keep" })).await.status, 200);
+    p.moves().await;
     let first = p.follow().await.len();
+    p.look_and_load().await;
     let look = async || ada.get("/v1/connections").await.body[0].clone();
     let later = "UPDATE platform.connection SET read_at = read_at - interval '1 day'; INSERT INTO frontdesk.refreshes VALUES (clock_timestamp())";
 

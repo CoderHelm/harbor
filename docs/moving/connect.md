@@ -29,7 +29,7 @@ Both use the same recipe and only read. What they bring goes through the same ch
 2. If your provider only lets in known addresses, press **Get an address** first and send them the one that appears. More on [what it costs](#an-address-of-your-own) below.
 3. Type in the server, the port, the name, the user and the password. Paste [a recipe](../recipe.md) if somebody gave you one. Harbor asks you to sign in again, because a password is being saved.
 4. Read **What Harbor found**. Harbor tries the connection at once and loads nothing. Without a recipe it looks at the tables and writes a first one, which you read, correct and save. With one it counts every file. Compare the numbers with what your current system says.
-5. Press **Start reading**. Harbor brings everything, and then only what changed. **Change the updates** under Files says how often.
+5. Press **Start reading**. Harbor brings everything, and it waits under **Your data** until somebody has looked at it and loads it. After that Harbor brings only what changed, and loads it by itself as long as your current system charges at the clubs. **Change the updates** under Files says how often.
 
 ### The password
 
@@ -85,6 +85,8 @@ harbor bring --recipe harbour-desk.toml
 ```
 
 The last line says how it went: **Done** with the number of rows and how old they are, or **Failed** with the reason. The first time brings everything. After that it brings only what changed, and everything again as often as you chose.
+
+The first one ends with **Harbor did not load this and changed nothing**. That is right: Harbor knows nothing about your clubs yet, so a person looks at it first. Open it under **Your data**, compare the numbers and load it. The ones after it come in by themselves, as long as your current system charges at the clubs.
 
 ### 5. Keep it current
 

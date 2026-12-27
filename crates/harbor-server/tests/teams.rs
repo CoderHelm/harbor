@@ -1744,7 +1744,15 @@ async fn sales_and_prices_stay_in_their_team_also_when_the_ids_are_the_same(pool
     let r = asked(&mut b, None, version, &("POST", "/v1/memberships".into(), wish)).await;
     assert_eq!(r.status, 201, "{}", r.body);
 
-    // New files for one team change its draft and nothing of the other, in either direction.
+    // New files for one team change its draft and nothing of the other, in either direction. The price of somebody who came along
+    // changes without a question only where the other system still charges.
+    for of in [&of_a, &of_b] {
+        sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'payments', 'there')")
+            .bind(club)
+            .execute(&of.pool)
+            .await
+            .unwrap();
+    }
     let theirs = (everything(&of_b.pool).await, prices(&of_b.pool).await);
     bring_members(&of_a, ids, [(one, "52.00"), (two, "95.00")]).await;
     assert_eq!((everything(&of_b.pool).await, prices(&of_b.pool).await), theirs);
