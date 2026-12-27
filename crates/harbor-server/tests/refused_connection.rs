@@ -333,12 +333,13 @@ async fn a_payer_who_is_asked_for_a_card_owes_like_any_other_from_that_day(pool:
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn several_odd_answers_alike_lie_with_the_club(pool: PgPool) {
     let (books, host) = stripe().await;
-    let w = at_stripe(&pool, &host, "a", "one", 12).await;
+    let w = at_stripe(&pool, &host, "a", "one", 40).await;
     books.lock().unwrap().says.insert(String::new(), (400, json!({ "code": "from_next_year", "message": "Something new." })));
     let run = w.started().await;
     bill(&w, run).await;
     let first = books.lock().unwrap().asked.len();
-    assert!((5..12).contains(&first), "it stopped after a few: {first}");
+    // Eight are asked at once, and the fifth answer stops the run.
+    assert!((5..20).contains(&first), "it stopped after a few: {first}");
     nights(&w, 9).await;
     assert_eq!((run_is(&w, run).await.0.as_str(), held_against_them(&w).await), ("paused", 0));
     assert_eq!(
@@ -347,7 +348,7 @@ async fn several_odd_answers_alike_lie_with_the_club(pool: PgPool) {
     );
     books.lock().unwrap().says.clear();
     goes_on(&w, run).await;
-    assert_eq!((run_is(&w, run).await.0.as_str(), paid_by(&books).len(), held_against_them(&w).await), ("done", 12, 0));
+    assert_eq!((run_is(&w, run).await.0.as_str(), paid_by(&books).len(), held_against_them(&w).await), ("done", 40, 0));
     w.sound().await;
 }
 
