@@ -89,3 +89,17 @@ ALTER TABLE billing.run_item ADD COLUMN confirmed_by jsonb;
 ALTER TABLE billing.run_item ADD COLUMN confirmed_at timestamptz;
 -- When somebody was told that a run has such prices, before its hour.
 ALTER TABLE billing.run ADD COLUMN asked_at timestamptz;
+
+-- Whether Harbor has yet to bill somebody since it last took over a club, or some of its people. A run in which nobody had to pay
+-- shows nothing about that, so the next one still begins with a small group. Its payers end as `nothing`, `held` or `gone`.
+CREATE OR REPLACE FUNCTION billing.first_run_due(club uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM (
+      SELECT charge_from FROM platform.run_by WHERE club_id = club AND area = 'payments' AND charge_from IS NOT NULL
+      UNION ALL SELECT charge_from FROM platform.person_here WHERE club_id = club AND ended_at IS NULL AND charge_from IS NOT NULL) x
+    HAVING count(*) > 0 AND NOT EXISTS (SELECT 1 FROM billing.run r WHERE r.club_id = club AND r.kind = 'bill' AND r.state = 'done' AND r.finished_at >= max(x.charge_from)
+      AND EXISTS (SELECT 1 FROM billing.run_item i WHERE i.run_id = r.id AND i.state IN ('invoiced', 'charging', 'paid', 'pending', 'declined', 'unknown', 'billed')
+        AND i.invoice_id IS NOT NULL AND i.total_minor > 0)))
+$$;
+-- Harbor asks this for every club each time it looks.
+CREATE INDEX person_here_charged ON platform.person_here (club_id, charge_from) WHERE ended_at IS NULL AND charge_from IS NOT NULL;

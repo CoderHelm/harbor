@@ -175,6 +175,30 @@ impl World {
         id
     }
 
+    /// Waits until nobody is at a run of this club any more. The database takes a moment to notice that a program was killed, and a
+    /// try that finds somebody there does nothing. Whoever stays there is named.
+    pub async fn nobody_at_a_run(&self) {
+        let runs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM billing.run WHERE club_id = $1").bind(self.club).fetch_all(&self.pool).await.unwrap();
+        let keys: Vec<i64> = runs.iter().map(|run| harbor::db::lock_key(&format!("billing run {run}"))).collect();
+        let mut held = vec![];
+        for _ in 0..300 {
+            held = sqlx::query_scalar::<_, String>(
+                "SELECT concat_ws(' ', 'process', l.pid, a.state, 'since', a.state_change::time, 'with', a.query)
+                 FROM pg_locks l JOIN pg_database d ON d.oid = l.database LEFT JOIN pg_stat_activity a ON a.pid = l.pid
+                 WHERE d.datname = current_database() AND l.locktype = 'advisory' AND l.objsubid = 1 AND l.granted AND (l.classid::bigint << 32 | l.objid::bigint) = ANY($1)",
+            )
+            .bind(&keys)
+            .fetch_all(&self.pool)
+            .await
+            .unwrap();
+            if held.is_empty() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!("somebody is still at a run after half a minute: {held:?}");
+    }
+
     /// Works this month out.
     pub async fn looked(&self, compare: bool) -> Uuid {
         self.looked_at(month().0, compare).await

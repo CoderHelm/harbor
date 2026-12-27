@@ -2,7 +2,7 @@ import type { ButtonHTMLAttributes } from "react";
 import { Link, type LinkProps } from "react-router";
 import { Icon, type IconName } from "./icon";
 
-/** `main` is black, the one action of a page. `blue` moves money or finishes a job. `small` is for a row of a table. */
+/** `main` is black, the one action of a page. `blue` moves money as soon as it is pressed, such as Take payment, and nothing else is blue. `small` is for a row of a table. */
 type Look = { kind?: "main" | "blue" | "plain"; small?: boolean };
 const look = (kind = "plain", small?: boolean) => `button ${kind}${small ? " small" : ""}`;
 

@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import api, { ask, Failure, type Schemas, sure } from "../../api";
-import { useKept } from "../../kept";
+import { useGoAfter, useKept } from "../../kept";
 import { many } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { useSession } from "../../session";
@@ -120,7 +120,7 @@ export function Way() {
 
 function Setup({ kind, saved }: { kind: string; saved?: Provider }) {
   const k = kinds[kind] ?? kinds.openid!;
-  const go = useNavigate();
+  const go = useGoAfter();
   const client = useQueryClient();
   // They can paste a new secret here and nothing else.
   const emergency = Boolean(useSession().data?.emergency);

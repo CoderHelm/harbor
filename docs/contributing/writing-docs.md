@@ -99,7 +99,7 @@ They are taken by a script from Harbor itself, in light and dark, for a wide scr
 npm run pictures
 ```
 
-It starts a demo beside your Harbor and takes the pictures of the docs, of the front page and of the guide for moving. Then look at them. A screen that was renamed or moved is named by the command, and its old picture stays.
+It starts a demo beside your Harbor and takes the pictures of the docs, of the front page and of the guides for setting up and for moving. Then look at them. A screen that was renamed or moved is named by the command, and its old picture stays.
 
 To add one:
 

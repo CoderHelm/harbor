@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { MutationCache, QueryClient } from "@tanstack/react-query";
 import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
 import { fetch } from "./release";
@@ -70,7 +70,9 @@ export const once = (): Key => ({ "idempotency-key": crypto.randomUUID() });
 export const onceFor = (id: string, version: number): Key => ({ "idempotency-key": `${id}-${version}` });
 export type Key = { "idempotency-key": string };
 
-export const queries = new QueryClient({
+export const queries: QueryClient = new QueryClient({
+  // Any change may finish a step of setting up Harbor. Only a page that shows the steps asks for them again.
+  mutationCache: new MutationCache({ onSuccess: () => void queries.invalidateQueries({ queryKey: ["setup"] }) }),
   defaultOptions: {
     queries: {
       staleTime: 15_000,

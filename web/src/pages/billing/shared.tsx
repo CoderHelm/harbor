@@ -116,7 +116,7 @@ export function Beside({ error, button, busy, onGo, onClose }: { error: unknown;
 export const signed = (minor: number, currency: string) => (minor > 0 ? `+${money(minor, currency)}` : money(minor, currency));
 
 export const how: Record<string, string> = { card: "Card", bank: "Bank account", cash: "Cash", check: "Check", wire: "Wire", invoice: "Sent an invoice", none: "No way to pay" };
-export const paymentWord: Record<string, string> = { sent: "Being charged", unknown: "No answer yet", pending: "On its way", paid: "Paid", declined: "Refused", missed: "Never charged" };
+export const paymentWord: Record<string, string> = { sent: "Being charged", unknown: "No answer yet", pending: "On its way", paid: "Paid", declined: "Declined", missed: "Never charged", refunded: "Refunded", partly_refunded: "Partly refunded", disputed: "Disputed", taken_back: "Taken back", not_collected: "Not collected yet" };
 /** When a provider last sent word, and what is wrong when it did not. */
 export function lastNotice(p: Schemas["ProviderAccount"]) {
   if (p.provider === "demo") return null;
@@ -137,3 +137,7 @@ export const looked = (p: Schemas["ProviderAccount"]) => (p.looked_at || p.look_
 );
 
 export const NothingHere = () => <Empty title="Nothing matches">Try other words, or look at all of them.</Empty>;
+
+/** A price far above what it was, in the same words wherever somebody is asked about it. */
+export const priceWords = (p: Schemas["RaisedPrice"], currency: string) =>
+  `${p.kind === "corrected" ? `Billed later for days before, ${p.name}` : p.name} ${p.was_minor ? `from ${money(p.was_minor, currency)} to` : "costs"} ${money(p.price_minor, currency)}`;

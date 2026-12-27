@@ -31,7 +31,7 @@ const oddWords = (all: string[]) => all.map((o, n) => { const text = odd[o] ?? o
 const itemWord: Record<string, string> = { new: "Waiting", invoiced: "Billed, not charged yet", charging: "Being charged", paid: "Paid", pending: "On its way", declined: "Refused", unknown: "No answer yet", billed: "Invoice sent", nothing: "Nothing to pay", held: "Held back", gone: "Nothing owed any more" };
 const bad = ["declined", "unknown", "held"];
 const leftOver: Record<string, string> = { not_billed: "Not billed", no_price: "Nothing says what it costs", not_paid: "Not paid", unknown: "No answer from the provider", paid_too_much: "Paid more than the bill", cost_changed: "Costs something else now", credit_unclear: "A credit to explain", payment_open: "The payment for those days is still open", other_club: "Has moved to another club", other_system: "Still charged by the other system" };
-const excuse: Record<string, string> = { endless_freeze: "Frozen, and nothing ends it", frozen: "Frozen", free: "Free of charge", paid_ahead: "Paid ahead", billed_before: "Billed by the system before" };
+const excuse: Record<string, string> = { endless_freeze: "Frozen, and nothing ends it", frozen: "Frozen", free: "Free of charge", paid_ahead: "Paid ahead", billed_before: "Billed by the system before", by_hand: "Billed by hand afterwards", let_go: "Somebody decided not to bill it" };
 const settled: Record<string, string> = { paid: "Paid", on_its_way: "On its way", invoiced: "Sent an invoice" };
 
 export function RunPage() {
@@ -51,7 +51,7 @@ export function RunPage() {
   return <Worked key={r.id} run={r} named={named} />;
 }
 
-const said = (r: Run, zone?: string) => (r.by_itself && r.state === "ready" && r.due_at && !r.stopped && !(r.needs_approval && !r.approved_by) ? `Harbor bills it by itself${zone ? ` on ${momentIn(r.due_at, zone)}` : ""}.` : r.kind === "compare" ? "Only to compare. It cannot bill anyone." : r.state === "ready" ? "Nobody has been billed yet." : r.state === "done" ? `Done on ${date((r.finished_at ?? r.created_at).slice(0, 10))}.` : `${runWord[r.state]}.`);
+const said = (r: Run, zone?: string) => (r.by_itself && r.state === "ready" && r.due_at && !r.stopped && !(r.needs_approval && !r.approved_by) ? `Harbor bills it by itself${zone ? ` on ${momentIn(r.due_at, zone)}` : ""}.` : r.kind === "compare" ? "Only to compare. It cannot bill anyone." : r.state === "ready" ? "Nobody has been billed yet." : r.state === "done" ? `Done on ${date((r.finished_at ?? r.created_at).slice(0, 10))}.${r.payers ? "" : " Nobody had anything to pay, so nobody was billed."}` : r.state === "dropped" && r.stopped ? r.stopped : `${runWord[r.state]}.`);
 
 function Worked({ run: r, named }: { run: Run; named: string }) {
   const [params, setParams] = useSearchParams();

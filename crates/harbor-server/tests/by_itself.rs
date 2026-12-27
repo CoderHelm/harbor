@@ -7,7 +7,7 @@ mod common;
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, change, club, membership, missed, month, send, world};
 use chrono::{Duration, Months, NaiveDate, Utc};
-use common::{app, program, with_key, with_person};
+use common::{Client, app, program, with_key, with_person};
 use harbor::app::{App, Job};
 use harbor::billing::{by_itself, runs, stops};
 use harbor_core::membership::{Cadence, What};
@@ -271,6 +271,7 @@ async fn killed_at_any_step(app: App) {
         let w = club(app.clone(), &format!("k{n}x"), &["good", "good"]).await;
         on_and_due(&w).await;
         let ended = stops::run(n, work(&w)).await.is_some();
+        w.nobody_at_a_run().await;
         work(&w).await;
         all_once(&w).await;
         if ended {
@@ -422,6 +423,123 @@ async fn a_club_that_follows_another_system_is_never_billed(pool: PgPool) {
     nobody_billed(&w).await;
 }
 
+/// The club has come over from another system, which stopped charging. That one billed everybody for this month.
+async fn came_over(w: &World) {
+    sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE club_id = $1").bind(w.club).bind(month().1).execute(&w.pool).await.unwrap();
+    for text in [
+        "INSERT INTO platform.move (id, name, club_id, size, switch_on, billing_day) VALUES (gen_random_uuid(), 'Tidewater', $1, 'small', current_date + 30, 1)",
+        "INSERT INTO platform.run_by (id, club_id, area, runner, charge_from) VALUES (gen_random_uuid(), $1, 'payments', 'here', now() - interval '1 minute')",
+    ] {
+        sqlx::query(text).bind(w.club).execute(&w.pool).await.unwrap();
+    }
+}
+
+/// Harbor has asked nobody for anything and rung no alarm.
+async fn quiet(w: &World) {
+    let now = about(w).await;
+    assert_eq!((&now["late"], &now["paused_at"]), (&json!([]), &Value::Null), "{now}");
+    for kind in ["billing_run.waits", "billing_run.stopped", "billing_run.far_below"] {
+        assert_eq!(events(w, kind).await, 0, "{kind}");
+    }
+    assert_eq!(w.number("SELECT count(*) FROM billing.by_itself WHERE club_id = $1 AND (said_month IS NOT NULL OR said_late IS NOT NULL)").await, 0);
+    assert_eq!(w.number("SELECT count(*) FROM billing.run WHERE club_id = $1 AND told_at IS NOT NULL").await, 0);
+    nobody_billed(w).await;
+}
+
+/// The run of a month in which nobody had anything to pay.
+fn ended_with_nothing(run: &Value) {
+    assert_eq!((run["state"].as_str(), run["total_minor"].as_i64(), run["payers"].as_i64()), (Some("done"), Some(0), Some(0)), "{run}");
+    assert_eq!(
+        (&run["needs_approval"], &run["stopped"], &run["far_below"], &run["failure"]),
+        (&json!(false), &Value::Null, &Value::Null, &Value::Null),
+        "{run}"
+    );
+}
+
+/// The first run after a move waits for a person, who bills a small group first and then the others.
+async fn a_person_makes_the_first_run(w: &World, month: NaiveDate, all: i64) {
+    for _ in 0..3 {
+        work(w).await;
+    }
+    nobody_billed(w).await;
+    assert_eq!(about(w).await["not_yet"].as_str(), Some("first_run"));
+    assert_eq!(w.number("SELECT count(*) FROM billing.by_itself WHERE club_id = $1 AND said_month = month").await, 1, "it is said that a person has to begin");
+    assert_eq!(w.number("SELECT count(*) FROM billing.run WHERE club_id = $1 AND state NOT IN ('done', 'dropped')").await, 0);
+
+    let why = "SELECT stopped FROM billing.run WHERE club_id = $1 AND state = 'dropped' ORDER BY created_at DESC LIMIT 1";
+    assert_eq!(w.text(why).await, ["Harbor looked by itself whether anybody has to pay this month. A person makes the first run of this club."]);
+
+    let run = w.looked_at(month, false).await;
+    let path = format!("/v1/billing/runs/{run}");
+    let ask = async |by: &Client, body: Value| send(by, "POST", &path, body, w.get(&path).await["version"].as_i64()).await.status;
+    assert_eq!(ask(&w.desk, json!({ "action": "start", "first": 1 })).await, StatusCode::CONFLICT, "somebody else has to approve it");
+    let boss = with_person(&w.app, EVERYTHING).await;
+    assert_eq!(ask(&boss, json!({ "action": "approve" })).await, StatusCode::OK);
+    work(w).await;
+    nobody_billed(w).await;
+    assert_eq!(ask(&w.desk, json!({ "action": "start" })).await, StatusCode::UNPROCESSABLE_ENTITY, "a small group first");
+    assert_eq!(ask(&w.desk, json!({ "action": "start", "first": 1 })).await, StatusCode::OK);
+    work(w).await;
+    if w.get(&path).await["state"] == "paused" {
+        assert!(w.provider_took().await < all);
+        assert_eq!(ask(&w.desk, json!({ "action": "resume" })).await, StatusCode::OK);
+        work(w).await;
+    }
+    assert_eq!((w.provider_took().await, &about(w).await["not_yet"]), (all, &Value::Null));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_month_the_system_before_has_billed_ends_by_itself_and_the_next_run_is_still_the_first(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    on_and_due(&w).await;
+    came_over(&w).await;
+    for _ in 0..3 {
+        work(&w).await;
+    }
+    let runs = all(&w).await;
+    assert_eq!(runs.len(), 1);
+    ended_with_nothing(&runs[0]);
+    quiet(&w).await;
+    assert_eq!(about(&w).await["not_yet"].as_str(), Some("first_run"), "Harbor has charged nobody yet");
+
+    let next = month().0 + Months::new(1);
+    due_for(&w, next, Duration::minutes(1)).await;
+    a_person_makes_the_first_run(&w, next, PRICE * 2).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_amount_that_comes_up_before_the_hour_of_the_first_run_leaves_it_to_a_person(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    on(&w).await;
+    came_over(&w).await;
+    due(&w, -Duration::days(2)).await;
+    work(&w).await;
+    quiet(&w).await;
+    extra(&w, 0, month().0, "Locker", PRICE / 2).await;
+    due(&w, Duration::minutes(1)).await;
+    a_person_makes_the_first_run(&w, month().0, PRICE / 2).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_club_with_nothing_but_free_memberships_ends_its_month_by_itself(pool: PgPool) {
+    let app = app(pool);
+    for (name, approve) in [("a", false), ("b", true)] {
+        let w = club(app.clone(), name, &["good", "good"]).await;
+        price(&w, 0, 0).await;
+        price(&w, 1, 0).await;
+        sqlx::query("UPDATE billing.club_settings SET approve_runs = $2 WHERE club_id = $1").bind(w.club).bind(approve).execute(&w.pool).await.unwrap();
+        on_and_due(&w).await;
+        for _ in 0..3 {
+            work(&w).await;
+        }
+        let runs = all(&w).await;
+        assert_eq!(runs.len(), 1);
+        ended_with_nothing(&runs[0]);
+        quiet(&w).await;
+    }
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_difference_without_a_reason_stops_the_whole_run(pool: PgPool) {
     let w = world(app(pool), &["good", "good", "good"]).await;
@@ -453,6 +571,43 @@ async fn a_difference_without_a_reason_stops_the_whole_run(pool: PgPool) {
     assert_eq!((r.status, &r.body["stopped"]), (StatusCode::OK, &Value::Null), "{}", r.body);
     work(&w).await;
     assert_eq!((w.provider_took().await, harbor::watch::overdue(&app).await.unwrap()), (PRICE * 3, vec![]));
+}
+
+/// A run the release before worked out, with a line for which it wrote no reason.
+async fn from_before(w: &World, run: Uuid) {
+    let sql = "UPDATE billing.run_item SET previous_minor = CASE WHEN account_id = $2 THEN 700 ELSE previous_minor END, changes = '[]' WHERE run_id = $1";
+    assert_eq!(sqlx::query(sql).bind(run).bind(w.accounts[1]).execute(&w.pool).await.unwrap().rows_affected(), 2);
+}
+
+/// Its lines are put in order, so that the books can be looked at as a whole.
+async fn in_order(w: &World, run: Uuid) {
+    sqlx::query("UPDATE billing.run_item SET previous_minor = net_minor WHERE run_id = $1").bind(run).execute(&w.pool).await.unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_run_from_before_the_update_whose_lines_have_no_reasons_stops_nobody(pool: PgPool) {
+    let app = app(pool);
+    // It was worked out and nobody started it. At its hour Harbor works the month out anew.
+    let w = club(app.clone(), "a", &["good", "good"]).await;
+    let run = w.looked(false).await;
+    from_before(&w, run).await;
+    on_and_due(&w).await;
+    sqlx::query("UPDATE billing.run SET created_at = created_at - interval '2 days' WHERE id = $1").bind(run).execute(&w.pool).await.unwrap();
+    work(&w).await;
+    in_order(&w, run).await;
+    all_once(&w).await;
+    assert_ne!(all(&w).await.iter().find(|r| r["state"] == "done").unwrap()["id"], json!(run));
+
+    // A person had started it, and the update came before anybody was billed. It goes on.
+    let w = club(app, "b", &["good", "good"]).await;
+    let run = w.looked(false).await;
+    does(&w, run, "start").await;
+    from_before(&w, run).await;
+    on_and_due(&w).await;
+    work(&w).await;
+    in_order(&w, run).await;
+    all_once(&w).await;
+    assert_eq!(all(&w).await.iter().find(|r| r["state"] == "done").unwrap()["id"], json!(run));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -774,6 +929,107 @@ async fn trouble_with_one_payer_sets_only_that_one_aside_and_they_are_billed_lat
     w.sound().await;
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_harbor_set_aside_is_among_the_months_not_billed_until_a_person_decides(pool: PgPool) {
+    let app = app(pool);
+    let next = month().0 + Months::new(1);
+    for how in ["nobody", "bill", "let-go"] {
+        let w = club(app.clone(), how, &["good"; 5]).await;
+        on_and_due(&w).await;
+        new_price_of(&w, 0, PRICE * 10).await;
+        work(&w).await;
+        let run = run_of(&w).await;
+        assert_eq!((run["state"].as_str(), w.provider_took().await), (Some("done"), PRICE * 4), "{run}");
+        // The same payer waits for an answer in the run and stands in the list of the months not billed.
+        let asked = async || w.get(&format!("/v1/billing/runs/{}/items?odd=raised", run["id"].as_str().unwrap())).await["items"][0].clone();
+        assert_eq!(asked().await["state"], "held");
+        let list = async || w.get(&format!("/v1/billing/unbilled?club_id={}", w.club)).await;
+        let open = list().await;
+        let one = &open["months"][0];
+        assert_eq!(
+            (&open["count"], &one["run_id"], &one["amount_minor"], &one["account_id"]),
+            (&json!(1), &run["id"], &json!(PRICE * 10), &json!(w.accounts[0]))
+        );
+        let billing = format!("/v1/billing?club_id={}", w.club);
+        assert_eq!(w.get(&billing).await["left_out"], json!([{ "run_id": run["id"], "month": month().0, "payers": 1 }]));
+
+        if how != "nobody" {
+            let path = format!("/v1/billing/unbilled/{}/{}/{how}", one["membership_id"].as_str().unwrap(), month().0);
+            let body = if how == "bill" {
+                json!({ "amount_minor": PRICE * 10 })
+            } else {
+                json!({ "amount_minor": PRICE * 10, "reason": "The price was typed wrong" })
+            };
+            let key = with_key(&w.app, EVERYTHING).await;
+            assert_eq!(send(&key, "POST", &path, body.clone(), None).await.status, StatusCode::FORBIDDEN, "only a person decides");
+            w.done("POST", &path, body).await;
+            assert_eq!((&list().await["count"], &w.get(&billing).await["left_out"]), (&json!(0), &json!([])));
+            assert_eq!(asked().await["state"], "gone", "nobody is asked about it any more");
+        }
+        // Harbor looks every day, and bills nobody for it by itself.
+        let runs = all(&w).await.len();
+        for _ in 0..2 {
+            a_day_later(&w).await;
+            work(&w).await;
+        }
+        let billed = if how == "bill" { 5 } else { 4 };
+        assert_eq!((all(&w).await.len(), w.provider_took().await), (runs, PRICE * 4), "{how}");
+        assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, billed, "{how}");
+        // The next month takes the open one in and says so. Last month counts the same, whoever billed it.
+        let id = w.looked_at(next, false).await;
+        let all = w.get(&format!("/v1/billing/runs/{id}/items?limit=200")).await;
+        let theirs = all["items"].as_array().unwrap().iter().find(|i| i["account_id"] == json!(w.accounts[0])).unwrap();
+        let caught_up = theirs["changes"].as_array().unwrap().iter().any(|c| c["kind"] == "caught_up");
+        let months = if how == "nobody" { 2 } else { 1 };
+        assert_eq!(
+            (theirs["previous_minor"].as_i64(), theirs["net_minor"].as_i64(), caught_up),
+            (Some(PRICE * 10), Some(PRICE * 10 * months), how == "nobody"),
+            "{how}: {theirs}"
+        );
+        w.sound().await;
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn billing_one_month_by_hand_says_which_price_waits_and_answers_for_nobody_else(pool: PgPool) {
+    let w = club(app(pool), "a", &["good"; 7]).await;
+    on_and_due(&w).await;
+    for n in 0..3 {
+        new_price_of(&w, n, PRICE * 10).await;
+    }
+    work(&w).await;
+    let run = run_of(&w).await;
+    assert_eq!((run["state"].as_str(), w.provider_took().await), (Some("done"), PRICE * 4), "{run}");
+    let list = async || w.get(&format!("/v1/billing/unbilled?club_id={}", w.club)).await;
+    let open = list().await;
+    assert_eq!(open["count"], 3, "{open}");
+    for one in open["months"].as_array().unwrap() {
+        let price = &one["raised"][0];
+        assert_eq!(
+            (&price["name"], &price["was_minor"], &price["price_minor"], &price["membership_id"]),
+            (&one["plan"], &json!(PRICE), &json!(PRICE * 10), &one["membership_id"]),
+            "{one}"
+        );
+        assert_eq!(one["raised"].as_array().unwrap().len(), 1);
+    }
+
+    let one = open["months"][0].clone();
+    let path = format!("/v1/billing/unbilled/{}/{}/bill", one["membership_id"].as_str().unwrap(), month().0);
+    w.done("POST", &path, json!({ "amount_minor": PRICE * 10 })).await;
+    a_day_later(&w).await;
+    work(&w).await;
+    let open = list().await;
+    assert_eq!((&open["count"], w.provider_took().await), (&json!(2), PRICE * 4), "the others still wait: {open}");
+    assert!(open["months"].as_array().unwrap().iter().all(|m| m["raised"][0]["price_minor"] == PRICE * 10), "{open}");
+    assert_eq!(run_of(&w).await["prices"][0]["members"], 2, "the question stays, for two");
+    assert_eq!(w.number("SELECT count(*) FROM billing.confirmed WHERE club_id = $1").await, 0);
+
+    assert!(says(&w.desk, &run, PRICE * 10, true).await.status.is_success());
+    work(&w).await;
+    assert_eq!((&list().await["count"], w.provider_took().await), (&json!(0), PRICE * 24), "the two are charged after the yes, the first one is not again");
+    w.sound().await;
+}
+
 /// What the provider took in all, by its own books, whatever the database knows.
 async fn taken(w: &World) -> i64 {
     let mut sum = 0;
@@ -782,6 +1038,11 @@ async fn taken(w: &World) -> i64 {
         sum += if kept["state"] == "paid" { kept["amount_minor"].as_i64().unwrap() } else { 0 };
     }
     sum
+}
+
+/// What stands outside the database about the runs of the club.
+async fn on_record(w: &World) -> Value {
+    serde_json::from_slice(&w.app.files.get(&format!("moves/by-itself/{}.json", w.club)).await.unwrap().unwrap()).unwrap()
 }
 
 /// The same club in another database, with the same files.
@@ -875,10 +1136,49 @@ async fn a_copy_from_between_working_out_and_starting_does_not_bill_the_month_ag
     due(&w, Duration::zero()).await;
     work(&w).await;
     assert_eq!(taken(&w).await, PRICE * 2);
+    // Both payments stand in the record, and the copy knows neither.
+    assert_eq!(on_record(&w).await["asked"].as_array().unwrap().len(), 2);
 
     due(&copy, Duration::zero()).await;
     stands_still(&copy, PRICE * 2).await;
     nobody_billed(&copy).await;
+    gone(copy).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_run_that_began_and_was_cut_off_before_the_first_charge_waits_in_a_copy_from_before_its_start(pool: PgPool) {
+    let mut w = world(app(pool), &["good", "good"]).await;
+    on(&w).await;
+    // At its hour Harbor works a month out anew. The run a person starts is the one that is in the copy already.
+    let run = w.looked(false).await;
+    let copy = backup(&mut w).await;
+    // A person starts it. It begins, and comes to no bill and no payment any more.
+    sql(
+        &w,
+        "CREATE FUNCTION public.breaks() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'broken'; END $$;
+         CREATE TRIGGER breaks BEFORE INSERT ON billing.invoice FOR EACH ROW EXECUTE FUNCTION public.breaks();",
+    )
+    .await;
+    does(&w, run, "start").await;
+    runs::bill(&program(&w.app).await, run, None).await.unwrap();
+    assert!(all(&w).await[0]["started_at"].is_string(), "{:?}", all(&w).await);
+    // The start is all that stands in the record, so nothing but the start can stop the copy.
+    let record = on_record(&w).await;
+    assert_eq!((&record["run"], &record["asked"]), (&json!(run), &json!([])), "{record}");
+
+    let known = &all(&copy).await[0];
+    assert_eq!((&known["id"], known["state"].as_str(), &known["started_at"]), (&json!(run), Some("ready"), &Value::Null), "{known}");
+    // Whoever worked it out is not looking at it any more.
+    sqlx::query("UPDATE billing.run SET created_at = created_at - interval '2 days'").execute(&copy.pool).await.unwrap();
+    due(&copy, Duration::minutes(1)).await;
+    stands_still(&copy, 0).await;
+    nobody_billed(&copy).await;
+    assert_eq!(on_record(&copy).await, record, "the copy has begun nothing");
+    // A person has looked and lets it go on. Everybody is billed once.
+    copy.done("POST", &path(&copy), json!({ "action": "go_on" })).await;
+    work(&copy).await;
+    all_once(&copy).await;
+    assert_eq!(taken(&copy).await, PRICE * 2);
     gone(copy).await;
 }
 

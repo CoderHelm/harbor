@@ -69,7 +69,7 @@ function Compare({ person, other, onOther }: { person: string; other: string; on
         <div className="pick why"><Field label="How do you know it is one person?" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} autoComplete="off" /></div>
         {save.error && !wrong("reason") && <Failed error={save.error} />}
       </Section>
-      <Finish actions={<><Button onClick={onOther}>Choose another</Button><Button type="submit" kind="blue" busy={save.isPending}>Make one record</Button></>}>This cannot be undone.</Finish>
+      <Finish actions={<><Button onClick={onOther}>Choose another</Button><Button type="submit" kind="main" busy={save.isPending}>Make one record</Button></>}>This cannot be undone.</Finish>
     </form>
   );
 }

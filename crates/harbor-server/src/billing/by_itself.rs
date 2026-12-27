@@ -467,6 +467,7 @@ const LEFT_OUT: &str = "A billing run left out some payers. Open Billing runs, a
 const ASKS: &str = "A price or a bill in the next billing run is far above the usual. Open it under Billing runs, and say whether it is right. Until then nobody is charged for it.";
 const BELOW: &str = "This billing run came to far less than the month before. Open it under Billing runs, and see whether anybody is missing.";
 const FIRST: &str = "The first billing run after the move is not made yet, so nobody at this club is billed. Open Billing runs, work the month out and bill a small group first.";
+const ONLY_LOOKED: &str = "Harbor looked by itself whether anybody has to pay this month. A person makes the first run of this club.";
 const IN_THE_WAY: &str = "The month cannot be billed, because another billing run stands paused. Open it under Billing runs, and finish it.";
 const STOOD_STILL_ALARM: &str = "The database was put back to an earlier state in the middle of a billing run, so the run paused. Compare the payments with your payment provider, and then let it go on under Billing runs.";
 const LATE: &str = "The day of this month has passed, and no billing run has billed it. Open Billing runs, and let billing go on when it is paused.";
@@ -593,8 +594,9 @@ async fn what_is_due(app: &App, tx: &mut PgConnection, id: Uuid) -> Result<Does>
     }
     let (month, due) = next(tx, id, &plan, zone).await?;
     let early = now < due;
-    if not_yet == Some("first_run") {
-        return if early { Ok(nothing()) } else { in_the_way(tx, &club, &plan, month, None, FIRST).await };
+    let first = not_yet == Some("first_run");
+    if first && early {
+        return Ok(nothing());
     }
     if month != plan.month {
         sqlx::query("UPDATE billing.by_itself SET month = $2, once_at = NULL, updated_at = now() WHERE club_id = $1")
@@ -610,16 +612,28 @@ async fn what_is_due(app: &App, tx: &mut PgConnection, id: Uuid) -> Result<Does>
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
+    if first {
+        // Harbor looks whether anybody has to pay at all. A month with nothing to bill ends by itself, and any other one is a person's.
+        return match live {
+            Some(l) if l.state == "previewing" || l.state == "running" => Ok(nothing()),
+            Some(l) if l.by_itself && l.state == "ready" && l.period_start == month && l.previewed_at >= Some(due) => {
+                start(app, tx, &club, &plan, l, unclear, true).await
+            }
+            _ if plan.said_month == Some(month) => Ok(nothing()),
+            Some(l) if l.state != "ready" || (!l.by_itself && !comes_to_nothing(tx, l.id).await?) => in_the_way(tx, &club, &plan, month, None, FIRST).await,
+            _ => afresh(tx, &club, month, due).await,
+        };
+    }
     match live {
         // Harbor never lets a paused run go on. Whoever paused it has to look, or whoever is told of the trouble.
         Some(l) if l.state == "paused" && !early && l.told_at.is_none() => in_the_way(tx, &club, &plan, month, Some(l.id), IN_THE_WAY).await,
         Some(l) if l.state != "ready" => Ok(nothing()),
-        Some(l) if l.by_itself && l.rest_of.is_some() && early => start(app, tx, &club, &plan, l, unclear).await,
+        Some(l) if l.by_itself && l.rest_of.is_some() && early => start(app, tx, &club, &plan, l, unclear, false).await,
         Some(l) if l.by_itself && l.rest_of.is_none() && l.period_start == month && (early || l.approved || l.previewed_at >= Some(due)) => {
             if early {
                 Ok(nothing())
             } else {
-                start(app, tx, &club, &plan, l, unclear).await
+                start(app, tx, &club, &plan, l, unclear, false).await
             }
         }
         // Somebody is looking at a month they asked for. A day later Harbor goes on without them.
@@ -627,6 +641,12 @@ async fn what_is_due(app: &App, tx: &mut PgConnection, id: Uuid) -> Result<Does>
         None if early && now < due - BEFORE => rest(tx, &club, &plan, zone).await,
         _ => afresh(tx, &club, month, due).await,
     }
+}
+
+/// Whether nobody in a run has anything to pay or gets anything back.
+async fn comes_to_nothing(db: &mut PgConnection, run: Uuid) -> Result<bool> {
+    let sql = "SELECT NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = $1 AND (total_minor <> 0 OR net_minor <> 0 OR credit_minor <> 0))";
+    Ok(sqlx::query_scalar(sql).bind(run).fetch_one(db).await?)
 }
 
 /// Says once a month that something keeps its run from starting.
@@ -777,7 +797,13 @@ async fn in_vain(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Result<
 }
 
 /// Starts a run that is worked out, or says why not.
-async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: Live, unclear: bool) -> Result<Does> {
+async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: Live, unclear: bool, first: bool) -> Result<Does> {
+    let nothing = comes_to_nothing(tx, run.id).await?;
+    if first && !nothing {
+        sqlx::query("UPDATE billing.run SET stopped = $2 WHERE id = $1").bind(run.id).bind(ONLY_LOOKED).execute(&mut *tx).await?;
+        runs::goes_to(tx, run.id, "dropped", "billing_run.dropped", &harbor(), Some(json!({ "reason": ONLY_LOOKED }))).await?;
+        return in_the_way(tx, club, plan, run.period_start, None, FIRST).await;
+    }
     let sums = sums(tx, club, run.id, run.approved).await?;
     if run.rest_of.is_some() && sums.payers == 0 {
         runs::goes_to(tx, run.id, "dropped", "billing_run.dropped", &harbor(), None).await?;
@@ -823,7 +849,8 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
         event(tx, &harbor(), "billing_run.stopped", ("billing_run", run.id), version, json!({})).await?;
         return Ok(Does { job: None, say: Some(Say::new("billing_stopped", &club.name, run.period_start, Some(run.id), STOPPED)) });
     }
-    if run.needs_approval && !run.approved {
+    // Where nobody is billed there is nothing to approve.
+    if run.needs_approval && !run.approved && !nothing {
         if run.reminded_at.is_some() {
             return Ok(Does::default());
         }
@@ -852,6 +879,14 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
         );
         sqlx::query(crate::db::fixed(sql)).bind(run.id).bind(NOTE).bind(SHARES).execute(&mut *tx).await?;
     }
+    if nothing {
+        sqlx::query("UPDATE billing.run SET needs_approval = needs_approval AND approved_by IS NOT NULL, first_only = $2 WHERE id = $1")
+            .bind(run.id)
+            .bind(first)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE billing.run_item SET first = $2 WHERE run_id = $1").bind(run.id).bind(first).execute(&mut *tx).await?;
+    }
     let mut actor = harbor();
     actor["decided_by"] = plan.decided_by.clone();
     actor["decided_at"] = json!(plan.decided_at);
@@ -863,7 +898,8 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
             .bind(run.period_start + Months::new(1))
             .execute(&mut *tx)
             .await?;
-        if far < 0 {
+        // Before the first run after a move there is no month of Harbor's to compare with.
+        if far < 0 && !first {
             let words = format!("It came to {} less than last month, {} percent{}.{}", sums.amount(-sums.counted), -far, sums.aside(), sums.reasons());
             let version: i32 = sqlx::query_scalar("UPDATE billing.run SET far_below = $2, version = version + 1 WHERE id = $1 RETURNING version")
                 .bind(run.id)
