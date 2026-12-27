@@ -633,6 +633,51 @@ async fn a_membership_changed_in_harbor_follows_its_exports_again_after_going_ba
     assert_eq!(paid().await, [9500], "from then on its exports count as before");
 }
 
+/// Two of the memberships say what notice was agreed to, and the plan asks for this many days.
+fn with_notice(plan: &str, ada: &str, fay: &str) -> Folder {
+    clubs(&[
+        ("plans", "billing_cadence\n", "billing_cadence,notice_days\n"),
+        ("plans", "solo,Solo,monthly", &format!("solo,Solo,monthly,{plan}")),
+        ("memberships", "currency\n", "currency,notice_days\n"),
+        ("memberships", "50.00,USD\n", "50.00,USD,\n"),
+        ("memberships", "di,active,2020-01-01,80.00,USD\n", "di,active,2020-01-01,80.00,USD,\n"),
+        ("memberships", "ada,active,2020-01-01,80.00,USD\n", &format!("ada,active,2020-01-01,80.00,USD,{ada}\n")),
+        ("memberships", "fay,active,2020-01-01,80.00,USD\n", &format!("fay,active,2020-01-01,80.00,USD,{fay}\n")),
+    ])
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_notice_a_member_agreed_to_comes_along_and_goes_back(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    let days = async || {
+        let mut all = Vec::new();
+        for key in ["m1", "m2", "m3", "m4"] {
+            all.push(life(&pool, id(&pool, "memberships", key).await).await.term_on(day()).notice_days);
+        }
+        all
+    };
+    let first = load(&app, &with_notice("30", "14", "60")).await;
+    let taken = first.preview.unwrap().iter().map(|c| c.plan_notice).sum::<i64>();
+    assert_eq!(taken, 2, "the two that say nothing take that of the plan");
+    // The shorter of the two holds.
+    assert_eq!(days().await, [14, 30, 30, 30]);
+    load(&app, &with_notice("90", "14", "60")).await;
+    assert_eq!(days().await, [14, 90, 90, 60], "another system that corrects its plan says what its members agreed to");
+    load(&app, &with_notice("90", "21", "60")).await;
+    assert_eq!(days().await, [21, 90, 90, 60]);
+
+    pass(&boss, &north).await;
+    let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
+    // Harbor runs the north club, so its members keep theirs. The other club still follows the other system.
+    load(&app, &with_notice("120", "21", "60")).await;
+    assert_eq!(days().await, [21, 90, 120, 60]);
+    back(&app, &boss, &north, &switched).await;
+    let changes = boss.get(&format!("/v1/moves/{north}/turns/{}/changes", switched["id"].as_str().unwrap())).await.body;
+    assert!(changes.as_array().unwrap().iter().all(|c| c["file"] != "memberships"), "that Harbor wrote it down is no change: {changes}");
+}
+
 /// The sample with a commitment on every membership.
 fn committed(change: &[(&str, &str, &str)]) -> Folder {
     let until = [("memberships", "currency\n", "currency,commitment_ends_on\n"), ("memberships", "USD\n", "USD,2090-01-01\n")];

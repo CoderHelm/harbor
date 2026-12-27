@@ -437,6 +437,10 @@ impl FileCheck<'_> {
                 Ok(n) if n >= 0 => json!(n),
                 _ => return Err("is not a whole number".into()),
             },
+            Kind::Days(most) => match text.parse::<i32>() {
+                Ok(n) if (0..=most).contains(&n) => json!(n),
+                _ => return Err(format!("should be a whole number of days from 0 to {most}").into()),
+            },
             Kind::Money => {
                 let currency = raw.get("currency").copied().unwrap_or_default().to_uppercase();
                 json!(money::parse(text, &currency)?)

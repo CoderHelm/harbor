@@ -153,6 +153,7 @@ Each membership and who pays for it. Who it covers is in the next file.
 | `amount` | Yes | Price each billing period before tax, such as `129.00` | Amount |
 | `currency` | Yes | Currency of the amount | Three letters, such as `USD` |
 | `payment_method_id` |  | The `id` in `payment_methods.csv` it is charged to. Leave it empty when the payer's default is used | Text, up to 200 characters |
+| `notice_days` |  | Days of notice this member agreed to. The plan's when left empty | Whole number of days, 0 to 366 |
 
 ## membership_people.csv
 

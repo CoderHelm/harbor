@@ -31,7 +31,8 @@ pub(crate) fn query(file: &str) -> &'static str {
         "household_members" => "SELECT id::text, household_id::text, person_id::text, role, joined_on::text, left_on::text FROM people.household_member ORDER BY household_member.id",
         "relationships" => "SELECT id::text, from_person_id::text, to_person_id::text, kind, array_to_string(rights, ' ') AS rights, starts_on::text, ends_on::text FROM people.relationship ORDER BY relationship.id",
         "plans" => "SELECT id::text, name, description, billing_cadence, commitment_months::text, notice_days::text, people_covered::text FROM catalog.plan ORDER BY plan.id",
-        "memberships" => "SELECT m.id::text, m.plan_id::text, m.club_id::text, a.person_id::text AS payer_person_id, m.state, m.starts_on::text, m.ends_on::text, m.commitment_ends_on::text, m.billed_through::text,
+        "memberships" => "SELECT m.id::text, m.plan_id::text, m.club_id::text, a.person_id::text AS payer_person_id, m.state, m.starts_on::text, m.ends_on::text, m.commitment_ends_on::text,
+            memberships.notice_signed(m.id)::text AS notice_days, m.billed_through::text,
             coalesce((SELECT amount_minor FROM memberships.membership_price_line WHERE membership_id = m.id AND NOT for_a_while
               ORDER BY reason = 'imported' AND NOT EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id) DESC, starts_on DESC LIMIT 1), 0)::text AS amount, a.currency::text,
             CASE WHEN m.payment_method_id IS NULL THEN m.payment_method_was ELSE (SELECT id::text FROM billing.payment_method WHERE id = m.payment_method_id AND ended_at IS NULL) END AS payment_method_id

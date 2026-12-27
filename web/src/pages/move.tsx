@@ -124,7 +124,7 @@ export function Import() {
   const matching = i.state === "mapping" || (again && i.state === "ready");
   const at = i.state === "done" ? steps.length : steps.indexOf(matching ? "Match" : i.state === "failed" && i.rows_done > 0 ? "Load" : reached[i.state] ?? "Send");
   const counts = i.state === "done" || i.rows_done > 0 ? i.counts : i.preview ?? [];
-  const refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept");
+  const ofPlan = sum(counts, "plan_notice"), refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept");
   return (
     <Page title={i.name} about={`${i.source ? `From ${i.source}. ` : ""}${i.started_by}, ${ago(i.created_at)}`}>
       <ol className="steps" aria-label="Progress">{steps.map((s, n) => <li key={s} className={n < at ? "done" : undefined} aria-current={n === at ? "step" : undefined}>{n + 1}. {s}{n < at && <span className="hidden">, done</span>}</li>)}</ol>
@@ -151,7 +151,12 @@ export function Import() {
       {i.charged_there.length > 0 && <p>Harbor charges nobody at {i.charged_there.join(", ")} yet. The system before goes on charging there until somebody switches.</p>}
       {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
       {["ready", "done"].includes(i.state) && !matching && <Waiting import={i} />}
-      {counts.length > 0 && !matching && <Section title={i.state === "done" ? "What was done" : "File by file"}><Files counts={counts} /></Section>}
+      {counts.length > 0 && !matching && (
+        <Section title={i.state === "done" ? "What was done" : "File by file"}>
+          <Files counts={counts} />
+          {i.state === "ready" && ofPlan > 0 && <p>{many(ofPlan, "membership does", "memberships do")} not say what notice the member agreed to. {ofPlan === 1 ? "It takes" : "They take"} the notice of the plan.</p>}
+        </Section>
+      )}
       {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <Problems import={i} />}
     </Page>
   );
@@ -243,7 +248,7 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
 }
 
 function Files({ counts }: { counts: Counts[] }) {
-  const columns: [keyof Omit<Counts, "file" | "waiting">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"], ["held", "Run by Harbor"], ["left", "Not chosen"]];
+  const columns: [keyof Omit<Counts, "file" | "waiting" | "plan_notice">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"], ["held", "Run by Harbor"], ["left", "Not chosen"]];
   const used = columns.filter(([c]) => ["rows", "created", "refused"].includes(c) || sum(counts, c) > 0);
   return (
     <div className="scroll"><table className={used.length < 4 ? "headed few" : "headed"}>

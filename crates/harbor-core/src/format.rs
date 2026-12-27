@@ -18,6 +18,8 @@ pub enum Kind {
     Bool,
     /// A whole number, zero or more.
     Count,
+    /// A whole number of days, from zero to this many.
+    Days(i32),
     /// An amount in the currency of the row's `currency` column.
     Money,
     Currency,
@@ -179,6 +181,7 @@ pub const FILES: &[File] = &[
             must("amount", Kind::Money, "Price each billing period before tax, such as `129.00`"),
             must("currency", Kind::Currency, "Currency of the amount"),
             may("payment_method_id", Kind::Text(200), "The `id` in `payment_methods.csv` it is charged to. Leave it empty when the payer's default is used"),
+            may("notice_days", Kind::Days(366), "Days of notice this member agreed to. The plan's when left empty"),
         ],
     },
     File {
@@ -410,6 +413,7 @@ fn describe(kind: Kind) -> String {
         Kind::Timestamp => "Time with its zone".into(),
         Kind::Bool => "`true` or `false`".into(),
         Kind::Count => "Whole number".into(),
+        Kind::Days(most) => format!("Whole number of days, 0 to {most}"),
         Kind::Money => "Amount".into(),
         Kind::Currency => "Three letters, such as `USD`".into(),
         Kind::Country => "Two letters".into(),

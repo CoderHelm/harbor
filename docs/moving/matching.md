@@ -57,6 +57,14 @@ A **next billing date** is one day later than a billed through date. Look at one
 
 Without this column every membership stands under **Days nobody has billed** after the switch, and a person has to answer for each.
 
+## The notice a member agreed to
+
+Two members on one plan can have signed for a different notice. If your system has it for each membership, match that column to **Notice this member agreed to, in days**. Harbor keeps it for this member.
+
+- It is a whole number of days from 0 to 366. `30 days` is read as 30. `1 month` is refused, because a month is not always the same number of days.
+- Without the column, or where it is empty, the member takes the notice of the plan on the day of the move. Under **File by file** the check says how many do.
+- When you publish another notice for the plan later, these members keep theirs, or get the new one if it is shorter.
+
 ## Classes
 
 Class files need Harbor's own headings, because Harbor does not ask you to match their columns. Put `class_types.csv`, `rooms.csv`, `coaches.csv`, `class_series.csv`, `class_sessions.csv` and `class_bookings.csv` in the folder with your other exports. The [import format](../import-format-v1.md) lists the columns, and the [examples](../../examples/moving/README.md) have one of each.

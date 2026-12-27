@@ -165,6 +165,23 @@ fn their_own_words_are_asked_about_and_can_leave_a_row_out() {
 }
 
 #[test]
+fn a_notice_is_a_number_of_days_and_nothing_is_made_of_a_month() {
+    let read = |notice: &str| {
+        let text = format!("Member ID,First Name,Last Name,Plan,Start,Price,Notice Period\n1,Ada,Moss,Swim,2030-01-01,10,{notice}\n");
+        let (tables, sketches) = sketches(&files(&[("members.csv", &text)]));
+        let checked = through(&tables, &settled(guess(&sketches))).1;
+        let file = checked.files.iter().find(|f| f.spec.name == "memberships").unwrap();
+        file.rows.first().map(|r| r.values["notice_days"].as_i64())
+    };
+    for (said, days) in [("30", Some(30)), ("30 days", Some(30)), ("1 Day", Some(1)), ("0", Some(0)), ("366", Some(366)), ("", None)] {
+        assert_eq!(read(said), Some(days), "{said}");
+    }
+    for refused in ["367", "-1", "1.5", "1 month", "30 days or more"] {
+        assert_eq!(read(refused), None, "{refused}");
+    }
+}
+
+#[test]
 fn a_person_on_two_rows_is_one_and_two_people_with_one_number_are_refused() {
     let text = "Member ID,First Name,Last Name,Email,Plan,Start,Price\n1,Ada,Moss,,Swim,2030-01-01,10\n1,Ada,Moss,ada@example.com,Gym,2030-02-01,20\n2,Ben,Moss,,,,\n2,Cy,Reed,,,,\n";
     let (tables, sketches) = sketches(&files(&[("members.csv", text)]));

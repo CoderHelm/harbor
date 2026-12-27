@@ -56530,6 +56530,11 @@
             "format": "int64",
             "description": "Loaded before and not in this file. Nothing is done about them."
           },
+          "plan_notice": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that have not ended and do not say what notice the member agreed to. They take that of their plan."
+          },
           "refused": {
             "type": "integer",
             "format": "int64"
