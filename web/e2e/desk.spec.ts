@@ -16,6 +16,8 @@ const field = () => page.getByRole("combobox", { name: "Scan a card or type a na
 const nameOf = (c: Card) => `${c.first_name} ${c.last_name}`;
 
 async function axe(where = page) {
+  // Rows are pale while newer ones are on their way.
+  await expect(where.locator(".table-body.old")).toHaveCount(0);
   const { violations } = await new AxeBuilder({ page: where }).analyze();
   expect(violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
 }
@@ -574,7 +576,7 @@ test("somebody another desk has is not taken by accident, and can be taken over"
 test("forty in line are grouped by what is in the way", async () => {
   const reasons = ["owes", "unsigned", "frozen", "ended"];
   const waiting = Array.from({ length: 40 }, (_, n) => ({ person_id: crypto.randomUUID(), name: `Member ${n + 1}`, photo: null, reason: reasons[n % 4], words: "", since: new Date(Date.now() - (40 - n) * 20_000).toISOString(), taken_by: null, mine: false }));
-  await page.route("**/v1/desk/floor?*", (route) => route.fulfill({ json: { waiting, came_in: [], in_today: 0 } }));
+  await page.route("**/v1/desk/floor?*", (route) => route.fulfill({ json: { waiting, came_in: [], in_today: 0, card_lengths: [], machines: 0, not_working: [] } }));
   await openDesk();
   await expect(line().getByRole("heading", { name: /^Overdue ?10$/ })).toBeVisible();
   await expect(line().getByRole("button")).toHaveCount(40);
@@ -583,6 +585,38 @@ test("forty in line are grouped by what is in the way", async () => {
   await axe();
   await pictures("desk-forty", page, large);
   await page.unroute("**/v1/desk/floor?*");
+});
+
+test("one line says what does not work, and nothing is said while all is well", async () => {
+  const bar = page.locator(".desk-bar"), told = page.locator(".desk-wrong");
+  let wrong: object[] = [], machines = 2, lost = false;
+  await page.route("**/v1/desk/floor?*", async (route) => {
+    if (lost) return route.abort();
+    const answer = await route.fetch();
+    return route.fulfill({ response: answer, json: { ...(await answer.json()), machines, not_working: wrong } });
+  });
+  await openDesk();
+  await expect(bar.getByText("Doors and machines work")).toBeAttached();
+  await expect(told).toBeEmpty();
+  const last_seen_at = new Date(Date.now() - 600_000).toISOString();
+  wrong = [{ machine_id: crypto.randomUUID(), name: "Door 2", why: "quiet", last_seen_at }];
+  await expect(told).toHaveText(/^Door 2 has not been heard since .*\d{1,2}:\d{2}.*\.$/, { timeout: 15_000 });
+  await expect(bar.getByText("Doors and machines work")).toHaveCount(0);
+  wrong = [...wrong, { machine_id: crypto.randomUUID(), name: "Pool door", why: "broken", last_seen_at }];
+  await told.getByRole("button", { name: "1 more" }).click({ timeout: 15_000 });
+  await expect(page.getByRole("dialog").getByText("Pool door does not work.")).toBeVisible();
+  await axe();
+  await page.keyboard.press("Escape");
+  await pictures("desk-not-working", page, large);
+  // One answer that is lost is no news. Harbor is only silent once a second one is missed.
+  wrong = []; machines = 0;
+  await expect(told).toBeEmpty({ timeout: 15_000 });
+  lost = true;
+  await expect(told).toHaveText(/^Harbor has not answered since .+\.$/, { timeout: 40_000 });
+  lost = false;
+  await expect(told).toBeEmpty({ timeout: 20_000 });
+  await expect(bar.getByText("Doors and machines work")).toHaveCount(0);
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("the one main button is what puts it right, and there is none when nothing here does", async () => {
@@ -634,6 +668,20 @@ test("the one main button is what puts it right, and there is none when nothing 
       await dialog.getByRole("button", { name: "Close" }).last().click();
       heard.stop();
       await page.unroute("**/v1/desk/charges");
+      // The same is being charged somewhere else at this moment. The desk says so and takes nothing beside it.
+      const detail = "The card or bank account is being charged for this right now. Nothing was written down. Look again in a minute, and before you take other money.";
+      let refusals = 0;
+      await page.route("**/v1/desk/payments", (route) => { refusals++; return route.fulfill({ status: 409, contentType: "application/problem+json", body: JSON.stringify({ type: "being_asked", status: 409, detail }) }); });
+      await page.keyboard.press("p");
+      await dialog.getByRole("radio", { name: "Other way" }).check();
+      await dialog.getByRole("radio", { name: "Cash" }).check();
+      await dialog.getByRole("button", { name: "Take $129.00" }).click();
+      await expect(dialog.getByRole("alert").getByText(detail)).toBeVisible();
+      await axe();
+      await pictures("desk-being-charged");
+      expect(refusals).toBe(1);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await page.unroute("**/v1/desk/payments");
     }
     await page.unroute(`**/v1/desk/people/${id}*`);
   }
@@ -844,6 +892,37 @@ async function refused(reason: string, most: number) {
   return [...out].map(([id, name]) => ({ id, name }));
 }
 
+test("things come back from the desk, the damaged one not to the shelf", async () => {
+  const left = async (name: string) => (await get<{ name: string; on_hand: number }[]>(`/v1/stock?club_id=${club}`)).find((i) => i.name === name)!.on_hand;
+  await openDesk();
+  await digits("0850001000061");
+  await digits("0850001000078");
+  const basket = page.getByRole("region", { name: "Basket" });
+  await basket.getByRole("button", { name: /^Take / }).click();
+  await page.getByRole("dialog").getByRole("radio", { name: "Cash" }).check();
+  await page.getByRole("dialog").getByRole("button", { name: /^Take / }).click();
+  await expect(basket).toHaveCount(0);
+  const before = [await left("Swim goggles"), await left("Swim cap")];
+  await page.getByRole("banner").or(page.locator(".desk-bar")).last().getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Return items" }).click();
+  const find = page.getByRole("dialog", { name: "Return items" });
+  await expect(find.getByRole("searchbox", { name: "Receipt" })).toBeFocused();
+  await expect(find.getByRole("button", { name: /^Choose receipt/ }).first()).toBeVisible();
+  await axe();
+  await pictures("desk-return-find");
+  await find.getByRole("button", { name: /^Choose receipt/ }).first().click();
+  const dialog = page.getByRole("dialog", { name: /^Return from receipt/ });
+  await dialog.getByLabel("How many of Swim goggles").selectOption("1");
+  await dialog.getByLabel("How many of Swim cap").selectOption("1");
+  await dialog.getByRole("checkbox", { name: /Swim cap$/ }).check();
+  await dialog.getByLabel("Reason", { exact: true }).fill("The strap broke");
+  await axe();
+  await pictures("desk-return");
+  await dialog.getByRole("button", { name: /^Give back / }).click();
+  await expect(page.getByText(/given back\.$/)).toBeVisible();
+  expect([await left("Swim goggles"), await left("Swim cap")]).toEqual([before[0]! + 1, before[1]!]);
+});
+
 /** The sales of this club that were not there at first. */
 async function newSales() {
   const ids = async () => (await get<{ id: string }[]>(`/v1/desk/sales?club_id=${club}&limit=200`)).map((s) => s.id), were = new Set(await ids());
@@ -994,6 +1073,18 @@ test("asking about a sale on account charges nobody", async () => {
   expect(sent.length, "neither was sent a second time").toBe(2);
   await unsold.getByRole("button", { name: "Put it back in the basket" }).click();
   await expect(lines.getByRole("button", { name: /^On account/ })).toBeVisible();
+  // Part of it was cash. That is on the counter, so the desk says to give it back.
+  await lines.getByRole("button", { name: "Take $26.13" }).click();
+  const paying = page.getByRole("dialog", { name: "Take $26.13" });
+  await paying.getByRole("radio", { name: "Cash" }).check();
+  await paying.getByLabel(/Cash received/).fill("20");
+  await paying.getByRole("button", { name: "Pay the rest another way" }).click();
+  await paying.getByRole("radio", { name: "On account" }).check();
+  await paying.getByRole("button", { name: "Take $6.13" }).click();
+  await expect(unsold.getByText("Give back any cash or check you were given, or sell it again.")).toBeVisible({ timeout: 20_000 });
+  expect(sent.length, "it was not sent again by itself").toBe(3);
+  expect(await sold()).toBe(1);
+  await unsold.getByRole("button", { name: "Close" }).click();
   await page.unroute(SALES);
   // The goggles come back, so nothing is left to pay for whoever comes in later.
   type Sold = { id: string; lines: { id: string }[]; payments: { method: string; amount_minor: number; payer_id: string }[] };
@@ -1099,6 +1190,49 @@ test("a sale at a member's price that is sent again keeps the price that was on 
   expect((await get<{ total_minor: number }[]>(`/v1/desk/sales?club_id=${club}&limit=1`))[0]!.total_minor).toBe(200);
   await page.unroute(SALES);
   await priced(was.rates);
+});
+
+test("a sale is paid in two ways, or not at all", async () => {
+  const sold = await newSales();
+  await openDesk();
+  const start = async () => {
+    await page.getByRole("searchbox", { name: "Find an item" }).fill("Swim goggles");
+    await page.getByRole("button", { name: /^Swim goggles/ }).click();
+    await basketOn(page).getByRole("button", { name: "Take $26.13" }).click();
+    const paying = page.getByRole("dialog", { name: "Take $26.13" });
+    await paying.getByRole("radio", { name: "Cash" }).check();
+    await paying.getByLabel(/Cash received/).fill("20");
+    await expect(paying.getByRole("button", { name: "Take $26.13" })).toBeDisabled();
+    await paying.getByRole("button", { name: "Pay the rest another way" }).click();
+    await expect(paying.getByRole("region", { name: "Paid so far" }).getByText("$6.13")).toBeVisible();
+    return paying;
+  };
+  const paying = await start();
+  await axe();
+  // A tablet turned upright in the middle of a payment keeps it open, with what was taken.
+  const was = page.viewportSize()!;
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await expect(paying.getByRole("region", { name: "Paid so far" }).getByText("$6.13")).toBeVisible();
+  await page.setViewportSize(was);
+  await pictures("desk-two-ways");
+  // Stopped before the end, nothing is sold, and the desk says what to give back.
+  await paying.getByRole("button", { name: "Cancel" }).click();
+  const stop = page.getByRole("dialog", { name: "Stop this payment?" });
+  await expect(stop.getByText("$20.00")).toBeVisible();
+  await axe();
+  await stop.getByRole("button", { name: "Go on" }).click();
+  await expect(paying.getByRole("region", { name: "Paid so far" }).getByText("$20.00")).toBeVisible();
+  // The page goes with the cash on the counter. Nothing was written down.
+  await page.reload();
+  await expect(basketOn(page)).toHaveCount(0);
+  expect(await sold()).toBe(0);
+
+  await start();
+  await paying.getByRole("radio", { name: "Check" }).check();
+  await paying.getByRole("textbox").last().fill("1182");
+  await paying.getByRole("button", { name: "Take $6.13" }).click();
+  await expect(page.getByText("Sold for $26.13")).toBeVisible();
+  expect(await sold()).toBe(1);
 });
 
 test("a member pays the member's price, and a price for one membership is set", async () => {

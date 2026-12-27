@@ -23,6 +23,7 @@ use crate::change::audit;
 use crate::directory::{self, Answer, PASSWORD, Question, TroubleKind, Who};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::providers;
+use crate::setup;
 use crate::sign_in_rule::{self, EMERGENCY_HOURS, EmergencyNotice, Entry};
 
 /// When the directory is asked again about someone who is signed in, and when an old answer no longer counts.
@@ -1006,6 +1007,8 @@ pub struct Session {
     pub notices: Vec<EmergencyNotice>,
     /// The name of the team, on a server that holds many.
     pub team: Option<String>,
+    /// How far this Harbor is set up, only for somebody who may do it. Null also until it is known.
+    pub setup: Option<setup::SetupLeft>,
     /// Whether this person teaches, so that they have a day of their own.
     pub coach: bool,
     /// What this server can do that an older one cannot: `bulk` for work on many rows of a list, `views` for saved views.
@@ -1039,6 +1042,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
             waiting_roles,
             notices,
             team,
+            setup: None,
             coach: false,
             has,
         })),
@@ -1057,6 +1061,11 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 _ if by_link => None,
                 _ => Some(password_way()),
             };
+            let setup = match permissions.get("settings.manage") {
+                // The emergency administrator only repairs how staff sign in.
+                Some(None) if !emergency => setup::left(&mut *app.pool.acquire().await?).await?,
+                _ => None,
+            };
             Ok(Json(Session {
                 id,
                 name,
@@ -1071,6 +1080,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 waiting_roles,
                 notices,
                 team,
+                setup,
                 coach,
                 has,
             }))

@@ -7,8 +7,8 @@ import { useClub } from "../../club";
 import { count, many } from "../../format";
 import { among, find } from "../../lists";
 import { type Session, useSession } from "../../session";
-import { Button, type Col, Dialog, Empty, Failed, Field, LinkButton, Loading, Page, PickerField, Rows, Tick, toast, useFirstWrong, useLine } from "../../ui";
-import { canGive, Changes, type Role, RoleTable, useClubs, useRoles, useStaff, Yes } from "./parts";
+import { Button, type Col, Dialog, Empty, Failed, Field, LinkButton, Loading, Page, PickerField, recent, Rows, Tick, toast, useFirstWrong, useLine } from "../../ui";
+import { canGive, Changes, type Role, RightsTable, useClubs, useRoles, useStaff, Yes } from "./parts";
 import { clubNames, grouped, right, why } from "./rights";
 import { DirectoryTick, NeedsDirectory, saveDirectory, touched } from "./rule";
 
@@ -71,7 +71,8 @@ const by = { name: (r: Role) => r.name, people: (r: Role) => r.people, groups: (
 export function Compare() {
   const [query, setQuery] = useSearchParams(), roles = useRoles(), [whole, setWhole] = useState(false);
   const all = roles.data?.roles ?? [], find = useMemo(() => among("roles", (roles.data?.roles ?? []).map((r) => ({ id: r.id, name: r.name }))), [roles.data]);
-  const chosen = (query.get("roles") ?? "").split(",").flatMap((id) => all.find((r) => r.id === id) ?? []);
+  // Until somebody chooses, the first three stand there, so that one sees what the page is for.
+  const asked = query.get("roles"), chosen = asked === null ? all.slice(0, 3) : asked.split(",").flatMap((id) => all.find((r) => r.id === id) ?? []);
   const has = (r: Role, p: string) => r.everything || r.permissions.includes(p);
   const every = (roles.data?.permissions ?? []).filter((p) => whole || new Set(chosen.map((r) => has(r, p))).size > 1);
   return (
@@ -79,7 +80,7 @@ export function Compare() {
       {roles.error ? <Failed error={roles.error} again={() => roles.refetch()} /> : !roles.data ? <Loading rows={12} /> : (
         <>
           <div className="narrow over-table">
-            <PickerField label="Roles" hint="Two to four." many find={find} value={chosen.map((r) => r.id)} onChange={(ids) => setQuery(ids.length ? { roles: ids.slice(-4).join(",") } : {}, { replace: true })} />
+            <PickerField label="Roles" hint="Two to four." many find={find} value={chosen.map((r) => r.id)} onChange={(ids) => setQuery({ roles: ids.slice(-4).join(",") }, { replace: true })} />
             {chosen.length > 1 && <Tick label="Also show what they have in common" checked={whole} onChange={(e) => setWhole(e.target.checked)} />}
           </div>
           {chosen.length > 1 && (every.length ? <Matrix plain label="Roles side by side" every={every} cells={(p) => chosen.map((r) => has(r, p))} head={chosen.map((r) => <th key={r.id} scope="col"><Link to={`/settings/roles/${r.id}`}>{r.name}</Link><small>{people(r)}{r.needs_directory && ", directory only"}</small></th>)} /> : <p>These roles can do the same.</p>)}
@@ -127,7 +128,7 @@ function Fixed({ role, every, session }: { role: Role; every: string[]; session?
     <Page title={role.name} about={role.about} actions={copy(role, session)}>
       <p>{role.everything ? "This role can do everything at every club, and Harbor always keeps it." : "You can see this role and not change it, because it can do more than you can or reaches every club."}</p>
       <div className="narrow over-table"><NeedsDirectory key={role.version} role={role} may={setsDirectory(session, role, every)} /></div>
-      <RoleTable every={every} chosen={role.everything ? every : role.permissions} />
+      <RightsTable every={every} chosen={role.everything ? every : role.permissions} />
     </Page>
   );
 }
@@ -189,8 +190,7 @@ function Edit({ role, from, every, session, answered }: { role?: Role; from?: Ro
         </div>
         {(role ? setsDirectory(session, role, every) : everywhere(session)) && <DirectoryTick role={role} on={needs} onChange={setNeeds} />}
         <div>
-          {wrong("permissions") && <p className="wrong" role="alert">{wrong("permissions")}</p>}
-          <RoleTable every={every} chosen={form.permissions} session={session} onChange={(permissions) => setForm({ ...form, permissions })} />
+          <RightsTable every={every} chosen={form.permissions} session={session} error={wrong("permissions")} onChange={(permissions) => setForm({ ...form, permissions })} />
         </div>
         {holders && <Changes name={`Everyone with ${role!.name}`} gains={diff(form.permissions, start.permissions)} loses={diff(start.permissions, form.permissions)} clubs={clubs.data ?? []} />}
         {half && <p className="problem">{half}</p>}
@@ -220,7 +220,7 @@ export function Check() {
   const [staff, roles, clubs] = [useStaff(person), useRoles(), useClubs()];
   const error = staff.error ?? roles.error ?? clubs.error;
   const set = (name: string, value: string) => setQuery((q) => { q.set(name, value); return q; }, { replace: true });
-  const who = person ? staff.data : undefined;
+  const who = person ? staff.data : undefined, last = recent("staff");
   const body = () => {
     if (error) return <Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} />;
     if (!roles.data || !clubs.data) return <Loading />;
@@ -231,6 +231,7 @@ export function Check() {
           <PickerField label="Person" empty="Choose a person" find={anyStaff} value={person ? [person] : []} onChange={([id = ""]) => set("person", id)} />
           <PickerField label="Club" empty="Any club" find={anyClub} value={club ? [club] : []} onChange={([id = ""]) => set("club", id)} />
         </div>
+        {!person && last.length > 0 && <div className="narrow"><h2>Chosen last</h2><ul className="plain-rows">{last.map((f) => <li key={f.id}><button type="button" className="link" onClick={() => set("person", f.id)}>{f.name}</button><span>{f.detail}</span></li>)}</ul></div>}
         {person && !who ? <Loading /> : who?.state === "off" ? <p>{who.name} is turned off and can do nothing.</p> : who && (
           <Matrix plain label={`What ${who.name} can do`} every={roles.data.permissions} head={<><th scope="col">Allowed</th><th scope="col">Because of</th></>}
             cells={(p) => {

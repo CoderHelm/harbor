@@ -153,8 +153,8 @@ test("a key is shown once", async ({ page }) => {
   await page.getByRole("link", { name: "Add a key" }).click();
   await page.getByLabel("Name").fill(`Lobby screen ${unique}`);
   // It starts with the schedule, at one club. More, and every club, is chosen by somebody.
-  await expect(page.getByLabel("See the schedule")).toBeChecked();
-  const may = page.locator(".rights").getByRole("checkbox", { checked: true });
+  await expect(page.getByRole("group", { name: "Schedule", exact: true }).getByRole("checkbox", { name: "See" })).toBeChecked();
+  const may = page.locator("div.areas").getByRole("checkbox", { checked: true });
   await expect(may).toHaveCount(1);
   await expect(page.getByRole("checkbox", { name: "All clubs" })).not.toBeChecked();
   await expect(page.getByRole("group", { name: "Clubs", exact: true }).getByRole("checkbox", { checked: true })).toHaveCount(1);

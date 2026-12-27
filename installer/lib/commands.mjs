@@ -146,13 +146,12 @@ async function install(io, o) {
   const email = o.email ?? await until(io, "Your email. You become the first admin and get alarms there", "", good, "That is not an email address.");
   const parameters = { AdminEmail: email, Stage: at.stage, ...(o.restore && { RestoreFromSnapshot: o.restore }) };
   if (!o.yes) {
-    parameters.DatabaseMin = await yes(io, o, "Only trying Harbor out? Then the database sleeps when nobody uses it. It costs less, and whoever comes first waits 15 seconds or more", "no") ? "0" : "0.5";
     parameters.AutoUpdate = await yes(io, o, "Update by itself, Sundays at 03:00 in your time zone", "no") ? "on" : "off";
     if (parameters.AutoUpdate === "on") parameters.UpdateTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   }
 
   const release = await io.fetchRelease(o.version ?? "latest");
-  io.say(`\nStep 3 of 3: check\n  Harbor     ${release.version}\n  Account    ${at.account}\n  Region     ${at.region}\n  Stack      ${at.name}\n  First admin ${email}\n  Database   ${parameters.DatabaseMin === "0" ? "sleeps when idle, not for a club that is open" : "always awake"}${o.restore ? `\n  Starts from ${o.restore}` : ""}`);
+  io.say(`\nStep 3 of 3: check\n  Harbor     ${release.version}\n  Account    ${at.account}\n  Region     ${at.region}\n  Stack      ${at.name}\n  First admin ${email}${o.restore ? `\n  Starts from ${o.restore}` : ""}`);
   io.say("  AWS charges your account for what Harbor uses. Prices: https://aws.amazon.com/rds/aurora/pricing/");
   Object.assign(parameters, namesOf(release.template));
   if (!await yes(io, o, "Install")) { io.say("Nothing was made."); return 1; }

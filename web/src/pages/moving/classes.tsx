@@ -53,7 +53,7 @@ export function Classes({ move: m }: { move: Move }) {
           <List headed label="Taken over so far" first="Classes" rows={turns} id={(t) => t.id} name={(t) => t.name} to={(t) => `/move/club/${m.id}/switch/${t.id}`} columns={[{ name: "When", cell: (t) => ago(t.switched_at ?? t.started_at) }, { name: "By", cell: (t) => t.started_by }, { name: "Status", phone: true, right: true, cell: (t) => turnWords[t.state] }]} />
         </Section>
       )}
-      {picked.length > 0 && <Finish actions={<><Button onClick={() => setChosen([])}>Clear</Button><Button kind="blue" onClick={() => setAsking(true)}>Take these over</Button></>}>{many(picked.length, "type of class", "types of class")} chosen</Finish>}
+      {picked.length > 0 && <Finish actions={<><Button onClick={() => setChosen([])}>Clear</Button><Button kind="main" onClick={() => setAsking(true)}>Take these over</Button></>}>{many(picked.length, "type of class", "types of class")} chosen</Finish>}
       {asking && (
         <Dialog title="Take these classes over" onClose={() => setAsking(false)}>
           <p>{picked.map((k) => k.name).join(", ")}</p>
@@ -64,7 +64,7 @@ export function Classes({ move: m }: { move: Move }) {
           </Effect>
           <p>Stop bookings for them in your current system first, and send one more delivery.</p>
           {take.error && <Failed error={take.error} />}
-          <div className="actions"><Button onClick={() => setAsking(false)}>Cancel</Button><Button kind="blue" busy={take.isPending} onClick={() => take.mutate(picked.map((k) => k.activity_id))}>Take over now</Button></div>
+          <div className="actions"><Button onClick={() => setAsking(false)}>Cancel</Button><Button kind="main" busy={take.isPending} onClick={() => take.mutate(picked.map((k) => k.activity_id))}>Take over now</Button></div>
         </Dialog>
       )}
     </>

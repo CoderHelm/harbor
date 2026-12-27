@@ -48,7 +48,9 @@ export const whole = (p, high) => p.evaluate((high) => {
   const all = [...document.querySelectorAll("main :is(button, a, select, input, h2, h3, h4, legend)")].map((e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom + (e.matches("h2, h3, h4, legend") ? 48 : 0), width: r.width, height: r.height }; }), words = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT), range = document.createRange();
   while (words.nextNode()) if (words.currentNode.data.trim()) { range.selectNodeContents(words.currentNode); all.push(...range.getClientRects()); }
   const seen = all.filter((r) => r.width > 2 && r.height > 2);
-  const last = Math.ceil(Math.max(...seen.map((r) => r.top + r.height)) + 20);
+  // The panel of a row is as high as the window, and its buttons stand below what it says.
+  const panel = document.querySelector(".panel"), foot = panel?.querySelector(":scope > footer"), said = panel ? [...panel.querySelectorAll("*")].filter((e) => !e.children.length && !foot?.contains(e)).map((e) => e.getBoundingClientRect().bottom + (foot?.offsetHeight ?? 0)) : [];
+  const last = Math.ceil(Math.max(...seen.map((r) => r.top + r.height), ...said) + 20);
   if (last < high) return last;
   const free = (y) => !seen.some((r) => r.top - 3 < y && r.bottom + 6 > y);
   // Two columns beside each other may leave no such place for a while, so it can also lie a little lower.

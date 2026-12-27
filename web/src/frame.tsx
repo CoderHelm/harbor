@@ -2,12 +2,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useLocation } from "react-router";
 import api, { ask } from "./api";
-import { areasFor, parts, type Place, placeOf } from "./areas";
+import { type areasFor, parts, type Place, placeOf, useMenu } from "./areas";
 import { useShown } from "./club";
 import { frontDoor, HOSTED } from "./hosting";
 import { going, useWork, wants } from "./jobs";
 import { among, type Found } from "./lists";
 import { Palette } from "./palette";
+import { StepsLeft } from "./pages/set-up";
 import { signOut } from "./pages/sign-in";
 import { useScope } from "./scope";
 import { may, type Session } from "./session";
@@ -33,7 +34,7 @@ export function Frame({ session, above, alone, children }: { session: Session; a
   const [open, setOpen] = useState(false);
   const top = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const areas = areasFor(session), here = placeOf(pathname), members = may(session, ["people.read"]);
+  const here = placeOf(pathname), areas = useMenu(session, here?.to), members = may(session, ["people.read"]);
   // On a tablet the pages get the room. In the settings the menu is what people came for, so it stays open there.
   const folded = size !== "small" && (chosen ? chosen === "yes" : size === "tight" && here?.area !== "Settings");
   useEffect(() => setOpen(false), [pathname]);
@@ -66,6 +67,7 @@ export function Frame({ session, above, alone, children }: { session: Session; a
             {!session.emergency && (members || areas.flatMap((a) => a.pages).length > 1) && <button type="button" className="find" onClick={() => setFinding(true)}><Icon name="search" size={16} /><span>{members ? "Search members and pages" : "Search pages"}</span><kbd aria-hidden="true">{command} K</kbd></button>}
             <div className="tools">
               <RunningWork session={session} />
+              <StepsLeft />
               <Approvals session={session} />
               <Account session={session} />
             </div>
