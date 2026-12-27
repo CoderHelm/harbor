@@ -170,7 +170,7 @@ macro_rules! why_unpaid {
         "billing.unpaid"
     };
     ("company_id") => {
-        "(SELECT * FROM billing.to_unpaid WHERE person_id IS NULL)"
+        "(SELECT account_id, late_since, why, tries, told_on FROM billing.to_unpaid WHERE person_id IS NULL)"
     };
 }
 

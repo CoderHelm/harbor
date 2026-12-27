@@ -444,6 +444,9 @@ async fn somebody_with_one_club_sees_its_members_and_what_they_owe_there(pool: P
             .unwrap();
     sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Biller', '{people.read,billing.read}')").execute(&pool).await.unwrap();
     let both = Browser::staff(&app, "both@example.com", &[("Greeter", Some(vec![second])), ("Biller", Some(vec![club]))]).await;
+    // The list of members has the people of them.
+    let people = OWES.replace("CLUB", &format!("a.club_id = '{club}'"));
+    let owing = asked(&pool, &format!("SELECT person_id FROM {people} x GROUP BY 1 ORDER BY sum(owes) DESC, 1 DESC")).await;
     assert_eq!(all(&both, "people", "sort=-owes&where=owes:empty:no").await, owing);
     let only = page(&both, "people", "limit=200&sort=-owes&where=owes:empty:no").await;
     assert_eq!(only["rows"], page(&manager, "people", "limit=200&sort=-owes&where=owes:empty:no").await["rows"]);
