@@ -1308,3 +1308,82 @@ async fn a_second_payment_by_link_pays_nothing_until_somebody_decides(pool: PgPo
     w.done("POST", &format!("{account}/credit"), given).await;
     assert_eq!(stands().await.1, None, "nothing of it is left");
 }
+
+
+/// A member whose month was paid in cash and came from the provider as well, so 129.00 waits for a decision.
+async fn came_twice(app: &App, name: &str) -> (World, Uuid) {
+    let w = club(app.clone(), name, &["silent"]).await;
+    w.billed().await;
+    let payment = w.last(0).await.0;
+    let cash =
+        json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "cash", "even_if_open": true, "open_reason": "The provider does not answer" });
+    w.done("POST", "/v1/payments", cash).await;
+    assert_eq!(w.notice(paid(payment, PRICE), name).await, StatusCode::OK);
+    (w, payment)
+}
+
+/// Bills paid by what was kept, as Activity has them.
+async fn paid_with_kept(w: &World, payment: Uuid) -> Vec<(Uuid, i64)> {
+    sqlx::query_as(
+        "SELECT subject_id, (after ->> 'amount_minor')::bigint FROM platform.audit_log WHERE action = 'credit.used' AND subject_type = 'invoice' AND after ->> 'with_id' = $1 AND after ->> 'club_id' = $2 ORDER BY id",
+    )
+    .bind(payment.to_string())
+    .bind(w.club.to_string())
+    .fetch_all(&w.pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_is_kept_as_credit_pays_what_is_owed_at_once(pool: PgPool) {
+    let app = app(pool);
+    for (name, bills, paid, left) in [
+        ("exactly", &[PRICE][..], &[PRICE][..], (0, 0)),
+        ("less", &[LOCKER], &[LOCKER], (0, PRICE - LOCKER)),
+        ("more", &[PRICE + 100], &[PRICE], (100, 0)),
+        ("two", &[LOCKER, 10_000], &[LOCKER, PRICE - LOCKER], (LOCKER + 10_000 - PRICE, 0)),
+        ("nothing", &[], &[], (0, PRICE)),
+    ] {
+        let (w, payment) = came_twice(&app, name).await;
+        let mut open = Vec::new();
+        for amount in bills {
+            open.push(bill(&w, *amount).await);
+        }
+        let owed: i64 = bills.iter().sum();
+        assert_eq!((w.owes(0).await, w.credit(0).await), (owed, PRICE), "{name}: it waits");
+        w.done("POST", &format!("/v1/payments/{payment}/keep-credit"), json!({ "reason": "They said so" })).await;
+        assert_eq!((w.owes(0).await, w.credit(0).await), left, "{name}");
+        assert_eq!(paid_with_kept(&w, payment).await, open.into_iter().zip(paid.iter().copied()).collect::<Vec<_>>(), "{name}");
+        w.sound().await;
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_open_page_is_closed_when_kept_credit_pays_the_bill(pool: PgPool) {
+    let app = app(pool);
+    for (name, amount, says) in [("all", LOCKER, "settled"), ("part", PRICE + LOCKER, "closing")] {
+        let (w, payment) = came_twice(&app, name).await;
+        bill(&w, amount).await;
+        let (secret, page) = opened(&w).await;
+        w.done("POST", &format!("/v1/payments/{payment}/keep-credit"), json!({ "reason": "They said so" })).await;
+        assert_eq!((w.owes(0).await, w.credit(0).await), ((amount - PRICE).max(0), (PRICE - amount).max(0)), "{name}");
+        is_closed_after(&w, &secret, page, name, says).await;
+    }
+}
+
+/// What the provider took above another payment waits for a decision of its own.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn keeping_one_payment_as_credit_leaves_another_one_apart(pool: PgPool) {
+    let (w, first) = came_twice(&app(pool), "apart").await;
+    let locker = bill(&w, LOCKER).await;
+    let second = w.done("POST", "/v1/payments", for_bill(&w, locker, "stored")).await["id"].as_str().unwrap().parse::<Uuid>().unwrap();
+    assert_eq!(w.notice(paid(second, LOCKER + 700), "more").await, StatusCode::OK);
+    assert_eq!((w.owes(0).await, w.credit(0).await), (0, PRICE + 700));
+    bill(&w, PRICE + 600).await;
+    w.done("POST", &format!("/v1/payments/{first}/keep-credit"), json!({ "reason": "They said so" })).await;
+    assert_eq!((w.owes(0).await, w.credit(0).await), (600, 700));
+    assert_eq!(w.get(&format!("/v1/payments/{second}")).await["twice_minor"], 700);
+    w.done("POST", &format!("/v1/payments/{second}/keep-credit"), json!({ "reason": "They said so" })).await;
+    assert_eq!((w.owes(0).await, w.credit(0).await), (0, 100));
+    w.sound().await;
+}
