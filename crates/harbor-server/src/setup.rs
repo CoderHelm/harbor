@@ -17,7 +17,7 @@ use crate::app::{App, Work};
 use crate::auth::Caller;
 use crate::billing::provider::{PRETEND, refused};
 use crate::change::audit;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// Written by the updater function, which is the only one that can ask AWS and see this install from outside.
 const FOUND: &str = "updates/install.json";
@@ -665,7 +665,12 @@ async fn messages(app: &App, db: &mut PgConnection, clubs: &[ClubNow]) -> Result
     } else if !sends && missing.len() < clubs.len() {
         seen("wrong", "Messages have no way out, so no email reaches a member.", "Switch on a way to send email, or add one.")
     } else if !sends {
-        seen("todo", "There is no way to send email yet.", "Add one with an address you have verified in Amazon SES. Then start sending at each club.")
+        let add = if app.team.is_some() {
+            "Add one with the email your members can answer to. Harbor sends from its own address under your name. Then start sending at each club."
+        } else {
+            "Add one with an address you have verified in Amazon SES. Then start sending at each club."
+        };
+        seen("todo", "There is no way to send email yet.", add)
     } else if !missing.is_empty() {
         seen("todo", format!("No messages to members yet: {}.", some(&missing)), how)
     } else {
@@ -823,14 +828,14 @@ async fn look(app: &App, by: Option<(&Caller, Uuid)>) -> Result<Setup> {
     Ok(Setup { steps, next, checked_at, can_look: on_aws })
 }
 
-/// Every step of setting Harbor up, and how each one stands now.
+/// Every step of setting Harbor up, and how each one stands now. Only a person can do this.
 #[utoipa::path(get, path = "/v1/setup", operation_id = "readSetupSteps", tag = "Setup", responses((status = 200, body = Setup)))]
 pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<Setup>> {
     let me = staff_only(&caller)?;
     Ok(Json(look(&app, Some((&caller, me))).await?))
 }
 
-/// Look at the address, the alarms and the backups again. AWS is asked once a minute at most, whoever asks. The answer comes under a later `checked_at`.
+/// Look at the address, the alarms and the backups again. AWS is asked once a minute at most, whoever asks. The answer comes under a later `checked_at`. Only a person can do this.
 #[utoipa::path(post, path = "/v1/setup/look", operation_id = "checkSetupSteps", tag = "Setup", responses((status = 202), (status = 409, body = Problem)))]
 pub async fn ask(State(app): State<App>, caller: Caller) -> Result<StatusCode> {
     staff_only(&caller)?;
@@ -847,11 +852,12 @@ pub struct LeaveStep {
     pub later: bool,
 }
 
-/// Leave a step for later, or take it up again.
+/// Leave a step for later, or take it up again. Only a person can do this.
 #[utoipa::path(put, path = "/v1/setup/steps/{step}", operation_id = "leaveSetupStep", tag = "Setup", params(("step" = String, Path)), request_body = LeaveStep,
     responses((status = 200, body = Setup), (status = 404, body = Problem)))]
-pub async fn leave(State(app): State<App>, caller: Caller, Path(step): Path<String>, Json(body): Json<LeaveStep>) -> Result<Json<Setup>> {
+pub async fn leave(State(app): State<App>, caller: Caller, Path(step): Path<String>, body: Sent<LeaveStep>) -> Result<Json<Setup>> {
     let me = staff_only(&caller)?;
+    let Json(body) = body?;
     if !STEPS.contains(&step.as_str()) || !here(&app, &step) {
         return Err(Error::not_found("step"));
     }

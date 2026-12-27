@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{self, Answer, audit, begin_change, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::lists::{self, Choice, ChoiceList, Seek};
 use crate::mail::{self, Mail};
 use crate::staff_find::ClubName;
@@ -122,9 +122,10 @@ pub struct NewRegion {
 /// Add a region. It has no clubs yet, so nobody can do more because of it.
 #[utoipa::path(post, path = "/v1/regions", operation_id = "addRegion", tag = "Clubs", request_body = NewRegion,
     responses((status = 201, body = Region), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewRegion>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewRegion>) -> Result<Answer> {
     decides(&caller)?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let name = clean(&body.name)?;
     let mut c = begin_change!(app, caller, headers, body, "addRegion");
     auth::hold_regions(&mut c.tx, true).await?;
@@ -335,8 +336,9 @@ async fn apply(db: &mut PgConnection, caller: &Caller, id: Uuid, body: &RegionTe
 /// See who would gain and who would lose a role at which club, before a region is changed. Nothing is saved.
 #[utoipa::path(post, path = "/v1/regions/{id}/look", operation_id = "lookAtRegionChange", tag = "Clubs", request_body = RegionTerms, params(("id" = Uuid, Path)),
     responses((status = 200, body = RegionEffect), (status = 403, body = Problem), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn look(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<RegionTerms>) -> Result<Json<RegionEffect>> {
+pub async fn look(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<RegionTerms>) -> Result<Json<RegionEffect>> {
     decides(&caller)?;
+    let Json(body) = body?;
     let mut tx = app.pool.begin().await?;
     crate::db::not_long(&mut tx).await?;
     auth::hold_regions(&mut tx, true).await?;
@@ -349,9 +351,10 @@ pub async fn look(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
 #[utoipa::path(put, path = "/v1/regions/{id}", operation_id = "changeRegion", tag = "Clubs", request_body = RegionTerms,
     params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = Region), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RegionTerms>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<RegionTerms>) -> Result<Answer> {
     decides(&caller)?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let mut c = begin_change!(app, caller, headers, (id, &body, expected), "changeRegion");
     crate::db::not_long(&mut c.tx).await?;

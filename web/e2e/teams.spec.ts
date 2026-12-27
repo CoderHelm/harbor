@@ -197,7 +197,7 @@ test("a team is made, and whoever made it is in it", async () => {
 
 test("the first club is added", async () => {
   // What the people who run the server look after is no step here.
-  await expect(page.locator(".guide h2")).toHaveText(["Your people", "Your club"]);
+  await expect(page.locator(".guide h2")).toHaveText(["Your people", "Your club", "Your front desk"]);
   await page.getByRole("button", { name: /Your first club/ }).click();
   await page.getByRole("link", { name: "Add a club" }).click();
   await expect(page.getByLabel("Time zone")).toHaveValue("Europe/Amsterdam");

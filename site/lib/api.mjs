@@ -33,6 +33,7 @@ for (const file of readdirSync(table)) for (const [, id, rest] of readFileSync(j
   const upTo = rest.split(/,\s*(?:json!|none|NOBODY|query|\{)/)[0];
   ASKS.set(id, { names: [...upTo.matchAll(/"([a-z_]+\.[a-z_]+)"/g)].map((m) => m[1]), all: /Both\(/.test(upTo), person: /^person\(/.test(upTo), open: /^Nothing/.test(upTo), signedIn: /^(SignedIn|AnyRole)/.test(upTo) });
 }
+export const forPeople = (id) => Boolean(ASKS.get(id)?.person);
 
 /** What a route asks for in place of a key of Harbor, from its `security` in the description: its header, the variable of the examples, and where one gets it. */
 const OWN = { publishable_key: "HARBOR_APP_KEY", member: "MEMBER_TOKEN", machine: "MACHINE_KEY", pairing_code: "PAIRING_CODE", signing_link: "SIGNING_LINK", sender_signature: "SENDER_SIGNATURE" };
