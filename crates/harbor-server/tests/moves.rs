@@ -5073,7 +5073,11 @@ async fn a_switch_of_some_that_was_cut_off_asks_again_whether_all_can_pay(pool: 
             "Harbor cannot charge everyone yet: Fay Lund." => card_of_fay(&pool, "ended_at = now(), is_default = false").await,
             _ => {
                 share_with(&boss, &pool, Some(foods)).await;
-                settle_who_pays(&boss, &north).await;
+                // On the list of this switch, because the club's own leaves out who is being switched.
+                let list = boss.get(&format!("/v1/moves/{north}/who-pays?turn={at}")).await.body["memberships"].clone();
+                let right = json!({ "keys": [list[0]["key"]], "reason": "The company pays a part", "turn": at });
+                let said = boss.send("POST", &format!("/v1/moves/{north}/who-pays"), Some(right)).await;
+                assert_eq!((said.status.as_u16(), list.as_array().unwrap().len()), (200, 1), "{} {list}", said.body);
             }
         }
         // Its job was lost, and hours later the regular work begins it again.
