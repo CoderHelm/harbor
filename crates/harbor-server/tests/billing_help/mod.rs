@@ -175,6 +175,30 @@ impl World {
         id
     }
 
+    /// Waits until nobody is at a run of this club any more. The database takes a moment to notice that a program was killed, and a
+    /// try that finds somebody there does nothing. Whoever stays there is named.
+    pub async fn nobody_at_a_run(&self) {
+        let runs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM billing.run WHERE club_id = $1").bind(self.club).fetch_all(&self.pool).await.unwrap();
+        let keys: Vec<i64> = runs.iter().map(|run| harbor::db::lock_key(&format!("billing run {run}"))).collect();
+        let mut held = vec![];
+        for _ in 0..300 {
+            held = sqlx::query_scalar::<_, String>(
+                "SELECT concat_ws(' ', 'process', l.pid, a.state, 'since', a.state_change::time, 'with', a.query)
+                 FROM pg_locks l JOIN pg_database d ON d.oid = l.database LEFT JOIN pg_stat_activity a ON a.pid = l.pid
+                 WHERE d.datname = current_database() AND l.locktype = 'advisory' AND l.objsubid = 1 AND l.granted AND (l.classid::bigint << 32 | l.objid::bigint) = ANY($1)",
+            )
+            .bind(&keys)
+            .fetch_all(&self.pool)
+            .await
+            .unwrap();
+            if held.is_empty() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!("somebody is still at a run after half a minute: {held:?}");
+    }
+
     /// Works this month out.
     pub async fn looked(&self, compare: bool) -> Uuid {
         self.looked_at(month().0, compare).await
@@ -272,6 +296,16 @@ impl World {
             "the parts of all payers come to the whole, once"
         );
         assert_eq!(self.unnamed().await, 0, "everybody is billed, excused or listed");
+        assert_eq!(
+            self.number(
+                "SELECT count(*) FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1 AND r.kind = 'bill' AND NOT i.changes @> '[{\"kind\": \"left_out\"}]'
+                   AND i.previous_minor + (SELECT coalesce(sum((x ->> 'amount_minor')::bigint), 0) FROM jsonb_array_elements(i.changes) x)
+                     <> (SELECT coalesce(sum((l ->> 'amount_minor')::bigint) FILTER (WHERE NOT coalesce((l ->> 'to_credit')::boolean, false)), 0) FROM jsonb_array_elements(i.lines) l)"
+            )
+            .await,
+            0,
+            "last month and all reasons come to this month, for every payer"
+        );
         assert_eq!(self.number("SELECT count(*) FROM billing.owing_off($1)").await, 0, "the list of who owes is what the ledger says");
         assert_eq!(self.number("SELECT count(*) FROM billing.mend_open($1)").await, 0, "what is kept as open is what the settlements leave");
         assert_eq!(

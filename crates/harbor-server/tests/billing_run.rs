@@ -25,9 +25,11 @@ async fn killed_at_any_step_a_run_bills_and_charges_everyone_once(pool: PgPool) 
         let finished = stops::run(n, runs::bill(&crate::common::program(&app).await, run, None)).await;
         if finished.is_none() {
             steps += 1;
+            w.nobody_at_a_run().await;
             // Killed once more while it picks up the pieces, and then left to finish.
             let again = stops::run(1 + n % 7, runs::bill(&crate::common::program(&app).await, run, None)).await;
             if again.is_none() {
+                w.nobody_at_a_run().await;
                 assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
             }
         }
@@ -582,6 +584,7 @@ async fn a_small_group_goes_first_and_the_rest_waits(pool: PgPool) {
     assert_eq!((r.status, r.body["first_only"].as_bool()), (StatusCode::OK, Some(true)), "{}", r.body);
     // Cut off in the first group, and picked up again.
     assert!(stops::run(4, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none());
+    w.nobody_at_a_run().await;
     assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
     assert_eq!((w.provider_took().await, w.get(&path).await["state"].as_str()), (PRICE * 2, Some("paused")));
     assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());

@@ -15,6 +15,7 @@ use super::changes::{self, Made, NewChange, Prepared, Wanted, holder, prepare, s
 use super::words::describe;
 use crate::app::App;
 use crate::auth::{Caller, overlap};
+use crate::billing::slips::decided;
 use crate::catalog;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result, Sent};
@@ -58,6 +59,7 @@ pub(super) async fn keep(tx: &mut PgConnection, caller: &Caller, p: &Prepared, a
         let id = Uuid::now_v7();
         Made { id, membership_id: p.record.row.id, version: p.record.row.version, on: p.worked.on, state: "waiting".into(), title, text }
     } else {
+        decided(tx, club, p, &caller.actor()).await?;
         save(tx, &caller.actor(), p, None).await?
     };
     // The day that was meant stays the day, also when the answer comes later.
@@ -265,6 +267,7 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 "The membership is not as it was, and this would now go further against the rules. Say no, and have it asked for again.",
             ));
         }
+        decided(tx, club, &p, &caller.actor()).await?;
         made = Some(save(tx, &asked_by, &p, None).await?.id);
     }
     sqlx::query(

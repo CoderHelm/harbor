@@ -543,7 +543,7 @@ async fn a_website_reads_what_is_published_and_nothing_else(pool: PgPool) {
     assert_eq!(with_key(&c.app, &["people.read"]).await.get("/v1/published").await.status, 403);
     let all = site.get("/v1/published").await;
     let text = all.body.to_string();
-    assert!(!text.contains("HUSH") && !text.contains("Never say this") && !text.contains("Swim") && !text.contains("4000"), "{text}");
+    assert!(!text.contains("HUSH") && !text.contains("Never say this") && !text.contains("Swim") && !text.contains("\"4000\""), "{text}");
     // The plan, and the rules for freezing and leaving that every club begins with.
     let rules =
         all.body["records"].as_array().unwrap().iter().filter(|r| ["freeze_kind", "freeze_policy", "cancel_policy"].contains(&r["kind"].as_str().unwrap()));

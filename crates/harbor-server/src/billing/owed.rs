@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{Datelike, Days, Months, NaiveDate};
-use harbor_core::membership::{Billed, Cadence, Item, Line, due, once, unbilled};
+use harbor_core::membership::{Billed, Cadence, Item, Life, Line, due, months_frozen, once, unbilled};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
@@ -25,6 +25,16 @@ pub enum For {
     Extra(Uuid),
     /// Something owed once, such as the price of leaving early, by the change that led to it.
     Once(Uuid),
+}
+
+/// What a fee that is owed once is for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Single {
+    Joining,
+    /// A freeze, with the months it lasts.
+    Freeze(i64),
+    /// Leaving early, with what was left of the commitment.
+    Leaving(i64),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +65,14 @@ pub struct Owed {
     pub(super) tax_category: Option<String>,
     /// The days of the membership that the fee on joining is kept with. Whoever takes the purchase back gets both.
     pub(super) with: Option<Uuid>,
+    /// What it is for, when it is owed once.
+    pub(super) fee: Option<Single>,
+    /// How often the plan itself is paid.
+    pub(super) plan_cadence: Cadence,
+    /// Each price it had by the last of these days, with the day it began.
+    pub(super) prices: Vec<(NaiveDate, i64)>,
+    /// The days of prices for a while, which are lower than the one under them.
+    pub(super) for_a_while: Vec<(NaiveDate, Option<NaiveDate>)>,
     /// Older days that cost something and that no run bills any more once these are billed.
     missed: Vec<Missed>,
 }
@@ -306,6 +324,10 @@ fn blank(k: &Known, names: &HashMap<Uuid, String>, what: For, cadence: Cadence, 
         waits: false,
         tax_category: None,
         with: None,
+        fee: None,
+        plan_cadence: term.cadence,
+        prices: life.prices.iter().filter(|p| p.from <= to).map(|p| (p.from, p.amount_minor)).collect(),
+        for_a_while: life.extras.iter().map(|p| (p.from, p.to)).collect(),
         missed: Vec::new(),
     }
 }
@@ -404,11 +426,28 @@ fn of(
             out.push(Owed {
                 lines: vec![l.clone()],
                 tax_category: life.charges.iter().find(|c| c.change_id == change_id).and_then(|c| c.tax_category.clone()),
+                fee: Some(fee_of(life, change_id, l.from)),
                 with: out.iter().find(begun).filter(|_| change_id == k.membership_id).map(|o| o.id),
                 ..blank(k, names, For::Once(change_id), Cadence::Once, l.from, l.to)
             });
         }
     }
+}
+
+fn fee_of(life: &Life, change: Uuid, on: NaiveDate) -> Single {
+    match life.charges.iter().find(|c| c.change_id == change).map(|c| c.what.as_str()) {
+        Some("joining") => Single::Joining,
+        Some("freeze") => Single::Freeze(life.freeze_on(on).map_or(1, |f| months_frozen(f.from, f.to))),
+        _ => Single::Leaving(left_of(life)),
+    }
+}
+
+/// What the days after the last one until the end of the commitment would have cost.
+fn left_of(life: &Life) -> i64 {
+    let (Some(last), Some(end)) = (life.ends_on, life.commitment()) else { return 0 };
+    let Some(next) = last.succ_opt().filter(|n| *n <= end) else { return 0 };
+    let stays = Life { ends_on: None, ..life.clone() };
+    due(&stays, next, end, 1).iter().map(|l| l.amount_minor).sum()
 }
 
 /// Days that no run bills any more, and that nobody has decided about.

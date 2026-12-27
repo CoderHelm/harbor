@@ -61,7 +61,7 @@ export const REFERENCE = [
       ["previewMembershipChange", "Preview a change", "Returns exactly what a change would do. Nothing is saved."],
       ["changeMembership", "Change a membership", "Makes a change or schedules it. Send the version its preview gave. A key can preview one."],
       ["previewUndo", "Preview an undo", "Returns how the membership goes on without a change, with its next payment. Nothing is saved."],
-      ["undoMembershipChange", "Undo a change", "Undoes a change that has not taken effect yet, or one made today. Send the version of the membership. Only a person can do this."],
+      ["undoMembershipChange", "Undo a change", "Undoes a change that has not taken effect yet, one made today, or a price or extra that is on no bill yet. Send the version of the membership. Only a person can do this."],
     ] },
     { slug: "membership-exceptions", name: "Membership exceptions", object: "MembershipException", about: "What was done against the rules, and what waits for a second person.", routes: [
       ["listMembershipExceptions", "List exceptions", "Lists what was done against the rules, latest first, with how far it went and who agreed."],
@@ -248,6 +248,8 @@ export const REFERENCE = [
       ["readBillingRun", "Get a billing run", "Returns one run, with its totals and what they are made of."],
       ["previewBillingRun", "Preview a billing run", "Works out a month without billing anyone. A preview that was not started is replaced by the new one."],
       ["changeBillingRun", "Start or stop a billing run", "Approves, starts, pauses, resumes or drops a run. It needs the version you read, so that no run is started unseen."],
+      ["confirmBillingRunItem", "Confirm a high amount", "Says that an amount far above the usual one is right, so that Harbor bills it. Only a person can say so."],
+      ["answerBillingRunPrice", "Answer for a new price", "Says whether a price of a plan or an extra that is far above what it cost before is right. One answer holds for everybody who pays it. Only a person can give it."],
       ["listBillingRunItems", "List the payers in a run", "Lists the payers in a run."],
       ["listUnbilledMonths", "List months nobody was billed for", "Lists the months of a club that no bill has, the oldest first, with what each comes to."],
       ["billUnbilledMonth", "Bill a month that was left out", "Bills one of these months, once. It makes an invoice for each payer and charges nobody. Only a person can."],
@@ -261,6 +263,9 @@ export const REFERENCE = [
       ["listBillingClubs", "List the billing of every club", "Returns a line for each club, with its newest billing run and what waits there."],
       ["pageBillingClubs", "List the billing of clubs by page", "Returns one page of the clubs, those where something waits for somebody first, with the filters and the order you ask for."],
       ["markBillingClubs", "Get places in the list of clubs", "Returns about a hundred places spread over the billing of the clubs, to jump to."],
+      ["readBillingByItself", "Get the monthly billing", "Returns whether Harbor bills a club by itself, on which day, and when it does so next."],
+      ["decideBillingByItself", "Decide about the monthly billing", "Decides whether Harbor bills a club every month by itself, on which day and at which hour, and how far above last month a run stops. Only a person can do this."],
+      ["pauseBillingByItself", "Pause the monthly billing", "Pauses the runs that start by themselves, or lets them go on. Only a person lets them go on."],
       ["readBillingSettings", "Get billing settings", "Returns everything a club decided about its billing."],
       ["changeBillingSettings", "Update billing settings", "Changes a club's billing settings."],
       ["setBillingPart", "Set one part of the settings", "Adds or replaces one part of a club's billing settings."],
@@ -903,6 +908,7 @@ export const SAMPLES = {
 
   // Content
   "ContentKind.code": "plan", "ContentKind.name": "Plan", "ContentKind.plural": "Plans", "ContentKind.about": "What a member can join.", "ContentKind.section": "Memberships", "ContentKind.title_from": "name", "ContentKind.summary_from": "cadence",
+  "PriceQuestion.kind": "plan", "PriceQuestion.name": "One Club", "PriceQuestion.price_minor": 129000, "PriceQuestion.was_minor": 12900, "RaisedPrice.kind": "plan", "RaisedPrice.name": "One Club", "RaisedPrice.price_minor": 129000, "RaisedPrice.was_minor": 12900, "RaisedPrice.usual_minor": 12900,
   "RecordRow.kind": "plan", "RecordRow.name": "One Club", "RecordRow.where": "Tidewater Harbour", "RecordRow.state": "live", "RecordRow.draft": null, "RecordRow.every": "monthly", "RecordRow.members": 1840,
   "RuleRow.kind": "freeze_policy", "RuleRow.name": "Ordinary freeze", "RuleRow.where": "All clubs", "RuleRow.plans": "All plans", "RuleRow.state": "live", "RuleRow.draft": null, "RuleRow.asked_at": null, "RuleRow.says": { "freeze_kind": "Ordinary", "days_a_year": "60 days", "monthly_fee": "15.00 USD" }, "RuleRow.changed_by": "Petra Novak",
   "PricedRow.kind": "plan", "PricedRow.name": "One Club", "PricedRow.where": "All clubs", "PricedRow.every": "monthly", "PricedRow.currencies": 1, "PricedRow.prices": 4, "PricedRow.clubs": 4, "PricedRow.missing": 0,

@@ -41,7 +41,10 @@ If you do not know the last day, tick **No last day yet**. The member then shows
 | $49.00 is owed and late. | The payer pays it first. See [When a payment fails](../payments/when-a-payment-fails.md). |
 | Doctor's note: nobody has seen it yet. | Look at the paper, then tick that you have seen it. |
 | Its cost is on a bill already, so it cannot be undone. | Give the cost back on the bill, then press **End the freeze**. |
-| Choose today or a later day. | This kind of freeze cannot begin in the past. |
-| This kind may begin up to 30 days back. | Choose a later first day. |
+| Choose today or a later day. | This kind of freeze begins today at the earliest. For one that was undone and is entered again, a role that can make exceptions can go back to the first of last month, with **Do it anyway, against the terms**, as long as no bill was made after that day. |
+| This kind may begin up to 30 days back. | The same holds for a freeze that would begin earlier than that. |
 | Medical freezes are not offered for One Club at this club. | Choose another kind, or [add a rule](set-the-rules.md) for it. |
+| These days are on the bill of January 1, 2027. Choose a later day. | A bill was made after that day, so the freeze can only begin after it. |
+| A month of this freeze can cost 49.00 USD at most, which is the price of a month. | Check the amount. A role that can make exceptions can go above it. |
+| This freeze can cost 98.00 USD at most, which is the price of the months it is for. | The same, for a freeze that is paid once. |
 | The last day is before the first. | Check the month and the year. |

@@ -157,7 +157,7 @@ async fn killed_at_any_step_every_correction_is_made_once(pool: PgPool) {
 async fn as_it_stands(app: &harbor::app::App, n: usize) -> String {
     let all: Vec<Value> = sqlx::query_scalar(
         "WITH c AS (SELECT id FROM platform.club ORDER BY created_at DESC, id DESC LIMIT 1)
-         SELECT jsonb_build_object('run', r.state, 'why', r.failure, 'payers', (SELECT jsonb_object_agg(x.state, x.n) FROM (SELECT state, count(*) AS n FROM billing.run_item WHERE run_id = r.id GROUP BY state) x))
+         SELECT jsonb_build_object('run', r.state, 'why', r.failure, 'tries', (SELECT tries FROM billing.run_work WHERE run_id = r.id), 'payers', (SELECT jsonb_object_agg(x.state, x.n) FROM (SELECT state, count(*) AS n FROM billing.run_item WHERE run_id = r.id GROUP BY state) x))
            FROM billing.run r WHERE r.club_id IN (SELECT id FROM c)
          UNION ALL SELECT jsonb_build_object('correction', x.how, 'net', x.net_minor, 'tax', x.tax_minor, 'times', count(*), 'days', d.first_day || ' to ' || d.last_day)
            FROM billing.correction x JOIN billing.billed_days d ON d.id = x.billed_days_id WHERE d.club_id IN (SELECT id FROM c) GROUP BY x.how, x.net_minor, x.tax_minor, d.id
@@ -179,8 +179,12 @@ async fn killed_at(app: &harbor::app::App, n: usize) -> bool {
     // The worker does this on a thread of the usual size.
     assert!(size_of_val(&runs::bill(&crate::common::program(app).await, run, None)) < 16 * 1024);
     let finished = stops::run(n, runs::bill(&crate::common::program(app).await, run, None)).await;
-    if finished.is_none() && stops::run(1 + n % 5, runs::bill(&crate::common::program(app).await, run, None)).await.is_none() {
-        assert!(runs::bill(&crate::common::program(app).await, run, None).await.unwrap());
+    if finished.is_none() {
+        w.nobody_at_a_run().await;
+        if stops::run(1 + n % 5, runs::bill(&crate::common::program(app).await, run, None)).await.is_none() {
+            w.nobody_at_a_run().await;
+            assert!(runs::bill(&crate::common::program(app).await, run, None).await.unwrap());
+        }
     }
     payments::loose_ends(&crate::common::program(app).await, w.club, None).await.unwrap();
     w.sound().await;
@@ -378,6 +382,7 @@ async fn whatever_changes_every_day_is_paid_once(pool: PgPool) {
         }
         let run = w.started().await;
         if stops::run(1 + pick(60) as usize, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none() {
+            w.nobody_at_a_run().await;
             assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
         }
         payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
