@@ -19,7 +19,7 @@ use crate::auth::Caller;
 use crate::billing::ledger::{Post, post};
 use crate::billing::payments::{self, ByHand, Meant, by_hand};
 use crate::billing::{invoices, settings};
-use crate::change::{Answer, audit, begin_change, event, refused};
+use crate::change::{self, Answer, audit, begin_change, event, refused};
 use crate::error::{Error, Problem, Result};
 use crate::people;
 use crate::stock;
@@ -508,6 +508,36 @@ pub struct NewReturn {
 /// What a part of a line is worth when it comes back. The last part takes what rounding left over.
 fn share(of: i64, back: i64, quantity: i64, already: i64) -> i64 {
     of * (already + back) / quantity - of * already / quantity
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct SaleAsked {
+    pub club_id: Uuid,
+    /// Who sent the sale. Nobody else hears how it ended.
+    pub sent_by: Uuid,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SaleEnded {
+    /// The sale as it was made. Null when it was not, and then it is not made later either.
+    #[schema(value_type = Option<Sale>)]
+    pub sale: Option<Value>,
+}
+
+/// How a sale ended whose answer was lost, asked with its `Idempotency-Key`. Asking makes no sale and takes no money.
+#[utoipa::path(post, path = "/v1/desk/sales/ended", operation_id = "askAboutSale", tag = "Desk sales", request_body = SaleAsked,
+    responses((status = 200, body = SaleEnded), (status = 404, body = Problem), (status = 409, body = Problem)))]
+pub async fn ended(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<SaleAsked>) -> Result<Json<SaleEnded>> {
+    let person = caller.person()?;
+    caller.need_at("desk.use", body.club_id)?;
+    if person != body.sent_by {
+        return Err(Error::conflict("Somebody else sent this sale."));
+    }
+    let sale = change::ended(&app, &caller, &headers).await?;
+    if sale.as_ref().is_some_and(|s| s["club_id"] != json!(body.club_id)) {
+        return Err(Error::not_found("sale"));
+    }
+    Ok(Json(SaleEnded { sale }))
 }
 
 /// Take items back and give the money back. Never more than was sold. Only a person can.

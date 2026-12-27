@@ -16,6 +16,12 @@ The sale is paid, the item is off the count, and there is a receipt with a numbe
 4. Choose how it is paid. For cash, write what you were given, and Harbor works out the change.
 5. Press **Take** with the sum again.
 
+If the connection fails or the page closes right after you pressed **Take**, the desk says that Harbor has not said yet whether the sale was made. It asks again until it knows, also after you open the front desk again in the same window. Do not sell it again. You can go on with the next person meanwhile. Then the desk shows the receipt and the change, or why the sale was not made. The same sale is never made twice.
+
+Cash, a check or a wire was handed over already, so a sale that never reached Harbor is written down then. A sale on account is only asked about. If it never arrived, nobody is charged, and **Put it back in the basket** starts it again.
+
+A return works the same way, so do not give the money back a second time while the desk is still asking. When somebody else signs in meanwhile, they are told when the sale was, and to look in **Sales** before doing it again.
+
 Members may pay less for some items. Open the member, and the basket shows their price with the usual one under it, also for what was scanned before. The price goes by the person the sale is for, not by who pays, so a child in a family membership has the member's price when a parent pays.
 
 Harbor adds the tax and takes the item from the stock. Point at **Tax** to see the rate of each item. For a member you can also press **On account**, if this club allows it. The sum stays on the balance until it is paid. When somebody else pays for the member, the button names them.
