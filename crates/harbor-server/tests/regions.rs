@@ -7,7 +7,7 @@ mod routes;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::{Browser, Reply, app};
+use common::{Browser, Client, Reply, app};
 use harbor::app::App;
 use harbor::auth::{self, Came};
 use harbor::files::Files;
@@ -371,6 +371,85 @@ async fn nobody_gives_a_role_over_more_than_they_hold(pool: PgPool) {
     let invite = json!({ "name": "Eve", "email": "eve@example.com", "way": "link", "roles": over(&[l.coast]) });
     assert_eq!(maya.post("/v1/staff", invite.clone()).await.status, 403);
     assert_eq!(nora.post("/v1/staff", invite).await.status, 201);
+}
+
+/// Whoever changes a region decides who may do what at its clubs, and a program never does.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_neither_changes_a_region_nor_gives_a_role_over_one(pool: PgPool) {
+    let l = Land::new(pool).await;
+    l.over("maya@example.com", "Club manager", &[l.east]).await;
+    let (maya, desk) = (l.find(&l.ada, "maya@example.com").await, l.role("Front desk").await);
+    let provider = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO platform.sign_in_provider (id, kind, name, issuer, client_id, address, domains) VALUES ($1, 'openid', 'Directory', 'https://id.example.com', 'harbor', 'https://harbor.example.com', '{example.com}')",
+    )
+    .bind(provider)
+    .execute(&l.app.pool)
+    .await
+    .unwrap();
+    let rights = async || -> Value {
+        let sql = "SELECT jsonb_build_array((SELECT jsonb_agg(t ORDER BY t.id) FROM platform.region t), (SELECT jsonb_agg(t ORDER BY t.club_id) FROM platform.club_region t),
+          (SELECT jsonb_agg(t ORDER BY t::text) FROM platform.role_over t), (SELECT count(*) FROM platform.role_grant), (SELECT count(*) FROM platform.group_over),
+          (SELECT count(*) FROM platform.group_rule), (SELECT count(*) FROM platform.staff_user))";
+        sqlx::query_scalar(sql).fetch_one(&l.app.pool).await.unwrap()
+    };
+    let before = rights().await;
+    let terms = json!({ "name": "East", "inside": l.coast, "clubs": [l.north, l.west] });
+    let roles = json!([{ "role_id": desk, "clubs": [], "regions": [l.coast] }]);
+    let key = common::with_key(&l.app, auth::PERMISSIONS).await.with("if-match", "\"1\"");
+    for (method, path, body) in [
+        ("POST", "/v1/regions".to_string(), Some(json!({ "name": "New" }))),
+        ("POST", format!("/v1/regions/{}/look", l.east), Some(terms.clone())),
+        ("PUT", format!("/v1/regions/{}", l.east), Some(terms)),
+        ("DELETE", format!("/v1/regions/{}", l.empty), None),
+        ("PATCH", format!("/v1/staff/{}", maya["id"].as_str().unwrap()), Some(json!({ "roles": roles }))),
+        ("POST", "/v1/staff".into(), Some(json!({ "name": "Eve", "email": "eve@example.com", "way": "link", "roles": roles }))),
+        (
+            "POST",
+            format!("/v1/sign-in/providers/{provider}/groups"),
+            Some(json!({ "group_value": "desk", "role_id": desk, "clubs": [], "region_id": l.coast })),
+        ),
+    ] {
+        let r = key.send(method, &path, body).await;
+        assert_eq!(
+            (r.status.as_u16(), &r.body["detail"]),
+            (403, &json!("Only a person who signed in can do this. A key cannot.")),
+            "{method} {path}: {}",
+            r.body
+        );
+    }
+    assert_eq!(rights().await, before);
+}
+
+/// A key is made for clubs by name. Its maker gives no more than the clubs their region has at that moment, and a club that
+/// comes into the region later is theirs and not the key's.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_keeps_its_clubs_when_a_region_grows(pool: PgPool) {
+    let l = Land::new(pool).await;
+    let settings = l.make_role("Settings", &["settings.manage"]).await;
+    let reader = l.make_role("Reader", &["content.read"]).await;
+    let maya = Browser::staff(&l.app, "maya@example.com", &[]).await;
+    let both = json!([{ "role_id": settings, "clubs": null, "regions": [] }, { "role_id": reader, "clubs": [], "regions": [l.coast] }]);
+    let given = l.give(&l.ada, "maya@example.com", both).await;
+    assert_eq!(given.status, 200, "{}", given.body);
+    let make = async |clubs: Value| maya.post("/v1/keys", json!({ "name": "Website", "permissions": ["content.read"], "clubs": clubs })).await;
+    for more in [json!([l.west]), json!([l.south, l.west]), json!(null)] {
+        let r = make(more.clone()).await;
+        assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{more}: {}", r.body);
+    }
+    let made = make(json!([l.north, l.south])).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let program = Client::new(&l.app).with("x-api-key", made.body["key"].as_str().unwrap());
+    let coast = async || {
+        let all = program.get("/v1/regions").await.body;
+        let coast = all.as_array().unwrap().iter().find(|r| r["name"] == "Coast").unwrap().clone();
+        (coast["club_count"].clone(), coast["whole"].clone())
+    };
+    assert_eq!(coast().await, (json!(2), json!(true)));
+    l.set("Coast", l.coast, None, &[l.south, l.west]).await;
+    assert_eq!(coast().await, (json!(2), json!(false)), "the key sees no more than before");
+    assert_eq!(may(&maya, "content.read").await, Some([l.north, l.south, l.west].into()));
+    assert_eq!(make(json!([l.west])).await.status, 201);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
