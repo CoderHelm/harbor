@@ -131,17 +131,26 @@ async fn jobs_for(app: &App, run: Uuid) -> usize {
     found
 }
 
-/// The try that waits for its time, which is about a minute after now.
-async fn waits_a_minute(app: &App, run: Uuid) -> Option<Job> {
+/// The try that waits for its time, and in how many minutes it comes.
+async fn waits(app: &App, run: Uuid) -> Option<(Job, i64)> {
     let mut found: Vec<String> = app.files.list("outgoing").await.unwrap().into_iter().filter(|name| name.contains(&format!("later-{run}"))).collect();
     let name = found.pop()?;
     assert!(found.is_empty(), "{found:?} and {name}");
     let later: Later = serde_json::from_slice(&app.files.get(&name).await.unwrap().unwrap()).unwrap();
-    let wait = (later.at - Utc::now()).num_seconds();
-    assert!((30..=60).contains(&wait), "{wait}");
     app.files.remove(&name).await.unwrap();
-    Some(later.job)
+    Some((later.job, ((later.at - Utc::now()).as_seconds_f64() / 60.0).ceil() as i64))
 }
+
+/// The time of the next try has come.
+async fn time_goes_by(w: &World, run: Uuid) {
+    sqlx::query("UPDATE billing.run_work SET next_at = now() WHERE run_id = $1").bind(run).execute(&w.pool).await.unwrap();
+}
+
+async fn queue(app: &App) -> App {
+    App { work: Work::Queue, ..crate::common::program(app).await }
+}
+
+const TIME: Option<Duration> = Some(Duration::from_secs(60));
 
 /// Two payers, and a run that was cut off when the first was charged.
 async fn one_charged(app: &App, name: &str) -> (World, Uuid) {
@@ -161,16 +170,17 @@ async fn one_charged(app: &App, name: &str) -> (World, Uuid) {
 async fn a_try_without_a_database_is_not_the_end_of_the_run(pool: PgPool) {
     let app = app(pool);
     let (w, run) = one_charged(&app, "d").await;
-    let queue = App { work: Work::Queue, ..crate::common::program(&app).await };
+    let queue = queue(&app).await;
     let closed = App { pool: queue.pool.options().clone().connect_lazy_with((*queue.pool.connect_options()).clone()), ..queue.clone() };
     closed.pool.close().await;
     assert!(!runs::bill(&closed, run, None).await.unwrap());
-    closed.run(Job::Bill(run), Some(Duration::from_secs(60))).await.unwrap();
+    closed.run(Job::Bill(run), TIME).await.unwrap();
     assert_eq!(jobs_for(&queue, run).await, 0, "not at once");
-    let job = waits_a_minute(&queue, run).await.unwrap();
-    queue.run(job, Some(Duration::from_secs(60))).await.unwrap();
+    let (job, minutes) = waits(&queue, run).await.unwrap();
+    assert_eq!(minutes, 1);
+    queue.run(job, TIME).await.unwrap();
     all_once(&w, run).await;
-    assert!(waits_a_minute(&queue, run).await.is_none());
+    assert!(waits(&queue, run).await.is_none());
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -179,18 +189,115 @@ async fn an_error_that_always_comes_back_ends_with_a_person_and_not_in_a_circle(
     let w = world(app.clone(), &["good", "good"]).await;
     breaks(&w, "billing.invoice", 0, "RAISE EXCEPTION 'broken';").await;
     let run = w.started().await;
-    let queue = App { work: Work::Queue, ..crate::common::program(&app).await };
-    let (mut job, mut tries) = (Some(Job::Bill(run)), 0);
-    while let Some(next) = job {
-        tries += 1;
-        assert!(tries < 10, "it goes round and round");
-        queue.run(next, Some(Duration::from_secs(60))).await.unwrap();
-        job = waits_a_minute(&queue, run).await;
+    let queue = queue(&app).await;
+    let tries = || w.number("SELECT max(i.tries)::bigint FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1");
+    let job = Job::Bill(run);
+    queue.run(job, TIME).await.unwrap();
+    for (n, minutes) in [(1, 1), (2, 5), (3, 15), (4, 60)] {
+        assert_eq!((waits(&queue, run).await, tries().await), (Some((job, minutes)), n));
+        let page = seen(&w, run).await;
+        assert_eq!(page["state"], "running");
+        assert!(page["tries_again_at"].is_string() && page["failure"].as_str().unwrap().starts_with("1 payer is not done yet."), "{page}");
+        // Whoever comes too early leaves it alone, and so does the regular work.
+        queue.run(job, TIME).await.unwrap();
+        assert_eq!((waits(&queue, run).await, tries().await), (Some((job, minutes)), n));
+        runs::carry_on(&queue).await.unwrap();
+        assert_eq!(jobs_for(&queue, run).await, 0, "try {n}");
+        time_goes_by(&w, run).await;
+        queue.run(job, TIME).await.unwrap();
     }
     let page = seen(&w, run).await;
-    assert_eq!((tries, page["state"].as_str(), troubles(&w, run).await), (5, Some("paused"), 1), "{page}");
+    assert_eq!((tries().await, page["state"].as_str(), &page["tries_again_at"], troubles(&w, run).await), (5, Some("paused"), &Value::Null, 1), "{page}");
     assert!(page["failure"].as_str().unwrap().starts_with("Harbor tried 5 times, and 1 payer is not done yet."), "{page}");
-    assert_eq!((w.provider_took().await, jobs_for(&queue, run).await), (PRICE, 0));
+    assert_eq!((waits(&queue, run).await, w.provider_took().await), (None, PRICE));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn small_troubles_in_a_large_run_do_not_add_up(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app.clone(), &["good"; 8]).await;
+    let run = w.started().await;
+    let queue = queue(&app).await;
+    for done in 1..=7 {
+        // One more gets through each time, and the others fail for the first time.
+        let left = w.accounts[done..].iter().map(|a| format!("'{a}'")).collect::<Vec<_>>().join(", ");
+        breaks(&w, "billing.invoice", 0, &format!("END IF; IF NEW.account_id IN ({left}) THEN RAISE EXCEPTION 'broken';")).await;
+        queue.run(Job::Bill(run), TIME).await.unwrap();
+        assert_eq!(waits(&queue, run).await, Some((Job::Bill(run), 1)), "after {done}");
+        assert_eq!((seen(&w, run).await["state"].as_str(), w.provider_took().await), (Some("running"), PRICE * done as i64));
+        sqlx::query("UPDATE billing.run_item SET tries = 0 WHERE run_id = $1").bind(run).execute(&w.pool).await.unwrap();
+        time_goes_by(&w, run).await;
+    }
+    mended(&w, "billing.invoice").await;
+    queue.run(Job::Bill(run), TIME).await.unwrap();
+    all_once(&w, run).await;
+    assert_eq!(troubles(&w, run).await, 0);
+}
+
+/// Two payers, of whom one was billed, and a run that waits for its next try.
+async fn waits_for_its_next_try(app: &App, queue: &App) -> (World, Uuid) {
+    let w = world(app.clone(), &["good", "good"]).await;
+    breaks(&w, "billing.invoice", 0, "RAISE EXCEPTION 'broken';").await;
+    let run = w.started().await;
+    queue.run(Job::Bill(run), TIME).await.unwrap();
+    mended(&w, "billing.invoice").await;
+    assert!(seen(&w, run).await["tries_again_at"].is_string());
+    (w, run)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_update_in_the_middle_of_the_wait_changes_nothing(pool: PgPool) {
+    let app = app(pool);
+    let (w, run) = waits_for_its_next_try(&app, &queue(&app).await).await;
+    // The new program knows nothing but the database and the bucket. Here what lay in the bucket is lost as well.
+    let new = queue(&app).await;
+    waits(&new, run).await.unwrap();
+    runs::carry_on(&new).await.unwrap();
+    assert_eq!((jobs_for(&new, run).await, w.provider_took().await), (0, PRICE), "it is not time yet");
+    time_goes_by(&w, run).await;
+    runs::carry_on(&new).await.unwrap();
+    assert_eq!(jobs_for(&new, run).await, 1);
+    new.run(Job::Bill(run), TIME).await.unwrap();
+    all_once(&w, run).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_person_can_try_at_once(pool: PgPool) {
+    let app = app(pool);
+    let (w, run) = waits_for_its_next_try(&app, &queue(&app).await).await;
+    go_on(&w, run).await;
+    let page = seen(&w, run).await;
+    assert_eq!((page["state"].as_str(), &page["tries_again_at"]), (Some("running"), &Value::Null));
+    let again = send(&w.desk, "POST", &format!("/v1/billing/runs/{run}"), json!({ "action": "resume" }), page["version"].as_i64()).await;
+    assert_eq!(again.status, StatusCode::CONFLICT, "nothing waits any more: {}", again.body);
+    queue(&app).await.run(Job::Bill(run), TIME).await.unwrap();
+    all_once(&w, run).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_run_in_which_nothing_happens_for_an_hour_is_told(pool: PgPool) {
+    let app = app(pool);
+    let (w, run) = one_charged(&app, "o").await;
+    let told = async || harbor::watch::overdue(&crate::common::program(&app).await).await.unwrap().iter().any(|(what, _)| *what == "billing_waits");
+    let back = async |minutes: i32| {
+        for table in [
+            "UPDATE billing.run SET updated_at = now() - make_interval(mins => $2) WHERE id = $1",
+            "UPDATE billing.run_item SET updated_at = now() - make_interval(mins => $2) WHERE run_id = $1",
+        ] {
+            sqlx::query(table).bind(run).bind(minutes).execute(&w.pool).await.unwrap();
+        }
+    };
+    let mut other = w.pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1)").bind(harbor::db::lock_key(&format!("billing run {run}"))).execute(&mut *other).await.unwrap();
+    back(55).await;
+    assert!(!told().await);
+    back(65).await;
+    assert!(told().await);
+    sqlx::query("UPDATE billing.run_work SET next_at = now() + interval '20 minutes' WHERE run_id = $1").bind(run).execute(&w.pool).await.unwrap();
+    assert!(!told().await, "it waits because it was told to");
+    sqlx::query("UPDATE billing.run_work SET next_at = NULL WHERE run_id = $1").bind(run).execute(&w.pool).await.unwrap();
+    back(125).await;
+    assert!(!told().await, "by now it counts as stopped");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -202,13 +309,15 @@ async fn a_try_that_finds_somebody_at_the_run_leaves_it_and_comes_back(pool: PgP
     let mut other = w.pool.acquire().await.unwrap();
     sqlx::query("SELECT pg_advisory_lock($1)").bind(harbor::db::lock_key(&format!("billing run {run}"))).execute(&mut *other).await.unwrap();
 
-    let queue = App { work: Work::Queue, ..crate::common::program(&app).await };
+    let queue = queue(&app).await;
     assert!(!runs::bill(&queue, run, None).await.unwrap(), "the run is not through");
     let mut job = Job::Bill(run);
     for _ in 0..7 {
-        queue.run(job, Some(Duration::from_secs(60))).await.unwrap();
+        queue.run(job, TIME).await.unwrap();
         assert_eq!(jobs_for(&queue, run).await, 0, "not at once");
-        job = waits_a_minute(&queue, run).await.unwrap();
+        let minutes;
+        (job, minutes) = waits(&queue, run).await.unwrap();
+        assert_eq!(minutes, 1);
     }
     assert_eq!((w.provider_took().await, items(&w, run).await, w.number(tries).await), before, "it did nothing, and it counts as no try");
     let page = seen(&w, run).await;
@@ -219,9 +328,9 @@ async fn a_try_that_finds_somebody_at_the_run_leaves_it_and_comes_back(pool: PgP
     sqlx::query("SELECT pg_advisory_unlock_all()").execute(&mut *other).await.unwrap();
     runs::carry_on(&queue).await.unwrap();
     assert_eq!(jobs_for(&queue, run).await, 1, "nobody is at it any more");
-    queue.run(job, Some(Duration::from_secs(60))).await.unwrap();
+    queue.run(job, TIME).await.unwrap();
     all_once(&w, run).await;
-    assert!(waits_a_minute(&queue, run).await.is_none());
+    assert!(waits(&queue, run).await.is_none());
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

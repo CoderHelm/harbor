@@ -35,6 +35,14 @@ pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
                AND NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND updated_at > now() - interval '2 hours')))"
                 .to_owned(),
         ),
+        // A run in which nothing has happened for an hour, although nobody told it to wait. Whoever is at it hangs. After two hours it counts as stopped.
+        (
+            "billing_waits",
+            "SELECT count(*) FROM billing.run r WHERE r.state = 'running' AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state IN ('new', 'invoiced'))
+               AND greatest(r.updated_at, (SELECT max(updated_at) FROM billing.run_item WHERE run_id = r.id)) BETWEEN now() - interval '2 hours' AND now() - interval '1 hour'
+               AND NOT EXISTS (SELECT 1 FROM billing.run_work WHERE run_id = r.id AND next_at > now() - interval '10 minutes')"
+                .to_owned(),
+        ),
         // Nobody at these clubs is charged until a person says that the provider accepts them again.
         (
             "charging_refused",

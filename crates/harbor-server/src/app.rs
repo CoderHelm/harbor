@@ -236,11 +236,10 @@ impl App {
         Ok(())
     }
 
-    /// Goes on with a run in about a minute. A program that runs by itself looks for such runs every minute anyway.
+    /// Goes on with a run at a time. A program that runs by itself looks for such runs every minute anyway.
     /// Asked for more than once in a minute it happens once.
-    async fn bill_later(&self, run: Uuid) -> Result<()> {
+    async fn bill_later(&self, run: Uuid, at: DateTime<Utc>) -> Result<()> {
         if self.work == Work::Queue {
-            let at = Utc::now() + Duration::from_secs(60);
             let key = format!("outgoing/later-{run}-{}.json", at.format("%Y%m%d%H%M"));
             if self.files.get(&key).await?.is_none() {
                 self.files.put(&key, serde_json::to_vec(&Later { at, job: Job::Bill(run) })?).await?;
@@ -280,10 +279,10 @@ impl App {
                 billing::by_itself::worked_out(self, id).await
             }),
             Job::Bill(id) => Box::pin(async move {
-                match billing::runs::go_on(self, id, deadline).await {
+                match billing::runs::next_try(self, id, deadline).await {
                     billing::runs::Pass::Through => Ok(()),
                     billing::runs::Pass::Late => self.queue(job).await,
-                    billing::runs::Pass::Again => self.bill_later(id).await,
+                    billing::runs::Pass::Again(at) => self.bill_later(id, at).await,
                 }
             }),
             Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)),

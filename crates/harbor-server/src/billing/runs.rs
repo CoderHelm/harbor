@@ -755,6 +755,15 @@ pub async fn bill(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool
     Ok(go_on(app, id, deadline).await == Pass::Through)
 }
 
+/// The same as a job, which leaves a run alone until it is time to try it again.
+pub async fn next_try(app: &App, id: Uuid, deadline: Option<Instant>) -> Pass {
+    match tries::waits_until(app, id).await {
+        Ok(Some(at)) => Pass::Again(at),
+        // Without an answer the try itself finds out what is wrong.
+        Ok(None) | Err(_) => go_on(app, id, deadline).await,
+    }
+}
+
 /// How far one try came.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Pass {
@@ -763,11 +772,12 @@ pub enum Pass {
     /// Time ran out, and the rest can be done at once.
     Late,
     /// Somebody else is at the run or something went wrong, and somebody is left. The next try has to wait a little.
-    Again,
+    Again(DateTime<Utc>),
 }
 
 /// One try at a run. What went wrong is in the log, and never looks like the end of the run.
 pub async fn go_on(app: &App, id: Uuid, deadline: Option<Instant>) -> Pass {
+    let soon = || Pass::Again(Utc::now() + tries::SOON);
     let went = match tries::take(app, id).await {
         Ok(Some(mut mine)) => {
             let went = Box::pin(bill_alone(app, id, deadline, &mut mine)).await;
@@ -776,23 +786,23 @@ pub async fn go_on(app: &App, id: Uuid, deadline: Option<Instant>) -> Pass {
         }
         Ok(None) => {
             tracing::info!(run = %id, "somebody else is at this billing run");
-            Ok(Pass::Again)
+            Ok(soon())
         }
         Err(e) => Err(e),
     };
     let went = went.unwrap_or_else(|e| {
         tracing::error!(run = %id, error = %e, "a try at a billing run did not end well");
-        Pass::Again
+        soon()
     });
-    if went != Pass::Again {
+    if !matches!(went, Pass::Again(_)) {
         return went;
     }
     match tries::somebody_left(app, id).await {
         Ok(false) => Pass::Through,
-        Ok(true) => Pass::Again,
+        Ok(true) => went,
         Err(e) => {
             tracing::error!(run = %id, error = %e, "nobody knows whether anybody is left in a billing run");
-            Pass::Again
+            went
         }
     }
 }
@@ -813,8 +823,8 @@ async fn bill_alone(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
             tries::Missed { why: tries::words(&e), often: false }
         }
     };
-    mine.not_done(app, missed).await?;
-    Ok(Pass::Again)
+    // Without a time the run waits for a person.
+    Ok(mine.not_done(app, missed).await?.map_or(Pass::Through, Pass::Again))
 }
 
 enum End {
@@ -1041,7 +1051,7 @@ pub async fn carry_on(app: &App) -> Result<()> {
         app.start(Job::Preview(id)).await?;
     }
     let open: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT r.id FROM billing.run r WHERE r.state = 'running' AND (
+        "SELECT r.id FROM billing.run r WHERE r.state = 'running' AND NOT EXISTS (SELECT 1 FROM billing.run_work WHERE run_id = r.id AND next_at > now()) AND (
            EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state IN ('new', 'invoiced'))
            OR NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state = 'charging')
            OR EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.payment p ON p.run_item_id = i.id WHERE i.run_id = r.id AND i.state = 'charging' AND p.state = 'sent'
@@ -1542,6 +1552,8 @@ pub struct RunRow {
     pub state: String,
     /// What went wrong. While it is `running`, Harbor tries again by itself.
     pub failure: Option<String>,
+    /// When Harbor tries it again after something went wrong. `resume` tries it at once.
+    pub tries_again_at: Option<DateTime<Utc>>,
     pub currency: String,
     pub total_minor: i64,
     pub payers: i64,
@@ -1576,7 +1588,7 @@ pub struct RunRow {
 
 const ROWS: &str = "SELECT r.id, r.club_id, c.name AS club, r.kind, r.period_start, r.period_end, r.state,
       CASE WHEN r.refused AND EXISTS (SELECT 1 FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE i.run_id = r.id AND p.state IN ('paid', 'pending', 'unknown'))
-        THEN 'The payment provider does not accept this club''s key any more. Nobody else was charged.' ELSE r.failure END AS failure, c.currency::text AS currency,
+        THEN 'The payment provider does not accept this club''s key any more. Nobody else was charged.' ELSE r.failure END AS failure, (SELECT w.next_at FROM billing.run_work w WHERE w.run_id = r.id AND r.state = 'running') AS tries_again_at, c.currency::text AS currency,
     coalesce(t.total, 0)::bigint AS total_minor, coalesce(t.payers, 0) AS payers, r.needs_approval, r.approved_by ->> 'name' AS approved_by, w.who ->> 'name' AS worked_out_by, (w.who ->> 'id')::uuid AS worked_out_by_id, r.started_by ->> 'name' AS started_by, r.started_by -> 'decided_by' ->> 'name' AS decided_by, r.first_only, r.by_itself, r.due_at, r.rest_of, r.stopped, r.far_below, r.left_over, r.previewed_at, r.started_at, r.finished_at, r.created_at, r.version
   FROM billing.run r JOIN platform.club c ON c.id = r.club_id
   LEFT JOIN LATERAL (SELECT sum(total_minor) AS total, count(*) FILTER (WHERE total_minor > 0) AS payers FROM billing.run_item WHERE run_id = r.id) t ON true
@@ -1799,7 +1811,7 @@ pub(super) async fn goes_to(tx: &mut PgConnection, id: Uuid, to: &str, done: &st
     .fetch_one(&mut *tx)
     .await?;
     if to == "running" {
-        sqlx::query("UPDATE billing.run_work SET tries = 0, updated_at = now() WHERE run_id = $1").bind(id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE billing.run_work SET tries = 0, next_at = NULL, updated_at = now() WHERE run_id = $1").bind(id).execute(&mut *tx).await?;
     }
     audit(tx, actor, done, ("billing_run", id), None, None, detail).await?;
     // An event names nobody, and what Harbor starts carries who decided that it may.
@@ -2007,13 +2019,14 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/runs/{id} {expected}"));
     let tx = &mut change.tx;
-    let row: Option<(Uuid, String, String, i32, Value, bool, bool)> = sqlx::query_as(
-        "SELECT club_id, kind, state, version, created_by, needs_approval AND approved_by IS NULL, refused FROM billing.run WHERE id = $1 FOR UPDATE",
+    let row: Option<(Uuid, String, String, i32, Value, bool, bool, bool)> = sqlx::query_as(
+        "SELECT club_id, kind, state, version, created_by, needs_approval AND approved_by IS NULL, refused,
+           state = 'running' AND EXISTS (SELECT 1 FROM billing.run_work WHERE run_id = $1 AND next_at IS NOT NULL) FROM billing.run WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut **tx)
     .await?;
-    let (club, kind, state, version, created_by, waits, refused) = row.ok_or_else(|| Error::not_found("billing run"))?;
+    let (club, kind, state, version, created_by, waits, refused, tries_later) = row.ok_or_else(|| Error::not_found("billing run"))?;
     for permission in caller.bills_a_club() {
         caller.need_of(permission, club, "billing run")?;
     }
@@ -2033,6 +2046,8 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         ("start", "ready") if waits => return Err(Error::conflict("Somebody else has to approve this run before it can start.")),
         ("start", "ready") => ("running", "billing_run.started"),
         ("resume", "paused") => ("running", "billing_run.resumed"),
+        // It only waits for its next try.
+        ("resume", "running") if tries_later => ("running", "billing_run.resumed"),
         ("pause", "running") => ("paused", "billing_run.paused"),
         ("drop", "ready" | "previewing" | "failed") => ("dropped", "billing_run.dropped"),
         ("approve" | "start" | "pause" | "resume" | "drop", _) => return Err(Error::conflict(format!("This cannot be done with a run that is {state}."))),
@@ -2056,7 +2071,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
             ));
         }
     }
-    if done == "billing_run.resumed" {
+    if done == "billing_run.resumed" && !tries_later {
         refusals::ended(tx, &caller, club).await?;
     }
     if done == "billing_run.started"
@@ -2085,7 +2100,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         sqlx::query("UPDATE billing.run SET approved_by = $2 WHERE id = $1").bind(id).bind(&actor).execute(&mut **tx).await?;
     }
     // Whoever says that the provider works again has said nothing about a database that was put back.
-    if done == "billing_run.resumed" && !refused {
+    if done == "billing_run.resumed" && !refused && !tries_later {
         on_record::let_go(tx, club).await?;
     }
     let detail = few.then(|| json!({ "first": body.first, "first_accounts": body.first_accounts }));
