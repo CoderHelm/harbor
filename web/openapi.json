@@ -34377,6 +34377,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -34522,6 +34531,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
