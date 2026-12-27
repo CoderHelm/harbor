@@ -40,6 +40,7 @@ async function fine(name: string, shows?: Shows) {
     await page.screenshot({ path: `shots/moving-${name}-${width}.png`, fullPage: !(await page.getByRole("dialog").count()), scale: "css" });
   }
   await page.setViewportSize({ width: 1200, height: 860 });
+  await page.mouse.move(0, 0);
   if (shows) await picture(page, pictures, name, shows);
 }
 const section = (name: string) => (on: Page) => on.locator("section").filter({ has: on.getByRole("heading", { name, exact: true }) }).last();

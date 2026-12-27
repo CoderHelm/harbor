@@ -218,7 +218,7 @@ test("a move leaves prices to look at, and members keep their own", async () => 
   await expect(row("Slow Lane")).toHaveCount(0);
   await expect(row("Fast Lane")).toHaveCount(1);
   await page.goto("/changes");
-  await expect(page.locator("tbody tr", { hasText: `Fast Lane ${n}` })).toBeVisible();
+  await expect(page.locator(".row", { hasText: `Fast Lane ${n}` })).toBeVisible();
 });
 
 test("a release says what is left to do, and the calendar shows its day", async () => {

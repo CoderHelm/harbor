@@ -1619,6 +1619,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/clubs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One club, with its address. */
+        get: operations["readClub"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change the name or the address of a club. Its country, time zone and currency stay as they are, because its bills and its days are counted by them.
+         *     Only a person who signed in can do this. Needs `If-Match` with the version you read.
+         */
+        patch: operations["changeClub"];
+        trace?: never;
+    };
     "/v1/clubs/{id}/billing": {
         parameters: {
             query?: never;
@@ -10994,6 +11015,29 @@ export interface components {
             /** Format: int64 */
             write_offs: number;
         };
+        ClubCard: {
+            /** @description The address on its invoices. */
+            address?: string | null;
+            /** @description Fixed since the club was added, as the two after it. */
+            country: string;
+            currency: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description `planned`, `open` or `closed`. */
+            state: string;
+            time_zone: string;
+            /**
+             * Format: int32
+             * @description Changes with the club and with its billing settings, which hold the address.
+             */
+            version: number;
+        };
+        /** @description Only the fields you send are changed. Send an empty address to clear it. */
+        ClubChange: {
+            address?: string | null;
+            name?: string | null;
+        };
         /** @description What one club does differently. An empty value is the same as everywhere. */
         ClubDifference: {
             /** Format: int32 */
@@ -11930,6 +11974,8 @@ export interface components {
             missing: number;
             /** @description Clubs where these rows change what somebody pays, unless another system charges there. A program cannot load them. */
             needs_person?: string[];
+            /** @description Those of them where nobody has said yet who charges, such as a new club. */
+            nobody_said?: string[];
             /** Format: int64 */
             refused: number;
             /**
@@ -11946,8 +11992,6 @@ export interface components {
              *     One can stand in more than one file, and one answer counts for all of them.
              */
             waiting?: components["schemas"]["Arrival"][];
-            /** @description Those of them where nobody has said yet who charges, such as a new club. */
-            nobody_said?: string[];
         };
         Cover: {
             asked_by?: string | null;
@@ -28283,6 +28327,128 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readClub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClubCard"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeClub: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClubChange"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClubCard"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };

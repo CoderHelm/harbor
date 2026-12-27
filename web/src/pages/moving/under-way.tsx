@@ -1,8 +1,7 @@
 import { Link } from "react-router";
-import api, { ask, type Schemas, sure } from "../../api";
-import { ago, many } from "../../format";
-import { may, useSession } from "../../session";
-import { Button, Failed, LinkButton, Now, Problem } from "../../ui";
+import api, { ask, sure } from "../../api";
+import { many } from "../../format";
+import { Button, Failed, Now, Problem } from "../../ui";
 import { type Move, type Turn, useDo, wait } from "./use";
 
 /** A switch or a way back that is not at its end yet. One button goes on with it when it stands still. */
@@ -30,14 +29,4 @@ export function StillToSettle({ move: m }: { move: Move }) {
   return m.turns.filter((t) => t.open_changes > 0 && t.state === "back" && !t.rehearsal).map((t) => (
     <p key={t.id}><Problem>{many(t.open_changes, "change is", "changes are")} still open from when Harbor ran {t.what === "club" ? "this club" : t.name}.</Problem> <Link className="link" to={`/move/club/${m.id}/switch/${t.id}`}>Settle {t.open_changes === 1 ? "it" : "them"}</Link></p>
   ));
-}
-
-/** For the page staff look at first. */
-export function StandsStill({ of: s }: { of: Schemas["StandsStill"] }) {
-  const session = useSession().data;
-  return (
-    <Now problem title={s.rehearsal ? `The rehearsal at ${s.club} stands still` : s.state === "switching" ? `The switch of ${s.club} stands still` : `Going back stands still at ${s.club}`} action={may(session, ["imports.run"]) && <LinkButton to={`/move/club/${s.move_id}/switch/${s.turn_id}`}>Open it</LinkButton>}>
-      <p>{s.failure ?? `Harbor began it ${ago(s.since)} and has not come to the end.`}</p>
-    </Now>
-  );
 }

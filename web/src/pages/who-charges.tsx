@@ -8,10 +8,17 @@ import { LinkButton } from "../ui";
 import { Largest, nobodySaid, notCharged, runByQuery, SayWho } from "./billing/nobody";
 import "./moving-payments.css";
 
+const silentQuery = { queryKey: ["nobody-charges"], queryFn: () => ask(api.GET("/v1/billing/nobody-charges")), staleTime: 60_000 };
+/** Whether it is known what stands there, so that a page can wait and is not pushed down later. Once it was asked it stays so: the line itself asks again after a failure, and may not take the page away with it. */
+export function useWhoCharges(on = true) {
+  const enabled = useMay("billing.read") && on, a = useQuery({ ...silentQuery, enabled }), b = useQuery({ ...runByQuery, enabled });
+  return !enabled || [a, b].every((q) => q.isFetched || q.failureCount > 0);
+}
+
 /** One line for each club whose members Harbor does not charge yet. Without it, a month that looks calm could be one nobody was billed for. */
 export function WhoCharges() {
   const { clubs, id } = useClub(), [all, setAll] = useState(false), enabled = useMay("billing.read");
-  const nobody = useQuery({ queryKey: ["nobody-charges"], enabled, queryFn: () => ask(api.GET("/v1/billing/nobody-charges")), staleTime: 60_000 });
+  const nobody = useQuery({ ...silentQuery, enabled });
   const q = useQuery({ ...runByQuery, enabled });
   const at = (club: string) => !id || club === id;
   const silent = (nobody.data ?? []).filter((n) => at(n.club_id));
