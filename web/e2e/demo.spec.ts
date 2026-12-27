@@ -200,7 +200,7 @@ test("a club that has not moved yet says so, and refuses a change with the reaso
   const said = page.getByText("The other system still charges the members of Tidewater North Shore, and Harbor charges none of them.");
   await expect(said).toBeVisible();
   await expect(page.getByText(/^Nobody has said who charges/)).toHaveCount(0);
-  await said.getByRole("link", { name: "Go to the move" }).click();
+  await page.locator(".who-charges").filter({ has: said }).getByRole("link", { name: "Go to the move" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Tidewater North Shore" })).toBeVisible();
   await works("not-moved");
   const refused = await page.evaluate(async () => {
