@@ -30,7 +30,7 @@ const TIMES: i64 = 5;
 /// From so many members of a plan on, what the one in the middle paid says what it cost.
 const ENOUGH: usize = 4;
 
-/// The marks of a payer whom a run that starts by itself sets aside.
+/// The marks of a payer whom a run sets aside when it starts.
 pub(super) const SLIPS: &str = "'{large,raised}'";
 pub(super) const NOTE: &str = "This is far more than usual. This payer is not charged until a person confirms the amount.";
 /// For whoever shares a membership with somebody set aside. Their own amount is not what is asked about.
@@ -701,7 +701,7 @@ async fn go_on(tx: &mut PgConnection, club: Uuid, run: Uuid, actor: &Value) -> R
            AND group_no NOT IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND odd && '{large,raised}' AND confirmed_at IS NULL)",
     )
     .bind(run)
-    .bind([NOTE, WRONG, WRONG_FEE, AFTER, NEXT].as_slice())
+    .bind([NOTE, SHARES, WRONG, WRONG_FEE, AFTER, NEXT].as_slice())
     .bind(note)
     .execute(&mut *tx)
     .await?

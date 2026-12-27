@@ -982,7 +982,10 @@ fn adds_up(run: &Value, billed: i64, payers: i64, apart: (i64, i64)) {
     let all = |list: &str| run[list].as_array().unwrap().iter().map(|x| minor(&x["amount_minor"])).sum::<i64>();
     assert_eq!((minor(&run["total_minor"]), minor(&run["payers"])), (billed, payers), "{run}");
     assert_eq!((minor(&run["not_billed_minor"]), minor(&run["not_billed_payers"])), apart, "{run}");
-    assert_eq!((all("by_how"), minor(&run["charged_minor"]) + minor(&run["credit_used_minor"])), (billed, billed), "{run}");
+    let how = |keys: &[&str]| {
+        run["by_how"].as_array().unwrap().iter().filter(|x| keys.contains(&x["key"].as_str().unwrap())).map(|x| minor(&x["amount_minor"])).sum::<i64>()
+    };
+    assert_eq!((all("by_how"), minor(&run["charged_minor"]), minor(&run["credit_used_minor"])), (billed, how(&["card", "bank"]), how(&["credit"])), "{run}");
     assert_eq!(all("by_line") + minor(&run["tax_minor"]), billed, "{run}");
     assert_eq!(minor(&run["previous_minor"]) + all("by_change") + minor(&run["tax_minor"]), billed, "{run}");
 }
@@ -1018,6 +1021,147 @@ async fn a_run_comes_to_what_it_billed_and_names_the_rest_apart(pool: PgPool) {
     adds_up(&after, PRICE * 3, 3, (after["not_billed_minor"].as_i64().unwrap(), 1));
     assert_eq!(after["previous_minor"].as_i64(), Some(PRICE * 3), "{after}");
     w.sound().await;
+}
+
+/// The first payer has a bill far above the others, and the second a price with a zero too many.
+async fn large_and_raised(w: &World) {
+    for name in ["Locker", "Towels", "Parking"] {
+        extra(w, 0, month().0, name, PRICE * 4).await;
+    }
+    new_price_of(w, 1, PRICE * 10).await;
+}
+
+/// Answers yes for both of them, one after the other, and works twice as often as it takes.
+async fn yes_to_both(w: &World, run: &Value) {
+    let waits = w.get(&format!("/v1/billing/runs/{}/items?odd=any", run["id"].as_str().unwrap())).await;
+    let waits: Vec<Value> = waits["items"].as_array().unwrap().iter().filter(|i| i["confirmed_at"].is_null()).cloned().collect();
+    assert_eq!(waits.len(), 2, "{waits:?}");
+    for item in waits {
+        let r = confirms(&w.desk, run, &item, item["total_minor"].as_i64().unwrap()).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        work(w).await;
+    }
+    for _ in 0..2 {
+        a_day_later(w).await;
+        work(w).await;
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_waits_for_an_answer_is_not_billed_when_a_person_starts_the_run(pool: PgPool) {
+    let app = app(pool);
+    for by_itself in [false, true] {
+        let w = club(app.clone(), if by_itself { "itself" } else { "person" }, &["good"; 12]).await;
+        large_and_raised(&w).await;
+        let id = if by_itself {
+            on(&w).await;
+            due(&w, Duration::hours(-24)).await;
+            work(&w).await;
+            all(&w).await[0]["id"].as_str().unwrap().parse().unwrap()
+        } else {
+            w.looked(false).await
+        };
+        let run = async || w.get(&format!("/v1/billing/runs/{id}")).await;
+        adds_up(&run().await, PRICE * 10, 10, (PRICE * 23, 2));
+        does(&w, id, "start").await;
+        work(&w).await;
+        let done = run().await;
+        assert_eq!((done["state"].as_str(), w.provider_took().await), (Some("done"), PRICE * 10), "{done}");
+        adds_up(&done, PRICE * 10, 10, (PRICE * 23, 2));
+        yes_to_both(&w, &done).await;
+        assert_eq!(w.provider_took().await, PRICE * 33, "{:?}", all(&w).await);
+        assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, 12);
+        adds_up(&run().await, PRICE * 33, 12, (0, 0));
+        w.sound().await;
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn one_yes_bills_everybody_who_shares_the_membership_in_a_run_by_a_person(pool: PgPool) {
+    let w = world(app(pool), &["good"; 4]).await;
+    let payer: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
+    let split = json!({ "membership_id": membership(&w, 1).await, "person_id": payer, "amount_minor": 4_300, "starts_on": "2020-01-01" });
+    w.done("POST", "/v1/billing/splits", split).await;
+    new_price(&w, PRICE * 10).await;
+    let id = w.looked(false).await;
+    does(&w, id, "start").await;
+    work(&w).await;
+    let run = w.get(&format!("/v1/billing/runs/{id}")).await;
+    assert_eq!((run["state"].as_str(), run["not_billed_payers"].as_i64(), w.provider_took().await), (Some("done"), Some(2), PRICE * 2), "{run}");
+    let item = w.get(&format!("/v1/billing/runs/{id}/items?odd=raised")).await["items"][0].clone();
+    assert_eq!(confirms(&w.desk, &run, &item, PRICE * 10 + 4_300).await.status, StatusCode::OK);
+    work(&w).await;
+    assert_eq!(w.provider_took().await, PRICE * 13);
+    adds_up(&w.get(&format!("/v1/billing/runs/{id}")).await, PRICE * 13, 4, (0, 0));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_approval_is_no_answer_for_whoever_waits(pool: PgPool) {
+    let w = world(app(pool), &["good"; 12]).await;
+    sqlx::query("UPDATE billing.club_settings SET approve_runs = true WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+    large_and_raised(&w).await;
+    on_and_due(&w).await;
+    work(&w).await;
+    let id: Uuid = all(&w).await[0]["id"].as_str().unwrap().parse().unwrap();
+    does(&w, id, "approve").await;
+    // Whoever approved it sees who is left out, before it starts and after.
+    let run = run_of(&w).await;
+    assert!(run["state"] == "ready" && run["approved_by"].is_string(), "{run}");
+    adds_up(&run, PRICE * 10, 10, (PRICE * 23, 2));
+    work(&w).await;
+    let run = run_of(&w).await;
+    assert_eq!((run["state"].as_str(), w.provider_took().await), (Some("done"), PRICE * 10), "{run}");
+    adds_up(&run, PRICE * 10, 10, (PRICE * 23, 2));
+    yes_to_both(&w, &run).await;
+    assert_eq!(w.provider_took().await, PRICE * 33);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_yes_before_the_start_is_billed_in_the_run(pool: PgPool) {
+    let w = world(app(pool), &["good"; 12]).await;
+    large_and_raised(&w).await;
+    let id = w.looked(false).await;
+    let run = w.get(&format!("/v1/billing/runs/{id}")).await;
+    yes_to_both(&w, &run).await;
+    nobody_billed(&w).await;
+    adds_up(&w.get(&format!("/v1/billing/runs/{id}")).await, PRICE * 33, 12, (0, 0));
+    does(&w, id, "start").await;
+    work(&w).await;
+    assert_eq!(w.provider_took().await, PRICE * 33);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_older_preview_does_not_bill_an_amount_nobody_was_asked_about(pool: PgPool) {
+    let w = world(app(pool), &["good"; 12]).await;
+    let id = w.looked(false).await;
+    large_and_raised(&w).await;
+    does(&w, id, "start").await;
+    work(&w).await;
+    let run = w.get(&format!("/v1/billing/runs/{id}")).await;
+    assert_eq!((run["state"].as_str(), w.provider_took().await), (Some("done"), PRICE * 10), "{run}");
+    assert_eq!(run["not_billed_payers"], 2, "{run}");
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_run_in_which_everybody_waits_does_not_start_and_says_why(pool: PgPool) {
+    let w = world(app(pool), &["good"; 3]).await;
+    for n in 0..3 {
+        new_price_of(&w, n, PRICE * 10).await;
+    }
+    let id = w.looked(false).await;
+    let path = format!("/v1/billing/runs/{id}");
+    let now = w.get(&path).await;
+    adds_up(&now, 0, 0, (PRICE * 30, 3));
+    let r = send(&w.desk, "POST", &path, json!({ "action": "start" }), now["version"].as_i64()).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    assert!(r.body["detail"].as_str().unwrap().starts_with("Everybody in this run waits for an answer"), "{}", r.body);
+    let after = w.get(&path).await;
+    assert_eq!((&after["state"], &after["version"]), (&json!("ready"), &now["version"]));
+    nobody_billed(&w).await;
 }
 
 async fn confirms(by: &common::Client, run: &Value, item: &Value, total: i64) -> common::Reply {
@@ -1115,6 +1259,7 @@ async fn a_new_member_far_above_the_plan_waits_whether_they_pay_by_the_month_or_
             .await
             .unwrap();
         // They all joined this month, and one was typed with a zero too many.
+        w.let_days_go_back().await;
         sqlx::query("UPDATE memberships.membership SET starts_on = $2, billed_through = NULL WHERE club_id = $1")
             .bind(w.club)
             .bind(month().0)
@@ -1232,6 +1377,7 @@ async fn an_extra_added_in_a_billed_month_can_be_taken_back_until_it_is_on_a_bil
 async fn many_months_that_are_billed_later_at_once_are_asked_about(pool: PgPool) {
     let w = world(app(pool), &["good"; 2]).await;
     // Harbor billed eight months in which both were frozen, and now they never were.
+    w.let_days_go_back().await;
     for (n, months) in [(0, 8), (1, 3)] {
         let id = membership(&w, n).await;
         let began = month().0 - Months::new(months);
@@ -1641,6 +1787,7 @@ async fn in_a_small_plan_what_the_few_paid_counts_when_the_list_is_wrong(pool: P
     let new = membership(&w, 2).await;
     let plan: Uuid = sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE id = $1").bind(new).fetch_one(&w.pool).await.unwrap();
     list_price(&w, plan, PRICE * 10).await;
+    w.let_days_go_back().await;
     sqlx::query("UPDATE memberships.membership SET starts_on = $2, billed_through = NULL WHERE id = $1")
         .bind(new)
         .bind(month().0)

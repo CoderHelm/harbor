@@ -3,7 +3,7 @@ import { own } from "./own";
 import { problems } from "./readable";
 import { test } from "./sign-in";
 
-type Run = { id: string; club_id: string; state: string };
+type Run = { by_itself: boolean; total_minor: number; not_billed_payers: number; id: string; club_id: string; state: string };
 type Debt = { id: string; payer: string; person_id: string | null; account_id: string; due_minor: number; in_flight: boolean };
 const get = async <T>(page: Page, path: string) => {
   const answer = await page.request.get(path);
@@ -365,7 +365,7 @@ test("the next month is billed by itself, and nobody has to press anything", asy
   for (const says of ["Payers", "Total", "Difference to last month", "Needs attention"]) await expect(next.getByText(says, { exact: true })).toBeVisible();
   await expect(next.getByText("Not yet known")).toHaveCount(0);
   const table = page.getByRole("table", { name: "Runs" });
-  await expect(table.getByText(/^Starts [A-Z][a-z]+ \d+, 6:00.AM$/)).toBeVisible();
+  await expect(table.getByRole("cell", { name: /^Starts [A-Z][a-z]+ \d+, 6:00.AM ?Automatic$/ })).toBeVisible();
   await expect(table.getByText("Ready to look at")).toHaveCount(0);
   await sound(page, "billing by itself");
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -378,12 +378,15 @@ test("the next month is billed by itself, and nobody has to press anything", asy
   await expect(next).toBeVisible();
   await next.getByRole("link", { name: "Run now" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("button", { name: /^Bill / })).toBeVisible();
+  // Whoever waits for an answer is named, and is not in the sum on the button.
+  const waits = (await runs(page)).find((r) => r.by_itself && r.state === "ready")!;
+  await expect(dialog.getByRole("button", { name: `Bill ${(waits.total_minor / 100).toLocaleString("en-US", { style: "currency", currency: "USD" })}`, exact: true })).toBeVisible();
+  await expect(dialog.getByText(/^Not billed in this run: /)).toHaveCount(waits.not_billed_payers > 0 ? 1 : 0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
 
   await page.goto("/billing-setup");
   await expect(page.getByText(/^On the 1st at 6:00.AM Harbor bills [A-Z][a-z]+ and charges the cards and bank accounts on file\.$/)).toBeVisible();
-  await page.getByRole("button", { name: "Change" }).first().click();
+  await page.getByRole("button", { name: "Change", exact: true }).first().click();
   await dialog.getByLabel("Day of the month").fill("31");
   await expect(dialog.getByText("From 1 to 28.")).toBeVisible();
   await dialog.getByLabel("Day of the month").fill("5");

@@ -415,8 +415,7 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
     let s = Server::new(pool).await;
     let a = s.team("tidewater", "ada@example.com").await;
     let b = s.team("saltmarsh", "ben@example.com").await;
-    let all: Vec<String> = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect();
-    let key = auth::create_key(&s.app("tidewater").await.pool, "everything", &all).await.unwrap();
+    let key = common::a_key(&s.app("tidewater").await.pool, auth::PERMISSIONS).await;
 
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut there = BTreeMap::new();
@@ -1492,7 +1491,9 @@ async fn the_regular_work_on_payments_is_done_for_each_team(pool: PgPool) {
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        panic!("the billing run did not end");
+        let stands: Vec<(chrono::NaiveDate, String, Option<String>)> =
+            sqlx::query_as("SELECT period_start, state, failure FROM billing.run ORDER BY 1").fetch_all(&app.pool).await.unwrap();
+        panic!("the billing run did not end: {stands:?}");
     };
     // A server that does its jobs itself, as a real one does.
     let busy = Server::of(App { work: Work::Here, ..s.main.clone() }).await;

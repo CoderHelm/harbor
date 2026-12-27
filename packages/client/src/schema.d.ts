@@ -14,7 +14,7 @@ export interface paths {
         /** Every desk computer, door and gate. Those switched off come last. */
         get: operations["listMachines"];
         put?: never;
-        /** Add a machine. The answer has a code that pairs it once, within 15 minutes. */
+        /** Add a machine. The answer has a code that pairs it once, within 15 minutes. Only a person can do this. */
         post: operations["addMachine"];
         delete?: never;
         options?: never;
@@ -31,7 +31,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A new code for a machine, for the first time or for a new computer in its place. The old computer keeps working until the new one is paired. */
+        /** A new code for a machine, for the first time or for a new computer in its place. The old computer keeps working until the new one is paired. Only a person can do this. */
         post: operations["makePairCode"];
         delete?: never;
         options?: never;
@@ -48,7 +48,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch a machine off for good. Its key stops working at once. */
+        /** Switch a machine off for good. Its key stops working at once. Only a person can do this. */
         post: operations["switchOffMachine"];
         delete?: never;
         options?: never;
@@ -81,7 +81,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Say where and when a plan opens the door. Replaces what was there. */
+        /** Say where and when a plan opens the door. Replaces what was there. Only a person can do this. */
         put: operations["changePlanAccess"];
         post?: never;
         delete?: never;
@@ -117,7 +117,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take a desk or a door out of use. Its machines must be off first. */
+        /** Take a desk or a door out of use. Its machines must be off first. Only a person can do this. */
         post: operations["closePoint"];
         delete?: never;
         options?: never;
@@ -134,7 +134,7 @@ export interface paths {
         };
         /** What a club chose about coming in. */
         get: operations["readEntryRules"];
-        /** Change what a club chose. Send back the version you read, or 0 when it never chose. */
+        /** Change what a club chose. Send back the version you read, or 0 when it never chose. Only a person can do this. */
         put: operations["changeEntryRules"];
         post?: never;
         delete?: never;
@@ -416,7 +416,7 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change how an account is collected. Needs `If-Match` with the version you read.
+         * Change how an account is collected. Needs `If-Match` with the version you read. Only a person can, because it says whether a card is charged.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         patch: operations["changeAccount"];
@@ -449,7 +449,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Give somebody account credit. It pays what they owe first, and then the next bills.
+         * Give somebody account credit. It pays what they owe first, and then the next bills. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["giveCredit"];
@@ -469,7 +469,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Pay with a gift card.
+         * Pay with a gift card. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["useGiftCard"];
@@ -612,7 +612,7 @@ export interface paths {
         put?: never;
         /**
          * Say what a credit was for, when Harbor cannot tell. Give the id of the credit, the credit note or the debt that was written off.
-         *     A credit for billed days counts when those days are corrected, so nobody gets the money twice.
+         *     A credit for billed days counts when those days are corrected, so nobody gets the money twice. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sayWhatCreditWasFor"];
@@ -649,7 +649,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Charge what is due now, on the usual way to pay.
+         * Charge what is due now, on the usual way to pay. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["chargeDebt"];
@@ -787,7 +787,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sell or give a gift card. Its code is shown once.
+         * Sell or give a gift card. Its code is shown once. Only a person can give one as a present.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sellGiftCard"];
@@ -874,7 +874,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen. */
+        /** Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen. Only a person can. */
         post: operations["changePaymentMethod"];
         delete?: never;
         options?: never;
@@ -1397,7 +1397,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once.
+         * Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["billBookingFee"];
@@ -1468,7 +1468,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill.
+         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["waiveBookingFee"];
@@ -1611,7 +1611,7 @@ export interface paths {
         get: operations["readBillingSettings"];
         put?: never;
         /**
-         * Add or replace one part of a club's billing settings. Only a person can change the payment provider and the debt steps.
+         * Add or replace one part of a club's billing settings. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["setBillingPart"];
@@ -1932,7 +1932,7 @@ export interface paths {
         /** List companies. */
         get: operations["listCompanies"];
         put?: never;
-        /** Add a company. */
+        /** Add a company. Only a person can. */
         post: operations["addCompany"];
         delete?: never;
         options?: never;
@@ -1988,7 +1988,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change a company's name or who to talk to there. */
+        /** Change a company's name or who to talk to there. Only a person can. */
         patch: operations["changeCompany"];
         trace?: never;
     };
@@ -2038,7 +2038,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Put people on a company's list. Those with an email Harbor knows are matched to their record. */
+        /** Put people on a company's list. Those with an email Harbor knows are matched to their record. Only a person can. */
         post: operations["addEmployees"];
         delete?: never;
         options?: never;
@@ -2062,7 +2062,7 @@ export interface paths {
         /**
          * Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:
          *     for another one, end this and add a new one. Memberships under it lose the company's part on the
-         *     day after a new, sooner last day. A later last day, or more memberships of family, takes a person who just signed in.
+         *     day after a new, sooner last day. A later last day, or more memberships of family, takes a sign in from the last ten minutes. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         patch: operations["changeAgreement"];
@@ -2079,7 +2079,7 @@ export interface paths {
         put?: never;
         /**
          * Take someone off a company's list. The company stops paying its part tomorrow, for them and for
-         *     family who only qualified through them.
+         *     family who only qualified through them. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["removeEmployee"];
@@ -2600,7 +2600,7 @@ export interface paths {
         /** The drawers: those open now, then the last ones counted. Without the right to read billing only those you opened. */
         get: operations["listDrawers"];
         put?: never;
-        /** Open the cash drawer at a desk. */
+        /** Open the cash drawer at a desk. Only a person can do this. */
         post: operations["openDrawer"];
         delete?: never;
         options?: never;
@@ -2619,7 +2619,7 @@ export interface paths {
         put?: never;
         /**
          * Count the drawer and close it. A difference is posted to the ledger with its note, and what it should be is said only after that.
-         *     Whoever opened it counts it, or somebody who may read the billing of the club.
+         *     Whoever opened it counts it, or somebody who may read the billing of the club. Only a person can do this.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["countDrawer"];
@@ -2639,7 +2639,7 @@ export interface paths {
         /** Who came in, newest first. */
         get: operations["listEntries"];
         put?: never;
-        /** Let someone in without a card, let someone in though Harbor says no, or turn someone away. */
+        /** Let someone in without a card, let someone in though Harbor says no, or turn someone away. Only a person can do this. */
         post: operations["recordEntry"];
         delete?: never;
         options?: never;
@@ -2690,7 +2690,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take back an entry written at the desk by mistake, within ten minutes. It stays in the log, marked, and counts no longer. */
+        /** Take back an entry written at the desk by mistake, within ten minutes. It stays in the log, marked, and counts no longer. Only a person can do this. */
         post: operations["undoEntry"];
         delete?: never;
         options?: never;
@@ -2742,7 +2742,7 @@ export interface paths {
         /** The guests expected at a club today, and those who came. */
         get: operations["listGuests"];
         put?: never;
-        /** Make a guest pass. */
+        /** Make a guest pass. One with a reason, beyond what a member has left, takes a person. */
         post: operations["addGuest"];
         delete?: never;
         options?: never;
@@ -2827,7 +2827,7 @@ export interface paths {
         };
         /** The ways to pay, and which of them a club takes. */
         get: operations["listPayMethods"];
-        /** Choose the ways to pay a club takes at its desks. */
+        /** Choose the ways to pay a club takes at its desks. Only a person can do this. */
         put: operations["choosePayMethods"];
         post?: never;
         delete?: never;
@@ -2846,7 +2846,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take money toward what someone owes. Never more than they owe.
+         * Take money toward what someone owes. Never more than they owe. Only a person can do this.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["takeDeskPayment"];
@@ -2921,7 +2921,7 @@ export interface paths {
         get: operations["listSales"];
         put?: never;
         /**
-         * Sell what is in the cart. Only a person can put it on an account.
+         * Sell what is in the cart. Only a person can do this.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sell"];
@@ -2941,7 +2941,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * How a sale ended whose answer was lost, asked with its `Idempotency-Key`. Asking makes no sale and takes no money.
+         * How a sale ended whose answer was lost, asked with its `Idempotency-Key`. Asking makes no sale and takes no money. Only a person can do this, and only the one who sent it.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["askAboutSale"];
@@ -3031,7 +3031,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. */
+        /** Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. Only a person can do this. */
         post: operations["scan"];
         delete?: never;
         options?: never;
@@ -3102,7 +3102,7 @@ export interface paths {
         get: operations["listKeepRules"];
         /**
          * Change how long one kind is kept. Send back the version you read. A file that is stored already stays locked as
-         *     long as it was promised then, also when you choose fewer years.
+         *     long as it was promised then, also when you choose fewer years. Only a person can do this.
          */
         put: operations["changeKeepRule"];
         post?: never;
@@ -3314,7 +3314,8 @@ export interface paths {
         put?: never;
         /**
          * Write down papers that were signed in the system before. They count from the day they were signed, are marked as
-         *     signed there, and hold no text, since Harbor never saw it.
+         *     signed there, and hold no text, since Harbor never saw it. Each says who or which key brought it in. A key writes
+         *     none down for a text the person signed in Harbor.
          */
         post: operations["recordSignedBefore"];
         delete?: never;
@@ -3862,7 +3863,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Say that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again. */
+        /** Say that Harbor charges for new memberships, that one is the same as another under a new number, or that a change of one it charges is right. Then the files are checked again. */
         post: operations["settleArrivals"];
         delete?: never;
         options?: never;
@@ -3896,7 +3897,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Load what was checked. Read the import again until it is `done`. */
+        /** Load what was checked. Read the import again until it is `done`. A key cannot load what changes what somebody pays at a club that Harbor charges, and never sends `overwrite`. */
         post: operations["loadImport"];
         delete?: never;
         options?: never;
@@ -4228,7 +4229,7 @@ export interface paths {
         get: operations["findInvoices"];
         put?: never;
         /**
-         * Bill somebody for something that is not a membership.
+         * Bill somebody for something that is not a membership. A key can bill only an account that Harbor does not charge by itself.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["createInvoice"];
@@ -4299,7 +4300,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended.
+         * Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["creditInvoice"];
@@ -4319,7 +4320,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Let what is left on an invoice be paid in parts. Each part is charged on its day.
+         * Let what is left on an invoice be paid in parts. Each part is charged on its day. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["payInInstallments"];
@@ -4341,6 +4342,23 @@ export interface paths {
         put?: never;
         /** Make a key. It is in this answer and nowhere else. */
         post: operations["makeKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/keys/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a key can be given. What is missing here is only for people. */
+        get: operations["listKeyPermissions"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4847,7 +4865,7 @@ export interface paths {
         get: operations["previewUndo"];
         put?: never;
         /**
-         * Undo a change that has not taken effect yet, one made today, or a price or extra that is on no bill yet. Needs `If-Match` with the membership's version. Only a person can change who pays.
+         * Undo a change that has not taken effect yet, one made today, or a price or extra that is on no bill yet. Needs `If-Match` with the membership's version. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["undoMembershipChange"];
@@ -4884,7 +4902,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sell a membership. A price other than the plan's own needs `memberships.write` as well. A key can name somebody else as the payer only when they pay for a membership of the holder already.
+         * Sell a membership. A price other than the plan's own needs `memberships.write` as well. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["joinMembership"];
@@ -4938,7 +4956,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`, which no key has. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
+         * Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`. Needs `If-Match` with the version its preview gave. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["changeMembership"];
@@ -4992,7 +5010,7 @@ export interface paths {
         /** The ways messages can go out. */
         get: operations["listMessageAdapters"];
         put?: never;
-        /** Add a way out for messages. */
+        /** Add a way out for messages. Only a person can do this. */
         post: operations["addMessageAdapter"];
         delete?: never;
         options?: never;
@@ -5008,7 +5026,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Switch a way out on or off. What waits for one that is off goes out when it is on again. */
+        /** Switch a way out on or off. What waits for one that is off goes out when it is on again. Only a person can do this. */
         put: operations["changeMessageAdapter"];
         post?: never;
         delete?: never;
@@ -5027,7 +5045,7 @@ export interface paths {
         /** What the domain of a sender said about SPF, DKIM and DMARC when it was last read. */
         get: operations["readSenderCheck"];
         put?: never;
-        /** Look the records up again. The answer is there some seconds later. */
+        /** Look the records up again. The answer is there some seconds later. Only a person can do this. */
         post: operations["checkSender"];
         delete?: never;
         options?: never;
@@ -5300,7 +5318,7 @@ export interface paths {
         };
         /** Where the buttons in messages lead, for every club. */
         get: operations["readMessageSetup"];
-        /** Change where the buttons in messages lead. Send back the version you read. */
+        /** Change where the buttons in messages lead. Send back the version you read. Only a person can do this. */
         put: operations["changeMessageSetup"];
         post?: never;
         delete?: never;
@@ -6321,8 +6339,8 @@ export interface paths {
         get: operations["findPayments"];
         put?: never;
         /**
-         * Take a payment. One on file is charged, and the answer says how that went. On a hosted
-         *     install the answer can take a few seconds: read the payment again while it is `sent`.
+         * Take a payment. One on file is charged, which only a person can do, and the answer says how that went. A key can write down
+         *     what was paid by cash, check or wire. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["takePayment"];
@@ -6452,7 +6470,7 @@ export interface paths {
         put?: never;
         /**
          * Clears the mark on a payment that somebody has looked at. Not while money that came twice is neither given back nor used:
-         *     that is given back, or kept as credit with a reason.
+         *     that is given back, or kept as credit with a reason. Only a person can.
          */
         post: operations["markPaymentLookedAt"];
         delete?: never;
@@ -6488,7 +6506,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Give back a payment or part of it, the way it was paid.
+         * Give back a payment or part of it, the way it was paid. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["refundPayment"];
@@ -6610,7 +6628,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Say whether somebody without a birth date is an adult. A birth date written down later counts for more. */
+        /** Say whether somebody without a birth date is an adult. A birth date written down later counts for more. Only a person can do this. */
         put: operations["sayAdult"];
         post?: never;
         delete?: never;
@@ -6680,7 +6698,7 @@ export interface paths {
         /** The cards a person carries, newest first. */
         get: operations["listCards"];
         put?: never;
-        /** Give a person a card. */
+        /** Give a person a card. Only a person can do this. */
         post: operations["addCard"];
         delete?: never;
         options?: never;
@@ -6697,7 +6715,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch a card off, so it opens nothing. */
+        /** Switch a card off, so it opens nothing. Only a person can do this. */
         post: operations["endCard"];
         delete?: never;
         options?: never;
@@ -6747,7 +6765,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The code a member shows at the door. It changes every short while, so ask again before it ends. */
+        /** The code a member shows at the door. It changes every short while, so ask again before it ends. Only a person can do this. */
         get: operations["readEntryCode"];
         put?: never;
         post?: never;
@@ -6873,7 +6891,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make two records one. Everything of the other record moves to this one, and its id goes on working.
+         * Make two records one. Everything of the other record moves to this one, also what it owes, and its id goes on working. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["mergePeople"];
@@ -7089,7 +7107,7 @@ export interface paths {
         /** List price increases. */
         get: operations["listPriceIncreases"];
         put?: never;
-        /** Count and look at a new price for everyone on a plan. Nothing changes until it is committed. */
+        /** Count and look at a new price for everyone on a plan. Nothing changes until it is committed. Only a person can. */
         post: operations["draftPriceIncrease"];
         delete?: never;
         options?: never;
@@ -7158,7 +7176,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Schedule a drafted increase for everyone in it.
+         * Schedule a drafted increase for everyone in it. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["commitPriceIncrease"];
@@ -7178,7 +7196,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Drop a drafted increase. Nothing changes for anyone.
+         * Drop a drafted increase. Nothing changes for anyone. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["dropPriceIncrease"];
@@ -7199,7 +7217,7 @@ export interface paths {
         get: operations["listPriceIncreaseMembers"];
         put?: never;
         /**
-         * Leave one member out of a drafted increase, or put them back.
+         * Leave one member out of a drafted increase, or put them back. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["leaveOutOfPriceIncrease"];
@@ -7611,7 +7629,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Write down how staff know that somebody may sign for a child. */
+        /** Write down how staff know that somebody may sign for a child. Only a person can do this. */
         put: operations["noteRightProof"];
         post?: never;
         delete?: never;
@@ -7835,7 +7853,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Say whether a role needs the company directory. Someone who came in another way keeps their other roles. */
+        /** Say whether a role needs the company directory. Someone who came in another way keeps their other roles. Only a person can. */
         put: operations["changeRoleDirectory"];
         post?: never;
         delete?: never;
@@ -8308,7 +8326,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark what happened with the emergency account as read, up to this one. Other administrators still see it. */
+        /** Mark what happened with the emergency account as read, up to this one. Other administrators still see it. Only a person can. */
         post: operations["readEmergencyNotices"];
         delete?: never;
         options?: never;
@@ -8395,7 +8413,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once. */
+        /** Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once. Only a person can. */
         post: operations["inviteToDirectory"];
         delete?: never;
         options?: never;
@@ -8444,9 +8462,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Who has to sign in with the company directory, and who can still come in when it does not work. */
+        /** Who has to sign in with the company directory, and who can still come in when it does not work. Only a person can read it. */
         get: operations["readSignInRule"];
-        /** Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago. */
+        /** Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago. Only a person can. */
         put: operations["saveSignInRule"];
         post?: never;
         delete?: never;
@@ -8689,7 +8707,7 @@ export interface paths {
         /** What a club sells and how many it has. */
         get: operations["listStock"];
         put?: never;
-        /** Add an item to a club's shelf. */
+        /** Add an item to a club's shelf. Only a person can do this. */
         post: operations["addItem"];
         delete?: never;
         options?: never;
@@ -8739,7 +8757,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Change an item and its price at a club. Send `If-Match` with the version you read. */
+        /** Change an item and its price at a club. Send `If-Match` with the version you read. Only a person can do this. */
         put: operations["changeItem"];
         post?: never;
         delete?: never;
@@ -8775,7 +8793,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop selling an item everywhere. Its history stays. */
+        /** Stop selling an item everywhere. Its history stays. Only a person can do this. */
         post: operations["retireItem"];
         delete?: never;
         options?: never;
@@ -8793,7 +8811,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Take an exception back, so that it stops the switch again. */
+        /** Take an exception back, so that it stops the switch again. Only a person can. */
         delete: operations["withdrawSwitchException"];
         options?: never;
         head?: never;
@@ -8881,7 +8899,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later.
+         * Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["payAtTerminal"];
@@ -9435,7 +9453,7 @@ export interface components {
             id: string;
             name: string;
         };
-        /** @description A new membership at a club that Harbor charges. */
+        /** @description A membership that waits at a club that Harbor charges: a new one, or one whose price or terms the files change. */
         Arrival: {
             /**
              * Format: int64
@@ -9449,7 +9467,15 @@ export interface components {
             billed_through?: string | null;
             /** @description `monthly`, `yearly` or `once`. */
             cadence: string;
+            /** @description What is no longer as it was when somebody answered. An answer holds only for what it was given for. */
+            changed?: components["schemas"]["ArrivalChange"][];
             currency: string;
+            /** @description What the files change of one that Harbor charges already, as it is in Harbor and as the files have it. Empty for a new one. */
+            differs?: components["schemas"]["ArrivalChange"][];
+            /** Format: date */
+            ends_on?: string | null;
+            /** @description Prices for a time, or from a day on, that come with it. */
+            later_prices?: components["schemas"]["LaterPrice"][];
             /**
              * Format: uuid
              * @description The other one, when it is in Harbor already.
@@ -9457,6 +9483,7 @@ export interface components {
             membership_id?: string | null;
             /** @description Its number in the files. */
             number: string;
+            numbers?: components["schemas"]["ArrivalNumbers"];
             /**
              * @description The number of one that covers the same person on the same plan and the same days, which may be this one.
              *     Its id in Harbor when it has no number there.
@@ -9464,20 +9491,46 @@ export interface components {
             other?: string | null;
             /** Format: date */
             other_starts_on?: string | null;
+            /** @description Who pays. */
+            payer?: string;
             person: string;
             plan: string;
             /** Format: date */
             starts_on: string;
+            was?: components["schemas"]["ArrivalPrice"] | null;
+        };
+        ArrivalChange: {
+            before: string;
+            now: string;
+            /** @description `price`, `cadence`, `later_prices`, `plan`, `payer`, `people`, `club`, `starts_on`, `ends_on` or `billed_through`. */
+            what: string;
         };
         ArrivalChoice: {
             number: string;
             /** @description The other number, when one was named. */
             other?: string | null;
-            /** @description False when Harbor may charge for it. True when both are one membership. The old number then takes the new one, and the later last billed day stays. */
+            /** @description False when Harbor may charge for it, or for a change when Harbor may charge what the files say. True when both are one membership. The old number then takes the new one, and the later last billed day stays. */
             same: boolean;
         };
         ArrivalChoices: {
             choices: components["schemas"]["ArrivalChoice"][];
+            /** @description The `files_sum` of the import you looked at. When it is sent, answers for other files are refused. */
+            files_sum?: string | null;
+        };
+        /** @description Whom and what it is about, by the numbers of the files. */
+        ArrivalNumbers: {
+            club: string;
+            payer: string;
+            /** @description Everybody it covers. */
+            people: string[];
+            plan: string;
+        };
+        ArrivalPrice: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description `monthly`, `yearly` or `once`. */
+            cadence: string;
+            currency: string;
         };
         Arrived: {
             /** @description False while the directory has not answered. Send the same request again. */
@@ -9642,7 +9695,7 @@ export interface components {
             ends_at: string;
             /** Format: uuid */
             id: string;
-            /** @description Shown to the instructor and to those who may change the schedule. Empty for everybody else. */
+            /** @description Shown to the instructor and to those who may change the schedule. Empty for everybody else, and for a key. */
             reason?: string | null;
             /** Format: date-time */
             starts_at: string;
@@ -10080,7 +10133,7 @@ export interface components {
             times: number;
         };
         CancelBooking: {
-            /** @description Why staff let a late cancel go without its cost. */
+            /** @description Why staff let a late cancel go without its cost. Only a person can. */
             waive?: string | null;
         };
         CancelEnrolment: {
@@ -11466,6 +11519,8 @@ export interface components {
              * @description Loaded before and not in this file. Nothing is done about them.
              */
             missing: number;
+            /** @description Clubs Harbor charges where these rows change what somebody pays. A program cannot load them. */
+            needs_person?: string[];
             /** Format: int64 */
             refused: number;
             /**
@@ -11477,7 +11532,10 @@ export interface components {
             same: number;
             /** Format: int64 */
             updated: number;
-            /** @description New memberships that Harbor would charge for. They stay out until a person says so. */
+            /**
+             * @description New memberships that Harbor would charge for, and changes of those it charges already. They wait until a person says yes.
+             *     One can stand in more than one file, and one answer counts for all of them.
+             */
             waiting?: components["schemas"]["Arrival"][];
         };
         Cover: {
@@ -11991,8 +12049,10 @@ export interface components {
             link_by?: string | null;
             /** @description Where the code went that they typed in, when the club asks for one. */
             proven_by?: string | null;
-            /** @description Who wrote a paper from before down. */
+            /** @description Who wrote a paper from before down, or the name of the key that brought it in. */
             recorded_by?: string | null;
+            /** @description `staff` or `key`. */
+            recorded_through?: string | null;
             /** @description Where Harbor sent it. */
             sent_to?: string | null;
             /** @description `self`, `guardian` or `payer`. */
@@ -13148,6 +13208,8 @@ export interface components {
             role: string;
         };
         Import: {
+            /** @description The person who loaded what a program sent. */
+            allowed_by?: string | null;
             /** @description Clubs of this source where Harbor charges nobody, because the system before still does until somebody switches. */
             charged_there: string[];
             chosen?: components["schemas"]["Chosen"] | null;
@@ -13155,9 +13217,11 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             failure?: string | null;
+            /** @description Stands for exactly these files, as they were checked. Send it with the load. */
+            files_sum?: string | null;
             /** Format: date-time */
             finished_at?: string | null;
-            /** @description Why this delivery waits for a person. Nothing of it was loaded. */
+            /** @description Why this waits for a person. Nothing of it was loaded. */
             held_why: string[];
             /** Format: uuid */
             id: string;
@@ -13166,6 +13230,8 @@ export interface components {
             /** @description The files were in another system's shape, so there is a mapping to look at. */
             mapped: boolean;
             name: string;
+            /** @description Clubs Harbor charges where this changes what somebody pays. Only a person can load it. */
+            needs_person: string[];
             overwrite: boolean;
             preview?: components["schemas"]["Counts"][] | null;
             reconcile?: components["schemas"]["Reconcile"] | null;
@@ -13173,6 +13239,8 @@ export interface components {
             rows_done: number;
             /** Format: int32 */
             rows_total: number;
+            /** @description An API key or a regular delivery sent it, and no person. */
+            sent_by_program: boolean;
             /** @description The old system, from harbor.json. */
             source?: string | null;
             started_by: string;
@@ -13492,7 +13560,7 @@ export interface components {
         ItemPage: {
             /**
              * Format: int64
-             * @description What is charged of it after credit. Empty as in the run.
+             * @description What cards and bank accounts are charged of it after credit. Empty as in the run.
              */
             charged_minor?: number | null;
             /** Format: int64 */
@@ -13622,6 +13690,13 @@ export interface components {
              */
             years: number;
         };
+        KeyPermission: {
+            name: string;
+            /** @description A key with it needs a last day, at most one year ahead. */
+            needs_last_day: boolean;
+            /** @description Give it only to a program that needs it. */
+            sensitive: boolean;
+        };
         /**
          * @description What an amount that is asked about is for.
          * @enum {string}
@@ -13708,6 +13783,14 @@ export interface components {
             month: string;
             /** @description No run goes back that far any more. */
             too_far: boolean;
+        };
+        LaterPrice: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: date */
+            starts_on: string;
         };
         LeaveOut: {
             /** @description False puts them back in. */
@@ -14174,12 +14257,14 @@ export interface components {
         };
         LoadChoice: {
             chosen?: components["schemas"]["Chosen"] | null;
+            /** @description The `files_sum` of the import you looked at. Needed when a program sent the files and they change what members pay. */
+            files_sum?: string | null;
             /**
              * Format: uuid
              * @description The move for which this is the last import before the switch.
              */
             last_for?: string | null;
-            /** @description Replace records that were changed in Harbor since they were loaded. */
+            /** @description Replace records that were changed in Harbor since they were loaded. Never taken from a key. */
             overwrite?: boolean;
         };
         /** @description Something of the club they still have. */
@@ -15557,11 +15642,12 @@ export interface components {
             clubs?: string[] | null;
             /**
              * Format: date-time
-             * @description Left out for a key that does not expire.
+             * @description Left out for a key that does not expire. A key that can change something or see something sensitive needs it, at most one year ahead.
              */
             expires_at?: string | null;
             /** @description What it is for. */
             name: string;
+            /** @description Not `memberships.sell`, `memberships.write`, `memberships.except`, `billing.refund`, `schedule.own` or `schedule.away`, which are for people. */
             permissions: string[];
         };
         NewLetterRule: {
@@ -19217,7 +19303,7 @@ export interface components {
             changes: components["schemas"]["BillChange"][];
             /**
              * Format: int64
-             * @description What is left of `total_minor` after the credit, collected as `how` says.
+             * @description What is left of `total_minor` after the credit, when `how` is a card or a bank account. 0 for everybody else.
              */
             charged_minor?: number | null;
             /** Format: date-time */
@@ -19307,7 +19393,8 @@ export interface components {
             by_itself: boolean;
             /**
              * Format: int64
-             * @description What is left of `total_minor` after the credit. This is what payers are charged, or asked for on an invoice.
+             * @description What cards and bank accounts are charged after the credit. Whoever is sent an invoice or has no way to pay is not in it, and is
+             *     counted apart in `by_how`.
              */
             charged_minor?: number | null;
             club: string;
@@ -19348,8 +19435,8 @@ export interface components {
             /**
              * Format: int64
              * @description What is worked out and not billed in this run, with tax, and for how many payers. `total_minor` does not have it. Somebody set them
-             *     aside, or nothing is owed any more. Before the hour it is what Harbor sets aside until somebody answers. A person who starts the
-             *     run bills them as well.
+             *     aside, or nothing is owed any more. Before the start it is whoever waits for an answer
+             *     about an amount far above the usual. Neither starting nor approving the run is an answer.
              */
             not_billed_minor: number;
             /** Format: int64 */
@@ -21321,7 +21408,7 @@ export interface components {
              */
             amount_minor?: number | null;
             code: string;
-            /** @description Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`. */
+            /** @description Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. */
             even_if_open?: boolean;
             /** @description Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in. */
             open_reason?: string | null;
@@ -35549,6 +35636,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readMapping: {
@@ -37204,6 +37300,44 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listKeyPermissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyPermission"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

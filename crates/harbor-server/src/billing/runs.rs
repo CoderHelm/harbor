@@ -39,7 +39,7 @@ use crate::app::{App, Job};
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::{fixed, not_long};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 const CHANGED: &str = "This changed after the preview, so it was not billed.";
 
@@ -638,7 +638,8 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
             ("owes", bills && p.owes),
             ("gap", d.gap),
             ("nobody", d.nobody),
-            ("free", d.free),
+            ("free", d.free && priced.total() == 0),
+            ("part_free", d.free && priced.total() != 0),
             ("below_zero", priced.net < 0),
             ("not_corrected", d.memberships.iter().any(|m| unclear.contains(m))),
             ("raised", !too_high.is_empty()),
@@ -1566,12 +1567,13 @@ pub struct RunRow {
     /// How much of it is paid from account credit, or from what was paid ahead. Empty in a run that is only compared, and in one that
     /// was made before this was written down.
     pub credit_used_minor: Option<i64>,
-    /// What is left of `total_minor` after the credit. This is what payers are charged, or asked for on an invoice.
+    /// What cards and bank accounts are charged after the credit. Whoever is sent an invoice or has no way to pay is not in it, and is
+    /// counted apart in `by_how`.
     pub charged_minor: Option<i64>,
     pub payers: i64,
     /// What is worked out and not billed in this run, with tax, and for how many payers. `total_minor` does not have it. Somebody set them
-    /// aside, or nothing is owed any more. Before the hour it is what Harbor sets aside until somebody answers. A person who starts the
-    /// run bills them as well.
+    /// aside, or nothing is owed any more. Before the start it is whoever waits for an answer
+    /// about an amount far above the usual. Neither starting nor approving the run is an answer.
     pub not_billed_minor: i64,
     pub not_billed_payers: i64,
     /// Somebody else has to approve it before it can start.
@@ -1603,8 +1605,9 @@ pub struct RunRow {
     pub version: i32,
 }
 
-/// The groups of run `r` that Harbor sets aside when it starts it, because an amount is far above the usual and nobody confirmed it.
-const WAIT: &str = "LEFT JOIN LATERAL (SELECT array_agg(DISTINCT f.group_no) AS groups FROM billing.run_item f WHERE f.run_id = r.id AND r.state = 'ready' AND r.by_itself AND NOT r.needs_approval AND r.approved_by IS NULL
+/// The groups of run `r` that are set aside when it starts, because an amount is far above the usual and nobody confirmed it.
+const WAIT: &str =
+    "LEFT JOIN LATERAL (SELECT array_agg(DISTINCT f.group_no) AS groups FROM billing.run_item f WHERE f.run_id = r.id AND r.state = 'ready' AND r.kind = 'bill'
     AND f.group_no > 0 AND f.odd && '{large,raised}' AND f.confirmed_at IS NULL) wait ON true";
 
 /// Whether item `i` is not billed in its run.
@@ -1615,10 +1618,11 @@ static ROWS: LazyLock<String> = LazyLock::new(|| {
         "SELECT r.id, r.club_id, c.name AS club, r.kind, r.period_start, r.period_end, r.state,
       CASE WHEN r.refused AND EXISTS (SELECT 1 FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE i.run_id = r.id AND p.state IN ('paid', 'pending', 'unknown'))
         THEN 'The payment provider does not accept this club''s key any more. Nobody else was charged.' ELSE r.failure END AS failure, c.currency::text AS currency,
-    coalesce(t.total, 0)::bigint AS total_minor, t.used::bigint AS credit_used_minor, (coalesce(t.total, 0) - t.used)::bigint AS charged_minor, coalesce(t.payers, 0) AS payers, coalesce(t.apart, 0)::bigint AS not_billed_minor, coalesce(t.apart_payers, 0) AS not_billed_payers, r.needs_approval, r.approved_by ->> 'name' AS approved_by, w.who ->> 'name' AS worked_out_by, (w.who ->> 'id')::uuid AS worked_out_by_id, r.started_by ->> 'name' AS started_by, r.started_by -> 'decided_by' ->> 'name' AS decided_by, r.first_only, r.by_itself, r.due_at, r.rest_of, r.stopped, r.far_below, r.left_over, r.previewed_at, r.started_at, r.finished_at, r.created_at, r.version
+    coalesce(t.total, 0)::bigint AS total_minor, t.used::bigint AS credit_used_minor, t.charged::bigint AS charged_minor, coalesce(t.payers, 0) AS payers, coalesce(t.apart, 0)::bigint AS not_billed_minor, coalesce(t.apart_payers, 0) AS not_billed_payers, r.needs_approval, r.approved_by ->> 'name' AS approved_by, w.who ->> 'name' AS worked_out_by, (w.who ->> 'id')::uuid AS worked_out_by_id, r.started_by ->> 'name' AS started_by, r.started_by -> 'decided_by' ->> 'name' AS decided_by, r.first_only, r.by_itself, r.due_at, r.rest_of, r.stopped, r.far_below, r.left_over, r.previewed_at, r.started_at, r.finished_at, r.created_at, r.version
   FROM billing.run r JOIN platform.club c ON c.id = r.club_id
   {WAIT}
   LEFT JOIN LATERAL (SELECT sum(i.total_minor) FILTER (WHERE NOT x.apart) AS total, CASE WHEN count(i.credit_used_minor) > 0 THEN coalesce(sum(i.credit_used_minor) FILTER (WHERE NOT x.apart), 0) END AS used,
+      CASE WHEN count(i.credit_used_minor) > 0 THEN coalesce(sum(i.total_minor - coalesce(i.credit_used_minor, 0)) FILTER (WHERE i.how IN ('card', 'bank') AND NOT x.apart), 0) END AS charged,
       count(*) FILTER (WHERE i.total_minor > 0 AND NOT x.apart) AS payers, sum(i.total_minor) FILTER (WHERE x.apart) AS apart, count(*) FILTER (WHERE i.total_minor > 0 AND x.apart) AS apart_payers
     FROM billing.run_item i, LATERAL (SELECT {APART} AS apart) x WHERE i.run_id = r.id) t ON true
   CROSS JOIN LATERAL (SELECT CASE WHEN r.created_by ->> 'kind' = 'key' THEN r.created_by -> 'made_by' ELSE r.created_by END AS who) w"
@@ -1712,8 +1716,6 @@ pub async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingRu
     let mut take = || next.next().unwrap_or_default();
     let refused = sqlx::query_scalar("SELECT refused AND state = 'paused' FROM billing.run WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
     let cannot_charge = if row.kind == "bill" && ["ready", "paused"].contains(&row.state.as_str()) { refusals::no_way(app, &mut *db, id).await? } else { None };
-    // Some may have been charged before it paused.
-    let cannot_charge = cannot_charge.map(|why| if row.state == "paused" { why.trim_end_matches(" Nobody was charged.").to_owned() } else { why });
     Ok(BillingRun {
         row,
         net_minor,
@@ -1860,7 +1862,11 @@ pub(super) async fn goes_to(tx: &mut PgConnection, id: Uuid, to: &str, done: &st
 /// Work out a month without billing anyone. A preview nobody started is dropped for the new one.
 #[utoipa::path(post, path = "/v1/billing/runs", operation_id = "previewBillingRun", tag = "Billing", request_body = NewRun,
     responses((status = 202, body = BillingRun), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewRun>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewRun>) -> Result<Answer> {
+    for permission in caller.bills_a_club() {
+        caller.need_any(&[permission])?;
+    }
+    let Json(body) = body?;
     for permission in caller.bills_a_club() {
         caller.need_at(permission, body.club_id)?;
     }
@@ -1931,7 +1937,7 @@ pub struct RunItem {
     /// How much of the bill is paid from account credit, or from what was paid ahead. Before the run it is what Harbor expects, and it is
     /// worked out again when they are billed. Empty as in the run.
     pub credit_used_minor: Option<i64>,
-    /// What is left of `total_minor` after the credit, collected as `how` says.
+    /// What is left of `total_minor` after the credit, when `how` is a card or a bank account. 0 for everybody else.
     pub charged_minor: Option<i64>,
     /// Credit of theirs that waits for a decision, so it pays nothing here.
     pub waits_minor: i64,
@@ -1986,7 +1992,7 @@ pub struct ItemPage {
     pub items: Vec<RunItem>,
     pub count: i64,
     pub total_minor: i64,
-    /// What is charged of it after credit. Empty as in the run.
+    /// What cards and bank accounts are charged of it after credit. Empty as in the run.
     pub charged_minor: Option<i64>,
 }
 
@@ -2004,7 +2010,7 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
          AND ($8::uuid IS NULL OR i.raised @> jsonb_build_array(jsonb_build_object('about_id', $8)))"
     );
     let page = format!(
-        "SELECT i.id, i.account_id, a.person_id, {PAYER} AS payer, i.state, i.net_minor, i.tax_minor, i.total_minor, i.credit_minor, i.credit_used_minor, i.total_minor - i.credit_used_minor AS charged_minor, i.waits_minor, i.previous_minor, i.currency::text AS currency, i.how,
+        "SELECT i.id, i.account_id, a.person_id, {PAYER} AS payer, i.state, i.net_minor, i.tax_minor, i.total_minor, i.credit_minor, i.credit_used_minor, CASE WHEN i.how IN ('card', 'bank') THEN i.total_minor - i.credit_used_minor WHEN i.credit_used_minor IS NOT NULL THEN 0 END AS charged_minor, i.waits_minor, i.previous_minor, i.currency::text AS currency, i.how,
            (SELECT label FROM billing.payment_method WHERE id = i.method_id) AS method, i.lines, i.changes, i.odd, i.raised, i.confirmed_by ->> 'name' AS confirmed_by, i.confirmed_at, i.invoice_id,
            (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = i.invoice_id) AS invoice, i.credit_note_id, (SELECT id FROM billing.payment WHERE run_item_id = i.id) AS payment_id, i.note
          {filter} ORDER BY i.total_minor DESC, payer, i.id LIMIT $9 OFFSET $10"
@@ -2022,7 +2028,9 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .bind(q.offset.unwrap_or(0).max(0))
         .fetch_all(&app.pool)
         .await?;
-    let sums = format!("SELECT count(*), coalesce(sum(i.total_minor), 0)::bigint, (sum(i.total_minor) - sum(i.credit_used_minor))::bigint {filter}");
+    let sums = format!(
+        "SELECT count(*), coalesce(sum(i.total_minor), 0)::bigint, (CASE WHEN count(i.credit_used_minor) > 0 THEN coalesce(sum(i.total_minor - i.credit_used_minor) FILTER (WHERE i.how IN ('card', 'bank')), 0) END)::bigint {filter}"
+    );
     let (count, total_minor, charged_minor) = sqlx::query_as(fixed(sums))
         .bind(id)
         .bind(&q.state)
@@ -2052,10 +2060,11 @@ pub struct RunAction {
 /// Approve, start, pause, resume or drop a run. Needs `If-Match`, so nobody starts a run they have not seen.
 #[utoipa::path(post, path = "/v1/billing/runs/{id}", operation_id = "changeBillingRun", tag = "Billing", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = RunAction,
     responses((status = 200, body = BillingRun), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RunAction>) -> Result<Answer> {
+pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<RunAction>) -> Result<Answer> {
     for permission in caller.bills_a_club() {
         caller.need_any(&[permission])?;
     }
+    let Json(body) = body?;
     if ["approve", "start", "resume"].contains(&body.action.as_str()) {
         caller.proved_person()?;
     }
@@ -2119,11 +2128,14 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     {
         return Err(Error::conflict(why));
     }
+    if done == "billing_run.started" && by_itself::set_aside(tx, id).await? {
+        return Err(Error::conflict("Everybody in this run waits for an answer about their amount. Answer first, and then start it."));
+    }
     if few {
         let marked = sqlx::query(
             "UPDATE billing.run_item SET first = true WHERE run_id = $1 AND group_no IN (
                SELECT group_no FROM (SELECT group_no, bool_or(account_id = ANY($3)) AS chosen, sum(count(*) FILTER (WHERE total_minor > 0)) OVER (ORDER BY group_no) - count(*) FILTER (WHERE total_minor > 0) AS before,
-                 bool_or(total_minor > 0) AS bills FROM billing.run_item WHERE run_id = $1 GROUP BY group_no) g WHERE chosen OR (bills AND before < $2))",
+                 bool_or(total_minor > 0) AS bills FROM billing.run_item WHERE run_id = $1 AND state = 'new' GROUP BY group_no) g WHERE chosen OR (bills AND before < $2))",
         )
         .bind(id)
         .bind(body.first.unwrap_or(0))
@@ -2132,7 +2144,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         .await?
         .rows_affected();
         if marked == 0 {
-            return Err(Error::invalid("first", "None of these payers are in this run."));
+            return Err(Error::invalid("first", "None of these payers can be billed in this run now."));
         }
         sqlx::query("UPDATE billing.run SET first_only = true WHERE id = $1").bind(id).execute(&mut **tx).await?;
     }

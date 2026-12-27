@@ -114,11 +114,6 @@ impl Tale<'_> {
             decide(&mut tx, &club, n).await?;
         }
         for (n, id) in self.billed() {
-            sqlx::query("UPDATE platform.run_by r SET runner = 'here', since = platform.moment($2::date::timestamp, c.zone_moments, c.zone_offsets), charge_from = platform.moment($2::date::timestamp, c.zone_moments, c.zone_offsets), version = r.version + 1 FROM platform.club c WHERE c.id = $1 AND r.club_id = c.id AND r.area = 'payments'")
-                .bind(id)
-                .bind(from)
-                .execute(&mut *tx)
-                .await?;
             // As if the old system had stopped the day before, and most people had paid it for the first months already.
             // Making the demo would take twice as long if everybody was billed in all of them. What is paid for a year is paid.
             sqlx::query(fixed(format!(
@@ -131,6 +126,11 @@ impl Tale<'_> {
             .bind(from + Months::new(ONLY_SOME))
             .execute(&mut *tx)
             .await?;
+            sqlx::query("UPDATE platform.run_by r SET runner = 'here', since = platform.moment($2::date::timestamp, c.zone_moments, c.zone_offsets), charge_from = platform.moment($2::date::timestamp, c.zone_moments, c.zone_offsets), version = r.version + 1 FROM platform.club c WHERE c.id = $1 AND r.club_id = c.id AND r.area = 'payments'")
+                .bind(id)
+                .bind(from)
+                .execute(&mut *tx)
+                .await?;
             everybody_can_pay(&mut tx, id).await?;
             if n == 0 {
                 let club = settings::club(&mut tx, id).await?;

@@ -15,7 +15,7 @@ use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::documents::{Template, Version, long, read_template};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// How far a draft is with a second person.
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
@@ -79,9 +79,10 @@ pub async fn approval(State(app): State<App>, caller: Caller) -> Result<Json<Pap
 /// Ask for a second person before every paper, or stop asking. To stop takes somebody who signed in a moment ago.
 #[utoipa::path(put, path = "/v1/document-approval", operation_id = "changePaperApproval", tag = "Documents", request_body = PaperApproval,
     responses((status = 200, body = PaperApproval), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn save_approval(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<PaperApproval>) -> Result<Answer> {
+pub async fn save_approval(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<PaperApproval>) -> Result<Answer> {
     caller.need("documents.write")?;
     caller.need("settings.manage")?;
+    let Json(body) = body?;
     if !body.second_person {
         caller.proved_person()?;
     }
@@ -139,8 +140,9 @@ pub struct AskForApproval {
 /// Ask a second person to read the draft.
 #[utoipa::path(post, path = "/v1/document-templates/{id}/ask", operation_id = "askPaperApproval", tag = "Documents", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AskForApproval,
     responses((status = 200, body = Template), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn ask(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AskForApproval>) -> Result<Answer> {
+pub async fn ask(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AskForApproval>) -> Result<Answer> {
     caller.need("documents.write")?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let note = note(&body.note)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/document-templates/{id}/ask {expected}"));
@@ -168,9 +170,10 @@ pub struct ApprovalAnswer {
 /// Approve the draft you read, or send it back. The answer is for exactly that text, and nobody approves their own words.
 #[utoipa::path(post, path = "/v1/document-templates/{id}/answer", operation_id = "answerPaperApproval", tag = "Documents", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = ApprovalAnswer,
     responses((status = 200, body = Template), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn answer(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ApprovalAnswer>) -> Result<Answer> {
+pub async fn answer(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ApprovalAnswer>) -> Result<Answer> {
     caller.need("documents.write")?;
     let me = caller.person()?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let note = note(&body.note)?;
     if !body.approved && note.is_none() {
@@ -261,8 +264,9 @@ pub struct CallOffPaper {
 /// Call off a published version before its day. What is in effect stays.
 #[utoipa::path(post, path = "/v1/document-templates/{id}/call-off", operation_id = "callOffPaper", tag = "Documents", params(("id" = Uuid, Path)), request_body = CallOffPaper,
     responses((status = 200, body = Template), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CallOffPaper>) -> Result<Answer> {
+pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<CallOffPaper>) -> Result<Answer> {
     caller.need("documents.write")?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/document-templates/{id}/call-off"));
     let tx = &mut change.tx;
     let before = read_template(tx, id, true).await?;

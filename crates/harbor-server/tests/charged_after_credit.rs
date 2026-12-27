@@ -92,6 +92,7 @@ async fn kept(w: &World, id: Uuid) -> Value {
     assert_eq!(after["state"], "done", "{after}");
     assert_eq!((sums(&after), by_how(&after), bills(w, id).await), (sums(&said), by_how(&said), each), "the run did what its preview said");
     let by_card = by_how(&said).iter().filter(|h| h.0 == "card").map(|h| h.2).sum::<i64>();
+    assert_eq!(sums(&said).2, by_card, "nobody is said to be charged who gets an invoice or has no way to pay");
     assert_eq!(w.provider_took().await - took, by_card, "and the cards were charged that much");
     w.sound().await;
     said
@@ -107,18 +108,18 @@ async fn a_preview_says_what_is_billed_what_credit_pays_and_what_is_charged(pool
     gets(&w, 2, 900).await;
     let id = w.looked(false).await;
     let said = kept(&w, id).await;
-    assert_eq!(sums(&said), (PRICE * 4, PRICE + 5_900, PRICE * 3 - 5_900));
+    assert_eq!(sums(&said), (PRICE * 4, PRICE + 5_900, PRICE * 2 - 5_000));
     let how = by_how(&said);
     assert_eq!(how, [("card".to_string(), 2, PRICE * 2 - 5_000), ("invoice".into(), 1, PRICE - 900), ("credit".into(), 3, PRICE + 5_900)]);
     assert_eq!((w.credit(1).await, w.owes(2).await), (700, PRICE - 900));
-    for (which, payers, charged) in [("card", 2, PRICE * 2 - 5_000), ("credit", 3, PRICE * 2 - 5_900)] {
+    for (which, payers, charged) in [("card", 2, PRICE * 2 - 5_000), ("credit", 3, PRICE - 5_000), ("invoice", 1, 0)] {
         let page = w.get(&format!("/v1/billing/runs/{id}/items?how={which}")).await;
         assert_eq!((page["count"].as_i64(), page["charged_minor"].as_i64()), (Some(payers), Some(charged)), "{which}");
     }
     // The month after holds what is billed against what was billed, not against what was charged.
     let next = run(&w, w.looked_at(month().0 + Months::new(1), false).await).await;
     assert_eq!((next["previous_minor"].as_i64(), next["net_minor"].as_i64()), (Some(PRICE * 4), Some(PRICE * 4)));
-    assert_eq!(sums(&next), (PRICE * 4, 700, PRICE * 4 - 700));
+    assert_eq!(sums(&next), (PRICE * 4, 700, PRICE * 3 - 700));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

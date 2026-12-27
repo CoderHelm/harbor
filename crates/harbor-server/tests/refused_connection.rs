@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 const PRICE: i64 = 12_900;
 const REFUSED: &str = "The payment provider does not accept this club's key. Nobody was charged.";
+const SHORT: &str = "The payment provider does not accept this club's key.";
 
 /// A pretend Stripe. What it is asked for is kept by the key of the request, as the real one does.
 #[derive(Default)]
@@ -193,6 +194,12 @@ async fn a_club_whose_key_is_refused_takes_it_out_on_nobody(pool: PgPool) {
     let refused = shown["providers"].as_array().unwrap().iter().find(|p| p["provider"] == "stripe").unwrap()["refused"].clone();
     assert_eq!((refused["text"].as_str(), refused["said"].as_str(), &refused["other_clubs"]), (Some(REFUSED), Some("Invalid API Key provided."), &json!([])));
     assert_eq!(seen(&w, run).await["cannot_charge"], REFUSED);
+    // While one of them may still turn out to be charged, nobody is told that nobody was.
+    let one = "UPDATE billing.payment SET state = $2 WHERE id = (SELECT p.id FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE i.run_id = $1 ORDER BY p.id LIMIT 1)";
+    for (state, says) in [("unknown", SHORT), ("pending", SHORT), ("missed", REFUSED)] {
+        assert_eq!(sqlx::query(one).bind(run).bind(state).execute(&w.pool).await.unwrap().rows_affected(), 1);
+        assert_eq!(seen(&w, run).await["cannot_charge"], says, "{state}");
+    }
     let alarms = harbor::watch::overdue(&w.app).await.unwrap();
     assert!(alarms.contains(&("charging_refused", 1)), "{alarms:?}");
     assert_eq!(books.lock().unwrap().asked.len(), asked);
@@ -559,6 +566,7 @@ async fn a_payer_whose_charge_the_club_is_refused_for_is_asked_last(pool: PgPool
     assert_eq!((state.as_str(), paid_by(&books).len(), held_against_them(&w).await), ("paused", 39, 0), "everybody else was charged");
     assert_eq!(books.lock().unwrap().paid_by_then.last(), Some(&39), "the one it refuses is asked for when the last of the others has paid");
     assert!(why.unwrap().contains("Nobody else was charged"));
+    assert_eq!(seen(&w, run).await["cannot_charge"], SHORT);
     books.lock().unwrap().says.clear();
     goes_on(&w, run).await;
     assert_eq!((run_is(&w, run).await.0.as_str(), paid_by(&books).len()), ("done", 40));

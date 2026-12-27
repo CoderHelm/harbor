@@ -122,7 +122,8 @@ pub async fn place_in(app: App) -> Place {
         .execute(db)
         .await
         .unwrap();
-    let staff = with_key(&app, ALLOWED).await;
+    let staff = with_person(&app, ALLOWED).await;
+    sqlx::query("UPDATE platform.staff_user SET name = 'Jo Ek' WHERE email LIKE 'person-%'").execute(&app.pool).await.unwrap();
     let desk = staff.send("POST", "/v1/access/points", Some(json!({ "club_id": club, "name": "Front desk", "kind": "desk" }))).await;
     assert_eq!(desk.status, 201, "{}", desk.body);
     let desk = id(&desk.body);
@@ -145,9 +146,13 @@ pub async fn agrees(phone: &Client) {
 }
 
 impl Place {
-    /// The same club with a person at the desk, for what a key may not do.
+    /// The same club with somebody else at the desk.
     pub async fn signed_in(&self) -> Place {
         Place { app: self.app.clone(), staff: with_person(&self.app, ALLOWED).await, ..*self }
+    }
+    /// The same club, asked by a program.
+    pub async fn by_key(&self) -> Place {
+        Place { app: self.app.clone(), staff: with_key(&self.app, ALLOWED).await, ..*self }
     }
     pub async fn post(&self, path: &str, body: Value) -> super::Reply {
         let mut c = Client::new(&self.app);
