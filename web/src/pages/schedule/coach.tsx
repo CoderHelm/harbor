@@ -61,7 +61,7 @@ export function Coach() {
           ]} /> : <p className="quiet">None planned.</p>}
         </Section>
         <Section title="May teach" aside={writes && <TextButton onClick={() => setDoing("holds")}>Add a qualification</TextButton>}>
-          {i.qualifications.length ? <List label="May teach" first="Qualification" rows={i.qualifications} id={(h) => h.id} name={(h) => h.name} sub={(h) => [h.level > 1 && `Level ${h.level}`, h.club_id ? `only at ${nameOf(h.club_id)}` : clubs.length > 1 && "every club"].filter(Boolean).join(", ")} columns={[
+          {i.qualifications.length ? <List label="May teach" first="Qualification" rows={i.qualifications} id={(h) => h.id} name={(h) => h.name} sub={(h) => [h.level > 1 && `Level ${h.level}`, h.club_id ? `only at ${nameOf(h.club_id)}` : clubs.length > 1 && "all clubs"].filter(Boolean).join(", ")} columns={[
             { name: "Valid", phone: true, cell: (h) => (!h.expires_on ? "Does not run out" : h.expires_on < today ? <Problem>Ran out on {date(h.expires_on)}</Problem> : h.expires_on <= shift(today, 30) ? <Problem>Until {date(h.expires_on)}</Problem> : `Until ${date(h.expires_on)}`) },
             { name: "Do", quiet: true, right: true, cell: (h) => writes && <Button small aria-label={`Remove ${h.name}`} onClick={() => drop.mutate(h.id)}>Remove</Button> },
           ]} /> : <p className="quiet">Nothing recorded, so they can only teach classes that need no qualification.</p>}
@@ -125,7 +125,7 @@ function HoldsForm({ i, onClose }: { i: Detail; onClose: () => void }) {
           <Choose label="Qualification" value={what} onChange={(e) => setWhat(e.target.value)}><option value="">Choose one</option>{kinds.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</Choose>
           <Field label="Level" inputMode="numeric" value={level} onChange={(e) => setLevel(e.target.value.replace(/\D/g, ""))} />
         </div>
-        {clubs.length > 1 && <Choose label="Counts at" value={club} onChange={(e) => setClub(e.target.value)}><option value="">Every club</option>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
+        {clubs.length > 1 && <Choose label="Counts at" value={club} onChange={(e) => setClub(e.target.value)}><option value="">All clubs</option>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
         <DateField label="Runs out on" optional hint="After this day they are only put on a class with a reason." value={until} onChange={setUntil} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!what}>Add</Button></footer>
       </form>

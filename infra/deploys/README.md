@@ -1,6 +1,6 @@
 # The roles GitHub deploys with
 
-`template.yaml` makes one role in AWS for each environment on GitHub: `website`, `demo` and `hosted`. GitHub proves which environment a job runs in, and AWS gives it that one role for an hour or two. No key is stored anywhere. What each role can do, and how a deploy goes, is in [Deploying from GitHub](../../docs/running/from-github.md).
+`template.yaml` makes one role in AWS for each environment on GitHub: `website`, `demo`, `hosted` and `releases`. GitHub proves which environment a job runs in, and AWS gives it that one role for an hour or two. No key is stored anywhere. What each role can do, and how a deploy goes, is in [Deploying from GitHub](../../docs/running/from-github.md).
 
 An administrator of the account applies this by hand, once, and again when it changes. GitHub cannot: the roles may not touch themselves.
 
@@ -39,6 +39,7 @@ aws cloudformation describe-stacks --stack-name harbor-deploys --query "Stacks[0
 - Add `MakeProvider=yes` only if the list in step 1 has no `token.actions.githubusercontent.com`. If the one you have does not name `sts.amazonaws.com` as an audience, add that to it.
 - Add `Owner=` and `Repository=` when this is not `CoderHelm/harbor`. They are the two halves of what GitHub printed after `repo:`, with the numbers.
 - Leave out the host of anything you do not run, and there are no roles for it.
+- Add `Releases=yes` when you publish releases of your own. The bucket for them comes from [infra/releases](../releases/README.md).
 - `Making` names a stack that is not there yet: `demo`, `hosted` or `none`. See step 5.
 
 ## 3. Hand over a demo that runs already
@@ -73,6 +74,8 @@ gh secret set AWS_ROLE --repo "$R" --env website   # it asks for the value
 | `HARBOR_ZONE` | | yes | to make it | the id of the zone |
 | `HARBOR_EMAIL` | | to make it | to make it | who gets alarms, and is the first admin of a hosted Harbor |
 | `HARBOR_CERTIFICATE` | | if you gave one | | the ARN of your own certificate for the demo |
+
+The environment `releases` is for tags and not for `main`. How to make it is in [infra/releases](../releases/README.md).
 
 Nothing deploys until you say what may. Name the ones that are ready:
 
