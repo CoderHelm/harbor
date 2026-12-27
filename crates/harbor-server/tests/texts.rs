@@ -129,7 +129,9 @@ async fn a_paper_goes_out_only_as_a_second_person_read_it(pool: PgPool) {
     let switch = |on: bool, version: i32| json!({ "second_person": on, "version": version });
     let way = "/v1/document-approval";
     assert_eq!(p.staff.get(way).await.body, switch(false, 1));
-    assert_eq!(p.staff.send("PUT", way, Some(switch(true, 1))).await.status, 409, "nobody could approve anything");
+    let key = p.by_key().await.staff;
+    sql(&p, "UPDATE platform.role SET permissions = array_remove(permissions, 'documents.write') WHERE name LIKE 'person-%'").await;
+    assert_eq!(key.send("PUT", way, Some(switch(true, 1))).await.status, 409, "nobody could approve anything");
     let all = ["documents.read", "documents.write", "settings.manage"];
     let (marta, ben) = (with_person(&p.app, &all).await, with_person(&p.app, &all).await);
     assert_eq!(marta.send("PUT", way, Some(switch(true, 1))).await.status, 200);
@@ -146,7 +148,7 @@ async fn a_paper_goes_out_only_as_a_second_person_read_it(pool: PgPool) {
         keyed(who, &format!("{path}/answer"), Some(version), json!({ "approved": approved, "note": note })).await
     };
     assert_eq!(answers(&marta, 1, true, None).await.status, 403, "nobody approves their own words");
-    assert_eq!(answers(&p.staff, 1, true, None).await.status, 403, "a key reads nothing");
+    assert_eq!(answers(&key, 1, true, None).await.status, 403, "a key reads nothing");
     assert_eq!(answers(&ben, 1, false, None).await.status, 422);
     assert_eq!(answers(&ben, 1, false, Some("Say where")).await.status, 200);
     assert_eq!(publish(&marta, waiver, 1, None).await.status, 409, "it was sent back");
@@ -162,7 +164,7 @@ async fn a_paper_goes_out_only_as_a_second_person_read_it(pool: PgPool) {
     assert_eq!(publish(&marta, waiver, 2, None).await.status, 200);
 
     // To stop asking takes somebody who just signed in, and no key.
-    assert_eq!(p.staff.send("PUT", way, Some(switch(false, 2))).await.status, 403);
+    assert_eq!(key.send("PUT", way, Some(switch(false, 2))).await.status, 403);
     sql(&p, "UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").await;
     let r = marta.send("PUT", way, Some(switch(false, 2))).await;
     assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("prove_again")));

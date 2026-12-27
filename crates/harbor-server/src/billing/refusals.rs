@@ -23,7 +23,7 @@ use crate::app::{App, Job};
 use crate::auth::{Caller, overlap};
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::one_moment;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// Why nobody is charged.
 pub const REFUSED: &str = "The payment provider does not accept this club's key. Nobody was charged.";
@@ -338,11 +338,12 @@ pub(super) async fn undo(tx: &mut PgConnection, payment: Uuid, why: &str) -> Res
 /// the same step, each payer is charged once, and every other run waits. Only a person who signed in just now can say it.
 #[utoipa::path(post, path = "/v1/clubs/{id}/billing/works-again", operation_id = "chargeAgain", tag = "Billing", params(("id" = Uuid, Path)), request_body = WorksAgain,
     responses((status = 200, body = BillingSettings), (status = 403, body = Problem), (status = 409, body = Problem)))]
-pub async fn works_again(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<WorksAgain>) -> Result<Answer> {
+pub async fn works_again(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<WorksAgain>) -> Result<Answer> {
     for permission in caller.bills_a_club() {
         caller.need_at(permission, id)?;
     }
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/billing/works-again"));
     let tx = &mut change.tx;
     // Runs before refusals, as whoever lets a single run go on takes them.

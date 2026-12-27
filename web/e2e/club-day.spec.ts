@@ -49,7 +49,7 @@ for (const timezoneId of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
 
     test("the first part of an invoice is due on the club's day", async ({ page }) => {
       const clubs = await get<Club[]>(page, "/v1/clubs");
-      const { invoices } = await get<{ invoices: { id: string; person_id: string | null; open_minor: number }[] }>(page, "/v1/invoices?limit=100");
+      const { invoices } = await get<{ invoices: { id: string; person_id: string | null; open_minor: number }[] }>(page, "/v1/invoices?state=open&limit=100");
       const whole = (id: string) => get<{ id: string; club_id: string; state: string; installments: unknown[] }>(page, `/v1/invoices/${id}`);
       const open = await whole((await own(invoices, async (i) => {
         if (i.open_minor <= 0) return false;
