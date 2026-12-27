@@ -798,8 +798,9 @@ const GO: Option<std::time::Duration> = None;
 
 async fn left(pool: PgPool) -> LeftIncrease {
     let c = open(pool).await;
-    let mut members = vec![];
-    for p in [ADA, BEN, CAM] {
+    // Eve has been on the plan from the start.
+    let mut members = vec!["60000000-0000-7000-8000-000000000001".to_string()];
+    for p in [ADA, BEN] {
         members.push(c.old(FAMILY, p, 12900, -30, None).await);
     }
     members.sort();
@@ -812,7 +813,7 @@ async fn left(pool: PgPool) -> LeftIncrease {
 
 impl LeftIncrease {
     async fn change(&self, sql: &str) {
-        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&self.c.pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql.to_string())).execute(&self.c.pool).await.unwrap();
     }
 
     /// Nobody was at it for six minutes.
@@ -885,6 +886,51 @@ async fn an_increase_that_was_cut_off_goes_on_and_only_one_server_is_at_it(pool:
     assert!(a.is_ok() && b.is_ok());
     l.is_done().await;
     l.each_once().await;
+}
+
+#[sqlx::test]
+async fn an_increase_that_goes_on_late_raises_nobody_for_days_past_or_without_notice(pool: PgPool) {
+    goes_on_late(left(pool).await, false).await;
+}
+
+#[sqlx::test]
+async fn a_person_who_goes_on_late_raises_nobody_for_days_past_or_without_notice(pool: PgPool) {
+    goes_on_late(left(pool).await, true).await;
+}
+
+async fn goes_on_late(l: LeftIncrease, by_a_person: bool) {
+    // It stood still for 35 days. One member's day was yesterday, and one's comes in 10 days.
+    for (member, on) in [(0, day(-1)), (1, day(10))] {
+        sqlx::query("UPDATE memberships.price_increase_item SET effective_on = $2::date WHERE membership_id = $1::uuid AND increase_id = $3")
+            .bind(&l.members[member])
+            .bind(on)
+            .bind(l.id)
+            .execute(&l.c.pool)
+            .await
+            .unwrap();
+    }
+    if by_a_person {
+        l.change("INSERT INTO platform.job_try (kind, job_id, tries, given_up_at, reason) SELECT 'price_increase', id, 3, now(), 'x' FROM memberships.price_increase WHERE state = 'scheduling'").await;
+    }
+    l.change("UPDATE memberships.price_increase SET committed_at = now() - interval '35 days' WHERE state = 'scheduling'").await;
+    if by_a_person {
+        assert_eq!(l.c.post(&format!("/v1/price-increases/{}/commit", l.id), Some(2), json!({})).await.status, 202);
+        l.server.run(Job::PriceIncrease(l.id), GO).await.unwrap();
+    } else {
+        l.server.run(Job::Follow, GO).await.unwrap();
+    }
+    l.until("the end", "SELECT (count(*) = 0)::int::bigint FROM memberships.price_increase WHERE state = 'scheduling'").await;
+    let shown = l.read().await;
+    assert_eq!((shown["state"].as_str(), shown["done"].as_i64(), shown["left_out"].as_i64()), (Some("done"), Some(1), Some(2)), "{shown}");
+    for why in ["Their day had come before Harbor got to them", "They would have had less notice than the club gives"] {
+        assert!(shown["left_out_because"].as_array().unwrap().contains(&json!({ "why": why, "count": 1 })), "{shown}");
+    }
+    let raised: Vec<String> = sqlx::query_scalar("SELECT membership_id::text FROM memberships.membership_change WHERE increase_id = $1")
+        .bind(l.id)
+        .fetch_all(&l.c.pool)
+        .await
+        .unwrap();
+    assert_eq!(raised, [l.members[2].clone()]);
 }
 
 #[sqlx::test]

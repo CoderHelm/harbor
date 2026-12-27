@@ -130,6 +130,21 @@ struct Item {
 }
 
 const FOLLOWED: &str = "Another system still runs this membership";
+const DAY_CAME: &str = "Their day had come before Harbor got to them";
+const NOTICE_SHORT: &str = "They would have had less notice than the club gives";
+
+/// Why somebody is not raised any more on that day. A person may choose a day with less notice than the club gives, but
+/// one that Harbor comes to later than on the next day does not cost a member any more of it.
+fn too_late(on: NaiveDate, today: NaiveDate, committed: NaiveDate, notice: i32) -> Option<&'static str> {
+    let (notice, left, asked) = (i64::from(notice), (on - today).num_days(), (on - committed).num_days());
+    if left <= 0 {
+        Some(DAY_CAME)
+    } else if left < notice && (asked >= notice || asked - left > 1) {
+        Some(NOTICE_SHORT)
+    } else {
+        None
+    }
+}
 
 fn work_out(r: &Record, built: &Built, ask: &NewIncrease, here: bool) -> Item {
     let life = &built.life;
@@ -488,11 +503,19 @@ pub(crate) async fn carry(app: &App, id: Uuid, deadline: Option<Instant>, held: 
         .fetch_optional(&mut *tx)
         .await?;
         let Some((membership, on, from, to)) = next else { break };
-        let (here,): (bool,) = sqlx::query_as(crate::db::fixed(format!("SELECT {here} FROM memberships.membership m WHERE m.id = $1")))
-            .bind(membership)
-            .fetch_one(&mut *tx)
-            .await?;
-        let (state, why) = if here {
+        // A club that never set its notice gives the 30 days its settings show.
+        let (here, today, committed, notice): (bool, NaiveDate, NaiveDate, i32) = sqlx::query_as(crate::db::fixed(format!(
+            "SELECT {here}, platform.today(c.id), platform.local(r.committed_at, c.zone_moments, c.zone_offsets)::date, coalesce(k.price_days, 30)
+             FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id JOIN memberships.price_increase r ON r.id = $2 LEFT JOIN messages.club_rule k ON k.club_id = c.id
+             WHERE m.id = $1"
+        )))
+        .bind(membership)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let (state, why) = if let (true, Some(why)) = (here, too_late(on, today, committed, notice)) {
+            ("left_out", Some(why.into()))
+        } else if here {
             match one(&mut tx, membership, on, from, to, plan_id, &reason, &actor, id).await {
                 Ok(()) => ("done", None),
                 Err(Error::Told(p)) => ("refused", Some(p.detail)),
@@ -550,4 +573,32 @@ async fn one(
     let p = place(tx, r, before, Worked { on, what, says: vec![] }, reason, actor).await?;
     save(tx, actor, &p, Some(increase)).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_is_raised_late_or_with_less_notice_than_the_club_gives() {
+        let day = |n: i64| NaiveDate::default() + chrono::Duration::days(n);
+        // The day of the price, today, and what is said when it was committed on day 0 and the club gives 30 days.
+        for (on, today, says) in [
+            (40, 0, None),
+            (40, 10, None),
+            (40, 11, Some(NOTICE_SHORT)),
+            (30, 0, None),
+            (30, 1, Some(NOTICE_SHORT)),
+            (40, 39, Some(NOTICE_SHORT)),
+            (40, 40, Some(DAY_CAME)),
+            (40, 90, Some(DAY_CAME)),
+            // A person chose the short notice.
+            (10, 0, None),
+            (10, 1, None),
+            (10, 2, Some(NOTICE_SHORT)),
+            (1, 1, Some(DAY_CAME)),
+        ] {
+            assert_eq!(too_late(day(on), day(today), day(0), 30), says, "for day {on} on day {today}");
+        }
+    }
 }

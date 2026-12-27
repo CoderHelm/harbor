@@ -26,9 +26,11 @@ Members with a price of their own are left out unless you tick **Also members wi
 
 Each member's increase is a change of its own. Until its day you can [undo it](undo.md) for one person and leave the others.
 
-Harbor does not write to your members about it. Tell them yourself, in the time your terms ask for.
+If your club sends messages from Harbor, each member hears of the new price as many days ahead as the club gives notice. If not, tell them yourself, in the time your terms ask for.
 
 Planning a long list takes a few minutes, and you can leave the page. If Harbor stops in the middle, it goes on by itself where it was, and nobody is raised twice.
+
+If Harbor gets to a member too late, that member keeps the price they have. This is so when their day has come, or when they would have less notice than the club gives under **Members**, **Messages**, **Setup**. The page says how many there are and why. Make a new increase with a later day for them. Leave out whoever has the new price already.
 
 ## Troubleshooting
 
