@@ -6457,9 +6457,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays the next
-         *     bills from then on, and the payment is no longer
-         *     among those to look at. Only a person who signed in can do this.
+         * Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays what they owe
+         *     first, and then the next bills, and the payment is no longer among those to look at. Only a person who signed in can do this.
          */
         post: operations["keepPaymentAsCredit"];
         delete?: never;

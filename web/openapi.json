@@ -34703,7 +34703,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays the next\nbills from then on, and the payment is no longer\namong those to look at. Only a person who signed in can do this.",
+        "summary": "Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays what they owe\nfirst, and then the next bills, and the payment is no longer among those to look at. Only a person who signed in can do this.",
         "operationId": "keepPaymentAsCredit",
         "parameters": [
           {
