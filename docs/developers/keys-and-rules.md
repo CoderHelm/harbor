@@ -61,7 +61,7 @@ A key stands for a program, never for a person. So it cannot do what a member or
 
 - **Memberships.** Selling one, and every change to one: freeze, end, plan, price, people and who pays, and going against the terms. Undoing a change, and price increases.
 - **Taking money.** Charging a card or bank account on file, charging a debt, a card reader, paying with a gift card, installments, and which payment method is charged. Marking a payment as reviewed.
-- **Giving money back.** Refunds, credit, credit notes, gift cards as a present, and waiving a fee.
+- **Giving money back.** Refunds, credit, credit notes, gift cards as a present, waiving a fee, and keeping money that came twice as credit.
 - **What somebody owes.** Billing a booking fee, merging two people, companies with their agreements and lists, tax and the other billing settings, and who shares a bill.
 - **The club itself.** Staff, roles, regions, keys, how staff sign in, the emergency administrator, updates, billing runs, write offs, the payment provider, how messages leave, and how long papers are kept.
 
@@ -72,6 +72,7 @@ Where it depends on the account, the answer is `403` too, and says why:
 - **A bill.** A key can send one only for an account that is billed by invoice. Harbor charges the others by itself, so a person has to make the bill.
 - **A gift card.** The same goes for one that is put on a bill. An account with credit needs a person, because the credit would pay for the card.
 - **A promise to pay.** On an account that is charged automatically, a key can give more time and not less.
+- **Cash beside another payment.** While a card or bank payment has no final answer, a key records no cash, check or wire for the account. The answer is `409`, also with `even_if_open`, and `open_reason` is refused with `403`.
 - **A way to pay.** A key can start storing a card. For a bank account, send the payer a link, so that they agree to it themselves.
 
 What `memberships.sell`, `memberships.write`, `memberships.except` and `billing.refund` are for takes a person, so no key can be given them. Neither can `schedule.own` and `schedule.away`, with which a coach sees their own classes and says when they are away. With `schedule.write` a key can write down that a coach is away and settle the classes, but it never reads why.
@@ -81,7 +82,7 @@ What `memberships.sell`, `memberships.write`, `memberships.except` and `billing.
 | | A key with the right | A person |
 | --- | --- | --- |
 | Coming in | Reads entries, guests and who waits. Makes a guest pass | Scans, lets in or turns away, undoes an entry, and reads the entry code of a member |
-| Sales and money | Reads sales and drawers | Sells, takes a payment, takes items back, opens and counts a drawer |
+| Sales and money | Reads sales and drawers | Sells, asks how a sale ended, takes a payment, takes items back, opens and counts a drawer |
 | Stock | Counts it, and writes down deliveries | Sets prices, adds and retires items, writes off, and moves stock to another club |
 | Doors | Reads the rules and the doors, and adds a door | Changes the rules, cards and machines, and closes a door |
 | Papers | Asks for a signature, adds files, and writes down papers signed in the system before | Says that somebody is an adult or may sign for a child, and approves a text |

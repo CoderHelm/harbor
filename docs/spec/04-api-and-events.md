@@ -27,7 +27,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `content.write` | Writing drafts and adding images. What every club shows takes it at every club |
 | `content.publish` | Approving, publishing and calling off, at every club the record is for |
 | `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
-| `schedule.away` | For a coach: saying that they are away, and asking others to take their classes |
+| `schedule.away` | For a coach: saying that they are away, and asking others to take their classes. For a person only: no key can be given it |
 | `desk.use` | Checking people in, selling, counting the stock and the drawer they opened themselves. A key reads, counts the stock, writes down deliveries and makes guest passes |
 | `access.manage` | Entry rules, cards, desks, doors and machines, what a desk sells and how it can be paid. A key reads them and adds a door |
 | `documents.read`, `documents.write` | Reading signed copies and letters, and changing templates and what must be signed |
@@ -57,7 +57,7 @@ The `type` of an error says when a session needs something: `signed_out`, `locke
 
 Inviting staff, roles, providers and keys take a person. So do approving, starting or resuming a billing run, approving a write off, changing the payment provider or who shares a bill, and giving back more than the club's limit, and those need a sign in from the last ten minutes. A key is refused there with `403`, whatever it was given.
 
-A key stands for a program, so it does nothing a member or a colleague has to answer for. Selling a membership, every change to one, undoing one and raising prices take a signed in person. So does charging a card or bank account on file, a debt or a card reader, paying with a gift card, choosing which payment method is charged, installments, refunds, credit, credit notes, billing or waiving a fee, clearing the mark on a payment, merging two people, changing an agreement with a company, taking somebody off its list, and the billing settings of a club. The refusal comes before anything is written. Previews are open to a key with `memberships.read`.
+A key stands for a program, so it does nothing a member or a colleague has to answer for. Selling a membership, every change to one, undoing one and raising prices take a signed in person. So does charging a card or bank account on file, a debt or a card reader, paying with a gift card, choosing which payment method is charged, installments, refunds, credit, credit notes, billing or waiving a fee, clearing the mark on a payment, keeping money that came twice as credit, merging two people, changing an agreement with a company, taking somebody off its list, and the billing settings of a club. The refusal comes before anything is written. Previews are open to a key with `memberships.read`.
 
 Changing the payer of a membership takes a sign in from the last ten minutes, now or for a later day, as a change of its own or because the membership goes to somebody else. So does taking such a change back, writing down an agreement with a company, and making one last longer or cover more memberships of family.
 

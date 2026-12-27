@@ -2862,6 +2862,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/desk/sales/ended": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * How a sale ended whose answer was lost, asked with its `Idempotency-Key`. Asking makes no sale and takes no money. Only a person can do this, and only the one who sent it.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["askAboutSale"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/desk/sales/marks": {
         parameters: {
             query?: never;
@@ -6332,6 +6352,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/{id}/keep-credit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays the next
+         *     bills from then on, and the payment is no longer
+         *     among those to look at. Only a person who signed in can do this.
+         */
+        post: operations["keepPaymentAsCredit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/{id}/let-go": {
         parameters: {
             query?: never;
@@ -6358,7 +6399,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Clears the mark on a payment that somebody has looked at. Only a person can. */
+        /**
+         * Clears the mark on a payment that somebody has looked at. Not while money that came twice is neither given back nor used:
+         *     that is given back, or kept as credit with a reason. Only a person can.
+         */
         post: operations["markPaymentLookedAt"];
         delete?: never;
         options?: never;
@@ -10506,6 +10550,12 @@ export interface components {
              * @description Memberships. Null for whoever does not see the members of the club.
              */
             active?: number | null;
+            /**
+             * @description `harbor`, `some_members` where Harbor bills some of them and the other system the rest, `other_system` while a move is
+             *     planned, or `nobody_said`. With the last two, what is billed each month is null, and so is what is owed unless something is
+             *     still open in Harbor. Null, as the four after it, for whoever does not see the billing of the club.
+             */
+            billed_by?: string | null;
             country: string;
             currency: string;
             /** Format: int64 */
@@ -10530,7 +10580,7 @@ export interface components {
             overdue_minor?: number | null;
             /**
              * Format: int64
-             * @description People who owe the club something. Null, as the three after it, for whoever does not see its billing.
+             * @description People who owe the club something.
              */
             owing?: number | null;
             /** @description `planned`, `open` or `closed`. */
@@ -10563,7 +10613,7 @@ export interface components {
             id: string;
             /**
              * Format: int64
-             * @description What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Empty for whoever does not see the billing of the club.
+             * @description What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Only of the members Harbor bills, and null where it bills none, or for whoever does not see the billing of the club.
              */
             monthly_minor?: number | null;
             name: string;
@@ -11600,8 +11650,6 @@ export interface components {
             id: string;
             /** @description `cash`, `check` or `wire`. */
             kind: string;
-            /** @description What whoever matched this has to know now. Only in the answer to matching it. */
-            note?: string | null;
             /** Format: int64 */
             payments: number;
             /** Format: date */
@@ -13436,6 +13484,10 @@ export interface components {
             /** @description The account's number in the club's accounting system, when one is set. */
             export_code?: string | null;
             name: string;
+        };
+        KeepCredit: {
+            /** @description Why it is not given back. */
+            reason: string;
         };
         /** @description How long one kind of paper is kept. */
         KeepRule: {
@@ -15552,7 +15604,7 @@ export interface components {
             again?: boolean;
             /** Format: int64 */
             amount_minor: number;
-            /** @description Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. */
+            /** @description Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`. */
             even_if_open?: boolean;
             /** @description `stored` for a way to pay on file, or `cash`, `check` or `wire`. */
             how: string;
@@ -15568,6 +15620,8 @@ export interface components {
             method_id?: string | null;
             /** @description Take more than they owe. The rest becomes account credit. */
             more_than_owed?: boolean;
+            /** @description Why cash, a check or a wire is taken although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. If that is paid too, they have paid twice and it has to be given back. Only for a person who has just signed in. */
+            open_reason?: string | null;
             /**
              * Format: int64
              * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken.
@@ -16912,6 +16966,11 @@ export interface components {
             taken_minor?: number | null;
             /** @description What a person has to do about a payment nobody knows the end of. Only with `billing.write` at its club. */
             to_do?: string | null;
+            /**
+             * Format: int64
+             * @description What came twice, was never asked for or came back from a refund, and is still account credit, neither given back nor used. Until somebody gives it back or keeps it as credit with a reason, the payment stays among those to look at. Only with `billing.write` at its club.
+             */
+            twice_minor?: number | null;
             /** Format: int32 */
             version: number;
         };
@@ -19081,6 +19140,18 @@ export interface components {
             lines: components["schemas"]["SaleLine"][];
             payments: components["schemas"]["SalePayment"][];
         };
+        SaleAsked: {
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: uuid
+             * @description Who sent the sale. Nobody else hears how it ended.
+             */
+            sent_by: string;
+        };
+        SaleEnded: {
+            sale?: components["schemas"]["Sale"] | null;
+        };
         SaleHead: {
             by?: string | null;
             club: string;
@@ -21000,8 +21071,10 @@ export interface components {
              */
             amount_minor?: number | null;
             code: string;
-            /** @description Use it although a card or bank payment has no answer yet, so both may be taken. */
+            /** @description Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. */
             even_if_open?: boolean;
+            /** @description Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in. */
+            open_reason?: string | null;
         };
         Verdict: {
             /** @description What is wrong. Needed for `wrong`. */
@@ -31515,6 +31588,66 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    askAboutSale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaleAsked"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaleEnded"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -43641,6 +43774,77 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    keepPaymentAsCredit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeepCredit"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
