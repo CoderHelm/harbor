@@ -126,6 +126,7 @@ const FREE: &[&str] = &[
     "PATCH /v1/me",
     "POST /v1/apps",
     "POST /v1/clubs",
+    "PATCH /v1/clubs/{id}",
     "POST /v1/club-sets",
     "PUT /v1/club-sets/{id}",
     "DELETE /v1/club-sets/{id}",
