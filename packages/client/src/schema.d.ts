@@ -9724,6 +9724,11 @@ export interface components {
             /** @description The provider that new ways to pay are stored with. Empty when none is switched on, or without `billing.read` at the club. */
             provider?: string | null;
             splits: components["schemas"]["SplitRow"][];
+            /**
+             * Format: int64
+             * @description What is still to pay once their credit is used. Credit from money that came twice is kept apart and pays nothing by itself.
+             */
+            still_owed_minor: number;
             /** Format: int32 */
             terms_days?: number | null;
             /** Format: int32 */

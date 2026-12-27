@@ -51057,6 +51057,7 @@
           "collect",
           "owes_minor",
           "credit_minor",
+          "still_owed_minor",
           "methods",
           "way_to_pay",
           "splits",
@@ -51167,6 +51168,11 @@
             "items": {
               "$ref": "#/components/schemas/SplitRow"
             }
+          },
+          "still_owed_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What is still to pay once their credit is used. Credit from money that came twice is kept apart and pays nothing by itself."
           },
           "terms_days": {
             "type": [
