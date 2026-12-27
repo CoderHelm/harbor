@@ -840,7 +840,7 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
     }
     // Credit pays for it before anything else does, and whoever makes the card gets its code.
     if caller.is_key() && invoices::paid_ahead(tx, payer.id).await? + ledger::credit(tx, payer.id).await? > 0 {
-        return Err(Error::forbidden("This account has credit, which would pay for the gift card. A person has to sell it."));
+        return Err(Error::forbidden("This account has credit. A person has to sell the gift card."));
     }
     let club = settings::club(tx, payer.club_id).await?;
     let (id, actor) = (Uuid::now_v7(), caller.actor());
