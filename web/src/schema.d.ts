@@ -17763,7 +17763,7 @@ export interface components {
             price_minor: number;
             /**
              * Format: int64
-             * @description How many other payers wait because of it. They share a membership with these members and are billed together with them.
+             * @description How many other payers wait because of it. They share a membership with one of these members, and are billed together with them.
              */
             waits_with: number;
             /**
