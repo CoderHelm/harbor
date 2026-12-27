@@ -17,7 +17,7 @@ use crate::auth::Caller;
 use crate::bulk::actions::Part;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::lock_key;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// Publishes these drafts as one. The caller holds them, and has checked nothing yet. `part` is the work on many rows it belongs to.
 pub(super) async fn go(
@@ -142,8 +142,9 @@ pub(super) async fn arrived(tx: &mut PgConnection) -> Result<usize> {
 /// Needs `If-Match` with the version of the draft you read.
 #[utoipa::path(post, path = "/v1/content/{id}/publish", operation_id = "publishContent", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = Going,
     responses((status = 200, body = ItemAnswer), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn publish_item(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Going>) -> Result<Answer> {
+pub async fn publish_item(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Going>) -> Result<Answer> {
     caller.need_any(&["content.publish"])?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/content/{id}/publish {expected}")).await? {
         Begin::New(change) => change,
@@ -172,8 +173,9 @@ pub struct CallOff {
 /// Call off a published version before its day. What is in effect stays.
 #[utoipa::path(post, path = "/v1/content/{id}/call-off", operation_id = "callOffContent", tag = "Content", params(("id" = Uuid, Path)), request_body = CallOff,
     responses((status = 200, body = ItemAnswer), (status = 409, body = Problem)))]
-pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CallOff>) -> Result<Answer> {
+pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<CallOff>) -> Result<Answer> {
     caller.need_any(&["content.publish"])?;
+    let Json(body) = body?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/content/{id}/call-off")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),

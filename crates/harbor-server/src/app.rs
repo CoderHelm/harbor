@@ -479,6 +479,7 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(staff::change_role, staff::remove_role))
         .routes(routes!(staff::role_directory))
         .routes(routes!(keys::list, keys::make))
+        .routes(routes!(keys::permissions))
         .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
         .routes(routes!(reports::list))
@@ -696,6 +697,7 @@ fn billing_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::payments::read))
         .routes(routes!(billing::payments::ask_again))
         .routes(routes!(billing::payments::looked))
+        .routes(routes!(billing::payments::keep_credit))
         .routes(routes!(billing::payments::refund))
 }
 
@@ -824,6 +826,7 @@ fn sale_routes() -> OpenApiRouter<App> {
         .routes(routes!(sales::sell, sales::list))
         .routes(routes!(sale_find::page))
         .routes(routes!(sale_find::marks))
+        .routes(routes!(sales::ended))
         .routes(routes!(sales::take_back))
         .routes(routes!(sales::take_payment))
         .routes(routes!(sales::read))

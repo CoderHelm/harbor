@@ -4,7 +4,7 @@
 mod common;
 
 use chrono::NaiveDate;
-use common::desk::{Place, account, id, keyed, member, owe, person, place};
+use common::desk::{ALLOWED, Place, account, id, keyed, member, owe, person, place};
 use common::{Client, with_person};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -452,7 +452,7 @@ async fn letting_in_against_the_rules_needs_a_reason_and_can_be_taken_back(pool:
     let front = with_person(&p.app, &["people.read", "desk.use"]).await;
     assert_eq!(front.send("POST", "/v1/desk/entries", Some(body(true, json!("Trial day")))).await.status, 403);
     assert_eq!(front.send("POST", "/v1/desk/entries", Some(body(false, json!("Came to the wrong club")))).await.status, 201);
-    assert_eq!(p.post("/v1/desk/entries", body(true, json!("Trial day"))).await.status, 403);
+    assert_eq!(p.by_key().await.post("/v1/desk/entries", body(true, json!("Trial day"))).await.status, 403);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM access.entry WHERE let_in").await, 0);
     let manager = p.signed_in().await;
     let ask = |let_in: bool, note: Value| manager.post("/v1/desk/entries", body(let_in, note));
@@ -678,22 +678,22 @@ async fn on(p: &Place, code: &str) -> i64 {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_key_puts_nothing_on_an_account_and_gives_nothing_back(pool: PgPool) {
+async fn a_key_sells_nothing_and_gives_nothing_back(pool: PgPool) {
     let p = place(pool).await;
-    let person = p.signed_in().await;
+    let key = p.by_key().await;
     let balls = item(&p, "Balls", 500, 10).await;
     p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 10_000 })).await;
     let sale = |pay: Value| json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "lines": [{ "item_id": balls, "quantity": 1, "unit_minor": 500 }], "payments": pay });
     let owed = json!([{ "method": "on_account", "amount_minor": 540, "payer_id": p.ada }]);
-    assert_eq!(p.post("/v1/desk/sales", sale(owed.clone())).await.status, 403);
-    person.made("/v1/desk/sales", sale(owed)).await;
-    // What was paid in cash it can write down, and only a person takes it back.
+    assert_eq!(key.post("/v1/desk/sales", sale(owed.clone())).await.status, 403);
+    p.made("/v1/desk/sales", sale(owed)).await;
     let cash = json!([{ "method": "cash", "amount_minor": 540 }]);
+    assert_eq!(key.post("/v1/desk/sales", sale(cash.clone())).await.status, 403);
     let sold = p.made("/v1/desk/sales", sale(cash.clone())).await;
     let back = json!({ "point_id": p.desk, "reason": "Wrong size", "lines": [{ "line_id": sold["lines"][0]["id"], "quantity": 1, "to_shelf": true }], "payments": cash });
     let path = format!("/v1/desk/sales/{}/returns", id(&sold));
-    assert_eq!(p.post(&path, back.clone()).await.status, 403);
-    assert_eq!(person.post(&path, back).await.status, 201);
+    assert_eq!(key.post(&path, back.clone()).await.status, 403);
+    assert_eq!(p.post(&path, back).await.status, 201);
     balanced(&p).await;
 }
 
@@ -945,6 +945,73 @@ async fn a_repeated_sale_is_one_sale(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn asking_how_a_sale_ended_makes_none(pool: PgPool) {
+    let p = place(pool).await.signed_in().await;
+    let other = p.signed_in().await;
+    let water = item(&p, "Water", 200, 50).await;
+    let by = |who: &Place, key: &str| {
+        let mut c = Client::new(&p.app);
+        c.headers.clone_from(&who.staff.headers);
+        c.with("idempotency-key", key)
+    };
+    let me = id(&p.staff.get("/v1/session").await.body);
+    let sale = json!({ "club_id": p.club, "person_id": p.ada, "lines": [{ "item_id": water, "quantity": 1, "unit_minor": 200 }], "payments": [{ "method": "on_account", "amount_minor": 216, "payer_id": p.ada }] });
+    let asked = json!({ "club_id": p.club, "sent_by": me });
+    let sell = async |key: &str| by(&p, key).send("POST", "/v1/desk/sales", Some(sale.clone())).await;
+    let ask = async |key: &str| by(&p, key).send("POST", "/v1/desk/sales/ended", Some(asked.clone())).await;
+
+    let made = sell("one").await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    for _ in 0..2 {
+        let end = ask("one").await;
+        assert_eq!((end.status.as_u16(), &end.body["sale"]["id"]), (200, &made.body["id"]), "{}", end.body);
+    }
+    // One that never came is not made by asking, and not when it comes after that.
+    assert_eq!(ask("two").await.body, json!({ "sale": null }));
+    let late = sell("two").await;
+    assert_eq!((late.status.as_u16(), &late.body["type"]), (422, &json!("key_reused")));
+    assert_eq!(ask("two").await.body, json!({ "sale": null }));
+    assert_eq!((p.one::<i64>("SELECT count(*) FROM desk.sale").await, on(&p, "receivable").await), (1, 216));
+
+    // Nobody else hears of it, and their question uses nothing up.
+    assert_eq!(by(&other, "one").send("POST", "/v1/desk/sales/ended", Some(asked.clone())).await.status, 409);
+    let elsewhere = json!({ "club_id": p.other_club, "sent_by": me });
+    assert_eq!(by(&p, "one").send("POST", "/v1/desk/sales/ended", Some(elsewhere)).await.status, 404);
+    assert_eq!(ask("one").await.body["sale"]["id"], made.body["id"]);
+
+    // Sent and asked about at the same moment, both hear the same.
+    let mut sold = 1;
+    for round in 0..12 {
+        let key = format!("race {round}");
+        let (path, body) = if round % 2 == 0 {
+            (["/v1/desk/sales", "/v1/desk/sales/ended"], [&sale, &asked])
+        } else {
+            (["/v1/desk/sales/ended", "/v1/desk/sales"], [&asked, &sale])
+        };
+        let both = futures(
+            (0..2)
+                .map(|n| {
+                    let (key, path, body) = (key.clone(), path[n], body[n].clone());
+                    let c = by(&p, &key);
+                    async move { c.send("POST", path, Some(body)).await }
+                })
+                .collect(),
+        )
+        .await;
+        let (sent, end) = if round % 2 == 0 { (&both[0], &both[1]) } else { (&both[1], &both[0]) };
+        assert_eq!(end.status, 200, "{}", end.body);
+        if sent.status == 201 {
+            assert_eq!(end.body["sale"]["id"], sent.body["id"]);
+            sold += 1;
+        } else {
+            assert_eq!((sent.status.as_u16(), &end.body["sale"]), (422, &Value::Null), "{}", sent.body);
+        }
+    }
+    assert_eq!((p.one::<i64>("SELECT count(*) FROM desk.sale").await, on(&p, "receivable").await), (sold, sold * 216));
+    balanced(&p).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_count_is_always_the_sum_of_its_movements(pool: PgPool) {
     let p = place(pool).await;
     let towel = item(&p, "Towel", 900, 20).await;
@@ -1070,4 +1137,53 @@ async fn nothing_is_said_about_what_is_not_there(pool: PgPool) {
         .await;
     let moved = async |club: Uuid| p.staff.get(&format!("/v1/stock/{}/movements?club_id={club}", id(&made))).await.status;
     assert_eq!((moved(p.club).await, moved(p.other_club).await), (axum::http::StatusCode::OK, axum::http::StatusCode::NOT_FOUND));
+}
+
+/// A key counts, writes down what came and reads. Everything somebody at the desk answers for is left to them.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_counts_the_stock_and_neither_sells_nor_lets_anybody_in(pool: PgPool) {
+    let p = place(pool).await;
+    let club = p.club;
+    let item = json!({ "club_id": club, "name": "Balls", "barcodes": ["777"], "price_minor": 500, "tax_rate": 0, "counted": true, "on_hand": 4 });
+    let balls = id(&p.made("/v1/stock", item.clone()).await);
+    let key = common::with_key(&p.app, ALLOWED).await;
+    let asks = async |path: &str, body: Value| {
+        let again = Client { app: p.app.clone(), headers: key.headers.clone() }.with("idempotency-key", &Uuid::now_v7().to_string());
+        again.send("POST", path, Some(body)).await
+    };
+    let moves = format!("/v1/stock/{balls}/movements");
+    let came = asks(&moves, json!({ "club_id": club, "kind": "delivery", "quantity": 6 })).await;
+    assert_eq!((came.status.as_u16(), &came.body["on_hand"]), (201, &json!(10)), "{}", came.body);
+    let counted = asks(&moves, json!({ "club_id": club, "kind": "recount", "quantity": 9 })).await;
+    assert_eq!((counted.status.as_u16(), &counted.body["on_hand"]), (201, &json!(9)), "{}", counted.body);
+    let pass = json!({ "club_id": club, "host_person_id": p.ada, "name": "Ben Ortiz" });
+    assert_eq!(asks("/v1/desk/guests", pass).await.status, 201);
+    for path in ["/v1/desk/entries", "/v1/desk/sales", "/v1/stock"] {
+        assert_eq!(key.get(&format!("{path}?club_id={club}")).await.status, 200, "{path}");
+    }
+
+    let rows = async || -> (i64, i64, i64, i64) {
+        sqlx::query_as("SELECT (SELECT count(*) FROM access.entry), (SELECT count(*) FROM desk.sale), (SELECT count(*) FROM desk.drawer), (SELECT count(*) FROM desk.stock_movement)")
+            .fetch_one(&p.app.pool)
+            .await
+            .unwrap()
+    };
+    let before = rows().await;
+    let line = json!([{ "item_id": balls, "quantity": 1, "unit_minor": 500 }]);
+    for (path, body) in [
+        (moves.as_str(), json!({ "club_id": club, "kind": "write_off", "quantity": 1, "reason": "Broken" })),
+        ("/v1/desk/scan", json!({ "club_id": club, "point_id": p.desk, "text": "777" })),
+        ("/v1/desk/entries", json!({ "club_id": club, "person_id": p.ada, "let_in": true, "note": "Trial" })),
+        ("/v1/desk/sales", json!({ "club_id": club, "point_id": p.desk, "lines": line, "payments": [{ "method": "check", "amount_minor": 500 }] })),
+        ("/v1/desk/payments", json!({ "club_id": club, "person_id": p.ada, "payments": [{ "method": "check", "amount_minor": 500 }] })),
+        ("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 1_000 })),
+        ("/v1/desk/guests", json!({ "club_id": club, "name": "Ben Ortiz", "extra_reason": "Trial" })),
+        ("/v1/stock", item),
+    ] {
+        let r = asks(path, body).await;
+        assert_eq!((r.status.as_u16(), &r.body["detail"]), (403, &json!("Only a person who signed in can do this. A key cannot.")), "{path}");
+    }
+    let code = key.get(&format!("/v1/people/{}/entry-code", p.ada)).await;
+    assert_eq!(code.status, 403, "it opens the door as that member");
+    assert_eq!(rows().await, before);
 }

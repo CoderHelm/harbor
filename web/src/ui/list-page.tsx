@@ -114,6 +114,8 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   const exports = Array.isArray(can) && can.includes("export") && (exportsAt === null || scope.clubs.some((c) => exportsAt?.includes(c.id)));
   const its = Array.isArray(saved.data) ? saved.data.find((v) => v.id === view.id) : undefined, changes = its && (its.shared ? shares : its.mine);
   const without = !own && its?.left_out?.length ? its.left_out.map((f) => fields.find((x) => x.key === f)?.name ?? f).join(", ") : "";
+  // The button for the first one stands in the middle, and not a second time at the top.
+  const none = list.ready && !total && !asked;
   const canSave = own && asked && Array.isArray(saved.data);
   const tools = [
     ...(canSave ? [{ name: "Save as a view", do: () => setSaving(true) }] : []),
@@ -123,7 +125,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
     ...more.map((m, i) => ({ ...m, line: i === 0 })),
   ];
   return (
-    <Page title={title} fill actions={actions} views={all.length > 1 && (
+    <Page title={title} fill actions={none && empty.action === actions ? undefined : actions} views={all.length > 1 && (
         <ViewLine views={[...(ahead ?? []).map((b) => ({ key: b.to, on: false, ...b })), ...all.map((v) => ({ key: v.id, name: v.name, to: v === views[0] ? pathname : `${pathname}?view=${v.id}`, on: v === view, waits: v.waits, later: v.later, note: v.note })), ...(besides ?? []).map((b) => ({ key: b.to, on: false, ...b }))]} />
       )}>
       <div className="tool-row" role={n ? "region" : "search"} aria-label={n ? "Chosen rows" : title}>

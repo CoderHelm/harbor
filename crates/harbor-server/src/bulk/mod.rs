@@ -20,7 +20,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, begin_change};
 use crate::db;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::list_kinds::kind;
 use crate::lists::{self, Ask, Asked};
 use crate::long_jobs::{self, Held};
@@ -173,8 +173,9 @@ async fn look_at(db: &mut PgConnection, caller: &Caller, action: &Action, choice
 /// with the `mark` of that answer. When something has changed since, the answer is `409`, and you look again.
 #[utoipa::path(post, path = "/v1/bulk/{action}", operation_id = "doToMany", tag = "Lists", params(("action" = String, Path)), request_body = BulkAsk,
     responses((status = 200, description = "A look, with `dry_run`", body = BulkLook), (status = 202, body = BulkStart), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Path(name): Path<String>, Json(body): Json<BulkAsk>) -> Result<Response> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Path(name): Path<String>, body: Sent<BulkAsk>) -> Result<Response> {
     let me = caller.person()?;
+    let Json(body) = body?;
     let action = action(&name)?;
     action.allow(&caller)?;
     if body.dry_run {

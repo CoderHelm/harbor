@@ -368,7 +368,7 @@ async fn every_question_for_what_comes_up_can_be_asked(pool: PgPool) {
 async fn the_next_price_is_told_ahead_and_once(pool: PgPool) {
     let c = club::open(pool).await;
     let of = |id: &str| id.parse::<Uuid>().unwrap();
-    let staff = with_key(&c.app, ALLOWED).await;
+    let staff = common::with_person(&c.app, ALLOWED).await;
     let p = Place { app: c.app.clone(), staff, club: of(NORTH), other_club: of(SOUTH), desk: Uuid::nil(), plan: of(SOLO), ada: of(ADA), leo: of(DOT) };
     p.sends().await;
     for (who, at) in [(ADA, "ada@example.com"), (BEN, "ben@example.com"), (CAM, "cam@example.com")] {
@@ -406,7 +406,7 @@ async fn an_old_price_waits_for_a_person(pool: PgPool) {
     const WAITING: &str = "/v1/message-rules/waiting-prices";
     let c = club::open(pool).await;
     let of = |id: &str| id.parse::<Uuid>().unwrap();
-    let staff = with_key(&c.app, ALLOWED).await;
+    let staff = common::with_person(&c.app, ALLOWED).await;
     let p = Place { app: c.app.clone(), staff, club: of(NORTH), other_club: of(SOUTH), desk: Uuid::nil(), plan: of(SOLO), ada: of(ADA), leo: of(DOT) };
     for (who, at) in [(ADA, "ada@example.com"), (BEN, "ben@example.com"), (CAM, "cam@example.com")] {
         email(&c.pool, of(who), at).await;
@@ -433,7 +433,7 @@ async fn an_old_price_waits_for_a_person(pool: PgPool) {
     assert_eq!((&one["prices"][0]["goes_on"], &one["prices"][1]["goes_on"]), (&json!(day(0)), &json!(day(15))));
     let answer = |send: bool, one: &Value| json!({ "club_id": NORTH, "send": send, "seen_at": one["seen_at"], "version": one["version"] });
     // A key is nobody, and another club is not theirs.
-    assert_eq!(p.post(WAITING, answer(true, one)).await.status, 403);
+    assert_eq!(p.by_key().await.post(WAITING, answer(true, one)).await.status, 403);
     let south = Browser::staff(&p.app, "south@example.com", &[("Club manager", Some(vec![of(SOUTH)]))]).await;
     assert_eq!(south.get(WAITING).await.body, json!([]));
     assert_eq!(south.get(&format!("{WAITING}?club_id={NORTH}")).await.status, 403);
@@ -458,7 +458,7 @@ async fn an_answer_about_old_prices_counts_for_what_was_known(pool: PgPool) {
     const WAITING: &str = "/v1/message-rules/waiting-prices";
     let c = club::open(pool).await;
     let of = |id: &str| id.parse::<Uuid>().unwrap();
-    let staff = with_key(&c.app, ALLOWED).await;
+    let staff = common::with_person(&c.app, ALLOWED).await;
     let p = Place { app: c.app.clone(), staff, club: of(NORTH), other_club: of(SOUTH), desk: Uuid::nil(), plan: of(SOLO), ada: of(ADA), leo: of(DOT) };
     email(&c.pool, of(ADA), "ada@example.com").await;
     email(&c.pool, of(BEN), "ben@example.com").await;
@@ -743,7 +743,7 @@ async fn money_paid_at_the_desk_gets_one_receipt(pool: PgPool) {
 async fn a_class_is_reminded_of_once_and_only_while_it_is_still_so(pool: PgPool) {
     let t = Town::new(pool).await;
     let db = &t.app.pool;
-    let staff = with_key(&t.app, &["messages.send", "settings.manage"]).await;
+    let staff = common::with_person(&t.app, &["messages.send", "settings.manage"]).await;
     let people = t.members(2).await;
     for (n, person) in people.iter().enumerate() {
         email(db, *person, &format!("member{n}@example.com")).await;
@@ -827,13 +827,9 @@ async fn a_test_goes_to_nobody_but_yourself(pool: PgPool) {
     let p = place(pool).await;
     p.sends().await;
     let ask = json!({ "club_id": p.club, "language": "en" });
-    assert_eq!(p.post("/v1/message-kinds/welcome/test", ask.clone()).await.status, 403, "a key has no mailbox");
-    let (token, _) = harbor::auth::sign_in_link(&p.app.pool, "marta@example.com", "Marta Quill").await.unwrap();
-    let r = Client::new(&p.app).with("x-harbor-request", "1").send("POST", "/v1/session", Some(json!({ "token": token }))).await;
-    assert!(r.status.is_success(), "{}", r.body);
-    let cookie = r.headers["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
-    let marta = Client::new(&p.app).with("cookie", &cookie).with("x-harbor-request", "1");
-    let r = marta.send("POST", "/v1/message-kinds/welcome/test", Some(ask)).await;
+    assert_eq!(p.by_key().await.post("/v1/message-kinds/welcome/test", ask.clone()).await.status, 403, "a key has no mailbox");
+    let marta = Browser::staff(&p.app, "marta@example.com", &[("Administrator", None)]).await;
+    let r = marta.post("/v1/message-kinds/welcome/test", ask).await;
     assert_eq!((r.status.as_u16(), &r.body["address"]), (201, &json!("marta@example.com")), "{}", r.body);
     p.app.run(Job::Send, None).await.unwrap();
     assert_eq!(log(&p).await, [("welcome".into(), "sent".into(), Some("marta@example.com".into()))]);
@@ -842,8 +838,8 @@ async fn a_test_goes_to_nobody_but_yourself(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_morning_message_to_staff_counts_and_names_nobody(pool: PgPool) {
     let p = place(pool).await;
-    Browser::staff(&p.app, "marta@example.com", &[]).await;
-    // Whoever does not work at the desk of this club is not told.
+    Browser::staff(&p.app, "marta@example.com", &[("Front desk", None)]).await;
+    // It counts what waits at every club, so whoever works at one of them is not told.
     Browser::staff(&p.app, "kai@example.com", &[("Front desk", Some(vec![p.other_club]))]).await;
     sql(&p, "INSERT INTO messages.message (id, person_id, kind, channel, address, subject, body, state, due_at) SELECT gen_random_uuid(), id, 'welcome', 'email', 'ada@example.com', 'Hi', 'Hi', 'failed', now() FROM people.person WHERE first_name = 'Ada'").await;
     // At noon wherever this runs.
@@ -859,10 +855,8 @@ async fn the_morning_message_to_staff_counts_and_names_nobody(pool: PgPool) {
         go(&p).await;
     }
     let all = log(&p).await;
-    assert_eq!(
-        all.iter().filter(|m| m.0 == "staff_day").collect::<Vec<_>>(),
-        [&("staff_day".to_string(), "sent".to_string(), Some("marta@example.com".to_string()))]
-    );
+    let to = |who: &str| all.iter().filter(|m| m.0 == "staff_day" && m.1 == "sent" && m.2.as_deref() == Some(who)).count();
+    assert_eq!((to("marta@example.com"), to("kai@example.com")), (1, 0), "{all:?}");
     let body: String = p.one("SELECT body FROM messages.message WHERE kind = 'staff_day'").await;
     assert!(body.contains("since yesterday: 1") && !body.contains("Ada"), "{body}");
 }

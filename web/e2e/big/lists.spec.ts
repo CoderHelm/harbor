@@ -303,6 +303,19 @@ test("a product, its price and its clubs are columns, and each kind is a view", 
   expect(await page.getByRole("status").filter({ hasText: /prices$/ }).textContent()).not.toBe(usual);
 });
 
+test("an empty list has one button for the first of it", async ({ page }) => {
+  await world(page);
+  await page.goto("/discounts");
+  const add = page.getByRole("button", { name: "New discount", exact: true });
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await expect(add).toHaveCount(1);
+  await page.route((url) => url.pathname === "/v1/content/page", (route) => route.fulfill({ json: { rows: [], next: null, total: { count: 0, exact: true } } }));
+  await page.reload();
+  await expect(page.locator(".state").getByRole("heading", { name: "No discounts yet" })).toBeVisible();
+  await expect(page.locator(".state").getByRole("button", { name: "New discount" })).toBeVisible();
+  await expect(add).toHaveCount(1);
+});
+
 test("one holiday is set for several clubs at once", async ({ page }) => {
   await world(page);
   const sent: Record<string, unknown>[] = [];
@@ -418,14 +431,42 @@ test("the overview says what is overdue at each club, and each row opens that cl
   await page.goto("/");
   const table = page.getByRole("grid", { name: "Clubs" });
   await expect(table.getByRole("columnheader", { name: "Overdue" })).toContainText("USD first");
-  const amounts = await table.locator('.row [data-col="overdue"] span').evaluateAll((all) => all.map((a) => [a.textContent!, a.getAttribute("title")!]));
+  const amounts = await table.locator('.row [data-col="overdue"] span[title^="$"]').evaluateAll((all) => all.map((a) => [a.textContent!, a.getAttribute("title")!]));
   expect(amounts).toHaveLength(25);
   const minor = amounts.map(([, full]) => Number(full!.replace(/[^\d]/g, "")));
   expect(minor).toEqual([...minor].sort((a, b) => b - a));
   for (const [short, full] of amounts) { expect(short).toMatch(/^\$[\d,]+$/); expect(full).toMatch(/^\$[\d,]+\.\d\d$/); }
-  // The last page has the currency that few clubs use.
+  // Money that is open in Harbor is there, also where the other system bills some of the members or all of them.
+  const some = table.locator('.row [data-col="overdue"]').filter({ hasText: "Some members" });
+  await expect(some).toHaveCount(1);
+  await expect(some).toContainText("$99,200");
+  await expect(table.locator('.row [data-col="overdue"]').nth(1)).toHaveText("$98,100");
+  await expect(table.locator('.row [data-col="monthly"]').nth(1)).toHaveText("Billed in your other system");
+  const [amount, words] = await some.locator(".worded > *").evaluateAll((all) => all.map((e) => e.getBoundingClientRect()));
+  expect(words!.top).toBeGreaterThanOrEqual(amount!.bottom - 2);
+  expect((await table.locator(".row").first().boundingBox())!.height).toBe(36);
+  await expect(some.locator(".worded")).toHaveAttribute("title", /^Harbor bills some members of this club\./);
+  // The words fit in the column of what is billed as well.
+  expect(await table.locator('.row [data-col="monthly"] .quiet').first().evaluate((e) => e.scrollWidth <= e.parentElement!.clientWidth)).toBe(true);
+  // The last page has the currency that few clubs use, and after it the clubs that Harbor does not bill.
   await page.goto("/?page=10");
-  await expect(table.locator('.row [data-col="overdue"]').last()).toContainText("€");
+  const last = table.locator(".row");
+  await expect(last.nth(-3).locator('[data-col="overdue"]')).toContainText("€");
+  for (const says of ["Billed in your other system", "Nobody has said who bills"]) {
+    const row = last.filter({ hasText: says });
+    await expect(row).toHaveCount(1);
+    await expect(row).not.toContainText(/[$€£]/);
+    await expect(row.locator('[data-col="monthly"]')).toHaveText("");
+    expect(await row.locator('[data-col="overdue"] .quiet').evaluate((e) => e.scrollWidth <= e.parentElement!.clientWidth)).toBe(true);
+  }
+  // On a phone the words stand below the name, which is there whole.
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 900 });
+  const phone = last.filter({ hasText: "Nobody has said who bills" });
+  await expect(phone).toHaveCount(1);
+  expect(await phone.locator(".lead a").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  // A laptop has no room for the frozen ones.
+  await page.setViewportSize({ width: 1440, height: wide.height });
   await page.goto("/");
   const first = table.locator(".row").first(), club = (await first.locator(".lead a").textContent())!, frozen = (await first.locator('[data-col="frozen"]').textContent())!;
   await first.locator('[data-col="frozen"] a').click();

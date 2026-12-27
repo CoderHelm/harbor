@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { type KeyboardEvent as Press, useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, Failure, type Schemas } from "../../api";
 import { useGone, useKept, useKeptInTurn } from "../../kept";
 import { areasFor } from "../../areas";
 import { count, many } from "../../format";
@@ -101,14 +101,17 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const [dark, setDark] = useState(() => theme() === "dark" || (theme() === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches));
   const adds = useMay("people.write"), away = useAway();
   const field = useRef<HTMLInputElement>(null), turn = useRef(0);
+  /** Whoever was asked for and whose card is still on its way. */
+  const coming = useRef<string>(undefined);
   const typed = useDeferredValue(text.trim());
   const card = now?.card, person = card?.person_id;
 
   const refresh = useCallback(() => { for (const k of ["floor", "entries", "guests", "list"]) client.invalidateQueries({ queryKey: [k] }); }, [client]);
   /** Puts somebody else at the desk, or nobody. The basket belongs to one person and is never handed on. */
-  const show = useCallback((answer?: Answer, keep = false) => {
+  const show = useCallback((answer?: Answer, keep = false, typing = false) => {
     turn.current++;
-    setNow(answer); setOpening(undefined); setError(undefined); setText(""); setAdding(false); setPanel(undefined); setLeaving(undefined);
+    coming.current = undefined;
+    setNow(answer); setOpening(undefined); setError(undefined); if (!typing) setText(""); setAdding(false); setPanel(undefined); setLeaving(undefined);
     if (!keep) { setBasket([]); setSelling(false); }
     if (!answer) field.current?.focus();
   }, []);
@@ -117,7 +120,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const safely = useCallback((then: () => void) => { if (sale.current) setLeaving({ then }); else then(); }, []);
   const read = useCallback(async (id: string, name = "", came?: Schemas["CameIn"]) => {
     const same = person === id, mine = same ? turn.current : (show(undefined, !person), ++turn.current);
-    if (!same) setOpening(name || "Opening");
+    if (!same) { coming.current = id; setOpening(name || "Opening"); }
     try {
       const fresh = await ask(api.GET("/v1/desk/people/{id}", { params: { path: { id }, query: { club_id: club.id } } }));
       if (mine !== turn.current) return;
@@ -125,7 +128,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
       // A refusal is settled by what is read now. That somebody came in stays said.
       setNow((was) => (same && was?.entry?.let_in ? { ...was, card: fresh } : { kind: "person", card: fresh, again: false, entry: came && { id: came.entry_id, happened_at: came.happened_at, let_in: true, overruled: Boolean(came.note), note: came.note } }));
     } catch (e) {
-      if (mine === turn.current) { setOpening(undefined); setError(e); }
+      if (mine === turn.current) { coming.current = undefined; setOpening(undefined); setError(e); }
     }
     refresh();
   }, [club.id, person, refresh, show]);
@@ -135,36 +138,33 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const elsewhere = row?.taken_by && !row.mine ? row.taken_by : undefined;
   const free = row !== undefined && !row.taken_by;
   /** Everybody this desk has taken. Whoever does not stand here any more is left, also when the answer to taking them came late. */
-  const holds = useRef(new Set<string>()), here = useRef<string>(undefined), coming = useRef<string>(undefined);
+  const holds = useRef(new Set<string>()), here = useRef<string>(undefined);
   here.current = person;
-  const leave = useCallback((id: string) => { holds.current.delete(id); ask(api.POST("/v1/desk/waiting/leave", { keepalive: true, body: { club_id: club.id, person_id: id, desk_id: DESK_WINDOW } })).then(refresh, () => undefined); }, [club.id, refresh]);
+  const leave = useCallback((id: string) => { holds.current.delete(id); ask(api.POST("/v1/desk/waiting/leave", { keepalive: true, body: { club_id: club.id, person_id: id, desk_id: DESK_WINDOW } })).then(refresh, () => { holds.current.add(id); }); }, [club.id, refresh]);
   const take = useCallback((id: string, over: boolean) => ask(api.POST("/v1/desk/waiting/take", { body: { club_id: club.id, person_id: id, over, desk_id: DESK_WINDOW } }))
-    .then(() => { holds.current.add(id); if (here.current !== id && coming.current !== id) leave(id); else refresh(); }, refresh), [club.id, leave, refresh]);
-  useEffect(() => { if (person && free) take(person, false); }, [person, free, take]);
-  const mine = row?.mine === true;
-  useEffect(() => {
-    if (person && mine) holds.current.add(person);
-    if (person === coming.current) coming.current = undefined;
-    for (const id of [...holds.current]) if (id !== person && id !== coming.current) leave(id);
-  }, [person, mine, leave]);
+    .then(() => { holds.current.add(id); if (here.current !== id && coming.current !== id) leave(id); else refresh(); }, (e) => { if (e instanceof Failure && e.status === 409) refresh(); }), [club.id, leave, refresh]);
+  const heard = floor.dataUpdatedAt;
+  useEffect(() => { if (person && free) take(person, false); }, [person, free, heard, take]);
   // Nobody stays with a desk that was closed, or that was loaded again while it took them.
   useEffect(() => {
     const all = () => { for (const id of [...holds.current]) leave(id); };
     window.addEventListener("pagehide", all);
     return () => { window.removeEventListener("pagehide", all); all(); };
   }, [leave]);
-  // What is still with this window is from before it was loaded.
-  const looked = useRef(false);
-  useEffect(() => {
-    if (looked.current || !floor.data) return;
-    looked.current = true;
-    for (const w of floor.data.waiting) if (w.mine && w.person_id !== here.current) leave(w.person_id);
-  }, [floor.data, leave]);
   const next = useKept(
     (leaving: string | undefined, key) => ask(api.POST("/v1/desk/waiting/take", { headers: key, body: { club_id: club.id, leaving, over: false, desk_id: DESK_WINDOW } })),
-    ({ person: w }, leaving) => { if (leaving) holds.current.delete(leaving); if (w) { coming.current = w.person_id; holds.current.add(w.person_id); } if (w) read(w.person_id, w.name); else { clear(); refresh(); } },
+    ({ person: w }, leaving) => { if (leaving) holds.current.delete(leaving); if (w) holds.current.add(w.person_id); if (w) read(w.person_id, w.name); else { clear(); refresh(); } },
     setError,
   );
+  // Answers come late, in another order or not at all. So what Harbor says is looked at each time, and whoever is with this window and does not stand here is left until that is done.
+  const calling = next.isPending;
+  useEffect(() => {
+    if (person === coming.current) coming.current = undefined;
+    // The next one is with this window before it knows who that is.
+    if (calling) return;
+    for (const w of floor.data?.waiting ?? []) if (w.mine) holds.current.add(w.person_id);
+    for (const id of [...holds.current]) if (id !== person && id !== coming.current) leave(id);
+  }, [person, opening, calling, floor.data, heard, leave]);
   const goNext = () => { if (!next.isPending) safely(() => next.mutate(person)); };
   // What was rung up before anybody stood there goes with whoever comes. Otherwise a sale is somebody's.
   const go = (id: string, name?: string, came?: Schemas["CameIn"]) => {
@@ -188,7 +188,8 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     if (dialogOpen() || adding || panel === "join" || (others && !answer.item)) {
       toast(answer.item ? `${answer.item.name} was not added. Finish this first.` : !who ? answer.words ?? "Nothing matches that code." : answer.entry?.let_in ? `${who} is checked in.` : `${who}: ${a ? shortWhy(a.decision.reason).toLowerCase() : "expected guest"}.`);
     } else if (answer.item) add(answer.item);
-    else if (cut) { show(answer, true); setStray(undefined); field.current?.focus(); } else if (answer.kind === "unknown") { show(answer, true); setText(value); setStray(value); } else { show(answer, true); setStray(undefined); }
+    // Whatever was typed since is a name or the next scan, and keeps its letters.
+    else { show(answer, true, true); setStray(!cut && answer.kind === "unknown" ? value : undefined); if (cut) field.current?.focus(); else if (answer.kind === "unknown") setText((t) => t || value); }
   }, (e, { value }) => { setError(e); setText((t) => t || value); });
   const send = (value: string, hand?: boolean) => { scan({ value, hand }); setText(""); setError(undefined); };
   const sample = useSample(club.id, send, setError);
@@ -285,7 +286,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
           {Boolean(error) && <Failed error={error} />}
           {centre()}
         </div>
-        <Sell club={club} atDesk={atDesk} card={card ?? undefined} lines={basket} onChange={setBasket} onClose={() => setSelling(false)} onDrawer={() => setPanel("drawer")} onSold={() => { if (person) read(person); }} key={person ?? "nobody"} />
+        <Sell club={club} atDesk={atDesk} card={card ?? undefined} lines={basket} onChange={setBasket} onClose={() => setSelling(false)} onDrawer={() => setPanel("drawer")} onSold={() => { if (person) read(person); }} onShow={() => setSelling(true)} key={person ?? "nobody"} />
       </div>
       {panel === "guest" && <GuestDialog club={club} host={card ? { id: card.person_id, name: `${card.first_name} ${card.last_name}` } : null} onClose={close} onDone={(g) => { close(); refresh(); guest(g); }} />}
       {leaving && (
