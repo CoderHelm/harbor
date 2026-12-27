@@ -305,6 +305,46 @@ test("with all clubs chosen the pages of one club open with a line about each", 
   }
 });
 
+test("a gift card pays what is owed, and the rest stays on it unless the whole card is chosen", async ({ page }) => {
+  const debt = await own(await debts(page), (d) => !d.in_flight);
+  const { owes_minor: owes } = await get<{ owes_minor: number }>(page, `/v1/billing/accounts/${debt.account_id}`);
+  const sold = await page.request.post("/v1/billing/gift-cards", { headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data: { account_id: debt.account_id, amount_minor: owes + 2000, how: "cash" } });
+  expect(sold.status()).toBe(201);
+  const { code } = (await sold.json()) as { code: string };
+  const use = async () => {
+    await page.goto(`/members/${debt.person_id}/payments`);
+    await page.getByRole("button", { name: "More about this balance" }).first().click();
+    await page.getByRole("menuitem", { name: "Use a gift card" }).click();
+    await page.getByRole("dialog").getByLabel("Code on the card").fill(code);
+  };
+  await use();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("radio", { name: /^What is owed now/ })).toBeChecked();
+  await sound(page, "billing a gift card");
+  await dialog.getByRole("button", { name: "Use it" }).click();
+  await expect(page.getByText(/20\.00 is still on the card/)).toBeVisible();
+
+  // Nothing is owed any more, so only the whole card is offered, and somebody has to choose it.
+  await use();
+  await expect(dialog.getByRole("radio")).toHaveCount(1);
+  await expect(dialog.getByRole("button", { name: "Use it" })).toBeDisabled();
+  await dialog.getByRole("radio", { name: /^The whole card/ }).check();
+  await dialog.getByRole("button", { name: "Use it" }).click();
+  await expect(page.getByText(/Nothing is left on the card/)).toBeVisible();
+});
+
+test("a gift card is offered for all that is owed when the credit of a payer waits for a person", async ({ page }) => {
+  const debt = await own(await debts(page), (d) => !d.in_flight);
+  await page.route(/\/v1\/billing\/accounts\?/, async (route) => {
+    const accounts = (await (await route.fetch()).json()) as { id: string }[];
+    await route.fulfill({ json: accounts.map((a) => (a.id === debt.account_id ? { ...a, owes_minor: 5000, credit_minor: 12900, still_owed_minor: 5000 } : a)) });
+  });
+  await page.goto(`/members/${debt.person_id}/payments`);
+  await page.getByRole("button", { name: "More about this balance" }).first().click();
+  await page.getByRole("menuitem", { name: "Use a gift card" }).click();
+  await expect(page.getByRole("dialog").getByRole("radio", { name: /^What is owed now, \$50\.00/ })).toBeChecked();
+});
+
 test("a page to pay on that the desk closed says so, and asks for nothing", async ({ page }) => {
   const debt = await own(await debts(page), (d) => !d.in_flight);
   await page.goto(`/members/${debt.person_id}/payments`);
@@ -327,7 +367,7 @@ test("a page to pay on that the desk closed says so, and asks for nothing", asyn
   await page.getByRole("button", { name: "Take payment" }).click();
   await dialog.getByLabel("How").selectOption("cash");
   await dialog.getByRole("button", { name: /^Record / }).click();
-  await expect(dialog.getByText(/Harbor is closing it/)).toBeVisible();
+  await expect(dialog.getByText(/The page to pay this is closed/)).toBeVisible();
 
   // The payer paid nothing there, and comes back to the link.
   await other.goto(`/pay${secret}`);
@@ -414,6 +454,9 @@ for (const width of [1440, 390]) {
     await expect(save).toBeEnabled();
     await expect(dialog.locator(".sum").first()).toContainText(other);
     await expect(dialog.locator(".sum").first()).toContainText("Together");
+    // Tax is rounded on each bill, so the parts can come to a cent more or less than one bill.
+    const cents = async () => Math.round(Number((await dialog.locator(".sum > :last-child").first().innerText()).replace(/[^0-9.]/g, "")) * 100);
+    await expect(dialog.getByText("Each bill rounds its own tax")).toHaveCount((await cents()) === before.bills[0]!.total_minor ? 0 : 1);
     if (width === 1440) {
       const together = (await dialog.locator(".sum > :last-child").first().boundingBox())!, foot = (await dialog.locator("footer").boundingBox())!;
       expect(together.y + together.height, "the total can be seen without scrolling").toBeLessThanOrEqual(foot.y);

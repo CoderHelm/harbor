@@ -35,9 +35,9 @@ async fn who_may_sell_and_freeze_may_not_change_the_terms(pool: PgPool) {
     let sold = front.post("/v1/memberships", None, sale(BEN, json!({}))).await;
     assert_eq!(sold.status, 201, "{}", sold.body);
     let own = sale(CAM, json!({ "price_minor": 100, "price_reason": "staff_override" }));
-    for path in ["/v1/memberships/preview", "/v1/memberships"] {
-        assert_eq!(front.post(path, None, own.clone()).await.status, 403, "a price of their own at {path}");
-    }
+    // Seeing what it would cost is no sale.
+    assert_eq!(front.post("/v1/memberships/preview", None, own.clone()).await.status, 200);
+    assert_eq!(front.post("/v1/memberships", None, own.clone()).await.status, 403, "a price of their own");
     assert_eq!(c.post("/v1/memberships", None, own).await.status, 201);
 
     let id = c.old(FAMILY, ADA, 12900, -30, None).await;
@@ -84,9 +84,10 @@ async fn going_against_the_terms_is_for_a_person_who_may(pool: PgPool) {
     assert!(refused.body["detail"].as_str().unwrap().contains("exceptions"), "{}", refused.body);
 
     // No key is given it, and one that has it in the database is refused all the same.
-    let clubs = json!({ "name": "Robot", "permissions": ["memberships.except"] });
     let ada = Browser::staff(&c.app, "grace@example.com", &[("Administrator", None)]).await;
-    assert_eq!(ada.post("/v1/keys", clubs).await.status, 422);
+    for never in harbor::auth::NEVER_FOR_A_KEY {
+        assert_eq!(ada.post("/v1/keys", json!({ "name": "Robot", "permissions": [never] })).await.status, 422, "{never}");
+    }
     let robot = Club { app: c.app.clone(), pool: c.pool.clone(), desk: with_key(&c.app, &["memberships.read", "memberships.write"]).await };
     sqlx::query("UPDATE platform.api_key SET permissions = permissions || '{memberships.except}'").execute(&c.pool).await.unwrap();
     assert_eq!(robot.change(&id, anyway.clone()).await.status, 403);
@@ -168,6 +169,11 @@ async fn an_update_leaves_everybody_what_they_could_do(pool: PgPool) {
             if name.starts_with("role ") {
                 may.insert("reports.read".into());
             }
+        }
+        // The one thing an update adds: a coach may say that they are away themselves. It is about their own classes only,
+        // and gives none of them to anybody, so nobody has to be asked first.
+        if name == "role Coach" {
+            may.insert("schedule.away".into());
         }
         assert_eq!(has, &may, "{name}");
     }

@@ -37,7 +37,7 @@ use crate::asking;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, event};
 use crate::db::{at_most, fixed, lock_key};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::moving_payments::{history, proving};
 
 #[derive(FromRow, Clone)]
@@ -3350,14 +3350,29 @@ pub(crate) async fn not_too_much(tx: &mut PgConnection, club: &Club, payer: &Pay
 }
 
 async fn owed_after_credit(tx: &mut PgConnection, club: &Club, payer: &Payer, amount: i64, meant: bool, actor: &Value) -> Result<()> {
+    let now = owed_now(tx, club, payer, actor).await?;
+    if amount <= now.owed || meant { Ok(()) } else { Err(now.less(payer)) }
+}
+
+/// What a payer still owes once their credit is used up, and how much of it that took.
+pub(super) struct OwedNow {
+    pub owed: i64,
+    used: i64,
+}
+
+pub(super) async fn owed_now(tx: &mut PgConnection, club: &Club, payer: &Payer, actor: &Value) -> Result<OwedNow> {
     let used = invoices::use_credit(tx, club, payer, actor).await?;
-    let owed = ledger::owes(tx, payer.id).await?.max(0);
-    if amount <= owed || meant {
-        return Ok(());
+    Ok(OwedNow { owed: ledger::owes(tx, payer.id).await?.max(0), used })
+}
+
+impl OwedNow {
+    /// Says that this is the most to take.
+    pub fn less(&self, payer: &Payer) -> Error {
+        let Self { owed, used } = *self;
+        let shown = |minor| format!("{} {}", harbor_core::money::format(minor, &payer.currency), payer.currency);
+        let after = if used > 0 { format!(" after {} of their account credit", shown(used)) } else { String::new() };
+        Error::invalid("amount_minor", format!("They owe {}{after}. Take that or less, or say that more is meant.", shown(owed)))
     }
-    let shown = |minor| format!("{} {}", harbor_core::money::format(minor, &payer.currency), payer.currency);
-    let after = if used > 0 { format!(" after {} of their account credit", shown(used)) } else { String::new() };
-    Err(Error::invalid("amount_minor", format!("They owe {}{after}. Take that or less, or say that more is meant.", shown(owed))))
 }
 
 /// Two people who press at once are this far apart at most.
@@ -3453,11 +3468,7 @@ pub(crate) async fn within_bill(tx: &mut PgConnection, payer: &Payer, bill: Uuid
 }
 
 /// Closes the page a payer may have open, so that they do not pay there as well.
-pub(crate) async fn close_page(app: &App, caller: &Caller, account: Uuid) -> Result<()> {
-    close_page_with(app, caller, account, "billing.write").await
-}
-
-async fn close_page_with(app: &App, caller: &Caller, account: Uuid, right: &str) -> Result<()> {
+async fn close_page(app: &App, caller: &Caller, account: Uuid, right: &str) -> Result<()> {
     let payer = invoices::payer(&mut *app.pool.acquire().await?, account).await?;
     caller.need_of(right, payer.club_id, "account")?;
     pay_links::close(app, account).await
@@ -3665,11 +3676,16 @@ pub(crate) async fn none_open_at_desk(tx: &mut PgConnection, payer: &Payer) -> R
     }
 }
 
-/// Take a payment. One on file is charged, and the answer says how that went. On a hosted
-/// install the answer can take a few seconds: read the payment again while it is `sent`.
+/// Take a payment. One on file is charged, which only a person can do, and the answer says how that went. A key can write down
+/// what was paid by cash, check or wire. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`.
 #[utoipa::path(post, path = "/v1/payments", operation_id = "takePayment", tag = "Billing", request_body = NewPayment,
     responses((status = 201, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPayment>) -> Result<Answer> {
+pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewPayment>) -> Result<Answer> {
+    caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
+    if body.how == "stored" {
+        caller.person()?;
+    }
     take_with(app, caller, headers, body, "billing.write", "POST /v1/payments").await
 }
 
@@ -3681,7 +3697,7 @@ pub(crate) async fn take_with(app: App, caller: Caller, headers: HeaderMap, body
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
     }
     let beside = if body.how == "stored" {
-        close_page_with(&app, &caller, body.account_id, right).await?;
+        close_page(&app, &caller, body.account_id, right).await?;
         None
     } else {
         Some(before_other_money(&app, &caller, body.account_id, body.even_if_open, body.open_reason.as_deref()).await?)
@@ -3870,12 +3886,14 @@ fn yes() -> bool {
     true
 }
 
-/// Give back a payment or part of it, the way it was paid.
+/// Give back a payment or part of it, the way it was paid. Only a person can.
 #[utoipa::path(post, path = "/v1/payments/{id}/refunds", operation_id = "refundPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewRefund,
     responses((status = 201, body = Payment), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewRefund>) -> Result<Answer> {
-    caller.need_any(&[caller.gives_back()])?;
+pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewRefund>) -> Result<Answer> {
+    caller.person()?;
+    caller.need_any(&["billing.write"])?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     let mut change = match crate::change::begin(&app, &caller, &headers, &body, &format!("POST /v1/payments/{id}/refunds")).await? {
         crate::change::Begin::New(change) => change,
@@ -3883,7 +3901,7 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     };
     let tx = &mut change.tx;
     let (payer, pay) = held(tx, id).await?;
-    caller.need_of(caller.gives_back(), pay.club_id, "payment")?;
+    caller.need_of("billing.write", pay.club_id, "payment")?;
     let club = settings::club(tx, pay.club_id).await?;
     let Some(taken) = pay.taken_minor else { return Err(Error::conflict("This payment did not go through, so there is nothing to give back.")) };
     let disputed: Option<i32> =
@@ -3911,7 +3929,26 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         ));
     }
     limit(&caller, &club, before + amount)?;
-    let (actor, refund) = (caller.actor(), Uuid::now_v7());
+    let ask = give_back(tx, &payer, &pay, (amount, body.owes_less), why, &caller.actor()).await?;
+    let payment = one(tx, id).await?;
+    let answer = Answer::new(StatusCode::CREATED, payment.row.version, &payment)?;
+    let answer = change.finish(&app, answer).await?;
+    if let Some(ask) = ask {
+        send_saved(&app, ask).await;
+    }
+    fresh(&app, answer).await
+}
+
+/// Writes down that a payment or a part of it is given back. What it returns is asked of the provider once this is saved.
+pub(super) async fn give_back(
+    tx: &mut PgConnection,
+    payer: &Payer,
+    pay: &Pay,
+    (amount, owes_less): (i64, bool),
+    why: &str,
+    actor: &Value,
+) -> Result<Option<Ask>> {
+    let (id, refund, actor) = (pay.id, Uuid::now_v7(), actor.clone());
     let through = pay.provider_account_id.zip(pay.provider_ref.clone());
     let asked_at: DateTime<Utc> = sqlx::query_scalar(
         "INSERT INTO billing.refund (id, payment_id, account_id, amount_minor, currency, reason, owes_less, state, actor, settled_at)
@@ -3923,14 +3960,14 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     .bind(amount)
     .bind(&pay.currency)
     .bind(why)
-    .bind(body.owes_less)
+    .bind(owes_less)
     .bind(if through.is_some() { "sent" } else { "done" })
     .bind(&actor)
-    .fetch_one(&mut **tx)
+    .fetch_one(&mut *tx)
     .await?;
     audit(tx, &actor, "refund.asked", ("payment", id), payer.person_id, None, Some(json!({ "amount_minor": amount, "currency": pay.currency, "reason": why })))
         .await?;
-    let ask = match through {
+    Ok(match through {
         Some((account, payment_ref)) => {
             let account = where_it_was_asked(tx, account, id).await?;
             let what = What::Refund(RefundAsk { reference: refund, payment_ref, amount_minor: amount, currency: pay.currency.clone(), asked_at });
@@ -3941,24 +3978,17 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 payment_id: id,
                 amount_minor: amount,
                 reason: why.into(),
-                owes_less: body.owes_less,
+                owes_less,
                 state: "done".into(),
                 actor,
                 created_at: asked_at,
                 provider_ref: None,
                 version: 1,
             };
-            gave_back(tx, &payer, &pay, refund, &back).await?;
+            gave_back(tx, payer, pay, refund, &back).await?;
             None
         }
-    };
-    let payment = one(tx, id).await?;
-    let answer = Answer::new(StatusCode::CREATED, payment.row.version, &payment)?;
-    let answer = change.finish(&app, answer).await?;
-    if let Some(ask) = ask {
-        send_saved(&app, ask).await;
-    }
-    fresh(&app, answer).await
+    })
 }
 
 /// How much of the gift cards a payment paid for has been used. That part is never given back.
@@ -4006,9 +4036,10 @@ pub struct KeepCredit {
 /// among those to look at. Only a person who signed in can do this.
 #[utoipa::path(post, path = "/v1/payments/{id}/keep-credit", operation_id = "keepPaymentAsCredit", tag = "Billing", params(("id" = Uuid, Path)), request_body = KeepCredit,
     responses((status = 200, body = Payment), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn keep_credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<KeepCredit>) -> Result<Json<Payment>> {
-    caller.need_any(&["billing.write"])?;
+pub async fn keep_credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<KeepCredit>) -> Result<Json<Payment>> {
     caller.person()?;
+    caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let reason = invoices::reason(&body.reason)?;
     let mut tx = app.pool.begin().await?;
     let (payer, pay) = held(&mut tx, id).await?;
@@ -4033,9 +4064,10 @@ pub async fn keep_credit(State(app): State<App>, caller: Caller, Path(id): Path<
 }
 
 /// Clears the mark on a payment that somebody has looked at. Not while money that came twice is neither given back nor used:
-/// that is given back, or kept as credit with a reason.
+/// that is given back, or kept as credit with a reason. Only a person can.
 #[utoipa::path(post, path = "/v1/payments/{id}/looked", operation_id = "markPaymentLookedAt", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Payment), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn looked(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Payment>> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
     let mut tx = app.pool.begin().await?;
     let (payer, pay) = held(&mut tx, id).await?;

@@ -15,12 +15,12 @@ use super::accounts::{origin, provider_for};
 use super::invoices::{Payer, hold};
 use super::payments::{self, NOT_OURS, Pay, Payment, question, send};
 use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, What};
-use super::{failures, harbor, provider_said, settings};
+use super::{failures, harbor, ledger, provider_said, settings};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, event};
 use crate::db::{fixed, not_long};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewPayLink {
@@ -41,8 +41,9 @@ pub struct PayLinkMade {
 /// Make a link with which a payer pays what is due. It replaces the one made before, and works for 30 days.
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/pay-link", operation_id = "makePayLink", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewPayLink,
     responses((status = 201, body = PayLinkMade), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewPayLink>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewPayLink>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     if !["card", "bank"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose a card or a bank account."));
     }
@@ -90,11 +91,15 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     Answer::unversioned(StatusCode::CREATED, &PayLinkMade { url, amount_minor, currency: payer.currency, expires_at })
 }
 
-/// What a payer owes today, as the steps of a debt count it, less the credit they have.
+/// What a payer owes today, as the steps of a debt count it, less the credit that pays it.
 async fn due(db: &mut PgConnection, payer: &Payer) -> Result<i64> {
-    let club = settings::club(&mut *db, payer.club_id).await?;
-    let sql = "SELECT greatest(0, billing.overdue($1, $2::date + 1) + coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = $1 AND ledger_code = 'credit'), 0))::bigint";
-    Ok(sqlx::query_scalar(sql).bind(payer.id).bind(club.today).fetch_one(db).await?)
+    let sql = format!("SELECT {} FROM billing.account a WHERE a.id = $1", due_of_a());
+    Ok(sqlx::query_scalar(fixed(sql)).bind(payer.id).fetch_one(db).await?)
+}
+
+/// The same for an account `a`.
+fn due_of_a() -> String {
+    format!("greatest(0, billing.overdue(a.id, billing.today(a.club_id) + 1) - {})::bigint", ledger::free_credit_of("a.id"))
 }
 
 /// How long a payer has for a page. Nothing else is charged meanwhile.
@@ -127,6 +132,10 @@ impl Open {
     fn over_time(&self) -> bool {
         Utc::now() >= self.created_at + OPEN_FOR
     }
+    /// Whether somebody could pay more there than is owed by now. What was paid there already cannot be stopped.
+    fn asks_too_much(&self, due: i64) -> bool {
+        self.is_page() && self.state == "sent" && self.page_state.as_deref() != Some("done") && self.amount_minor > due
+    }
 }
 
 async fn open(db: &mut PgConnection, account: Uuid) -> Result<Option<Open>> {
@@ -151,9 +160,11 @@ pub(crate) struct Shown {
 pub(crate) async fn shown(db: &mut PgConnection, link: Uuid, payer: &Payer) -> Result<Shown> {
     let currency = payer.currency.clone();
     if let Some(open) = open(db, payer.id).await? {
+        let due = due(db, payer).await?;
         let state = match open.page_state.as_deref() {
             _ if !open.is_page() || open.state == "pending" => "on_its_way",
             Some("paying" | "done") => "on_its_way",
+            _ if open.asks_too_much(due) => return Ok(Shown { state: if due == 0 { "settled" } else { "closing" }, url: None, amount_minor: due, currency }),
             _ if open.closing_at.is_some() || open.over_time() => "closing",
             Some("no_answer") => "failed",
             _ if open.url.is_some() => "ready",
@@ -263,14 +274,15 @@ async fn next(tx: &mut PgConnection, open: &Open) -> Result<Option<Ask>> {
     Ok(Some(question(tx, &account, name, open.id, what).await?))
 }
 
-/// Asks about the page a payer has open, if any. With `close` it is closed first. The browser of
+/// Asks about the page a payer has open, if any. With `close`, or when it asks for more than is owed, it is closed first. The browser of
 /// whoever comes back from a page is not believed, so this is all that happens then too.
 async fn look(app: &App, account: Uuid, close: bool, pause: TimeDelta) -> Result<Option<Uuid>> {
     let mut tx = app.pool.begin().await?;
     not_long(&mut tx).await?;
-    hold(&mut tx, account).await?;
+    let payer = hold(&mut tx, account).await?;
     let mut ask = None;
     if let Some(mut open) = open(&mut tx, account).await?.filter(Open::is_page) {
+        let close = close || (open.closing_at.is_none() && open.asks_too_much(due(&mut tx, &payer).await?));
         if close {
             open.closing_at = open.closing_at.or_else(|| Some(Utc::now()));
         }
@@ -377,8 +389,21 @@ pub async fn close_all(app: &App, club: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Follows every page until it is known how it ended, and lists those that take longer than a day.
+/// Closes every page that asks for more than is still owed, follows all of them until it is known how they ended, and lists
+/// those that take longer than a day.
 pub async fn follow(app: &App) -> Result<()> {
+    // The books say what is owed by now, so whatever made it less closes the page.
+    let too_much = format!(
+        "SELECT p.id, p.account_id FROM billing.payment p JOIN billing.method_link l ON l.payment_id = p.id JOIN billing.account a ON a.id = p.account_id
+         WHERE p.cause = 'link' AND p.state = 'sent' AND l.closing_at IS NULL AND l.page_state IS DISTINCT FROM 'done' AND p.amount_minor > {} ORDER BY p.id",
+        due_of_a()
+    );
+    let too_much: Vec<(Uuid, Uuid)> = sqlx::query_as(fixed(too_much)).fetch_all(&app.pool).await?;
+    for (payment, account) in too_much {
+        if let Err(e) = look(app, account, false, TimeDelta::zero()).await {
+            tracing::error!(%payment, error = %e, "a page that asks for more than is owed could not be closed");
+        }
+    }
     let open: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT p.id, p.account_id FROM billing.payment p JOIN billing.method_link l ON l.payment_id = p.id
          WHERE p.cause = 'link' AND p.state IN ('sent', 'pending') AND (l.gone_at IS NULL OR l.gone_at < now() - make_interval(secs => $1))
@@ -576,9 +601,10 @@ async fn ask_reader(app: &App, id: Uuid) -> Result<Option<String>> {
 /// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.
 #[utoipa::path(post, path = "/v1/payments/{id}/let-go", operation_id = "letGoOfPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = LetGo,
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LetGo>) -> Result<Json<Payment>> {
+pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<LetGo>) -> Result<Json<Payment>> {
     caller.need_any(&["billing.refund"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut tx = app.pool.begin().await?;
     let (_, pay) = payments::held(&mut tx, id).await?;
     tx.commit().await?;
@@ -660,9 +686,10 @@ fn waits(pay: &Pay) -> bool {
 /// Say that a payment without an answer is there at the provider, with the provider's number for it. Harbor goes on waiting for the notice, keeps the payment on the list, and charges nothing else meanwhile. Without a number, take that back.
 #[utoipa::path(post, path = "/v1/payments/{id}/found", operation_id = "foundPaymentAtProvider", tag = "Billing", params(("id" = Uuid, Path)), request_body = FoundThere,
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn found(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<FoundThere>) -> Result<Json<Payment>> {
+pub async fn found(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<FoundThere>) -> Result<Json<Payment>> {
     caller.need_any(&["billing.refund"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut tx = app.pool.begin().await?;
     not_long(&mut tx).await?;
     let (payer, pay) = payments::held(&mut tx, id).await?;
@@ -720,8 +747,9 @@ pub struct PretendToPay {
 /// Finish the demo provider's pretend page for paying. It sends the same signed notice a real provider would.
 #[utoipa::path(post, path = "/v1/payments/{id}/pretend", operation_id = "pretendToPay", tag = "Billing", params(("id" = Uuid, Path)), request_body = PretendToPay,
     responses((status = 200, body = Payment), (status = 409, body = Problem)))]
-pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<PretendToPay>) -> Result<Json<Payment>> {
+pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<PretendToPay>) -> Result<Json<Payment>> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let mut db = app.pool.acquire().await?;
     let Payment { row, .. } = payments::one(&mut db, id).await?;
     caller.need_of("billing.write", row.club_id, "payment")?;

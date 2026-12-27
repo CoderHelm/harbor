@@ -15,7 +15,7 @@ use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// A club, a span of days, and as much of the schedule as you name.
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -52,7 +52,9 @@ pub struct Review {
 /// Publish planned sessions, or with `dry_run` see which they are. Classes that another system still runs are never among them.
 #[utoipa::path(post, path = "/v1/schedule/publish", operation_id = "publishSchedule", tag = "Schedule", request_body = Publishing,
     responses((status = 200, body = Review), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn publish(State(app): State<App>, caller: Caller, mut headers: HeaderMap, Json(body): Json<Publishing>) -> Result<Answer> {
+pub async fn publish(State(app): State<App>, caller: Caller, mut headers: HeaderMap, body: Sent<Publishing>) -> Result<Answer> {
+    caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     caller.need_at("schedule.write", body.club_id)?;
     if body.to < body.from {
         return Err(Error::invalid("to", "This is before the first day."));

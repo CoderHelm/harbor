@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{Caller, overlap};
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::memberships::changes;
 use crate::people;
 
@@ -243,11 +243,13 @@ async fn changed(db: &mut PgConnection, actor: &Value, id: Uuid, data: Value) ->
     Ok(version)
 }
 
-/// Add a company.
+/// Add a company. Only a person can.
 #[utoipa::path(post, path = "/v1/companies", operation_id = "addCompany", tag = "Companies", request_body = NewCompany, responses((status = 201, body = Company), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewCompany>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewCompany>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
     caller.need("memberships.write")?;
+    let Json(body) = body?;
     let c = checked(&body)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/companies").await? {
         Begin::New(change) => change,
@@ -278,12 +280,14 @@ async fn locked(db: &mut PgConnection, id: Uuid, expected: Option<i32>) -> Resul
     }
 }
 
-/// Change a company's name or who to talk to there.
+/// Change a company's name or who to talk to there. Only a person can.
 #[utoipa::path(patch, path = "/v1/companies/{id}", operation_id = "changeCompany", tag = "Companies", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewCompany,
     responses((status = 200, body = Company), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewCompany>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewCompany>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
     caller.need("memberships.write")?;
+    let Json(body) = body?;
     let c = checked(&body)?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/companies/{id} {expected}")).await? {
@@ -322,10 +326,12 @@ pub struct NewAgreement {
 /// Write down what a company agreed to pay, and for whom. Takes a person who just signed in.
 #[utoipa::path(post, path = "/v1/companies/{id}/agreements", operation_id = "addAgreement", tag = "Companies", params(("id" = Uuid, Path)), request_body = NewAgreement,
     responses((status = 201, body = Company), (status = 422, body = Problem)))]
-pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewAgreement>) -> Result<Answer> {
+pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewAgreement>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
     caller.need("memberships.write")?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let (name, who) = (words("name", &body.name, "Give the agreement a name")?, words("who_qualifies", &body.who_qualifies, "Say who qualifies")?);
     if !(1..=10_000).contains(&body.basis_points) {
         return Err(Error::invalid("basis_points", "The part the company pays is above 0% and up to 100%."));
@@ -376,18 +382,14 @@ pub struct AgreementChange {
 
 /// Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:
 /// for another one, end this and add a new one. Memberships under it lose the company's part on the
-/// day after a new, sooner last day. A later last day, or more memberships of family, takes a person who just signed in.
+/// day after a new, sooner last day. A later last day, or more memberships of family, takes a sign in from the last ten minutes. Only a person can.
 #[utoipa::path(patch, path = "/v1/company-agreements/{id}", operation_id = "changeAgreement", tag = "Companies", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AgreementChange,
     responses((status = 200, body = Company), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change_agreement(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<AgreementChange>,
-) -> Result<Answer> {
+pub async fn change_agreement(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AgreementChange>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
     caller.need("memberships.write")?;
+    let Json(body) = body?;
     let who = words("who_qualifies", &body.who_qualifies, "Say who qualifies")?;
     if !(0..=20).contains(&body.family_allowed) {
         return Err(Error::invalid("family_allowed", "Choose from 0 to 20."));
@@ -472,12 +474,14 @@ pub struct ListAdded {
     pub already: usize,
 }
 
-/// Put people on a company's list. Those with an email Harbor knows are matched to their record.
+/// Put people on a company's list. Those with an email Harbor knows are matched to their record. Only a person can.
 #[utoipa::path(post, path = "/v1/companies/{id}/people", operation_id = "addEmployees", tag = "Companies", params(("id" = Uuid, Path)), request_body = EmployeeList,
     responses((status = 200, body = ListAdded), (status = 422, body = Problem)))]
-pub async fn add_people(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EmployeeList>) -> Result<Answer> {
+pub async fn add_people(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<EmployeeList>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
     caller.need("memberships.write")?;
+    let Json(body) = body?;
     if body.people.is_empty() || body.people.len() > 5_000 {
         return Err(Error::invalid("people", "Add from 1 to 5,000 people at a time."));
     }
@@ -554,10 +558,11 @@ pub async fn add_people(State(app): State<App>, caller: Caller, Path(id): Path<U
 }
 
 /// Take someone off a company's list. The company stops paying its part tomorrow, for them and for
-/// family who only qualified through them.
+/// family who only qualified through them. Only a person can.
 #[utoipa::path(post, path = "/v1/company-people/{id}/leave", operation_id = "removeEmployee", tag = "Companies", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = Company), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn remove_person(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
     caller.need("memberships.write")?;
     let expected = change::expected_version(&headers)?;

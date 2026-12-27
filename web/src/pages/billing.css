@@ -21,6 +21,7 @@
 .paper .paper-title { font-size: 1.75rem; line-height: 2.125rem; letter-spacing: -.02em; }
 .method { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; } .steps > div { grid-template-columns: 90px 200px minmax(0, 1fr) auto; } .steps .link { min-height: 44px; }
 @media (max-width: 820px) { .method .link { margin-block: -9px; } }
+.choices { display: grid; gap: 4px; margin: 0; } .choices legend { margin-bottom: 6px; }
 fieldset { min-width: 0; padding: 0; border: 0; } legend { padding: 0; color: var(--ink); font-weight: 600; }
 @media (max-width: 820px) { .steps > div { grid-template-columns: 90px minmax(0, 1fr); padding-bottom: 12px; border-bottom: 1px solid var(--line); } }
 .payers .facts dt { color: var(--ink); } .payers .facts dd { color: var(--mute); }

@@ -334,7 +334,7 @@ async fn what_was_used_of_a_gift_card_is_not_given_back(pool: PgPool) {
     let card = w.done("POST", "/v1/billing/gift-cards", json!({ "account_id": w.accounts[0], "amount_minor": 10_000, "how": "bill" })).await;
     let payment = charge(&w, 10_000).await;
     let path = format!("/v1/billing/accounts/{}/gift-card", w.accounts[1]);
-    let part = |amount: i64| json!({ "code": card["code"], "amount_minor": amount });
+    let part = |amount: i64| json!({ "code": card["code"], "amount_minor": amount, "more_than_owed": true });
     w.done("POST", &path, part(4_000)).await;
     assert_eq!(refund(&w, payment, Some(10_000)).await, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(refund(&w, payment, Some(1_000)).await, StatusCode::CREATED);
@@ -459,8 +459,9 @@ async fn every_way_to_pay_a_bill_takes_it_once(pool: PgPool) {
     assert_eq!((owed, taken), (PRICE + 4_000, 5_000));
 
     let key = common::with_key(&w.app, &["billing.read", "billing.write"]).await;
-    for (who, by) in [("a person", &w.desk), ("a key", &key)] {
-        for how in ["stored", "cash", "check", "wire"] {
+    // A key charges no card at all, so it is only asked for what was paid elsewhere.
+    for (who, by, ways) in [("a person", &w.desk, &["stored", "cash", "check", "wire"][..]), ("a key", &key, &["cash", "check", "wire"])] {
+        for how in ways {
             let paid = billing_help::send(by, "POST", "/v1/payments", pay(how, locker, 5_000), None).await;
             assert_eq!(paid.status, StatusCode::CONFLICT, "{who}, {how}: {}", paid.body);
             let more = billing_help::send(by, "POST", "/v1/payments", pay(how, half, 6_000), None).await;
