@@ -185,8 +185,9 @@ const OPEN: [&str; 10] = [
 /// A key may do part of these, and which part stands in the request. A key may pause a run, and only a person starts one.
 const READ_FOR_A_KEY: [&str; 1] = ["changeBillingRun"];
 
-/// Freezing takes another permission than the other changes, and which one it is stands in the request.
-const READ_FOR_THE_KIND: [&str; 1] = ["changeMembership"];
+/// Freezing takes another permission than the other changes, and so does handing over the files of one system. Which one it
+/// is stands in the request.
+const READ_FOR_THE_KIND: [&str; 2] = ["changeMembership", "newImport"];
 
 /// Whoever may not do something does not learn what it asks for.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

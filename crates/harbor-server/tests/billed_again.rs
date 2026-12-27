@@ -110,8 +110,12 @@ async fn a_day_that_goes_back(pool: PgPool, billed: bool, overwrite: bool, day: 
         let until = if billed { month().1 } else { before() };
         let said = said(&w, &i).await;
         assert_eq!((said.len(), said[0].0.as_str(), c.refused), (1, "Ma0", 1));
-        let why = if day.is_empty() { "billed_through is empty".to_string() } else { format!("billed up to {until}") };
-        assert!(said[0].1.contains(&why) && (day.is_empty() || said[0].1.contains("give the member a credit")), "{said:?}");
+        let why = match day.as_str() {
+            "" => "billed_through is empty".to_string(),
+            "never" => "billed_through says never".to_string(),
+            _ => format!("billed up to {until}"),
+        };
+        assert!(said[0].1.contains(&why) && (["", "never"].contains(&day.as_str()) || said[0].1.contains("give the member a credit")), "{said:?}");
         // The club cannot be taken for ready while it is out.
         let ready = w.get(&format!("/v1/clubs/{}/moving/ready", w.club)).await;
         assert!(ready["blockers"].as_array().unwrap().iter().any(|b| b["problem"] == "rows_refused"), "{ready}");
@@ -155,8 +159,18 @@ async fn what_changes_no_billed_day_still_comes_in(pool: PgPool) {
         assert_eq!(i.counts.iter().map(|c| c.refused).sum::<i64>(), 0);
         assert_eq!(took(&w).await, MONTH);
     }
-    // Paid ahead over there, by one month. Harbor would leave a month out, so somebody has to say yes first.
+    // The freeze reaches into a month that was billed. Until that is settled the membership stays as it is.
     let i = load(&w, &files(&[row("Ma0", last + Months::new(1))], &[]), true).await;
+    assert_eq!((memberships(&i).kept, memberships(&i).refused, memberships(&i).updated), (1, 0, 0));
+    assert_eq!(took(&w).await, MONTH);
+}
+
+/// Harbor would leave a month out, so somebody has to say yes first.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn paid_ahead_over_there_waits_for_a_yes(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    let i = load(&w, &files(&[row("Ma0", month().1 + Months::new(1))], &[]), true).await;
     assert_eq!((memberships(&i).refused, memberships(&i).updated), (1, 0));
     assert_eq!(took(&w).await, MONTH);
 }
@@ -224,11 +238,23 @@ fn waiting(counts: &Value) -> Vec<(&str, Option<&str>, &str, i64)> {
 }
 
 async fn loaded(w: &World, who: &Client, id: Uuid) -> Value {
-    let r = send(who, "POST", &format!("/v1/imports/{id}/load"), json!({ "overwrite": true }), None).await;
+    loaded_and(w, who, id, true).await
+}
+
+/// The same, where the money of the files and of Harbor may differ.
+async fn loaded_and(w: &World, who: &Client, id: Uuid, agrees: bool) -> Value {
+    let load = format!("/v1/imports/{id}/load");
+    // Another currency than the club's is looked at by itself, before anything is loaded.
+    let other = who.get(&format!("/v1/imports/{id}")).await.body["other_currency"] != json!([]);
+    if other {
+        let r = send(who, "POST", &load, json!({ "overwrite": true }), None).await;
+        assert_eq!((r.status, &r.body["type"]), (StatusCode::CONFLICT, &json!("other_currency")), "{}", r.body);
+    }
+    let r = send(who, "POST", &load, json!({ "overwrite": true, "currencies_right": other }), None).await;
     assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
     crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
     let done = who.get(&format!("/v1/imports/{id}")).await.body;
-    assert_eq!((&done["state"], &done["reconcile"]["agrees"]), (&json!("done"), &json!(true)), "{done}");
+    assert_eq!((&done["state"], &done["reconcile"]["agrees"]), (&json!("done"), &json!(agrees)), "{done}");
     done["counts"].as_array().unwrap().iter().find(|c| c["file"] == "memberships").cloned().unwrap_or_default()
 }
 
@@ -381,7 +407,7 @@ async fn a_move_with_the_name_of_a_club_harbor_charges_takes_nothing_over(pool: 
 async fn a_new_club_stays_with_its_system_and_the_import_says_so(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
     let who = with_person(&w.app, ALL).await;
-    let mut new = files(&[row("Mb0", "")], &[]);
+    let mut new = files(&[row("Mb0", before())], &[]);
     for name in ["clubs.csv", "memberships.csv"] {
         let text = String::from_utf8(new[name].clone()).unwrap().replace("Ca,Tidewater a", "Cb,Tidewater b").replace(",Ca,", ",Cb,");
         new.insert(name.into(), text.into_bytes());
@@ -418,9 +444,10 @@ async fn new_numbers_between_a_refused_charge_and_the_next_try(pool: PgPool) {
 async fn the_system_that_still_bills_may_correct_its_days(pool: PgPool) {
     let app = app(pool);
     run_folder(&app, &files(&[row("Ma0", before())], &[]), "first", false, &actor()).await.unwrap();
-    for day in [(before() - Months::new(1)).to_string(), String::new()] {
+    // A day that is missing is no correction.
+    for (day, counts) in [((before() - Months::new(1)).to_string(), (1, 0)), (String::new(), (0, 1))] {
         let i = run_folder(&app, &files(&[row("Ma0", day)], &[]), "corrected", false, &actor()).await.unwrap();
-        assert_eq!((memberships(&i).updated, memberships(&i).refused), (1, 0));
+        assert_eq!((memberships(&i).updated, memberships(&i).refused), counts);
     }
 }
 
@@ -491,10 +518,11 @@ async fn a_club_that_bills_in_harbor_and_then_takes_in_files(pool: PgPool) {
     bill(&w).await;
     assert_eq!(w.provider_took().await, MONTH);
 
-    for rows in [[row("Ma0", "")], [row("Ma0", before() - Months::new(1))], [row("Ma9", before())]] {
+    // The price of a row that does not say what was billed is in the files and not in what came in.
+    for (rows, agrees) in [([row("Ma0", "")], false), ([row("Ma0", before() - Months::new(1))], true), ([row("Ma9", before())], true)] {
         let (id, counts) = sent(&w, &who, &method(&rows)).await;
         assert_eq!(counts["refused"].as_i64().unwrap() + counts["kept"].as_i64().unwrap(), 1, "{counts}");
-        assert_eq!(loaded(&w, &who, id).await["refused"], 1);
+        assert_eq!(loaded_and(&w, &who, id, agrees).await["refused"], 1);
         bill(&w).await;
         assert_eq!(w.provider_took().await, MONTH);
     }
@@ -551,7 +579,7 @@ async fn harbor_charges_nobody_whose_last_day_is_not_said(pool: PgPool) {
         let confirm = async || send(&m.lead, "POST", &format!("{turn}/confirm"), json!({ "payers": payers }), None).await;
         let no = confirm().await;
         assert_eq!(no.status, StatusCode::CONFLICT);
-        assert!(no.body["detail"].as_str().unwrap().contains("Say for each who billed it"), "{}", no.body);
+        assert!(no.body["detail"].as_str().unwrap().contains("Say it for each"), "{}", no.body);
         assert_eq!(m.chargeable().await, [""; 0]);
         for d in due.as_array().unwrap() {
             let answer = json!({ "memberships": [d["membership_id"]], "through": d["to"], "reason": "Their report of the last run" });
@@ -559,7 +587,7 @@ async fn harbor_charges_nobody_whose_last_day_is_not_said(pool: PgPool) {
             assert_eq!(r.status, StatusCode::OK, "{}", r.body);
         }
         assert_eq!(m.lead.get(&format!("{turn}/unbilled")).await.body, json!([]));
-        assert!(!confirm().await.body["detail"].as_str().unwrap_or_default().contains("Say for each who billed it"));
+        assert!(!confirm().await.body["detail"].as_str().unwrap_or_default().contains("Say it for each"));
         m.back(&turn).await;
     }
     assert_eq!(m.number("SELECT count(*) FROM memberships.membership WHERE billed_through IS NULL").await, 0);
@@ -596,7 +624,7 @@ async fn a_file_that_comes_while_credit_waits(pool: PgPool, rows: &[Row], says: 
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_earlier_last_day_while_credit_waits(pool: PgPool) {
-    a_file_that_comes_while_credit_waits(pool, &[row("Ma0", before())], "Harbor would bill those days again").await;
+    a_file_that_comes_while_credit_waits(pool, &[row("Ma0", before() - Months::new(1))], "Harbor would bill those days again").await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -738,7 +766,8 @@ async fn a_program_changes_nothing_that_harbor_charges_for(pool: PgPool) {
         let (id, _) = sent(&w, &key, &files).await;
         let path = format!("/v1/imports/{id}");
         let asks = key.get(&path).await.body;
-        assert_eq!(asks["needs_person"], json!(["Tidewater a"]), "{what}: {asks}");
+        // An import never changes a card that Harbor charges, whoever loads it, so there is nothing to look at.
+        assert_eq!(asks["needs_person"], if what == "card" { json!([]) } else { json!(["Tidewater a"]) }, "{what}: {asks}");
         let r = send(&key, "POST", &format!("{path}/load"), json!({}), None).await;
         // Files with cards are refused to a key at every club, whoever charges there.
         let (kind, why) = if what == "card" { ("forbidden", "Only a person who signed in can do this. A key cannot.") } else { ("needs_person", FOR_A_PERSON) };
@@ -747,6 +776,12 @@ async fn a_program_changes_nothing_that_harbor_charges_for(pool: PgPool) {
         sqlx::query("UPDATE platform.import_batch SET state = 'loading' WHERE id = $1").bind(id).execute(&w.pool).await.unwrap();
         crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
         let held = key.get(&path).await.body;
+        if what == "card" {
+            let cards = held["counts"].as_array().unwrap().iter().find(|c| c["file"] == "payment_methods").unwrap();
+            assert_eq!((&held["state"], &cards["held"], &cards["created"], &cards["updated"]), (&json!("done"), &json!(1), &json!(0), &json!(0)), "{held}");
+            assert_eq!(pays(&w).await, was, "{what}");
+            continue;
+        }
         assert_eq!((&held["state"], &held["held_why"], &held["rows_done"]), (&json!("ready"), &json!([FOR_A_PERSON]), &json!(0)), "{what}: {held}");
         assert_eq!(pays(&w).await, was, "{what}");
     }

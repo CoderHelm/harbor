@@ -439,6 +439,13 @@ async fn an_import_brings_the_first_ways_to_pay_of_a_club_and_changes_none_that_
     app.run(Job::Check(batch), None).await.unwrap();
     app.run(Job::Load(batch), None).await.unwrap();
     let read = boss.get(&format!("/v1/imports/{batch}")).await.body;
+    // The memberships still wait for somebody to say that Harbor charges them, so nothing of it comes in by itself.
+    assert!(read["state"] == "ready" && read["held_why"][0].as_str().unwrap().contains("A person has to look at it"), "{read}");
+    assert_eq!(ways(&pool).await, was);
+    let load = boss.send("POST", &format!("/v1/imports/{batch}/load"), Some(json!({ "files_sum": read["files_sum"] }))).await;
+    assert_eq!(load.status, 202, "{}", load.body);
+    app.run(Job::Load(batch), None).await.unwrap();
+    let read = boss.get(&format!("/v1/imports/{batch}")).await.body;
     assert_eq!((&read["state"], of_ways(&read)), (&json!("done"), (json!(0), json!(0), json!(3))), "{read}");
     assert_eq!(ways(&pool).await, was);
 
@@ -609,6 +616,21 @@ async fn look_after(app: &App, minutes: i32) {
     app.run(Job::Follow, None).await.unwrap();
 }
 
+/// It brings new clubs with memberships, so it waits until a person has looked at it.
+async fn a_person_loads(pool: &PgPool, boss: &Client, batch: Uuid) {
+    for _ in 0..600 {
+        if state(pool, batch).await != "checking" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let path = format!("/v1/imports/{batch}");
+    let import = boss.get(&path).await.body;
+    assert_eq!((&import["state"], import["needs_person"].as_array().unwrap().len()), (&json!("ready"), 2), "{import}");
+    let r = boss.send("POST", &format!("{path}/load"), Some(json!({ "files_sum": import["files_sum"] }))).await;
+    assert_eq!(r.status, 202, "{}", r.body);
+}
+
 async fn ends(pool: &PgPool, batch: Uuid) -> String {
     for _ in 0..600 {
         if !matches!(state(pool, batch).await.as_str(), "checking" | "ready" | "loading") {
@@ -621,7 +643,7 @@ async fn ends(pool: &PgPool, batch: Uuid) -> String {
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_delivery_whose_check_was_lost_is_checked_and_loaded_later(pool: PgPool) {
-    let (loses, works, _) = loses_jobs(&pool).await;
+    let (loses, works, boss) = loses_jobs(&pool).await;
     let batch = arrives(&loses, 0).await;
     look_after(&works, 10).await;
     assert_eq!(state(&pool, batch).await, "checking", "its job may still wait in the queue");
@@ -637,6 +659,8 @@ async fn a_delivery_whose_check_was_lost_is_checked_and_loaded_later(pool: PgPoo
     assert_eq!((state(&pool, batch).await.as_str(), tries), ("checking", 0));
     sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut *other).await.unwrap();
 
+    look_after(&works, 21).await;
+    a_person_loads(&pool, &boss, batch).await;
     look_after(&works, 21).await;
     assert_eq!(ends(&pool, batch).await, "done");
     works.run(Job::Follow, None).await.unwrap();
@@ -658,9 +682,10 @@ async fn a_delivery_whose_check_was_lost_is_checked_and_loaded_later(pool: PgPoo
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_load_that_was_lost_half_way_carries_on_and_brings_nothing_twice(pool: PgPool) {
-    let (loses, works, _) = loses_jobs(&pool).await;
+    let (loses, works, boss) = loses_jobs(&pool).await;
     let batch = arrives(&loses, 0).await;
     loses.run(Job::Check(batch), None).await.unwrap();
+    a_person_loads(&pool, &boss, batch).await;
     assert_eq!(state(&pool, batch).await, "loading");
     // Its time is up after the first rows, and what it hands back is lost.
     loses.run(Job::Load(batch), Some(std::time::Duration::ZERO)).await.unwrap();
@@ -701,6 +726,8 @@ async fn a_check_that_is_lost_three_times_is_failed_and_can_be_pressed_again(poo
     assert_eq!(boss.send("POST", &check, None).await.status, 202);
 
     // Lost once more. The count began again.
+    look_after(&works, 21).await;
+    a_person_loads(&pool, &boss, batch).await;
     look_after(&works, 21).await;
     assert_eq!(ends(&pool, batch).await, "done");
 }

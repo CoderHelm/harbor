@@ -91,6 +91,15 @@ impl World {
         assert_eq!(r.status, 201, "{}", r.body);
     }
 
+    /// Memberships that are answered one by one under Switch, and hold up the club there.
+    async fn one_by_one(&self, club: &str) -> Vec<String> {
+        let all = self.boss.get(&format!("/v1/moves/{club}/who-pays")).await.body;
+        let open = all["memberships"].as_array().unwrap().iter().filter(|m| m["reason"].is_null());
+        let mut numbers: Vec<String> = open.map(|m| m["old_id"].as_str().unwrap().to_string()).collect();
+        numbers.sort();
+        numbers
+    }
+
     async fn held(&self) -> (bool, bool) {
         (!self.free(&self.north).await, !self.free(&self.south).await)
     }
@@ -172,7 +181,9 @@ async fn a_membership_that_moved_holds_up_the_old_club_and_the_new_one(pool: PgP
     let w = world(&pool).await;
     w.load(&[("memberships", "m3,solo,S,di,active,2020-01-01,80.00,USD,2030-01-31")]).await;
     w.load(&[("memberships", "m3,solo,N,di,active,2020-02-31,80.00,USD,2030-01-31")]).await;
-    assert_eq!(w.held().await, (true, true));
+    // The new club has a row to correct. At the old one Harbor would go on billing it.
+    assert_eq!(w.held().await, (true, false));
+    assert_eq!((w.one_by_one(&w.north).await.len(), w.one_by_one(&w.south).await), (0, vec!["m3".to_string()]));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -286,12 +297,10 @@ async fn a_change_that_waits_for_an_answer_holds_up_its_own_club_only(pool: PgPo
     assert_eq!(w.held().await, (false, false));
     sqlx::query("UPDATE platform.run_by SET runner = 'here', charge_from = now() WHERE area = 'payments'").execute(&pool).await.unwrap();
 
-    // Two dearer ones are one group, whoever they belong to.
+    // Two dearer ones are answered one by one, and are in no group beside that.
     load([90, 80, 65], &both).await;
-    let n = w.groups(&w.north).await;
-    assert_eq!((n.len(), &n[0]["rows"], &n[0]["everywhere"], &n[0]["values"]), (1, &json!(2), &json!(0), &json!(["m1", "m3"])), "{n:?}");
-    assert!(!n[0]["message"].as_str().unwrap().contains("Ada"), "{n:?}");
-    assert_eq!(w.held().await, (true, false));
+    assert_eq!((w.one_by_one(&w.north).await, w.one_by_one(&w.south).await), (vec!["m1".to_string(), "m3".to_string()], vec![]));
+    assert_eq!((w.groups(&w.north).await.len(), w.groups(&w.south).await.len()), (0, 0));
 
     // A price that the files no longer have is on no line of them, and still about one club.
     load([80, 80, 60], &both[1..]).await;

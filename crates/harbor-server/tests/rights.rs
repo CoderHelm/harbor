@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 /// What no request and no job does, only the keeper. On AWS that is the functions Keeper and Migrate, which
 /// sign in as harbor_owner. A server of one's own has a single user, who owns every table.
-const OWNER_ONLY: [(&str, &str, &str); 9] = [
+const OWNER_ONLY: [(&str, &str, &str); 10] = [
     ("hosted/keeper.rs", "platform.place", "clear: a copy of the demo has ended and its database is dropped"),
     ("hosted/teams/keeper.rs", "platform.team_database", "clear: a team's database is dropped, which only its owner can"),
     ("hosted/teams/copies.rs", "platform.team_copy", "forget_copies: a copy is too old"),
@@ -23,12 +23,14 @@ const OWNER_ONLY: [(&str, &str, &str); 9] = [
     ("hosted/teams/ending.rs", "platform.team_log", "throw_away: a team has ended"),
     ("hosted/teams/ending.rs", "platform.team", "throw_away: a team has ended"),
     ("copy.rs", "every table", "begin: a copy is put back into a team's new database, with its triggers off, which only the owner can do"),
+    ("billing/demo/past.rs", "every table with days", "move_all: the days of a new demo are moved with the triggers off, which only the owner can do"),
     ("zones.rs", "platform.zone", "keep: the rules of the clocks come with an update and with nothing else"),
 ];
 
 /// Where the table is put in later, or stands apart from the words that hold its rows: the tables it can be.
-const PUT_TOGETHER: [(&str, &str, &[&str]); 20] = [
+const PUT_TOGETHER: [(&str, &str, &[&str]); 21] = [
     ("copy.rs", "{}", &["every table"]),
+    ("billing/demo/past.rs", "{table}", &["every table with days"]),
     (
         "hosted/teams/ending.rs",
         "platform.{table}",
