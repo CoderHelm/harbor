@@ -387,10 +387,12 @@ impl Counts {
 async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
     let sql = match file {
         "people" => "SELECT kept_id FROM people.person_merge WHERE kept_id = ANY($1)",
-        // What Harbor billed stays with whom it billed, as long as those days can still be corrected.
+        // What Harbor billed stays with whom it billed, as long as those days can still be corrected. Where Harbor
+        // is the one that bills, a person is asked about the change instead.
         "memberships" => {
             "SELECT membership_id FROM memberships.membership_start WHERE membership_id = ANY($1)
-             UNION SELECT membership_id FROM billing.days_to_settle WHERE membership_id = ANY($1)"
+             UNION SELECT d.membership_id FROM billing.days_to_settle d JOIN memberships.membership m ON m.id = d.membership_id JOIN billing.account a ON a.id = m.account_id
+               WHERE d.membership_id = ANY($1) AND NOT platform.billed_by_harbor(m.club_id, a.person_id)"
         }
         "membership_people" => {
             "SELECT p.id FROM memberships.membership_person p JOIN memberships.membership_start s USING (membership_id) WHERE p.id = ANY($1)"

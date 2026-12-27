@@ -159,18 +159,8 @@ async fn what_changes_no_billed_day_still_comes_in(pool: PgPool) {
         assert_eq!(i.counts.iter().map(|c| c.refused).sum::<i64>(), 0);
         assert_eq!(took(&w).await, MONTH);
     }
-    // The freeze reaches into a month that was billed. Until that is settled the membership stays as it is.
+    // Paid ahead over there, by one month. Harbor would leave a month out, so somebody has to say yes first.
     let i = load(&w, &files(&[row("Ma0", last + Months::new(1))], &[]), true).await;
-    assert_eq!((memberships(&i).kept, memberships(&i).refused, memberships(&i).updated), (1, 0, 0));
-    assert_eq!(took(&w).await, MONTH);
-}
-
-/// Harbor would leave a month out, so somebody has to say yes first.
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn paid_ahead_over_there_waits_for_a_yes(pool: PgPool) {
-    let w = world(app(pool), &["good"]).await;
-    w.billed().await;
-    let i = load(&w, &files(&[row("Ma0", month().1 + Months::new(1))], &[]), true).await;
     assert_eq!((memberships(&i).refused, memberships(&i).updated), (1, 0));
     assert_eq!(took(&w).await, MONTH);
 }

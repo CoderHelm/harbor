@@ -557,7 +557,9 @@ async fn sent(app: &App, files: &Folder) -> Uuid {
 async fn stopped(app: &App, files: &Folder, saves: usize) -> Uuid {
     let id = sent(app, files).await;
     imports::check(app, id).await.unwrap();
-    let n = sqlx::query("UPDATE platform.import_batch SET state = 'loading' WHERE id = $1 AND state = 'ready'").bind(id).execute(&app.pool).await.unwrap();
+    // The person who sent the files looked at them and pressed load.
+    let begin = "UPDATE platform.import_batch SET state = 'loading', allowed_by = started_by WHERE id = $1 AND state = 'ready'";
+    let n = sqlx::query(begin).bind(id).execute(&app.pool).await.unwrap();
     assert_eq!(n.rows_affected(), 1);
     for _ in 0..saves {
         assert!(!imports::load(app, id, Some(Instant::now())).await.unwrap(), "there is more to load");
