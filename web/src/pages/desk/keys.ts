@@ -10,6 +10,8 @@ const PAUSE = 500;
 const REST = 5_000;
 /** The shortest thing worth scanning. Fewer letters were typed by hand. */
 const SCANNED = 4;
+/** Nobody types a code of Harbor this long, so its letters may come at any speed. */
+const OWN = /HB1[A-Z2-7]{37,}$/i;
 
 const isField = (e: EventTarget | null): e is HTMLInputElement | HTMLTextAreaElement =>
   e instanceof HTMLTextAreaElement || (e instanceof HTMLInputElement && !["radio", "checkbox", "button", "submit", "file"].includes(e.type));
@@ -115,8 +117,10 @@ export function useDeskKeys(its: DeskKeys) {
       }
       if (e.key === "Enter") {
         entered = true;
-        const goesOn = follows(gap), scanned = held ? held : run && goesOn && (at === field || scanning()) ? run : "", from = isField(at) ? at : null;
-        const all = lately;
+        const all = lately, goesOn = follows(gap), whole = held || (run && goesOn && (at === field || scanning()) ? run : ""), from = isField(at) ? at : null;
+        const slowly = !held && from && gap < REST ? OWN.exec(all)?.[0] : undefined, scanned = whole.length >= SCANNED ? whole : (slowly ?? whole);
+        // Each slow letter was taken for one of a word, so what stood there is what is before the first of them.
+        if (from && slowly && from.value.endsWith(slowly)) before = from.value.slice(0, -slowly.length);
         run = lately = "";
         if (scanned.length >= SCANNED) {
           const typed = !held && from;
