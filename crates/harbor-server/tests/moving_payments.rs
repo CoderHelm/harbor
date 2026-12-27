@@ -867,7 +867,7 @@ async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     let before = member.send("POST", "/v1/method-links/open", Some(json!({ "secret": secret, "agreed": "an older one" }))).await;
     assert_eq!(before.status, StatusCode::UNPROCESSABLE_ENTITY, "they agree to the words they saw");
     let words = &member.send("POST", "/v1/method-links/read", Some(body)).await.body["words"];
-    let member = member.with("user-agent", "Tidewater browser");
+    let member = member.with("user-agent", "Tidewater browser").with("x-forwarded-for", "10.0.0.1").with("x-harbor-address", "203.0.113.9");
     let page = member.send("POST", "/v1/method-links/open", Some(json!({ "secret": secret, "agreed": words["version"] }))).await;
     assert_eq!(
         (page.status, page.body["state"].as_str(), page.body["url"].as_str()),
@@ -892,7 +892,11 @@ async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     // What they agreed to is kept with the card, and can be shown to a bank.
     let proof = m.get(&format!("/v1/billing/accounts/{three}/agreements")).await;
     let kept = proof["agreements"].as_array().unwrap().iter().find(|a| a["how"] == "link").unwrap();
-    assert_eq!((&kept["words"], &kept["browser"], kept["label"].is_string()), (&words["text"], &json!("Tidewater browser"), true), "{proof}");
+    assert_eq!(
+        (&kept["words"], &kept["browser"], &kept["came_from"], kept["label"].is_string()),
+        (&words["text"], &json!("Tidewater browser"), &json!("203.0.113.9"), true),
+        "{proof}"
+    );
     assert!(sqlx::query("UPDATE billing.agreement SET words = 'something else'").execute(&m.pool).await.is_err());
     assert!(sqlx::query("DELETE FROM billing.agreement").execute(&m.pool).await.is_err());
 }
