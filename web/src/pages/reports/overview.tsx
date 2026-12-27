@@ -56,7 +56,8 @@ const onlyOf = (clubs: Schemas["Club"][]) => (clubs.length === 1 ? clubs[0] : un
 function useBegun() {
   const setup = useSetup(), left = Boolean(setup.data?.next);
   const people = useQuery({ queryKey: ["people", "any"], queryFn: () => ask(api.GET("/v1/people", { params: { query: { limit: 1 } } })), enabled: left });
-  if (setup.isLoading || (left && people.isPending)) return undefined;
+  // The guide on the page asks again after a failure, and may not take the page away with it.
+  if ((setup.isLoading && !setup.isFetched) || (left && people.isPending)) return undefined;
   return !left || !people.data || people.data.people.length > 0;
 }
 

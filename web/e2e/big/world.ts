@@ -486,6 +486,7 @@ export function answer(method: string, address: string, body: string | null, rol
   if (path === "billing/debts") return debts(q, may);
   if (path === "billing/accounts") return ok([account(Number(q.get("person_id")!.slice(1)))]);
   if (path.startsWith("billing/accounts/acc-")) return ok(account(Number(path.slice(21))));
+  if (path === "billing/nobody-charges") return ok([]);
   if (path === "run-by") return ok(q.get("person_id") ? [] : seen.filter((c, n) => (n % 9 === 4 || n < 2) && (!q.get("club_id") || q.get("club_id") === c.id)).map((c, n) => ({ club_id: c.id, area: "payments", name: "Payments", runner: n % 5 < 2 ? "there" : "here", activity_id: null, since: `${day(6 + n * 4)}T09:00:00Z`, data_from: null, late: false, waits_to_charge: n % 5 === 2, move_id: null })));
   const [, who_, what_] = path.match(/^people\/p(\d+)(?:\/(\w+))?$/) ?? [];
   if (who_ && method === "GET") {

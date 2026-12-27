@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect as soon, type Page, test } from "@playwright/test";
 import { world } from "./open";
 import { reports } from "./reports";
-import { clubs, NOW, type Role, roles } from "./world";
+import { answer, clubs, NOW, type Role, roles } from "./world";
 
 // One day at 250 invented clubs. The answers are invented and add up as the server's do.
 test.setTimeout(150_000);
@@ -393,6 +393,18 @@ test("a page for one club says so in the bar, when all of them are chosen", asyn
   await page.goto("/");
   await expect(bar).toHaveAccessibleName("Shown: All 250 clubs. Change");
   await expect(bar).not.toContainText("One club at a time");
+});
+
+for (const path of ["/", "/?view=balances"]) test(`who charges and the steps that are left may fail, and the overview still comes, ${path}`, async ({ page }) => {
+  await open(page, { path: "about:blank" });
+  await page.route("**/v1/session", async (route) => { const said = answer("GET", route.request().url(), null, "administrator"); await route.fulfill({ json: { ...(said.body as object), setup: { left: 2, finished: false } } }); });
+  for (const its of ["billing/nobody-charges", "run-by", "setup"]) await page.route(`**/v1/${its}`, (r) => r.fulfill({ status: 404, json: {} }));
+  await page.goto(path);
+  await expect(page.locator(".row:not(.wait), .report-rows tbody tr").first()).toBeVisible();
+  // It stays, and does not begin again.
+  await page.waitForTimeout(1500);
+  await expect(page.locator("main h1 ~ .loading, .report-top > .loading")).toHaveCount(0);
+  await expect(page.locator(".row:not(.wait), .report-rows tbody tr").first()).toBeVisible();
 });
 
 for (const [width, height] of [[1440, 900], [390, 844]] as const) for (const at of [undefined, "club-0-3"]) for (const path of ["/", "/?view=balances"]) test(`the overview stays where it is while it loads, ${width}, ${at ?? "all"}, ${path}`, async ({ page }) => {

@@ -32,7 +32,9 @@ A club that was closed on one of the two days is not compared. The line under th
 
 Press **Balances** beside the title. The table has the overdue amount of each club, how many people owe money or have no payment method, how many are active and frozen, and what the memberships come to in a month. The clubs with the most overdue come first, one currency after the other.
 
-Press the number of active or frozen members to see who they are, or a club to work with that one only. Only people who may see billing have **Balances**.
+Press a number to see the people it counts, or the name of a club to work with that one only. At one club the same numbers stand above what needs attention.
+
+Where Harbor bills nobody, the line says who does. Money that is still open in Harbor is always shown. Only people who may see billing have **Balances**.
 
 ## See what needs attention
 
