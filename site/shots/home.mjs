@@ -75,11 +75,23 @@ const fitting = async (p) => {
   await p.keyboard.press("Escape");
 };
 
+/** Somebody who owes money and is not let in for it stands at the desk. Whoever has a photo is taken first. */
+const turnedAway = async (p) => {
+  const owe = (await get(`/v1/people?standing=owes&club_id=${harbour}&limit=100`)).people;
+  const cards = (await Promise.all(owe.map((x) => get(`/v1/desk/people/${x.id}?club_id=${harbour}`)))).filter((c) => !c.decision.allowed && c.decision.reason === "owes");
+  const who = cards.find((c) => c.photo) ?? cards[0];
+  await p.getByRole("combobox").first().fill(`${who.first_name} ${who.last_name}`);
+  await p.locator(".desk [role=option]").first().waitFor();
+  await p.keyboard.press("Enter");
+  await p.locator(".desk-person").waitFor();
+};
+
 /**
  * The page to open, what to do there, and what to show: the screen from its top to a height, or the part `show` gives.
  * `every` shows all clubs and not one, and `folded` folds the menu. A `phone` is a picture of the same page on a phone, to that height.
  */
 const SHOTS = {
+  desk: { at: "/desk", go: turnedAway, wide: 1344, high: 860, phone: 860 },
   week: { at: `/schedule?view=week&day=${monday}`, wide: 1344, high: 860, phone: 860 },
   members: { at: "/members", every: true, go: fitting, wide: 1344, high: 800, phone: 700 },
   member: { at: `/members/${family.id}`, show: (p) => downTo(main(p).getByText("Commitment", { exact: true }).first().locator("xpath=.."), 904, 1), wide: 904, tall: 1200, phone: 700 },
