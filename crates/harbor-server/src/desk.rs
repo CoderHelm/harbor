@@ -18,11 +18,12 @@ use crate::access::{AtClub, Club, Found, at_desk, facts, may_enter, member_of, r
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::desk::{HOLD, why_not};
-use crate::billing::{debts, payments};
+use crate::billing::{debts, invoices, payments};
 use crate::change::{self, Answer, audit, begin_change, event};
 use crate::documents;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::people::{self, age, like};
+use crate::sales;
 use crate::schedule::time;
 use crate::stock::{self, Shelf};
 
@@ -60,6 +61,9 @@ pub struct Payer {
     pub person_id: Uuid,
     pub name: String,
     pub owes_minor: i64,
+    /// Account credit they can spend at the desk. What is owed comes first, so it is not in it.
+    #[sqlx(default)]
+    pub credit_minor: i64,
     /// The part of it that should have been paid by yesterday. What is on its way or has a later day is not in it.
     #[sqlx(default)]
     pub overdue_minor: i64,
@@ -238,6 +242,15 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     for l in debts::overdue_of(&mut *db, club.id, &accounts, today).await? {
         if let Some(p) = payers.iter_mut().find(|p| p.account_id == Some(l.account_id)) {
             (p.overdue_minor, p.overdue_since) = (l.minor, l.since);
+        }
+    }
+    if sales::takes(&mut *db, club.id, "credit").await? {
+        for p in &mut payers {
+            if let Some(account) = p.account_id
+                && payments::may_charge(&mut *db, account).await?
+            {
+                p.credit_minor = invoices::credit_to_spend(&mut *db, account).await?;
+            }
         }
     }
     let held = payments::news_waits(&mut *db, &accounts).await?;

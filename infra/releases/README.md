@@ -1,0 +1,35 @@
+# Where the templates of releases are
+
+CloudFormation takes a template only from S3. `template.yaml` makes one public bucket for them, `harborforclubs-releases` in `us-east-1`, and the [install page](https://harborforclubs.com/install/) sends people there.
+
+| Address | What it is |
+| --- | --- |
+| `v1.2.3/harbor.json` | The template of that release. Written once, never replaced or deleted |
+| `v1.2.3/SHA256SUMS`, `v1.2.3/SHA256SUMS.sigstore.json` | Its hash, signed by the release workflow |
+| `latest.json` | The number of the newest release. The one file that is written again |
+
+The bucket itself refuses a second write to a release and every delete, also from an administrator. The role GitHub has can add a release and point to it. It cannot delete, and it cannot change the bucket's policy, versions or access.
+
+An administrator of the account applies it once:
+
+```sh
+aws cloudformation deploy --region us-east-1 --stack-name harbor-releases --template-file infra/releases/template.yaml
+```
+
+Then the role for GitHub, with everything else that [infra/deploys](../deploys/README.md) was applied with:
+
+```sh
+aws cloudformation deploy --region us-east-1 --stack-name harbor-deploys --template-file infra/deploys/template.yaml \
+  --capabilities CAPABILITY_NAMED_IAM --parameter-overrides Releases=yes
+```
+
+On GitHub, make the environment `releases`, let only tags `v*` use it, and put the output `ReleasesRole` in as its secret `AWS_ROLE`. Add `releases` to the variable `DEPLOYS`.
+
+```sh
+R=<owner>/<repository>
+gh api -X PUT "repos/$R/environments/releases" -F "deployment_branch_policy[protected_branches]=false" -F "deployment_branch_policy[custom_branch_policies]=true"
+gh api "repos/$R/environments/releases/deployment-branch-policies" -f name='v*' -f type=tag
+gh secret set AWS_ROLE --repo "$R" --env releases
+```
+
+`template.yaml` is written from `infra/lib/releases.mjs`. Change that, then run `node infra/releases/build.mjs`.

@@ -383,6 +383,42 @@ async fn the_check_names_the_record_and_what_to_do(pool: PgPool) {
     refused(&c.publish(&euro, None).await, 409, "do not all use EUR");
 }
 
+/// These two clubs never share a day. A plan that began today at the first is a day away at the second.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_price_for_a_club_further_west_starts_with_the_plan_it_is_for(pool: PgPool) {
+    let c = Club::open(pool.clone()).await;
+    sqlx::query("UPDATE platform.club SET time_zone = 'Pacific/Kiritimati'").execute(&pool).await.unwrap();
+    let plan = c.write("plan", json!({ "name": "Night Owl", "billing_cadence": "monthly", "people_covered": 1 })).await;
+    let price = json!({ "kind": "price", "values": { "product": plan, "clubs": [c.club], "amount": usd(5_000) }, "goes_with": plan });
+    let price = ok(c.ada.send("POST", "/v1/content", Some(price)).await)["id"].as_str().unwrap().to_string();
+    let release = ok(c.ada.get(&format!("/v1/content/{plan}")).await)["draft"]["release"]["id"].as_str().unwrap().to_string();
+    c.approve(&plan).await;
+    c.approve(&price).await;
+    let path = format!("/v1/content/releases/{release}");
+    let version = ok(c.ada.get(&path).await)["version"].as_i64().unwrap();
+    ok(at(&c.ada, version).send("POST", &format!("{path}/publish"), None).await);
+    let began = c.today().await;
+
+    let west = Uuid::now_v7();
+    sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater West', 'Pacific/Pago_Pago', 'USD', 'US')")
+        .bind(west)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let own = c.write("price", json!({ "product": plan, "clubs": [west], "amount": usd(9_900) })).await;
+    c.approve(&own).await;
+    let there = catalog::today(&mut pool.acquire().await.unwrap(), west).await.unwrap();
+    assert!(there < began);
+    // Somebody who names a day before the plan is told which day to take.
+    refused(&c.publish(&own, Some(there)).await, 409, &format!("counts from {began}"));
+    let looked = ok(c.ada.send("POST", &format!("/v1/content/{own}/check"), Some(json!({}))).await);
+    assert_eq!((&looked["ready"], &looked["starts_on"]), (&json!(true), &json!(began)), "{looked}");
+    ok(c.publish(&own, None).await);
+    let mut db = pool.acquire().await.unwrap();
+    let costs = catalog::price_for(&mut db, plan.parse().unwrap(), west, None, began).await.unwrap();
+    assert_eq!(costs.map(|p| p.amount_minor), Some(9_900));
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_later_date_counts_from_that_date_and_can_be_called_off(pool: PgPool) {
     let c = Club::open(pool.clone()).await;
