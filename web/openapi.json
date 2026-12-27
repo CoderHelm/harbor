@@ -2474,7 +2474,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Pay with a gift card. Only a person can.",
+        "summary": "Pay with a gift card. It pays what they owe now, and what is left stays on the card. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "useGiftCard",
         "parameters": [
@@ -2504,7 +2504,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BillingAccount"
+                  "$ref": "#/components/schemas/GiftCardUsed"
                 }
               }
             }
@@ -6205,6 +6205,288 @@
           },
           "404": {
             "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/unbilled": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "The months nobody was billed for at a club, the oldest first. Each stays here until it is billed, costs nothing any more, or a\nperson decides not to bill it. Days that another system billed are never here.",
+        "operationId": "listUnbilledMonths",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnbilledMonths"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/unbilled/{membership_id}/{month}/bill": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Bill a month that nobody was billed for, once. It makes an invoice for each payer and charges nobody. Only a person can.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "billUnbilledMonth",
+        "parameters": [
+          {
+            "name": "membership_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "month",
+            "in": "path",
+            "description": "A day of the month",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BillMonth"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BilledMonth"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/unbilled/{membership_id}/{month}/let-go": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Decide that nobody is billed for a month. No run bills it afterwards, and it cannot be taken back. Only a person can, and more\nthan the club's limit needs `billing.refund`.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "letUnbilledMonthGo",
+        "parameters": [
+          {
+            "name": "membership_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "month",
+            "in": "path",
+            "description": "A day of the month",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LetMonthGo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonthLetGo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -33823,6 +34105,298 @@
         ]
       }
     },
+    "/v1/payments/marks": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Places spread over the list of payments, for moving through it quickly.",
+        "operationId": "markPayments",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/payments/page": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "A page of the payments, the newest first. Search takes a sum, a day, the last four digits of a card, the number of an invoice or of a payout, a reference and a name.",
+        "operationId": "pagePayments",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListedPayments"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/payments/{id}": {
       "get": {
         "tags": [
@@ -44524,6 +45098,186 @@
         "security": []
       }
     },
+    "/v1/setup": {
+      "get": {
+        "tags": [
+          "Setup"
+        ],
+        "summary": "Every step of setting Harbor up, and how each one stands now. Only a person can do this.",
+        "operationId": "readSetupSteps",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Setup"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/setup/look": {
+      "post": {
+        "tags": [
+          "Setup"
+        ],
+        "summary": "Look at the address, the alarms and the backups again. AWS is asked once a minute at most, whoever asks. The answer comes under a later `checked_at`. Only a person can do this.",
+        "operationId": "checkSetupSteps",
+        "responses": {
+          "202": {
+            "description": "Accepted, and still to be done"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/setup/steps/{step}": {
+      "put": {
+        "tags": [
+          "Setup"
+        ],
+        "summary": "Leave a step for later, or take it up again. Only a person can do this.",
+        "operationId": "leaveSetupStep",
+        "parameters": [
+          {
+            "name": "step",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaveStep"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Setup"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/sign": {
       "get": {
         "tags": [
@@ -51067,6 +51821,19 @@
           }
         }
       },
+      "BillMonth": {
+        "type": "object",
+        "required": [
+          "amount_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What `listUnbilledMonths` said it comes to. Another amount is refused, so nobody is billed something else than was seen."
+          }
+        }
+      },
       "BillOpenPart": {
         "type": "object",
         "required": [
@@ -51231,6 +51998,21 @@
           }
         }
       },
+      "BilledMonth": {
+        "type": "object",
+        "required": [
+          "invoices"
+        ],
+        "properties": {
+          "invoices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Invoice"
+            },
+            "description": "One for each payer."
+          }
+        }
+      },
       "BillingAccount": {
         "type": "object",
         "required": [
@@ -51241,6 +52023,7 @@
           "collect",
           "owes_minor",
           "credit_minor",
+          "still_owed_minor",
           "methods",
           "way_to_pay",
           "splits",
@@ -51351,6 +52134,11 @@
             "items": {
               "$ref": "#/components/schemas/SplitRow"
             }
+          },
+          "still_owed_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What is still to pay once their credit is used. Credit from money that came twice is kept apart and pays nothing by itself."
           },
           "terms_days": {
             "type": [
@@ -57579,6 +58367,27 @@
           "opened_at"
         ],
         "properties": {
+          "banked": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether its cash is in a deposit. Null when there was none to bring, and for whoever may not read the billing of the club."
+          },
+          "banked_as": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the deposit was written down with, such as the number of its slip."
+          },
+          "banked_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
           "closed_at": {
             "type": [
               "string",
@@ -59339,7 +60148,9 @@
           "waiting",
           "came_in",
           "in_today",
-          "card_lengths"
+          "card_lengths",
+          "machines",
+          "not_working"
         ],
         "properties": {
           "came_in": {
@@ -59361,6 +60172,18 @@
             "type": "integer",
             "format": "int64",
             "description": "Different people let in today."
+          },
+          "machines": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many machines of this club are paired and in use."
+          },
+          "not_working": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotWorking"
+            },
+            "description": "What of them does not work now, machines that are quiet first."
           },
           "waiting": {
             "type": "array",
@@ -59725,6 +60548,32 @@
             "description": "False until the bill for it is paid."
           }
         }
+      },
+      "GiftCardUsed": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BillingAccount"
+          },
+          {
+            "type": "object",
+            "required": [
+              "used_minor",
+              "left_minor"
+            ],
+            "properties": {
+              "left_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "What is still on the gift card."
+              },
+              "used_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How much of the gift card was used."
+              }
+            }
+          }
+        ]
       },
       "GiveCredit": {
         "type": "object",
@@ -62508,6 +63357,18 @@
           }
         }
       },
+      "LeaveStep": {
+        "type": "object",
+        "required": [
+          "later"
+        ],
+        "properties": {
+          "later": {
+            "type": "boolean",
+            "description": "True to leave it for later, false to take it up again."
+          }
+        }
+      },
       "LeaveWaiting": {
         "type": "object",
         "required": [
@@ -62683,9 +63544,8 @@
       },
       "LeftOutOfRun": {
         "type": "object",
-        "description": "Payers a run left out because something went wrong at them each time, and who are not billed since.",
+        "description": "Payers who were not billed for a month and still owe something for it.",
         "required": [
-          "run_id",
           "month",
           "payers"
         ],
@@ -62700,8 +63560,12 @@
             "format": "int64"
           },
           "run_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run that left them out. Empty when later bills passed over the month, so that no run bills it any more."
           }
         }
       },
@@ -62800,6 +63664,24 @@
           "reason": {
             "type": "string",
             "description": "What they found there."
+          }
+        }
+      },
+      "LetMonthGo": {
+        "type": "object",
+        "required": [
+          "amount_minor",
+          "reason"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What `listUnbilledMonths` said it comes to. Another amount is refused."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why nobody is billed. It is kept in Activity with your name."
           }
         }
       },
@@ -63651,6 +64533,27 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/ListedItem"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ListedPayments": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PaymentRow"
                 }
               }
             }
@@ -66145,6 +67048,28 @@
               "null"
             ],
             "description": "The payer as the file writes it."
+          }
+        }
+      },
+      "MonthLetGo": {
+        "type": "object",
+        "required": [
+          "membership_id",
+          "month",
+          "amount_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "month": {
+            "type": "string",
+            "format": "date"
           }
         }
       },
@@ -69376,6 +70301,37 @@
           }
         }
       },
+      "NotWorking": {
+        "type": "object",
+        "description": "A machine, or a scanner or door that belongs to one, that does not work now.",
+        "required": [
+          "machine_id",
+          "name",
+          "why"
+        ],
+        "properties": {
+          "last_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the machine was last heard from."
+          },
+          "machine_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "The machine, or what belongs to it."
+          },
+          "why": {
+            "type": "string",
+            "description": "`quiet` when nobody heard from the machine for five minutes, or `broken` when the machine says that this does not answer it."
+          }
+        }
+      },
       "Note": {
         "type": "object",
         "required": [
@@ -71846,7 +72802,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Whose account is charged, for on account."
+            "description": "Whose account is charged or whose credit is used."
           },
           "reference": {
             "type": [
@@ -71863,9 +72819,15 @@
           "person_id",
           "name",
           "owes_minor",
+          "credit_minor",
           "overdue_minor"
         ],
         "properties": {
+          "credit_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Account credit they can spend at the desk. What is owed comes first, so it is not in it."
+          },
           "declined_on": {
             "type": [
               "string",
@@ -72167,6 +73129,7 @@
           "refunded_minor",
           "currency",
           "state",
+          "standing",
           "cause",
           "created_at",
           "version"
@@ -72223,6 +73186,13 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "in_short": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same in a few words, or why it was declined or came back."
           },
           "label": {
             "type": [
@@ -72286,6 +73256,10 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "standing": {
+            "type": "string",
+            "description": "What is true of it now. For one that was paid `paid`, `partly_refunded`, `refunded`, `disputed`, `taken_back`, or `not_collected`\nwhile the provider may still collect it. For any other the same as `state`."
           },
           "state": {
             "type": "string",
@@ -77981,7 +78955,7 @@
             "items": {
               "$ref": "#/components/schemas/Tally"
             },
-            "description": "Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`, or\n`billed_before` by another system."
+            "description": "Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`,\n`billed_before` by another system, `by_hand` when somebody billed the month afterwards, or `let_go` when somebody decided not to."
           },
           "listed": {
             "type": "array",
@@ -78634,7 +79608,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Whose account was charged."
+            "description": "Whose account was charged, or whose credit was used."
           },
           "reference": {
             "type": [
@@ -79319,6 +80293,17 @@
             ],
             "format": "date-time",
             "description": "Until when the most serious actions need no new sign in."
+          },
+          "setup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SetupLeft",
+                "description": "How far this Harbor is set up, only for somebody who may do it. Null also until it is known."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "team": {
             "type": [
@@ -80216,6 +81201,179 @@
               "null"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "Setup": {
+        "type": "object",
+        "required": [
+          "steps",
+          "can_look"
+        ],
+        "properties": {
+          "can_look": {
+            "type": "boolean",
+            "description": "Whether you can ask for another look at them."
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the address, the alarms and the backups were last looked at. Only an install on AWS does."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first step that is neither done nor left for later."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SetupStep"
+            }
+          }
+        }
+      },
+      "SetupCopy": {
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "SetupLater": {
+        "type": "object",
+        "required": [
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SetupLeft": {
+        "type": "object",
+        "description": "How many steps are left that nobody put off, and whether every one is settled.",
+        "required": [
+          "left",
+          "finished"
+        ],
+        "properties": {
+          "finished": {
+            "type": "boolean"
+          },
+          "left": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "SetupStep": {
+        "type": "object",
+        "required": [
+          "code",
+          "state",
+          "found",
+          "late",
+          "copy",
+          "who",
+          "may",
+          "on_today"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Such as `address` or `club`."
+          },
+          "copy": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SetupCopy"
+            },
+            "description": "What has to be put in somewhere else, letter by letter."
+          },
+          "found": {
+            "type": "string",
+            "description": "What was found."
+          },
+          "late": {
+            "type": "boolean",
+            "description": "Whether it has waited longer than it usually takes."
+          },
+          "later": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SetupLater",
+                "description": "Somebody left it for later."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "may": {
+            "type": "boolean",
+            "description": "Whether you may do it yourself."
+          },
+          "mend": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How to go on, or how to mend it."
+          },
+          "on_today": {
+            "type": "boolean",
+            "description": "Whether the first page still speaks of it."
+          },
+          "otherwise": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to do when it does not come."
+          },
+          "part": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The part of the step to go on with, where it has more than one."
+          },
+          "state": {
+            "type": "string",
+            "description": "`done`, `todo`, `waiting` for somebody or something, `wrong`, `unknown`, or `not_yet` when this Harbor cannot do it yet."
+          },
+          "takes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How long it takes, where that is known."
+          },
+          "who": {
+            "type": "string",
+            "description": "Who can do it."
           }
         }
       },
@@ -83603,6 +84761,116 @@
           }
         }
       },
+      "UnbilledMonth": {
+        "type": "object",
+        "description": "A month of a membership that nobody was billed for.",
+        "required": [
+          "membership_id",
+          "month",
+          "club_id",
+          "account_id",
+          "plan",
+          "from",
+          "to",
+          "amount_minor",
+          "currency"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the days cost by what is known now, whoever pays it and without tax that is added."
+          },
+          "cannot_bill": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it cannot be billed right now. Empty when it can."
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The days nobody was billed for. A year is owed whole from its first day."
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "month": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of the month."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whoever pays for the membership."
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whoever holds it."
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run that left it out. Empty when later months were billed since, so that no run bills this one any more."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "UnbilledMonths": {
+        "type": "object",
+        "required": [
+          "count",
+          "months"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many there are. The oldest 500 are shown."
+          },
+          "months": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnbilledMonth"
+            }
+          }
+        }
+      },
       "Uncovered": {
         "type": "object",
         "description": "A class that needs somebody else.",
@@ -84232,7 +85500,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "All that is on it when empty. What is more than they owe becomes account credit."
+            "description": "What they owe now when empty, at most what is on the card. The rest stays on it. With `more_than_owed` all that is on the card."
           },
           "code": {
             "type": "string"
@@ -84240,6 +85508,10 @@
           "even_if_open": {
             "type": "boolean",
             "description": "Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment."
+          },
+          "more_than_owed": {
+            "type": "boolean",
+            "description": "Use more than they owe. The rest becomes account credit. Without it, more than they owe is refused with `422`, and so is any use while they owe nothing."
           },
           "open_reason": {
             "type": [

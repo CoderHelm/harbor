@@ -252,7 +252,7 @@ async fn a_till_belongs_to_its_club(pool: PgPool) {
     assert_eq!((to(ben).await.status.as_u16(), to(ben).await.body), (422, to(nobody).await.body));
     let sold = to(p.ada).await;
     assert_eq!(sold.status, 201, "{}", sold.body);
-    let away = p.made("/v1/desk/sales", sale(south, desk, ben, 500)).await;
+    let away = p.signed_in().await.made("/v1/desk/sales", sale(south, desk, ben, 500)).await;
     not_there(&here, "GET", "/v1/desk/sales/{}", id(&away), json!({})).await;
     let back = json!({ "point_id": p.desk, "lines": [{ "line_id": away["lines"][0]["id"], "quantity": 1, "to_shelf": true }], "reason": "Wrong size", "payments": cash(500) });
     not_there(&here, "POST", "/v1/desk/sales/{}/returns", id(&away), back).await;

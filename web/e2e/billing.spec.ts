@@ -305,6 +305,46 @@ test("with all clubs chosen the pages of one club open with a line about each", 
   }
 });
 
+test("a gift card pays what is owed, and the rest stays on it unless the whole card is chosen", async ({ page }) => {
+  const debt = await own(await debts(page), (d) => !d.in_flight);
+  const { owes_minor: owes } = await get<{ owes_minor: number }>(page, `/v1/billing/accounts/${debt.account_id}`);
+  const sold = await page.request.post("/v1/billing/gift-cards", { headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data: { account_id: debt.account_id, amount_minor: owes + 2000, how: "cash" } });
+  expect(sold.status()).toBe(201);
+  const { code } = (await sold.json()) as { code: string };
+  const use = async () => {
+    await page.goto(`/members/${debt.person_id}/payments`);
+    await page.getByRole("button", { name: "More about this balance" }).first().click();
+    await page.getByRole("menuitem", { name: "Use a gift card" }).click();
+    await page.getByRole("dialog").getByLabel("Code on the card").fill(code);
+  };
+  await use();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("radio", { name: /^What is owed now/ })).toBeChecked();
+  await sound(page, "billing a gift card");
+  await dialog.getByRole("button", { name: "Use it" }).click();
+  await expect(page.getByText(/20\.00 is still on the card/)).toBeVisible();
+
+  // Nothing is owed any more, so only the whole card is offered, and somebody has to choose it.
+  await use();
+  await expect(dialog.getByRole("radio")).toHaveCount(1);
+  await expect(dialog.getByRole("button", { name: "Use it" })).toBeDisabled();
+  await dialog.getByRole("radio", { name: /^The whole card/ }).check();
+  await dialog.getByRole("button", { name: "Use it" }).click();
+  await expect(page.getByText(/Nothing is left on the card/)).toBeVisible();
+});
+
+test("a gift card is offered for all that is owed when the credit of a payer waits for a person", async ({ page }) => {
+  const debt = await own(await debts(page), (d) => !d.in_flight);
+  await page.route(/\/v1\/billing\/accounts\?/, async (route) => {
+    const accounts = (await (await route.fetch()).json()) as { id: string }[];
+    await route.fulfill({ json: accounts.map((a) => (a.id === debt.account_id ? { ...a, owes_minor: 5000, credit_minor: 12900, still_owed_minor: 5000 } : a)) });
+  });
+  await page.goto(`/members/${debt.person_id}/payments`);
+  await page.getByRole("button", { name: "More about this balance" }).first().click();
+  await page.getByRole("menuitem", { name: "Use a gift card" }).click();
+  await expect(page.getByRole("dialog").getByRole("radio", { name: /^What is owed now, \$50\.00/ })).toBeChecked();
+});
+
 test("a page to pay on that the desk closed says so, and asks for nothing", async ({ page }) => {
   const debt = await own(await debts(page), (d) => !d.in_flight);
   await page.goto(`/members/${debt.person_id}/payments`);
@@ -509,7 +549,7 @@ test("a payment without an answer is let go only by whoever looked at the provid
   const { payments } = await get<{ payments: { id: string }[] }>(page, "/v1/payments?state=paid&limit=1");
   const id = payments[0]!.id, paid = await get<object>(page, `/v1/payments/${id}`);
   const look = "The card reader no longer knows this payment. Look for it at the provider.";
-  await page.route(`**/v1/payments/${id}`, (route) => route.fulfill({ json: { ...paid, state: "unknown", taken_minor: null, paid: [], look } }));
+  await page.route(`**/v1/payments/${id}`, (route) => route.fulfill({ json: { ...paid, state: "unknown", standing: "unknown", taken_minor: null, paid: [], look } }));
   await page.goto(`/payments?open=${id}`);
   await page.getByRole("button", { name: "What became of it" }).click();
   const dialog = page.getByRole("dialog").last(), go = dialog.getByRole("button", { name: "Let go" });
