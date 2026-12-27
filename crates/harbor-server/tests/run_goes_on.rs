@@ -303,6 +303,42 @@ async fn a_run_in_which_nothing_happens_for_an_hour_is_told(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_server_that_was_off_for_hours_takes_up_a_run_before_anybody_is_told(pool: PgPool) {
+    let app = app(pool);
+    // One was cut off in the middle, and one while the month was worked out.
+    let (w, run) = one_charged(&app, "o").await;
+    let other = club(app.clone(), "worked out", &["good"]).await;
+    let early = other.looked(false).await;
+    sqlx::query("UPDATE billing.run SET state = 'previewing' WHERE id = $1").bind(early).execute(&w.pool).await.unwrap();
+    let hours_ago = async |hours: i32| {
+        for table in [
+            "UPDATE billing.run SET updated_at = now() - make_interval(hours => $2) WHERE id = ANY($1)",
+            "UPDATE billing.run_item SET updated_at = now() - make_interval(hours => $2) WHERE run_id = ANY($1)",
+        ] {
+            sqlx::query(table).bind([run, early]).bind(hours).execute(&w.pool).await.unwrap();
+        }
+    };
+    let told = async || {
+        let all = harbor::watch::overdue(&crate::common::program(&app).await).await.unwrap();
+        all.into_iter().filter(|(what, _)| what.starts_with("billing_")).collect::<Vec<_>>()
+    };
+    let hourly = async || crate::common::program(&app).await.run(Job::Tidy, None).await.unwrap();
+    for hours in [1, 5] {
+        hours_ago(hours).await;
+        hourly().await;
+        assert_eq!(told().await, [], "off for {hours} hours, and Harbor is about to take them up");
+    }
+    // Harbor has been back for two hours, and still nothing happens.
+    sqlx::query("UPDATE billing.run_work SET still_since = now() - interval '2 hours'").execute(&w.pool).await.unwrap();
+    hourly().await;
+    assert_eq!(told().await, [("billing_stopped", 2)]);
+    // They came further since, and then the server was off once more.
+    sqlx::query("UPDATE billing.run_work SET still_since = now() - interval '9 hours'").execute(&w.pool).await.unwrap();
+    hourly().await;
+    assert_eq!(told().await, []);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_try_that_finds_somebody_at_the_run_leaves_it_and_comes_back(pool: PgPool) {
     let app = app(pool);
     let (w, run) = one_charged(&app, "h").await;
