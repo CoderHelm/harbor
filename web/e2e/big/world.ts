@@ -144,7 +144,7 @@ export const staff = byName(Array.from({ length: 6000 }, (_, n): Row & { name: s
 }));
 /** What no key can be given. */
 const forPeople = ["memberships.sell", "memberships.write", "memberships.except", "billing.refund", "schedule.own", "schedule.away"];
-const every_ = [...everything, "memberships.except", "billing.books", "schedule.own", "reports.read", "health.read", "content.publish", "imports.run", "settings.manage", "webhooks.manage"];
+const every_ = [...everything, "memberships.except", "billing.books", "schedule.own", "health.read", "content.publish", "imports.run", "settings.manage", "webhooks.manage"];
 const roleOf = (id: string, name: string, about: string, permissions: string[], groups = 0) => ({ id, name, about, permissions, everything: id === "role-admin", offered: [], offered_away: [], people: id === "role-admin" ? 6 : staff.filter((s) => (s.role_id as string[]).includes(id)).length, groups, version: 1 });
 export const roleRows = [
   roleOf("role-admin", "Administrator", "Runs Harbor for every club.", every_), roleOf("role-manager", "Club manager", "Runs a club: its members, staff, classes and money.", everything, 12),
