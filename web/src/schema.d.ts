@@ -9584,6 +9584,12 @@ export interface components {
             /** @description Such as "Asked by email on 4 May". It stays in the audit log, so nothing about what is deleted. */
             why: string;
         };
+        AskedOneByOne: {
+            /** @description The three with the largest amounts. */
+            first: components["schemas"]["WaitsFor"][];
+            /** Format: int64 */
+            payers: number;
+        };
         Asks: {
             asks: components["schemas"]["AskNow"][];
             /** @description What no provider can hand over, and why. */
@@ -9950,6 +9956,8 @@ export interface components {
             sums: components["schemas"]["Sums"];
         };
         BillingRun: components["schemas"]["RunRow"] & {
+            /** @description Payers with an amount far above the usual that only they have. `confirmBillingRunItem` answers one. */
+            asked_one_by_one: components["schemas"]["AskedOneByOne"];
             /** @description Why it is not what it was last month. These come to the whole difference without tax. */
             by_change: components["schemas"]["Tally"][];
             /**
@@ -17532,9 +17540,24 @@ export interface components {
             price_minor: number;
             /**
              * Format: int64
-             * @description What it cost before.
+             * @description How many other payers wait because of it. They share a membership with these members and are billed together with them.
+             */
+            waits_with: number;
+            /**
+             * Format: int64
+             * @description What it cost before. The least of it, when these members paid different prices.
              */
             was_minor?: number | null;
+            /**
+             * Format: int64
+             * @description The most any of them paid before.
+             */
+            was_most_minor?: number | null;
+            /**
+             * Format: int64
+             * @description How many different prices they paid before.
+             */
+            was_prices: number;
             /** @description Who said that it is wrong. Its members are billed once it is corrected. */
             wrong_by?: string | null;
         };

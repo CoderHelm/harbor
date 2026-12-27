@@ -83,7 +83,7 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
         <div>
           <Section title="Why it changed">
             <Sum
-              lines={[["Last month before tax", money(r.previous_minor, c)], ...r.by_change.map((x): [ReactNode, ReactNode] => [opens("change", x.key, change[x.key]?.(x.count) ?? x.key), signed(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]}
+              lines={[[<>Last month before tax{waiting.length > 0 && <small>Without those who wait for an answer</small>}</>, money(r.previous_minor, c)], ...r.by_change.map((x): [ReactNode, ReactNode] => [opens("change", x.key, change[x.key]?.(x.count) ?? x.key), signed(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]}
               total={["This month", money(r.total_minor, c)]}
             />
           </Section>

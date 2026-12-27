@@ -51061,6 +51061,26 @@
           }
         }
       },
+      "AskedOneByOne": {
+        "type": "object",
+        "required": [
+          "payers",
+          "first"
+        ],
+        "properties": {
+          "first": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitsFor"
+            },
+            "description": "The three with the largest amounts."
+          },
+          "payers": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Asks": {
         "type": "object",
         "required": [
@@ -52138,9 +52158,14 @@
               "by_line",
               "corrections",
               "prices",
+              "asked_one_by_one",
               "refused"
             ],
             "properties": {
+              "asked_one_by_one": {
+                "$ref": "#/components/schemas/AskedOneByOne",
+                "description": "Payers with an amount far above the usual that only they have. `confirmBillingRunItem` answers one."
+              },
               "by_change": {
                 "type": "array",
                 "items": {
@@ -74159,7 +74184,9 @@
           "about_id",
           "name",
           "price_minor",
-          "members"
+          "was_prices",
+          "members",
+          "waits_with"
         ],
         "properties": {
           "about_id": {
@@ -74202,13 +74229,31 @@
             "type": "integer",
             "format": "int64"
           },
+          "waits_with": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many other payers wait because of it. They share a membership with these members and are billed together with them."
+          },
           "was_minor": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int64",
-            "description": "What it cost before."
+            "description": "What it cost before. The least of it, when these members paid different prices."
+          },
+          "was_most_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The most any of them paid before."
+          },
+          "was_prices": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many different prices they paid before."
           },
           "wrong_by": {
             "type": [

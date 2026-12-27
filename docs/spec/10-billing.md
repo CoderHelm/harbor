@@ -132,7 +132,7 @@ A run that stopped is looked at again every hour, and starts once the reason is 
 
 **An amount that is far too high** sets its payer aside, and the others are billed. It is a price of more than five times what the plan cost before, a price of more than five times what this member was last billed at, or a bill of more than ten times the usual one that has more than doubled. What the plan cost before is what the member in the middle was last billed at. With fewer than four it is the lower of what they were billed at and the list price. A price they were billed at before is not asked about, and neither is somebody who comes from a low price to the one the others pay.
 
-A new price of a plan is one question for everybody who pays it: "Gold went from $49.00 to $490.00 at 38 members. Is that right?" It names the first day and who typed the price. An extra has no list price, so the same name paid as often counts as the same extra: its price is held against what others and this member were last billed for it. One that nobody was billed for yet is held against what the others with it pay and against the price of the member's plan: more than five months of it when the extra is paid monthly or once, more than twelve when it is paid yearly. For a member whose plan costs nothing it is always asked about. It is asked about in the same way, once for everybody who pays it.
+A new price of a plan is one question for everybody who pays it: "Gold went from $49.00 to $490.00 at 38 members. Is that right?" It names the first day and who typed the price. When they paid different prices before, it names both, or the lowest and the highest. It also says how many others wait because they share a membership with one of them. An extra has no list price, so the same name paid as often counts as the same extra: its price is held against what others and this member were last billed for it. One that nobody was billed for yet is held against what the others with it pay and against the price of the member's plan: more than five months of it when the extra is paid monthly or once, more than twelve when it is paid yearly. For a member whose plan costs nothing it is always asked about. It is asked about in the same way, once for everybody who pays it.
 
 Harbor asks about these amounts and no others. A price that is wrong by less, or a new extra under a new name that costs less than the limits, is billed. The same questions cover what else can reach a bill:
 
@@ -143,7 +143,7 @@ Harbor asks about these amounts and no others. A price that is wrong by less, or
 
 A part that a company or somebody else pays is always a part of a price, and the database refuses parts that come to more.
 
-A price of one member is asked about at that member, with the amount and what it was last month. The questions come when the run is worked out three days before, on the billing page and in the run.
+A price of one member is asked about at that member, with the amount and what it was last month. The billing page and the run name these members beside the other questions until each is answered. The questions come when the run is worked out three days before, on the billing page and in the run.
 
 A person with `billing.write` who signed in within the last ten minutes answers, and the answer stands in **Activity**.
 

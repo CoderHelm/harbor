@@ -128,7 +128,7 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
         <div><dt>Payers</dt><dd>{own ? <Link className="link" to={`/billing/${own.id}`}>{count(own.payers)}</Link> : <span className="quiet">Not yet known</span>}</dd></div>
         <div><dt>{own && less(own) ? "Billed" : "Total"}</dt><dd>{own ? money(own.total_minor, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
         {own && less(own) && <div><dt>Charged</dt><dd>{money(own.charged_minor!, own.currency)}</dd></div>}
-        {own && own.not_billed_payers > 0 && <div><dt>Waits for an answer</dt><dd><Link to={`/billing/${own.id}?waits=1#payers`}>{money(own.not_billed_minor, own.currency)}</Link></dd></div>}
+        {own && own.not_billed_payers > 0 && <div><dt>Waits for an answer</dt><dd><Link className="link" to={`/billing/${own.id}?waits=1#payers`}>{money(own.not_billed_minor, own.currency)}</Link></dd></div>}
         <div><dt>Difference to last month</dt><dd>{difference !== undefined && own ? signed(difference, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
         <div><dt>Needs attention</dt><dd>{waits ? <Problem>{count(waits)}</Problem> : "Nothing"}</dd></div>
       </dl>
@@ -138,7 +138,26 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
 }
 
 /** The prices of plans and extras in a run that are far above what they cost before. One answer holds for everybody who pays the price. */
-export const PriceQuestions = ({ run: r }: { run: Schemas["BillingRun"] }) => (r.kind === "bill" ? r.prices.map((p) => <PriceQuestion key={`${p.about_id} ${p.price_minor}`} run={r} price={p} />) : null);
+export const PriceQuestions = ({ run: r }: { run: Schemas["BillingRun"] }) => (r.kind === "bill" ? <>{r.prices.map((p) => <PriceQuestion key={`${p.about_id} ${p.price_minor}`} run={r} price={p} />)}<OneByOne run={r} /></> : null);
+
+/** Whoever has an amount that is asked about at them alone, so that an answer to a price does not look like the last one. */
+function OneByOne({ run: r }: { run: Schemas["BillingRun"] }) {
+  const { payers: n, first } = r.asked_one_by_one;
+  if (!n) return null;
+  const who = [...first.map((f) => f.payer ?? "Unknown"), ...(n > first.length ? [many(n - first.length, "other")] : [])];
+  const others = r.prices.some((p) => !p.wrong_by);
+  return (
+    <Now problem title={`${many(n, others ? "more question" : "question")}: ${n === 1 ? "is the amount" : "are the amounts"} right for ${new Intl.ListFormat("en").format(who)}?`} action={<LinkButton to={`/billing/${r.id}?waits=1#payers`}>{n === 1 ? "See the question" : "See the questions"}</LinkButton>}>
+      <p>Far above the usual one. {n === 1 ? "This payer is" : `These ${count(n)} payers are`} not billed until somebody answers.</p>
+    </Now>
+  );
+}
+
+/** What a price was before, for everybody who is asked about. */
+const before = (p: Schemas["PriceQuestion"], currency: string) => {
+  const least = money(p.was_minor ?? 0, currency), most = money(p.was_most_minor ?? 0, currency);
+  return p.was_prices > 2 ? `between ${least} and ${most}` : p.was_prices === 2 ? `${least} or ${most}` : least;
+};
 
 export function PriceQuestion({ run: r, price: p }: { run: Schemas["BillingRun"]; price: Schemas["PriceQuestion"] }) {
   const can = useCan(r.club_id), zone = useZone(r.club_id), price = money(p.price_minor, r.currency), fee = p.kind === "fee";
@@ -147,11 +166,11 @@ export function PriceQuestion({ run: r, price: p }: { run: Schemas["BillingRun"]
     (now) => toast(now.prices.some((x) => x.about_id === p.about_id && x.price_minor === p.price_minor) ? fee ? "Nobody is billed this fee. Let it go or undo it at each member." : "Nobody is billed at this price. Undo it on the page of each member." : "Confirmed. Harbor bills them by itself."),
   );
   const send = (is_right: boolean) => () => { if (!say.isPending) say.mutate(is_right); };
-  const title = `${p.name} ${p.was_minor ? `went from ${money(p.was_minor, r.currency)} to ${price}` : `costs ${price}`} at ${many(p.members, "member")}. ${p.wrong_by ? "The price is wrong." : "Is that right?"}`;
+  const title = `${p.name} ${p.was_minor ? `went from ${before(p, r.currency)} to ${price}` : `costs ${price}`} at ${many(p.members, "member")}. ${p.wrong_by ? "The price is wrong." : "Is that right?"}`;
   return (
     <Now problem title={title} action={can("billing.write") && <>{!p.wrong_by && <Button busy={say.isPending} onClick={send(false)}>No</Button>}<Button kind="main" busy={say.isPending} onClick={send(true)}>{p.wrong_by ? "It is right" : "Yes"}</Button></>}>
       <p>{p.first_day && `From ${date(p.first_day)}. `}{p.changed_by && `Changed by ${p.changed_by}${p.changed_at && zone ? ` on ${momentIn(p.changed_at, zone)}` : ""}.`}</p>
-      <p>{p.wrong_by ? `${p.wrong_by} said so, and nobody is billed ${fee ? "this fee. Let it go, or undo it and enter it again, on the page" : "at this price. Undo it on the page"} of each member, one at a time. Harbor bills whoever is corrected the next day.` : "They are not billed until somebody answers. Everybody else is."}</p>
+      <p>{p.wrong_by ? `${p.wrong_by} said so, and nobody is billed ${fee ? "this fee. Let it go, or undo it and enter it again, on the page" : "at this price. Undo it on the page"} of each member, one at a time. Harbor bills whoever is corrected the next day.` : `${p.members === 1 ? "This member is" : `These ${count(p.members)} are`} not billed until somebody answers.${p.waits_with > 0 ? ` ${p.waits_with === 1 ? "1 payer who shares a membership with them waits" : `${count(p.waits_with)} payers who share a membership with them wait`} too.` : ""}`}</p>
       {p.wrong_by && <p><Link className="link" to={`/billing/${r.id}?about=${p.about_id}#payers`}>Show {p.members === 1 ? "the member" : `these ${count(p.members)} members`}</Link></p>}
       <Wrong error={say.error} />
       <WhoCan to="answer" needs={["billing.write"]} club={r.club_id} />

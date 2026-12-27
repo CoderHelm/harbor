@@ -1665,11 +1665,20 @@ pub struct BillingRun {
     pub corrections: RunCorrections,
     /// Prices of a plan or an extra far above what it cost before. `answerBillingRunPrice` answers one for everybody who pays it.
     pub prices: Vec<slips::PriceQuestion>,
+    /// Payers with an amount far above the usual that only they have. `confirmBillingRunItem` answers one.
+    pub asked_one_by_one: AskedOneByOne,
     /// Why it cannot be started or go on as things are, such as a payment provider that refuses the club. To let a paused run go on
     /// is to say that the provider accepts the club again.
     pub cannot_charge: Option<String>,
     /// Whether it only stands still because the provider refused the club. `chargeAgain` lets such runs go on together.
     pub refused: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AskedOneByOne {
+    pub payers: i64,
+    /// The three with the largest amounts.
+    pub first: Vec<WaitsFor>,
 }
 
 /// Days that were billed before and cost something else now, with tax.
@@ -1720,6 +1729,17 @@ pub async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingRu
     .fetch_one(&mut *db)
     .await?;
     let prices = slips::questions(db, id).await?;
+    // Whoever only has a price that is asked about for everybody is named there.
+    let alone: Vec<(Uuid, Option<String>, i64)> = sqlx::query_as(fixed(format!(
+        "SELECT i.id, {PAYER}, count(*) OVER () FROM billing.run r {WAIT} JOIN billing.run_item i ON i.run_id = r.id JOIN billing.account a ON a.id = i.account_id
+         WHERE r.id = $1 AND {WAITS} AND i.odd && '{{large,raised}}' AND i.confirmed_at IS NULL
+           AND ('large' = ANY(i.odd) OR EXISTS (SELECT 1 FROM jsonb_array_elements(i.raised) x WHERE NOT (x ->> 'for_all')::boolean)) ORDER BY i.total_minor DESC, i.id LIMIT 3"
+    )))
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
+    let asked_one_by_one =
+        AskedOneByOne { payers: alone.first().map_or(0, |a| a.2), first: alone.into_iter().map(|(id, payer, _)| WaitsFor { id, payer }).collect() };
     let mut next = tallies.into_iter();
     let mut take = || next.next().unwrap_or_default();
     let refused = sqlx::query_scalar("SELECT refused AND state = 'paused' FROM billing.run WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
@@ -1736,6 +1756,7 @@ pub async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingRu
         by_line: take(),
         corrections,
         prices,
+        asked_one_by_one,
         cannot_charge,
         refused,
     })

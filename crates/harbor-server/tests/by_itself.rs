@@ -634,6 +634,7 @@ async fn gold(w: &World, who: std::ops::Range<usize>, minor: i64) {
 async fn a_small_plan_in_a_large_club_is_asked_about_though_the_sum_is_within_the_limit(pool: PgPool) {
     let w = world(app(pool), &["good"; 30]).await;
     gold(&w, 0..2, PRICE / 10).await;
+    price(&w, 1, PRICE / 8).await;
     on_and_due(&w).await;
     for n in 0..2 {
         new_price_of(&w, n, PRICE).await;
@@ -642,7 +643,10 @@ async fn a_small_plan_in_a_large_club_is_asked_about_though_the_sum_is_within_th
     let run = run_of(&w).await;
     assert_eq!((run["state"].as_str(), &run["stopped"], w.provider_took().await), (Some("done"), &Value::Null, PRICE * 28), "{run}");
     let asked = &run["prices"][0];
-    assert_eq!((asked["name"].as_str(), asked["members"].as_i64(), asked["was_minor"].as_i64()), (Some("Gold"), Some(2), Some(PRICE / 10)), "{asked}");
+    assert_eq!((asked["name"].as_str(), asked["members"].as_i64()), (Some("Gold"), Some(2)), "{asked}");
+    // They paid two prices before, and the question names both.
+    let was = (asked["was_minor"].as_i64(), asked["was_most_minor"].as_i64(), asked["was_prices"].as_i64());
+    assert_eq!(was, (Some(PRICE / 10), Some(PRICE / 8), Some(2)), "{asked}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1112,6 +1116,61 @@ async fn one_yes_bills_everybody_who_shares_the_membership_in_a_run_by_a_person(
     adds_up(&w.get(&format!("/v1/billing/runs/{id}")).await, PRICE * 13, 4, (0, 0));
     assert_eq!(of("waits=true").await["count"], 0);
     w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn after_one_answer_the_other_question_is_still_named(pool: PgPool) {
+    let w = world(app(pool), &["good"; 9]).await;
+    let payer: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[4]).fetch_one(&w.pool).await.unwrap();
+    let split = json!({ "membership_id": membership(&w, 2).await, "person_id": payer, "amount_minor": 4_300, "starts_on": "2020-01-01" });
+    w.done("POST", "/v1/billing/splits", split).await;
+    for n in 2..4 {
+        new_price_of(&w, n, PRICE * 10).await;
+    }
+    new_price_of(&w, 0, PRICE * 12).await;
+    let id = w.looked(false).await;
+    let run = async || w.get(&format!("/v1/billing/runs/{id}")).await;
+    let before = run().await;
+    let asked = &before["prices"];
+    assert_eq!((asked.as_array().unwrap().len(), asked[0]["members"].as_i64(), asked[0]["waits_with"].as_i64()), (1, Some(2), Some(1)), "{asked}");
+    let alone = before["asked_one_by_one"].clone();
+    assert_eq!((alone["payers"].as_i64(), alone["first"].as_array().unwrap().len()), (Some(1), 1), "{alone}");
+    assert_eq!(before["not_billed_payers"], 4, "{before}");
+
+    let r = says(&w.desk, &before, PRICE * 10, true).await;
+    assert_eq!((r.status, &r.body["prices"], &r.body["asked_one_by_one"]), (StatusCode::OK, &json!([]), &alone), "{}", r.body);
+    does(&w, id, "start").await;
+    work(&w).await;
+    let done = run().await;
+    assert_eq!((done["state"].as_str(), &done["asked_one_by_one"], done["not_billed_payers"].as_i64()), (Some("done"), &alone, Some(1)), "{done}");
+    assert_eq!(w.provider_took().await, PRICE * 26);
+    let item = json!({ "id": alone["first"][0]["id"] });
+    assert_eq!(confirms(&w.desk, &done, &item, PRICE * 12).await.status, StatusCode::OK);
+    work(&w).await;
+    let done = run().await;
+    assert_eq!((done["asked_one_by_one"].clone(), w.provider_took().await), (json!({ "payers": 0, "first": [] }), PRICE * 38), "{done}");
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn last_month_counts_only_the_payers_who_are_billed(pool: PgPool) {
+    let w = world(app(pool), &["good"; 5]).await;
+    on_and_due(&w).await;
+    work(&w).await;
+    all_once(&w).await;
+    let next = month().0 + Months::new(1);
+    let plan_id =
+        sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE id = $1").bind(membership(&w, 0).await).fetch_one(&w.pool).await.unwrap();
+    let what = What::Price { plan_id, amount_minor: PRICE * 10, reason: "list_price".into(), note: None, approved_by: None, until: None };
+    change(&w, 0, next, what).await;
+    let id = w.looked_at(next, false).await;
+    let run = w.get(&format!("/v1/billing/runs/{id}")).await;
+    adds_up(&run, PRICE * 4, 4, (PRICE * 10, 1));
+    assert_eq!((run["previous_minor"].as_i64(), run["net_minor"].as_i64()), (Some(PRICE * 4), Some(PRICE * 4)), "{run}");
+    let item = json!({ "id": run["asked_one_by_one"]["first"][0]["id"] });
+    assert_eq!(confirms(&w.desk, &run, &item, PRICE * 10).await.status, StatusCode::OK);
+    let run = w.get(&format!("/v1/billing/runs/{id}")).await;
+    assert_eq!((run["previous_minor"].as_i64(), run["net_minor"].as_i64()), (Some(PRICE * 5), Some(PRICE * 14)), "{run}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

@@ -278,6 +278,16 @@ async fn nobody_is_charged_more_than_the_preview_said_because_credit_is_gone(poo
     assert_eq!(sums(&kept(&w, again).await), (PRICE, 2_000, PRICE - 2_000));
 }
 
+/// How far the run came and what became of every payment, for whoever reads a failure.
+async fn stands(w: &World) -> Vec<String> {
+    w.text(
+        "SELECT concat_ws(', ', 'run', r.state, r.failure, i.state, i.note, i.how, i.total_minor, p.state, p.amount_minor, p.decline_text, p.look,
+           (SELECT string_agg(concat_ws(' ', k.what, k.created_at, k.answer, k.answered_at), ' then ' ORDER BY k.id) FROM billing.provider_ask k WHERE k.subject_id = p.id))
+         FROM billing.run r JOIN billing.run_item i ON i.run_id = r.id LEFT JOIN billing.payment p ON p.run_item_id = i.id WHERE r.club_id = $1 ORDER BY i.id",
+    )
+    .await
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn killed_at_any_step_credit_is_used_once_and_said_once(pool: PgPool) {
     let app = app(pool);
@@ -292,7 +302,8 @@ async fn killed_at_any_step_credit_is_used_once_and_said_once(pool: PgPool) {
         let mut each = bills(&w, id).await;
         each.sort();
         assert_eq!(each, [(PRICE, 0, PRICE), (PRICE, 5_000, PRICE - 5_000)], "stop {n}");
-        assert_eq!((w.credit(0).await, w.owes(0).await, w.provider_took().await), (0, 0, PRICE * 2 - 5_000), "stop {n}");
+        let sums = (w.credit(0).await, w.owes(0).await, w.provider_took().await);
+        assert_eq!(sums, (0, 0, PRICE * 2 - 5_000), "stop {n}: {:#?}", stands(&w).await);
         assert_eq!(
             w.number("SELECT count(*) FROM billing.settlement s JOIN billing.invoice i ON i.id = s.invoice_id WHERE i.club_id = $1 AND s.kind = 'credit'")
                 .await,
