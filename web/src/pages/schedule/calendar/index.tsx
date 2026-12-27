@@ -87,7 +87,7 @@ export function Calendar() {
     { key: "r", says: "By room", run: () => set({ by: "room" }) }, { key: "c", says: "By coach", run: () => set({ by: "coach" }) }, { key: "h", says: "By time", run: () => set({ by: "time" }) },
     { key: "+", says: "Closer", run: () => set({ zoom: String(Math.min(2, v.zoom + 1)) }) }, { key: "-", says: "Further away", run: () => set({ zoom: String(Math.max(0, v.zoom - 1)) }) },
     ...(writes ? [
-      { key: "n", says: "New class", run: () => setAdding({ local: `${day}T09:00` }) },
+      { key: "n", says: "Add a class", run: () => setAdding({ local: `${day}T09:00` }) },
       { key: "x", says: "Choose the class in focus", run: () => { const x = (document.activeElement as HTMLElement | null)?.dataset.id; if (x && table.has(x)) pick([x]); } },
       { key: "a", says: "Choose every class shown", run: () => { if (view !== "month" && v.by !== "club") pick((inWeek ? found : inDay).map((s) => s.id)); } },
     ] : []),
@@ -181,8 +181,8 @@ export function Calendar() {
     <Page
       fill title={title}
       beside={<nav className="cal-steps" aria-label="Dates">{!phone && <><IconButton icon="back" label={before} onClick={() => set({ day: turn(-1) })} /><IconButton icon="next" label={after} onClick={() => set({ day: turn(1) })} /></>}{(!phone || day !== here) && <Button small onClick={() => set({ day: undefined })}>Today</Button>}{!phone && <IconButton icon="calendar" label="Go to a date" onClick={() => setAsking("date")} />}</nav>}
-      actions={phone ? <><IconButton icon="filter" label={chips.length ? `Filters, ${chips.length} on` : "Filters"} onClick={() => setAsking("filters")} />{writes && <IconButton icon="plus" label="New class" onClick={() => setAdding({ local: `${day}T09:00` })} />}</>
-        : writes && v.by !== "club" && <>{view !== "month" && view !== "list" && <Button onClick={() => setChoosing(true)}>Choose several</Button>}{planned > 0 && <Button onClick={() => setPublishing(true)}>Publish</Button>}<Button kind="main" onClick={() => setAdding({ local: `${day}T09:00` })}>New class</Button></>}
+      actions={phone ? <><IconButton icon="filter" label={chips.length ? `Filters, ${chips.length} on` : "Filters"} onClick={() => setAsking("filters")} />{writes && <IconButton icon="plus" label="Add a class" onClick={() => setAdding({ local: `${day}T09:00` })} />}</>
+        : writes && v.by !== "club" && <>{view !== "month" && view !== "list" && <Button onClick={() => setChoosing(true)}>Choose several</Button>}{planned > 0 && <Button onClick={() => setPublishing(true)}>Publish</Button>}<Button kind="main" onClick={() => setAdding({ local: `${day}T09:00` })}>Add a class</Button></>}
     >
       <div className="cal" ref={root}>
         {guest.id && <GuestLine guest={guest} club={id} />}

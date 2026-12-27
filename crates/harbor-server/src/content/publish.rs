@@ -28,8 +28,8 @@ pub(super) async fn go(
     release: Option<Uuid>,
     part_of: Option<Uuid>,
 ) -> Result<NaiveDate> {
-    let on = first_day(tx, set, asked).await?;
     let kinds = by_code(tx).await?;
+    let on = first_day(tx, &kinds, set, asked).await?;
     pass(&look(tx, caller, &kinds, set, on).await?)?;
     let actor = caller.actor();
     for d in set {

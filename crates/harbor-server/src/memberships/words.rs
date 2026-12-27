@@ -102,11 +102,11 @@ pub fn describe(what: &What, r: &Record, names: &Names) -> (String, String) {
             ("Freeze", format!("{} freeze {}, {fee}.", names.code(code), until(to)))
         }
         What::Unfreeze => ("End of freeze", "Active again.".into()),
-        What::Cancel { asked_on } => ("Cancel", format!("Asked for on {asked_on}.")),
-        What::BuyOut { fee_minor, .. } => ("Buy out", format!("Leaves early for {}.", money(*fee_minor))),
+        What::Cancel { asked_on } => ("Leaving", format!("Asked for on {asked_on}.")),
+        What::BuyOut { fee_minor, .. } => ("Leaving early", format!("Leaves early for {}.", money(*fee_minor))),
         What::CoolOff => ("Taken back", "Reversed within the days allowed. Nothing is owed.".into()),
         What::ChangePlan { term, amount_minor, reason, published, .. } => (
-            "Change plan",
+            "Plan change",
             format!(
                 "To {} at {} {}, {}.{}",
                 term.plan,
@@ -117,7 +117,7 @@ pub fn describe(what: &What, r: &Record, names: &Names) -> (String, String) {
             ),
         ),
         What::TransferClub { from_club, club_id, currency, amount_minor, published, .. } => (
-            "Move club",
+            "Club move",
             format!(
                 "From {} to {} at {}.{}",
                 names.of(*from_club),
@@ -126,22 +126,22 @@ pub fn describe(what: &What, r: &Record, names: &Names) -> (String, String) {
                 at_first(published, *amount_minor, currency)
             ),
         ),
-        What::TransferPerson { from_person, to_person, .. } => ("Transfer", format!("From {} to {}.", names.of(*from_person), names.of(*to_person))),
-        What::ChangePayer { account_id } => ("Change payer", format!("{} pays.", names.of(*account_id))),
-        What::Extend { ends_on: Some(d) } => ("Extend", format!("Runs until {d}.")),
-        What::Extend { ends_on: None } => ("Extend", "Goes on with no last day.".into()),
+        What::TransferPerson { from_person, to_person, .. } => ("New holder", format!("From {} to {}.", names.of(*from_person), names.of(*to_person))),
+        What::ChangePayer { account_id } => ("New payer", format!("{} pays.", names.of(*account_id))),
+        What::Extend { ends_on: Some(d) } => ("New last day", format!("Runs until {d}.")),
+        What::Extend { ends_on: None } => ("New last day", "Goes on with no last day.".into()),
         What::FreeDays { until } => ("Free days", format!("Nothing to pay until {until}.")),
         What::Price { amount_minor, reason, until: to, .. } => {
             let how_long = to.map_or(String::new(), |d| format!(" until {d}"));
-            ("Price", format!("{}{how_long}. {}.", money(*amount_minor), names.code(reason)))
+            ("Price change", format!("{}{how_long}. {}.", money(*amount_minor), names.code(reason)))
         }
-        What::AddPerson { person_id, .. } => ("Add a person", format!("{} is covered.", names.of(*person_id))),
-        What::RemovePerson { person_id } => ("Remove a person", format!("{} is no longer covered.", names.of(*person_id))),
+        What::AddPerson { person_id, .. } => ("Person joins", format!("{} is covered.", names.of(*person_id))),
+        What::RemovePerson { person_id } => ("Person leaves", format!("{} is no longer covered.", names.of(*person_id))),
         What::AddAddon { name, amount_minor, cadence, until: to, .. } => {
             let how_long = to.map_or(String::new(), |d| format!(" until {d}"));
-            ("Add an extra", format!("{name} at {} {}{how_long}.", money(*amount_minor), every(*cadence)))
+            ("Extra starts", format!("{name} at {} {}{how_long}.", money(*amount_minor), every(*cadence)))
         }
-        What::EndAddon { addon_id } => ("End an extra", format!("{} ends.", addon(addon_id))),
+        What::EndAddon { addon_id } => ("Extra ends", format!("{} ends.", addon(addon_id))),
         What::StartShare { company, basis_points, until: to, .. } => {
             let how_long = to.map_or(String::new(), |d| format!(" until {d}"));
             ("Company pays", format!("{company} pays {} of the price{how_long}.", percent(*basis_points)))

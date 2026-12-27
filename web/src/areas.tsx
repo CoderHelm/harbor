@@ -15,6 +15,7 @@ import { Payments } from "./pages/billing/payments";
 import { RunPage } from "./pages/billing/run";
 import { SharePage } from "./pages/billing/share";
 import { Runs } from "./pages/billing/runs";
+import { Unbilled } from "./pages/billing/unbilled";
 import { Setup } from "./pages/billing/setup";
 import { Access } from "./pages/desk/access";
 import { Documents } from "./pages/desk/documents";
@@ -54,6 +55,8 @@ import { Invite, User } from "./pages/settings/users";
 import { CoachList } from "./pages/lists/coaches";
 import { StaffList } from "./pages/lists/staff";
 import { Way, Ways } from "./pages/settings/ways";
+import { DEMO } from "./pages/demo";
+import { SetUp, useLeft } from "./pages/set-up";
 import { YourTeam } from "./pages/team";
 import { Today } from "./pages/today";
 import { Updates } from "./pages/updates";
@@ -108,6 +111,7 @@ export const places: Place[] = [
   { area: "Members", name: "Messages", to: "/messages", page: Messages, needs: ["messages.send"], inner: { "*": Messages }, also: "email text quiet hours" },
   { area: "Members", name: "Kept to read", to: "/kept", page: Kept, needs: ["content.read"], inner: { ":kind": Kept, ":kind/:id/*": Entry }, linked: true },
   { area: "Billing", name: "Billing runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage, "pretend-pay/:id": PretendToPay }, below: { "share/:id": oneMember, "stored/:id": oneMember, "pretend/:id": oneMember, "pretend-pay/:id": oneMember }, also: "bill month charge" },
+  { area: "Billing", name: "Months not billed", to: "/unbilled", page: Unbilled, needs: ["billing.read"], linked: true, also: "missed left out unbilled" },
   { area: "Billing", name: "Unpaid", to: "/owed", page: Unpaid, needs: ["billing.read"], also: "debt late failed payments declined" },
   { area: "Billing", name: "Invoices", to: "/invoices", page: Invoices, needs: ["billing.read"], inner: { ":id": InvoicePage }, below: { ":id": oneMember }, also: "bills credit notes" },
   { area: "Billing", name: "Payments", to: "/payments", page: Payments, needs: ["billing.read"], also: "charges refunds money" },
@@ -125,6 +129,7 @@ export const places: Place[] = [
   // Whoever runs a server with many teams updates it, and may be let in to help.
   HOSTED ? { area: "Settings", part: "Organization", name: "Support", to: "/settings/support", page: Help, needs: ["settings.manage"], also: "help let in" }
     : { area: "Settings", part: "Organization", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
+  ...(DEMO ? [] : [{ area: "Settings" as const, part: "Organization" as const, name: "Set up Harbor", to: "/set-up", page: SetUp, needs: ["settings.manage"], inner: { ":step": SetUp }, also: "install guide steps begin check alarms backups address certificate" }]),
   { area: "Settings", part: "People", name: "Staff", to: "/settings/staff", page: StaffList, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite users" },
   { area: "Settings", part: "People", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, compare: Compare, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", part: "People", name: "Sign in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
@@ -151,3 +156,10 @@ export function firstOf(session?: Session) {
 }
 /** The page an address belongs to. */
 export const placeOf = (path: string) => places.find((p) => p.to === path || (p.to !== "/" && path.startsWith(`${p.to}/`)));
+
+/** The same for the menu, which the steps of setting up leave once all are done. */
+export function useMenu(session: Session | undefined, here?: string) {
+  const left = useLeft();
+  const stays = here === "/set-up" || (left && !left.finished);
+  return areasFor(session).map((a) => ({ ...a, pages: a.pages.filter((p) => stays || p.to !== "/set-up") }));
+}

@@ -12,10 +12,12 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, header};
+use chrono::{DateTime, Utc};
 use common::{Client, Reply, actor, app, folder, with_key};
 use harbor::address::Address;
 use harbor::app::{App, Job, Work};
 use harbor::demo;
+use harbor::demo_desk;
 use harbor::demo_memberships::WAITING;
 use harbor::hosted::front::{self, Demo};
 use harbor::hosted::keeper::keep;
@@ -1037,6 +1039,16 @@ async fn what_the_desk_does_stays_in_the_copy(pool: PgPool) {
         assert_eq!(count(&of_a, table).await, before[before.len() - 1], "{table}");
     }
 
+    // Nobody runs the invented machines. Those that worked still do hours later, and the one that was quiet stays quiet.
+    let quiet = "SELECT array_agg(name ORDER BY name) FROM access.machine WHERE key_hash IS NOT NULL AND last_seen_at < now() - interval '5 minutes'";
+    sqlx::query("UPDATE access.machine SET last_seen_at = last_seen_at - interval '2 hours'").execute(&of_a.pool).await.unwrap();
+    let some: Uuid = sqlx::query_scalar("SELECT club_id FROM access.machine WHERE key_hash IS NOT NULL LIMIT 1").fetch_one(&of_a.pool).await.unwrap();
+    let all: Vec<String> = sqlx::query_scalar(quiet).fetch_one(&of_a.pool).await.unwrap();
+    assert!(all.len() > 3, "{all:?}");
+    assert_eq!(a.get(&format!("/v1/desk/floor?club_id={some}")).await.status, 200);
+    let still: Vec<String> = sqlx::query_scalar(quiet).fetch_one(&of_a.pool).await.unwrap();
+    assert_eq!(still, ["Pool door controller"]);
+
     // The door.
     let (point, club): (Uuid, Uuid) = sqlx::query_as(
         "SELECT p.id, p.club_id FROM access.point p JOIN platform.club c ON c.id = p.club_id WHERE p.kind = 'desk' AND c.name = 'Tidewater Harbour'",
@@ -1121,6 +1133,56 @@ async fn what_the_desk_does_stays_in_the_copy(pool: PgPool) {
         assert!(count(&of_a, table).await > was, "{table}");
         assert_eq!(count(&of_b, table).await, was, "{table}");
     }
+    end(&main).await;
+}
+
+/// Who was let in and who was refused at a club in the half hour before a moment, and how many entries lie after it.
+async fn just_before(db: &PgPool, club: Uuid, at: DateTime<Utc>) -> (i64, i64, i64) {
+    sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE let_in AND happened_at BETWEEN $2 - interval '30 minutes' AND $2), count(*) FILTER (WHERE NOT let_in AND happened_at BETWEEN $2 - interval '30 minutes' AND $2),
+           count(*) FILTER (WHERE happened_at > $2) FROM access.entry WHERE club_id = $1",
+    )
+    .bind(club)
+    .bind(at)
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_opens_a_copy_finds_people_at_the_desk_at_any_hour(pool: PgPool) {
+    let main = app(pool);
+    let one = Limits { ready: 1, ..limits() };
+    keep(&main, &one, true).await.unwrap();
+    // This copy was made hours ago, and nobody came in since.
+    let name: String = sqlx::query_scalar("SELECT name FROM platform.place WHERE state = 'spare'").fetch_one(&main.pool).await.unwrap();
+    let copy = PgPool::connect_with(main.pool.connect_options().as_ref().clone().database(&name)).await.unwrap();
+    sqlx::query("ALTER TABLE access.entry DISABLE TRIGGER USER").execute(&copy).await.unwrap();
+    sqlx::query("UPDATE access.entry SET happened_at = happened_at - interval '30 hours'").execute(&copy).await.unwrap();
+    sqlx::query("ALTER TABLE access.entry ENABLE TRIGGER USER").execute(&copy).await.unwrap();
+    let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater Harbour'").fetch_one(&copy).await.unwrap();
+    assert_eq!(just_before(&copy, club, Utc::now()).await, (0, 0, 0));
+
+    let demo = Demo::new(main.clone(), one, 2, 4);
+    let mut a = Visitor::new(&demo, "192.0.2.1");
+    a.enter().await;
+    let (came, refused, ahead) = just_before(&copy, club, Utc::now()).await;
+    assert!(came >= 5 && refused >= 1 && ahead == 0, "{came} came in, {refused} did not, {ahead} are ahead of the clock");
+    let floor = a.get(&format!("/v1/desk/floor?club_id={club}")).await;
+    assert_eq!(floor.status, 200, "{}", floor.body);
+    assert!(floor.body["waiting"].as_array().unwrap().iter().any(|w| w["reason"] == "frozen"), "{}", floor.body["waiting"]);
+
+    // Three in the morning at the club, when nobody of the invented day comes.
+    let night: DateTime<Utc> = sqlx::query_scalar("SELECT ((now() AT TIME ZONE 'America/New_York')::date + 2 + time '03:00') AT TIME ZONE 'America/New_York'")
+        .fetch_one(&copy)
+        .await
+        .unwrap();
+    assert_eq!(just_before(&copy, club, night).await, (0, 0, 0));
+    demo_desk::up_to_now(&copy, night).await.unwrap();
+    assert_eq!(just_before(&copy, club, night).await, (5, 1, 0));
+    demo_desk::up_to_now(&copy, night).await.unwrap();
+    assert_eq!(just_before(&copy, club, night).await, (5, 1, 0), "nobody comes twice");
+    copy.close().await;
     end(&main).await;
 }
 
