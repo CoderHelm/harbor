@@ -2937,6 +2937,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3082,6 +3091,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -7597,6 +7615,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7742,6 +7769,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -8306,6 +8342,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8452,6 +8497,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8477,6 +8531,182 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/clubs/{id}": {
+      "get": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "One club, with its address.",
+        "operationId": "readClub",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubCard"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Change the name or the address of a club. Its country, time zone and currency stay as they are, because its bills and its days are counted by them.\nOnly a person who signed in can do this. Needs `If-Match` with the version you read.",
+        "operationId": "changeClub",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClubChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubCard"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10607,6 +10837,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10752,6 +10991,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -12311,6 +12559,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -12456,6 +12713,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -14807,6 +15073,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -14952,6 +15227,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -16405,6 +16689,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -16550,6 +16843,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -22164,6 +22466,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -22309,6 +22620,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -23157,7 +23477,7 @@
           {
             "name": "state",
             "in": "query",
-            "description": "`open`, `overdue`, `paid` or `credit_notes`.",
+            "description": "`open`, `overdue`, `paid`, `written_off` or `credit_notes`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -23393,6 +23713,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -23538,6 +23867,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -26416,6 +26754,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -26561,6 +26908,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -34583,6 +34939,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -34728,6 +35093,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -35958,6 +36332,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -36103,6 +36486,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -38994,6 +39386,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -39139,6 +39540,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -39741,6 +40151,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -39886,6 +40305,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -47801,6 +48229,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -47946,6 +48383,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -48546,6 +48992,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -48691,6 +49146,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -49623,6 +50087,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -49768,6 +50241,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -52628,13 +53110,23 @@
           "to",
           "amount_minor",
           "currency",
-          "state"
+          "state",
+          "paid_minor",
+          "written_off_minor"
         ],
         "properties": {
           "amount_minor": {
             "type": "integer",
             "format": "int64",
             "description": "Their part, with tax."
+          },
+          "bill_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The whole bill these days are on, which can hold more than them. Nothing where nobody had anything to pay."
           },
           "currency": {
             "type": "string"
@@ -52664,6 +53156,11 @@
             ],
             "description": "The number of the payer in the current system."
           },
+          "paid_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was paid on that bill, also with credit or a gift card."
+          },
           "payer": {
             "type": "string"
           },
@@ -52672,11 +53169,16 @@
           },
           "state": {
             "type": "string",
-            "description": "`paid`, `open`, or `on its way` for a bank payment that is not settled."
+            "description": "`paid`, `open`, `on its way` for a bank payment that is not settled, `written off` when nothing is left to pay and a part\nwas given up, or `credited` when all of it was taken back."
           },
           "to": {
             "type": "string",
             "format": "date"
+          },
+          "written_off_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was written off of it. Nobody paid that."
           }
         }
       },
@@ -54778,6 +55280,72 @@
             "format": "int64"
           }
         }
+      },
+      "ClubCard": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "state",
+          "country",
+          "time_zone",
+          "currency",
+          "version"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address on its invoices."
+          },
+          "country": {
+            "type": "string",
+            "description": "Fixed since the club was added, as the two after it."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "`planned`, `open` or `closed`."
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Changes with the club and with its billing settings, which hold the address."
+          }
+        }
+      },
+      "ClubChange": {
+        "type": "object",
+        "description": "Only the fields you send are changed. Send an empty address to clear it.",
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "ClubDifference": {
         "type": "object",
@@ -63615,6 +64183,7 @@
           "due_on",
           "total_minor",
           "open_minor",
+          "paid_minor",
           "currency",
           "state"
         ],
@@ -63653,6 +64222,11 @@
             "format": "int64",
             "description": "What is still to be paid."
           },
+          "paid_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it."
+          },
           "payer": {
             "type": [
               "string",
@@ -63668,7 +64242,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`paid`, `open`, `overdue`, `credited` or `credit_note`."
+            "description": "`paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay\non it and at least a part of it was written off."
           },
           "total_minor": {
             "type": "integer",
@@ -65129,6 +65703,9 @@
       },
       "ListPlace": {
         "type": "object",
+        "required": [
+          "sums_later"
+        ],
         "properties": {
           "next": {
             "type": [
@@ -65159,6 +65736,10 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "sums_later": {
+            "type": "boolean",
+            "description": "The sums or the exact count take longer than the page. Ask the same question with `only=sums` for both."
           },
           "total": {
             "oneOf": [
@@ -65469,6 +66050,7 @@
           "due_on",
           "total_minor",
           "open_minor",
+          "paid_minor",
           "currency",
           "late_days",
           "status"
@@ -65522,6 +66104,11 @@
             "format": "int64",
             "description": "What is still to be paid."
           },
+          "paid_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it."
+          },
           "payer": {
             "type": [
               "string",
@@ -65538,7 +66125,7 @@
           },
           "status": {
             "type": "string",
-            "description": "`paid`, `open`, `overdue`, `credited` or `credit_note`."
+            "description": "`paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay\non it and at least a part of it was written off."
           },
           "total_minor": {
             "type": "integer",
@@ -80299,7 +80886,7 @@
             "items": {
               "$ref": "#/components/schemas/Tally"
             },
-            "description": "Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later."
+            "description": "Billed for the whole month: `paid`, `written_off` when nothing is left to pay and a part was given up, `on_its_way`, or `invoiced`\nwhen it is paid later."
           },
           "booking_fees": {
             "type": "array",

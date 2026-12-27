@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { also } from "./also";
+import { reports } from "./reports";
 
 /** An invented organization at full size: 250 clubs in 12 regions, a million members, 6,000 staff. Everything is worked out from its number, so it is the same each time and nothing is stored. */
 export const PEOPLE = 1_000_000;
@@ -57,11 +58,12 @@ export function person(i: number) {
 }
 export type Person = ReturnType<typeof person>;
 
-const everything = "people.read,people.write,memberships.read,memberships.write,memberships.sell,accounts.read,billing.read,billing.write,billing.refund,schedule.read,schedule.write,bookings.write,desk.use,access.manage,documents.read,documents.write,messages.send,content.read,content.write,staff.manage,export.read,audit.read".split(",");
+const everything = "people.read,people.write,memberships.read,memberships.write,memberships.sell,accounts.read,billing.read,billing.write,billing.refund,schedule.read,schedule.write,bookings.write,desk.use,access.manage,documents.read,documents.write,messages.send,content.read,content.write,staff.manage,export.read,reports.read,audit.read".split(",");
 export const roles = {
   "regional-manager": { name: "Nora Whitfield", permissions: everything, at: regionRows.slice(0, 3).flatMap((r) => r.clubs) as string[] | null },
   "front-desk": { name: "Jo Ek", permissions: "people.read,people.write,memberships.read,memberships.sell,accounts.read,schedule.read,bookings.write,desk.use,documents.read,documents.write".split(","), at: ["club-0-3"] as string[] | null },
   finance: { name: "Ada Rowe", permissions: "people.read,memberships.read,accounts.read,billing.read,billing.write,billing.refund,content.read,export.read".split(","), at: null as string[] | null },
+  analyst: { name: "Iris Cole", permissions: "people.read,memberships.read,schedule.read,reports.read".split(","), at: null as string[] | null },
   administrator: { name: "Grace Lin", permissions: [...everything, "health.read", "content.publish", "imports.run", "settings.manage", "webhooks.manage"], at: null as string[] | null },
 };
 export type Role = keyof typeof roles;
@@ -243,7 +245,8 @@ function invoice(i: number): Row {
   const issued_on = newer ? (owes && due ? day(Number(p.late_days)) : day(h(i, 92) % 9)) : day(31 + (h(i, 92) % 30));
   return {
     id: `inv-${i}`, number: `TW-${String(84_200 - (i % 60_000)).padStart(5, "0")}`, club_id: p.club_id, club: p.club, account_id: `acc-${i}`, person_id: p.id, company_id: null, payer: p.name, issued_on, due_on: owes && !due ? day(-9) : issued_on,
-    total_minor: total, open_minor: owes ? total : 0, currency: p.currency, late_days: owes && due ? Number(p.late_days) : 0, status: credit ? "credit_note" : owes ? (due ? "overdue" : "open") : i % 307 === 5 ? "credited" : "paid",
+    total_minor: total, open_minor: owes ? total : 0, currency: p.currency, paid_minor: credit || owes || i % 307 === 5 || i % 97 === 8 ? 0 : i % 97 === 9 ? 2900 : total, late_days: owes && due ? Number(p.late_days) : 0,
+    status: credit ? "credit_note" : owes ? (due ? "overdue" : "open") : i % 307 === 5 ? "credited" : [8, 9].includes(i % 97) ? "written_off" : "paid",
   };
 }
 
@@ -377,8 +380,11 @@ function page(name: string, part: string, q: URLSearchParams, may: Set<string> |
   const begins = starts ? all.findIndex((i) => valueOf(list.row(i)).localeCompare(starts, undefined, { sensitivity: "base", numeric: true }) * down >= 0) : 0;
   const after = q.get("after"), before = q.get("before"), end = before ? Number(before.slice(1)) : undefined, top = !after && !before;
   const from = end !== undefined ? Math.max(0, end - limit) : after ? Number(after.slice(1)) : Math.max(0, begins), to = Math.min(all.length, end ?? from + limit);
-  const sums = top && list.sums && all.length ? Object.fromEntries(list.sums.filter((s) => name !== "invoices" || (s === "total_minor") === q.getAll("where").includes("status:any:paid")).map((s) => { const by_ = new Map<string, number>(); for (const i of all) { const r = list.row(i), c = String(r.currency); by_.set(c, (by_.get(c) ?? 0) + Number(r[s])); } return [s, [...by_].sort((a, b) => usual.indexOf(a[0]) - usual.indexOf(b[0])).map(([currency, amount_minor]) => ({ currency, amount_minor }))]; })) : null;
-  return ok({ rows: Array.from(all.slice(from, to), list.row), next: to < all.length ? `c${to}` : null, prev: from > 0 ? `c${from}` : null, total: top ? { count: all.length, exact } : null, sums });
+  const sums = top && list.sums && all.length ? Object.fromEntries(list.sums.filter((s) => name !== "invoices" || (s === "total_minor") === q.getAll("where").includes("status:any:paid")).filter(() => name !== "invoices" || !q.getAll("where").includes("status:any:written_off")).map((s) => { const by_ = new Map<string, number>(); for (const i of all) { const r = list.row(i), c = String(r.currency); by_.set(c, (by_.get(c) ?? 0) + Number(r[s])); } return [s, [...by_].sort((a, b) => usual.indexOf(a[0]) - usual.indexOf(b[0])).map(([currency, amount_minor]) => ({ currency, amount_minor }))]; })) : null;
+  // Over many clubs the money is added up after the rows are there.
+  const later = name === "invoices" && all.length > 100_000 && !!sums?.total_minor;
+  if (q.get("only") === "sums") return ok({ rows: [], next: null, prev: null, total: { count: all.length, exact: true }, sums, sums_later: false });
+  return ok({ rows: Array.from(all.slice(from, to), list.row), next: to < all.length ? `c${to}` : null, prev: from > 0 ? `c${from}` : null, total: top ? { count: all.length, exact } : null, sums: later ? undefined : sums, sums_later: Boolean(later) || (!!sums && !exact) });
 }
 
 /** What somebody who owes is collected for, as the pages of billing ask for it. */
@@ -495,6 +501,7 @@ export function answer(method: string, address: string, body: string | null, rol
   const seen = clubs.filter((c) => !may || may.has(c.id)), sent = () => JSON.parse(body ?? "{}") as Record<string, unknown>, desk = role === "front-desk";
   if (path === "session") return ok({ id: `staff-${role}`, kind: "staff", name: who.name, email: `${who.name.split(" ")[0]!.toLowerCase()}@example.com`, expires_at: null, idle_minutes: null, proved_until: null, team: null, way: null, has: ["bulk", "views"], setup: { left: 0, finished: true }, permissions: Object.fromEntries(who.permissions.map((p) => [p, who.at])) });
   if (path === "clubs") return ok(seen.map(({ region: _, ...c }) => c));
+  if (method === "GET" && path.startsWith("clubs/") && seen.some((c) => c.id === path.slice(6))) { const { region: _, ...c } = seen.find((x) => x.id === path.slice(6))!; return ok({ ...c, state: "open", country: regions[Number(c.id.split("-")[1])]![1], address: "1 Quay Street\nHarbour Point", version: 3 }); }
   if (path === "regions") return ok(regionRows.map((r) => ({ ...r, clubs: r.clubs.filter((c) => !may || may.has(c)) })).filter((r) => r.clubs.length));
   if (path === "overview") {
     const known = [...standing().values()], its = known.filter((c) => seen.some((s) => s.id === c.id) && (!q.get("club_id") || c.id === q.get("club_id"))), sum = (f: string) => its.reduce((n, c) => n + Number(c[f]), 0), all = known.filter((c) => seen.some((s) => s.id === c.id)), bills = who.permissions.includes("billing.read");
@@ -504,6 +511,7 @@ export function answer(method: string, address: string, body: string | null, rol
       attention: attention.map(([code, filter], n) => ({ code, filter, count: its.reduce((sum_, c) => sum_ + c.waits[n]!, 0) })).filter((a, n) => a.count > 0 && (bills || n > 1)),
     });
   }
+  if (path === "reports" || path.startsWith("reports/")) return ok(reports(path, q, seen, NOW));
   if (path === "audit-log") return ok({ entries: [], next: null });
   if (path === "views") return ok(method === "POST" ? { id: "v-new", mine: true, ...sent() } : []);
   if (path === "jobs") return ok(desk ? [] : [{ id: "j1", name: "Reminder to 1,204 members", state: "running", done: 412, total: 1204, failed: 0 }, { id: "j2", name: "Members, Northeast", state: "done", done: 118_204, total: 118_204, failed: 0, file: "/v1/jobs/j2/file" }]);
@@ -521,6 +529,7 @@ export function answer(method: string, address: string, body: string | null, rol
   if (path === "billing/debts") return debts(q, may);
   if (path === "billing/accounts") return ok([account(Number(q.get("person_id")!.slice(1)))]);
   if (path.startsWith("billing/accounts/acc-")) return ok(account(Number(path.slice(21))));
+  if (path === "billing/nobody-charges") return ok([]);
   if (path === "run-by") return ok(q.get("person_id") ? [] : seen.filter((c, n) => (n % 9 === 4 || n < 2) && (!q.get("club_id") || q.get("club_id") === c.id)).map((c, n) => ({ club_id: c.id, area: "payments", name: "Payments", runner: n % 5 < 2 ? "there" : "here", activity_id: null, since: `${day(6 + n * 4)}T09:00:00Z`, data_from: null, late: false, waits_to_charge: n % 5 === 2, move_id: null })));
   const [, who_, what_] = path.match(/^people\/p(\d+)(?:\/(\w+))?$/) ?? [];
   if (who_ && method === "GET") {

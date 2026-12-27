@@ -16,11 +16,11 @@ Open [demo.harborforclubs.com](https://demo.harborforclubs.com) and press **Admi
 
 Your copy is deleted after three hours. The bar at the top says when. Do not type or upload real people.
 
-## 2. See what needs attention
+## 2. Open the overview
 
-Harbor opens on **Overview**. Under **Needs attention** it counts what needs somebody, such as people who owe money. Press a line to see who is behind it.
+**Overview** shows how yesterday went at each club. Below the numbers it says what needs somebody, such as people who owe money. Press a line to see who is behind it.
 
-![The overview of a company with four clubs: what needs attention, and how each club stands](../images/today-wide-light.webp)
+![The overview with the numbers of a day, what needs attention and the four clubs](../images/today-wide-light.webp)
 
 ## 3. Find a member
 
