@@ -159,6 +159,8 @@ pub struct Unsettled {
 pub struct Corrections {
     pub fixes: Vec<Fix>,
     pub unsettled: Vec<Unsettled>,
+    /// Billed days that a bill asks more for now, with only the lines of a price they were not billed at, and how much more it is.
+    pub(super) dearer: Vec<(Owed, i64)>,
 }
 
 /// What is to be corrected for the memberships a club has billed. `only` narrows it to some of them.
@@ -176,6 +178,7 @@ pub async fn work_out(db: &mut PgConnection, club: &Club, only: Option<&[Uuid]>)
         let found = of(db, club, &all).await?;
         out.fixes.extend(found.fixes);
         out.unsettled.extend(found.unsettled);
+        out.dearer.extend(found.dearer);
     }
     Ok(out)
 }
@@ -288,7 +291,30 @@ pub async fn of(db: &mut PgConnection, club: &Club, all: &[Known]) -> Result<Cor
     }
     let found = paid_for(db, found, &billed, &mut out).await?;
     against_credit(db, club, found, &billed, &mut out).await?;
+    let mut more: HashMap<Uuid, i64> = HashMap::new();
+    for f in out.fixes.iter().filter(|f| f.given.is_none()) {
+        *more.entry(f.days).or_default() += f.amount;
+    }
+    for (d, mut o) in days.iter().zip(now) {
+        if let Some(more) = more.get(&d.id).copied().filter(|m| *m > 0) {
+            o.lines.retain(|l| dearer(l, &d.made_of));
+            out.dearer.push((o, more));
+        }
+    }
     Ok(out)
+}
+
+/// Whether a line has days at a price, or at the fee of a freeze, that is above what they were billed at.
+fn dearer(l: &harbor_core::membership::Line, was: &[Made]) -> bool {
+    let what = match l.item {
+        Item::Free => return false,
+        Item::Frozen => Is::Frozen,
+        _ => Is::Priced,
+    };
+    let turns = was.iter().flat_map(|m| [Some(m.from), m.to.succ_opt()]).flatten().filter(|t| *t > l.from && *t <= l.to);
+    let billed =
+        |day: NaiveDate| was.iter().any(|m| m.what == what && m.plan_id == l.plan_id && m.from <= day && day <= m.to && m.whole_minor >= l.whole_minor);
+    std::iter::once(l.from).chain(turns).any(|day| !billed(day))
 }
 
 /// Leaves out memberships whose payment for the same days is disputed, was taken back or has no answer yet.

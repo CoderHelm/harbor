@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { count, date, many, money, month } from "../../format";
 import { Area, Button, type Col, Dialog, Empty, Failed, Loading, Page, Problem, Rows, toast, ViewLine } from "../../ui";
-import { type ClubLine, OneClub, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { type ClubLine, OneClub, priceWords, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Month = Schemas["UnbilledMonth"];
 
@@ -20,13 +20,15 @@ const clubs = {
 export const Unbilled = () => <OneClub title="Months not billed" every={clubs}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
 
 type Line = Month & { id: string };
+/** What a person was asked about it and nobody has answered yet. */
+const asks = (m: Month) => [...m.raised.map((p) => priceWords(p, m.currency)), ...(m.large ? ["Far more than others pay"] : [])].join(", ");
 const who = (m: Month) => m.person ?? m.payer ?? "Unknown";
 const what = (m: Month) => (m.joining_fee ? `${m.plan}, joining fee` : m.plan);
 const columns: Col<Line>[] = [
-  { key: "month", name: "Month", width: 150, sort: "month", cell: (m) => month(m.month, true), phone: "below", small: (m) => <>{month(m.month, true)}{m.cannot_bill && <span className="late">, Harbor cannot bill it</span>}</> },
+  { key: "month", name: "Month", width: 150, sort: "month", cell: (m) => month(m.month, true), phone: "below", small: (m) => <>{month(m.month, true)}{m.cannot_bill && <span className="late">, Harbor cannot bill it</span>}{asks(m) && <span className="late">, {asks(m)}</span>}</> },
   { key: "plan", name: "Membership", width: 160, spare: 2, cell: what },
   { key: "payer", name: "Paid by", width: 200, spare: 1, sort: "payer", cell: (m) => (m.payer === m.person ? <span className="quiet">The member</span> : m.payer ?? "Unknown") },
-  { key: "why", name: "Why it cannot be billed", width: 340, held: (m) => m.cannot_bill, cell: (m) => m.cannot_bill && <span className="late">{m.cannot_bill}</span> },
+  { key: "why", name: "Look at", width: 340, held: (m) => m.cannot_bill || asks(m), cell: (m) => (m.cannot_bill || asks(m)) && <span className="late">{[m.cannot_bill, asks(m)].filter(Boolean).join(" ")}</span> },
   { key: "amount", name: "Amount", width: 120, right: true, sort: "amount", cell: (m) => money(m.amount_minor, m.currency), phone: "right" },
 ];
 const by = { name: who, month: (m: Line) => m.month, payer: (m: Line) => m.payer, amount: (m: Line) => m.amount_minor };
@@ -80,6 +82,10 @@ function Decide({ row: m, may, onClose }: { row: Month; may: boolean; onClose: (
     <Dialog title={`${It} is not billed`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!bill.isPending) bill.mutate(); }}>
         {facts}
+        {asks(m) && <>
+          <p><Problem>{asks(m)}.</Problem></p>
+          <p>Nobody has said yet whether this is right. {may && !m.cannot_bill && `Bill ${amount} only if it is. `}{m.raised.some((p) => p.for_all) && "This bills one member. Everybody else with this price still waits for the answer. "}{m.run_id && <Link to={`/billing/${m.run_id}`} className="link">See the question</Link>}</p>
+        </>}
         {m.cannot_bill ? <p><Problem>{m.cannot_bill}</Problem></p> : may && <p>Billing it makes an invoice for whoever pays. No card or bank account is charged now.</p>}
         <Wrong error={bill.error} />
         <footer>
