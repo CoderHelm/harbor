@@ -164,7 +164,7 @@ A key cannot answer. A yes to a price is no yes to the total of the month, which
 
 ### By a person
 
-**Run now** starts the month before its hour. A club that Harbor does not bill by itself does the same for every month:
+**Run now**, under **More**, starts the month before its hour. While nothing stops a run that Harbor bills by itself, no button to start it stands on the page. A club that Harbor does not bill by itself does the same for every month:
 
 1. **Look.** Harbor works out the month for every payer and saves the result without billing anyone. The page gives the total, why it is not what it was last month, and the payers somebody should look at first: no way to pay, an expired card, days that were never billed, an amount far above the others.
 2. **Start.** Each payer is billed exactly what was shown. Whoever waits for an answer about an amount far above the usual is not billed in this run, also when a person starts or approves it, and is billed once somebody says yes. When everybody waits, the run does not start and says so. A membership that changed since is set aside with a note and is not billed, and the payer's other memberships are.

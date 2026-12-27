@@ -3,7 +3,7 @@ import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useZone } from "../../club";
 import { count, date, many, money, month, monthName, soonIn } from "../../format";
-import { Button, type Col, Failed, Icon, LinkButton, List, Loading, Menu, Now, Page, Problem, Section } from "../../ui";
+import { type Action, Button, type Col, Failed, Icon, LinkButton, List, Loading, Menu, Now, Page, Problem, Section } from "../../ui";
 import { hasNext, LateMonths, NextRun, PricesOf } from "./by-itself";
 import { NobodyCharges } from "./nobody";
 import { type ClubLine, OneClub, less, useCan, useDo, WhoCan, Wrong } from "./shared";
@@ -52,12 +52,13 @@ function Those({ club }: { club: Schemas["Club"] }) {
   const itself = b.by_itself.bills && !b.by_itself.not_yet, said = live?.by_itself && live.state === "ready";
   const ask_ = (compare: boolean) => { if (!look.isPending) look.mutate({ month: b.next_month, compare }); };
   const named = month(b.next_month, true), onTop = hasNext(b.by_itself, live);
-  const more = can("billing.write") && <Menu label="More" look="button plain icon-only" words={<Icon name="more" size={18} />} items={[{ name: "Compare with another system", do: () => ask_(true) }]} />;
+  const undecided = b.by_itself.bills === null || b.by_itself.bills === undefined;
+  const more = (also: Action[]) => can("billing.write") && <Menu label="More" look="button plain icon-only" words={<Icon name="more" size={18} />} items={[...also, { name: "Compare with another system", do: () => ask_(true) }]} />;
   return (
     <Page title="Billing runs" about={club.name} actions={can("billing.write") && !onTop &&
       <>
-        {!live && !itself && <Button kind="main" busy={look.isPending} onClick={() => ask_(false)}>Work out {named}</Button>}
-        {more}
+        {!live && !itself && <Button kind={undecided ? "plain" : "main"} busy={look.isPending} onClick={() => ask_(false)}>Work out {named}</Button>}
+        {more([])}
       </>
     }>
       <WhoCan to={live ? "compare a month with another system" : `work out ${named}`} needs={["billing.write"]} club={club.id} />
