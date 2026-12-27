@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { count } from "../../format";
@@ -54,9 +54,8 @@ export function Entries() {
       list="desk/entries" title="Check-ins" noun={["check-in", "check-ins"]} hint="Name, number, phone or email" sort="-happened_at" first={{ name: "Name", width: 220, cell: whose }} columns={columns} views={views} fields={fields} besides={[{ name: "Card readers", to: READERS }]}
       to={(e) => (e.person_id ? `/members/${e.person_id}` : `/entries?open=${e.id}`)} empty={{ title: "Nobody yet", children: "Everybody who checks in at a desk or a door is listed here." }} actions={<LinkButton kind="main" to="/desk">Open front desk</LinkButton>}
       panel={(e, close) => (
-        <Panel key={e.id} title={whose(e)} about={e.number ?? undefined} to={e.person_id ? `/members/${e.person_id}` : undefined} follows onClose={close}>
+        <Panel key={e.id} title={whose(e)} about={e.number ?? undefined} follows onClose={close} foot={e.person_id && <LinkButton to={`/members/${e.person_id}`}>Open the member</LinkButton>}>
           <dl className="sheet-facts">{facts(e, at).filter(([, v]) => v).map(([name, v]) => <div key={name}><dt>{name}</dt><dd>{v}</dd></div>)}</dl>
-          {e.person_id && <p className="full"><Link className="link" to={`/members/${e.person_id}`}>Open the member</Link></p>}
         </Panel>
       )}
     />

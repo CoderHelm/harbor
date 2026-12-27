@@ -2,7 +2,7 @@
 description: Scan a card or type a name, and read what Harbor says before somebody walks in.
 order: 10
 who: Any role that can check members in, such as Front desk or Club manager
-also: check in scan card barcode code phone entry visit gate reception come in check first no entry turn away scanner keyboard keys line queue lend towel photo
+also: offline connection door controller turnstile not working check in scan card barcode code phone entry visit gate reception come in check first no entry turn away scanner keyboard keys line queue lend towel photo
 ---
 
 # Let somebody in
@@ -60,6 +60,19 @@ Press **Lend** beside **From the desk** and write what they take along. It stand
 
 Press **Take a photo** under the letters of the name. The browser asks once whether Harbor may use the camera. A computer without one takes a file.
 
+## Do more for the person at the desk
+
+Press **More** on their card. Everything opens over the desk, and closing it brings you back to the person.
+
+| Choose | What it does |
+| --- | --- |
+| **Add a file** | Adds a PDF or a photo of up to 4 MB to their papers |
+| **Change plan** | Moves them to [another plan](../memberships/change.md) |
+| **Add free days** | Gives them days without paying |
+| **End the membership** | Ends it by [the terms](../memberships/end.md) |
+
+You see what your role allows. The last three need a role that can change memberships, and they change the memberships of this club.
+
 ## What can go wrong
 
 | What you see | What to do |
@@ -70,6 +83,18 @@ Press **Take a photo** under the letters of the name. The browser asks once whet
 | Nothing matches that code. | The card was read whole and is nobody's. Type the name, open the person and press **Give it to** and their name. |
 | The wrong person was let in | Open them under **Came in** and press **Undo**. It works for ten minutes. |
 | **No entry**, because of a block | The desk cannot get past a block. Somebody who may edit members [lifts it](../members/block.md). |
+
+## When a door or a machine does not work
+
+A line under the search says it, such as **Pool door controller has not been heard since 8:14 AM**. With several, it names the first, and the button beside it lists the rest. A small check mark beside the clock says that every machine of this club works. A club without machines sees neither.
+
+| The line says | What to do |
+| --- | --- |
+| It has not been heard since | Nothing came from the machine for five minutes. Look at its power and its network. |
+| It does not work | The machine is there, but this door or scanner does not answer it. Look at its cable. |
+| Harbor has not answered since | This computer cannot reach Harbor. Look at its network. The page goes on by itself once Harbor answers. |
+
+A scanner that is plugged into this computer types like a keyboard, so no line can say whether it works. Scan a card to see.
 
 ## When cards are often not read
 

@@ -39,5 +39,5 @@ If you want each date to be open at once, tick **People can see and book each on
 
 ## Change or end a weekly class
 
-- **Change the time, the room or the coach:** open one of its classes in the timetable, press **Change** and choose **This one and all that follow**.
+- **Change the time, the room or the coach:** open one of its classes in the calendar, press **Change** and choose **This one and all that follow**.
 - **End it:** open **Edit the usual week**, press **End it**, and give a last day and a reason. People who are booked can read the reason.

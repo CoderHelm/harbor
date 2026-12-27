@@ -27,6 +27,11 @@ pub struct Post<'a> {
     pub actor: &'a Value,
 }
 
+/// The kinds of posting that can leave a payer with less to pay. A page they have open is closed after each of these, which
+/// tests/pay_links.rs goes through.
+pub const LESS_TO_PAY: &[&str] =
+    &["correction", "credit_given", "credit_note", "desk_return", "gift_card", "payment", "refund_forgiven", "refund_returned", "there_after_all", "write_off"];
+
 /// Posts lines of (ledger account, payer, amount), with debits above zero and credits below.
 /// The database refuses lines that do not balance, and a second posting for the same thing.
 pub async fn post(tx: &mut PgConnection, p: Post<'_>, lines: &[(&str, Option<Uuid>, i64)]) -> Result<()> {
@@ -34,6 +39,11 @@ pub async fn post(tx: &mut PgConnection, p: Post<'_>, lines: &[(&str, Option<Uui
     if lines.is_empty() {
         return Ok(());
     }
+    debug_assert!(
+        LESS_TO_PAY.contains(&p.kind) || lines.iter().all(|l| l.1.is_none() || lines.iter().filter(|o| o.1 == l.1).map(|o| o.2).sum::<i64>() >= 0),
+        "{} leaves a payer with less to pay, and is not in the list of those",
+        p.kind
+    );
     let txn = Uuid::now_v7();
     sqlx::query("INSERT INTO billing.ledger_txn (id, club_id, kind, source_id) VALUES ($1, $2, $3, $4)")
         .bind(txn)
@@ -90,15 +100,28 @@ pub async fn credit(db: &mut PgConnection, account: Uuid) -> Result<i64> {
 
 /// Credit from payments that were taken although less was owed or asked for, until somebody gave it back or kept it as credit.
 pub async fn held_back(db: &mut PgConnection, account: Uuid) -> Result<i64> {
-    let sql = format!(
-        "SELECT coalesce(sum(greatest(x.left_over - x.on_its_way, 0)), 0)::bigint FROM (
+    let held: i64 = sqlx::query_scalar(crate::db::fixed(format!("SELECT {}", left_over("$1")))).bind(account).fetch_one(&mut *db).await?;
+    if held == 0 { Ok(0) } else { Ok(held.min(credit(db, account).await?.max(0))) }
+}
+
+/// What such payments of an account left over.
+fn left_over(account: &str) -> String {
+    format!(
+        "(SELECT coalesce(sum(greatest(x.left_over - x.on_its_way, 0)), 0)::bigint FROM (
            SELECT {} AS left_over, (SELECT coalesce(sum(amount_minor), 0) FROM billing.refund WHERE payment_id = p.id AND state IN ('sent', 'unknown')) AS on_its_way
-           FROM billing.payment p WHERE p.account_id = $1 AND p.state = 'paid' AND {}) x",
+           FROM billing.payment p WHERE p.account_id = {account} AND p.state = 'paid' AND {}) x)",
         super::payments::twice(),
         super::payments::held_apart()
-    );
-    let held: i64 = sqlx::query_scalar(crate::db::fixed(sql)).bind(account).fetch_one(&mut *db).await?;
-    if held == 0 { Ok(0) } else { Ok(held.min(credit(db, account).await?.max(0))) }
+    )
+}
+
+/// `free_credit` in a query.
+pub(super) fn free_credit_of(account: &str) -> String {
+    let held = left_over(account);
+    format!(
+        "(SELECT CASE WHEN c.has > 0 THEN greatest(0, c.has - {held}) ELSE c.has END
+          FROM (SELECT coalesce(-sum(e.amount_minor), 0)::bigint AS has FROM billing.ledger_entry e WHERE e.account_id = {account} AND e.ledger_code = 'credit') c)"
+    )
 }
 
 /// The account credit that pays the next bill by itself.

@@ -117,7 +117,7 @@ test("the keys do what the pointer does, and say it", async ({ page }) => {
 test("a class is added, stays planned, is published, takes a booking, and is cancelled with a reason", async ({ page }) => {
   const day = shift(mondayIn(3), 6);
   await page.goto(`/schedule?view=list&day=${day}&q=Mat Pilates`);
-  await page.getByRole("button", { name: "New class" }).click();
+  await page.getByRole("button", { name: "Add a class" }).click();
   const form = page.getByRole("dialog", { name: "Add a class" });
   await form.getByLabel("Class", { exact: true }).click();
   await page.keyboard.type("Mat Pilates");
