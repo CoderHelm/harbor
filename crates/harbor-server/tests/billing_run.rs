@@ -611,6 +611,7 @@ async fn the_days_and_the_tax_said_are_the_ones_billed(pool: PgPool) {
             .await
             .unwrap();
         let m = membership(&w, 0).await;
+        w.let_days_go_back().await;
         sqlx::query("UPDATE memberships.membership SET starts_on = $2, billed_through = NULL WHERE id = $1")
             .bind(m)
             .bind(joined)

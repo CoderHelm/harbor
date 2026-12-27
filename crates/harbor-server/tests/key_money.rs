@@ -340,9 +340,9 @@ async fn a_key_makes_no_gift_card_out_of_the_credit_of_a_member(pool: PgPool) {
     w.done("POST", &format!("/v1/billing/accounts/{}/credit", w.accounts[1]), credit).await;
     // Paid ahead in cash, without a bill.
     w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[2], "amount_minor": 5_000, "how": "cash", "more_than_owed": true })).await;
-    for (account, how) in [(0, "cash"), (1, "bill"), (1, "wire"), (2, "check")] {
-        let (status, text) = ask(&key, "/v1/billing/gift-cards", json!({ "account_id": w.accounts[account], "amount_minor": 1_000, "how": how })).await;
-        assert!(status == 403 && text.contains("This account has credit"), "{account} {how}: {status} {text}");
+    for (n, how) in [(0, "cash"), (1, "bill"), (1, "wire"), (2, "check")] {
+        let (status, text) = ask(&key, "/v1/billing/gift-cards", json!({ "account_id": w.accounts[n], "amount_minor": 1_000, "how": how })).await;
+        assert!(status == 403 && text.contains("This account has credit"), "{n} {how}: {status} {text}");
     }
     assert_eq!(w.number("SELECT count(*) FROM billing.gift_card WHERE $1::uuid IS NOT NULL").await, 0);
     w.sound().await;
