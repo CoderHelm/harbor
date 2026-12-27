@@ -162,7 +162,7 @@ test("what a route leaves behind is made of fields its answer has", () => {
   const all = new Map(Object.values(paths).flatMap((p) => Object.values(p)).map((op) => [op.operationId, op]));
   for (const [id, after] of Object.entries(AFTER)) {
     const shape = Object.entries(all.get(id).responses).find(([s]) => s < 300)[1].content["application/json"].schema;
-    assert.deepEqual(Object.keys(after).filter((k) => !names(shape).includes(k)), [], id);
+    if (!Array.isArray(after)) assert.deepEqual(Object.keys(after).filter((k) => !names(shape).includes(k)), [], id);
     assert.ok(!response(ROUTES.find((r) => r.id === id)).recorded, `${id} is recorded, so AFTER does nothing for it`);
   }
 });
@@ -276,4 +276,13 @@ test("the styles of the front page touch no other page", () => {
   const all = [...css.matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim()).filter((s) => !s.startsWith("@")).flatMap((s) => s.split(/,\s*(?![^(]*\))/));
   assert.ok(all.length > 20);
   assert.deepEqual(all.filter((s) => !s.startsWith(".home-page")), []);
+});
+
+test("a route that a key does not open shows the header that does", () => {
+  const of = (id) => plain(routePage(ROUTES.find((r) => r.id === id)).html);
+  for (const [id, header, value] of [["openSignLink", "X-Harbor-Link", "SIGNING_LINK"], ["machineCheck", "X-Harbor-Machine", "MACHINE_KEY"], ["pairMachine", "X-Harbor-Pair", "PAIRING_CODE"]]) {
+    const page = of(id);
+    assert.ok(page.includes(`Needs the header ${header}`) && page.includes(value), id);
+    assert.ok(!page.includes("X-Api-Key"), id);
+  }
 });

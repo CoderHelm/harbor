@@ -1,4 +1,5 @@
 //! Every list that a view can be saved of, and that can be written to a file. A new one is one entry here.
+//! What the desks sold is left out: its page adds up no money, and a file of it could be added up.
 
 use futures_util::future::BoxFuture;
 use serde::Serialize;
@@ -9,11 +10,13 @@ use uuid::Uuid;
 use crate::auth::{Caller, overlap};
 use crate::content::find::{self, HOURS, RECORDS};
 use crate::content::prices::{self, PRICED};
+use crate::entry_find::{self, ENTRIES};
 use crate::error::{Error, Result};
 use crate::lists::{Asked, List};
 use crate::people_find::{self, PEOPLE, UNPAID, WITHOUT_MONEY};
 use crate::schedule::instructor_find::{self, INSTRUCTORS};
 use crate::staff_find::{self, STAFF};
+use crate::stock_find::{self, STOCK};
 
 /// How a value is written in a file.
 pub enum Holds {
@@ -82,6 +85,7 @@ const NEEDS: Holds = Holds::Says(&[("guardian", "Guardian"), ("way_to_pay", "Pay
 const NAME: Column = words("name", "Name");
 const NUMBER: Column = column("name", "Number", "number", Holds::Words);
 const OWES: Column = column("owes", "Owes", "owes_minor", Holds::Money);
+const NUMBER_ALONE: Column = words("number", "Number");
 const CURRENCY: Column = column("owes", "Currency", "currency", Holds::Words);
 const PLAN: Column = words("plan", "Membership");
 const CLUB: Column = words("club", "Club");
@@ -89,6 +93,28 @@ const PHONE: Column = words("phone", "Phone");
 const EMAIL: Column = words("email", "Email");
 const CHANGED_AT: Column = words("changed_at", "Last change");
 const CHANGED_BY: Column = words("changed_by", "Changed by");
+const ANSWER: Holds = Holds::Says(&[("in", "Came in"), ("anyway", "Let in anyway"), ("refused", "Not let in"), ("not_read", "Not read"), ("undone", "Undone")]);
+const REASON: Holds = Holds::Says(&[
+    ("ok", ""),
+    ("not_read", ""),
+    ("owes", "Overdue"),
+    ("unsigned", "Not signed"),
+    ("frozen", "Membership frozen"),
+    ("ended", "Membership ended"),
+    ("no_membership", "No membership"),
+    ("other_club", "Not at this club"),
+    ("not_started", "Not started yet"),
+    ("outside_hours", "Outside plan hours"),
+    ("blocked", "Blocked"),
+    ("closed", "Record closed"),
+    ("card_ended", "Card switched off"),
+    ("code_old", "Code out of date"),
+    ("not_on_list", "Not on the list"),
+    ("turned_away", "Turned away"),
+    ("guest", "Guest"),
+    ("unknown", "Not known"),
+]);
+const WITH: Holds = Holds::Says(&[("code", "Code on a phone"), ("card", "Card"), ("no_card", "Without a card"), ("guest", "Guest")]);
 const EVERY: Holds = Holds::Says(&[("monthly", "Monthly"), ("yearly", "Yearly"), ("once", "Once")]);
 const KIND: Holds = Holds::Says(&[
     ("plan", "Plan"),
@@ -272,6 +298,47 @@ pub static KINDS: &[Kind] = &[
             column("next_week", "Classes in the next 7 days", "next_week", Holds::Number),
         ],
         rows: |db, _, _, ids| Box::pin(async move { values(instructor_find::rows(db, ids).await?) }),
+    },
+    Kind {
+        list: &ENTRIES,
+        without: None,
+        title: "Check-ins",
+        personal: true,
+        right: "desk.use",
+        also: &[],
+        columns: &[
+            words("happened_at", "When"),
+            words("name", "Name"),
+            NUMBER_ALONE,
+            column("answer", "Answer", "answer", ANSWER),
+            column("reason", "Reason", "reason", REASON),
+            words("note", "Note"),
+            words("point", "Where"),
+            column("how", "With", "how", WITH),
+            CLUB,
+            words("by", "By"),
+        ],
+        rows: |db, _, _, ids| Box::pin(entry_find::rows_in_words(db, ids)),
+    },
+    Kind {
+        list: &STOCK,
+        without: None,
+        title: "Stock",
+        personal: false,
+        right: "desk.use",
+        also: &[],
+        columns: &[
+            words("name", "Item"),
+            words("category", "Category"),
+            CLUB,
+            column("barcode", "Barcodes", "barcodes", Holds::Names("")),
+            column("price", "Price", "price_minor", Holds::Money),
+            column("price", "Currency", "currency", Holds::Words),
+            column("on_hand", "On hand", "on_hand", Holds::Number),
+            column("low_at", "Low at", "low_at", Holds::Number),
+            column("missing", "Missing", "missing", Holds::Number),
+        ],
+        rows: |db, _, _, ids| Box::pin(stock_find::rows_in_words(db, ids)),
     },
 ];
 

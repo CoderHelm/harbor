@@ -14,7 +14,7 @@ const SHOWN = 25;
 export function ListPart<T extends { id: string }>({ list: name, title, noun, first, columns, always, sort: usual, to, hint, scope }: {
   /** The name of the list on the server. */ list: string; title: string; noun: [string, string];
   first: { name: string; width: number; cell: (row: T) => string; sort?: string };
-  columns: Col<T>[]; /** Conditions that always hold. */ always?: string[]; sort: string; to: (row: T) => string; hint: string; scope?: string;
+  columns: Col<T>[]; /** Conditions that always hold. */ always?: string[]; sort: string; to: (row: T) => string; /** What the search field looks in. No field without it. */ hint?: string; scope?: string;
 }) {
   const [params, setParams] = useSearchParams(), layout = useLayout(`${name}-part`, columns), phone = usePhone();
   const search = params.get("search") ?? "", sort = params.get("sort") ?? usual, page = Math.max(0, Number(params.get("page") ?? 1) - 1 || 0);
@@ -31,7 +31,7 @@ export function ListPart<T extends { id: string }>({ list: name, title, noun, fi
   return (
     <div className="list-part">
       <div className="tool-row" role="search" aria-label={title}>
-        <span className="search-in"><Icon name="search" size={16} /><input id={`${name}-search`} type="search" aria-label={`Search ${noun[1]}`} placeholder={hint} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} /></span>
+        {hint && <span className="search-in"><Icon name="search" size={16} /><input id={`${name}-search`} type="search" aria-label={`Search ${noun[1]}`} placeholder={hint} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} /></span>}
         <span className="how-many" role="status">{list.ready ? `${count(all)} ${all === 1 ? noun[0] : noun[1]}` : "\u00a0"}</span>
         {(layout.layout.away.length > 0 || layout.changed) && <span className="right-tools"><span className="wide-only"><ColumnsButton columns={columns} layout={layout.layout} onLayout={layout.set} onReset={layout.reset} changed={layout.changed} /></span></span>}
       </div>

@@ -114,7 +114,9 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   const exports = Array.isArray(can) && can.includes("export") && (exportsAt === null || scope.clubs.some((c) => exportsAt?.includes(c.id)));
   const its = Array.isArray(saved.data) ? saved.data.find((v) => v.id === view.id) : undefined, changes = its && (its.shared ? shares : its.mine);
   const without = !own && its?.left_out?.length ? its.left_out.map((f) => fields.find((x) => x.key === f)?.name ?? f).join(", ") : "";
+  const canSave = own && asked && Array.isArray(saved.data);
   const tools = [
+    ...(canSave ? [{ name: "Save as a view", do: () => setSaving(true) }] : []),
     ...(exports && Array.isArray(saved.data) ? [{ name: "Export these rows", do: () => setTaking(true) }] : []), { name: "Print these rows", do: () => window.print() },
     { name: "Copy a link to this list", do: () => void navigator.clipboard.writeText(window.location.href).then(() => toast("Copied.")) },
     ...(changes ? [{ name: `Rename or change ${its.name}`, line: true, do: () => setChanging("name") }, { name: `Remove ${its.name}`, do: () => setChanging("remove") }] : []),
@@ -122,9 +124,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   ];
   return (
     <Page title={title} fill actions={actions} views={all.length > 1 && (
-        <ViewLine views={[...(ahead ?? []).map((b) => ({ key: b.to, on: false, ...b })), ...all.map((v) => ({ key: v.id, name: v.name, to: v === views[0] ? pathname : `${pathname}?view=${v.id}`, on: v === view, waits: v.waits, later: v.later, note: v.note })), ...(besides ?? []).map((b) => ({ key: b.to, on: false, ...b }))]}>
-          {own && asked && Array.isArray(saved.data) && <button type="button" className="link" onClick={() => setSaving(true)}>Save as a view</button>}
-        </ViewLine>
+        <ViewLine views={[...(ahead ?? []).map((b) => ({ key: b.to, on: false, ...b })), ...all.map((v) => ({ key: v.id, name: v.name, to: v === views[0] ? pathname : `${pathname}?view=${v.id}`, on: v === view, waits: v.waits, later: v.later, note: v.note })), ...(besides ?? []).map((b) => ({ key: b.to, on: false, ...b }))]} />
       )}>
       <div className="tool-row" role={n ? "region" : "search"} aria-label={n ? "Chosen rows" : title}>
         {n > 0 ? (
@@ -137,7 +137,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
         ) : (
           <>
             <span className="search-in"><Icon name="search" size={16} /><input ref={field} type="search" aria-label={`Search ${noun[1]}`} placeholder={hint} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); box.current?.querySelector<HTMLElement>("[role=grid]")?.focus(); } }} /></span>
-            {fields.length > 0 && <Conditions fields={fields} value={said} onChange={(w) => { const keys = w.map((x) => x.split(":")[0]); set({ where: [...where.filter((x) => meant.includes(x) && !keys.includes(x.split(":")[0])), ...w] }); }} />}
+            {fields.length > 0 && <Conditions fields={fields} value={said} onChange={(w) => { const keys = w.map((x) => x.split(":")[0]); set({ where: [...where.filter((x) => meant.includes(x) && !keys.includes(x.split(":")[0])), ...w] }); }}>{canSave && <button type="button" className="link" onClick={() => setSaving(true)}>Save as a view</button>}</Conditions>}
             <span className="how-many" role="status">{list.total ? `${list.total.exact ? count(total) : `About ${count(round(total))}`} ${total === 1 ? noun[0] : noun[1]}` : "\u00a0"}</span><Slow waits={!list.ready && !list.error} />
             {Boolean(list.error) && list.ready && <span role="alert"><span className="problem">Not renewed.</span> <button type="button" className="link" onClick={list.again}>Try again</button></span>}
             <span className="right-tools">

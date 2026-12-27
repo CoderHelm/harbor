@@ -19,7 +19,7 @@ To take out some rows for a spreadsheet, open the list, such as **Members**. Set
 
 Harbor says how many rows the file will hold, and writes it while you go on. The clock at the top shows how far it is, and opens **Running work**, where you get the file. Only you can open it, and it is deleted within about a day.
 
-For a list of people, such as members or staff, Harbor asks you to sign in once more when your last sign in is over ten minutes ago. It asks when you export and when you get the file, so nobody takes it from a screen that was left open.
+For a list of people, such as members, staff or check-ins, Harbor asks you to sign in once more when your last sign in is over ten minutes ago. It asks when you export and when you get the file, so nobody takes it from a screen that was left open.
 
 The file holds only the clubs where your role lets you export. Harbor says how many clubs it left out.
 

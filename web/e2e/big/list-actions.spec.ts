@@ -163,7 +163,7 @@ test("a view is shared only by somebody who looks after the settings of every cl
   for (const [role, may] of [["regional-manager", 0], ["administrator", 1]] as const) {
     await page.unrouteAll();
     await world(page, { role });
-    await page.goto("/members?own=1&where=status:any:frozen");
+    await page.goto("/members?own=1&where=status:any:frozen,leaving");
     await page.getByRole("button", { name: "Save as a view" }).click();
     await expect(page.getByRole("dialog").getByLabel("Name")).toBeVisible();
     await expect(page.getByRole("dialog").getByRole("checkbox")).toHaveCount(may);

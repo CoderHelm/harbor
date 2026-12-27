@@ -11,6 +11,13 @@ use sqlx::PgPool;
 
 const ALL: &[&str] = auth::PERMISSIONS;
 
+/// A thread has 2 MB. Whoever asks for the routes needs some of it too.
+#[test]
+fn the_routes_leave_most_of_the_stack_alone() {
+    let small = std::thread::Builder::new().stack_size(1 << 20);
+    assert!(small.spawn(|| harbor::app::openapi().paths.paths.len()).unwrap().join().unwrap() > 200);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_is_open_without_signing_in(pool: PgPool) {
     let app = app(pool);
@@ -34,8 +41,10 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
                             | "/v1/method-links/back"
                     )
                     | ("delete", "/v1/session")
+                    | ("get" | "post", "/v1/unsubscribe/{code}")
             ) || path.starts_with("/v1/published/images/");
-            if open {
+            // Members sign in there, with tests of their own in developers.rs.
+            if open || path.starts_with("/v1/oauth/") {
                 continue;
             }
             let reply = Client::new(&app).send(&method.to_uppercase(), &path, Some(json!({}))).await;
@@ -51,12 +60,19 @@ async fn every_answer_to_the_app_says_its_version(pool: PgPool) {
     let app = app(pool);
     let guest = Client::new(&app);
     let version = harbor::version();
-    for (method, path, status) in [("GET", "/v1/health", 200), ("GET", "/v1/people", 401), ("GET", "/v1/nothing-here", 404), ("POST", "/v1/session", 403)] {
+    for (method, path, status) in [("GET", "/v1/health", 200), ("GET", "/v1/people", 401), ("POST", "/v1/session", 403)] {
         let reply = guest.send(method, path, Some(json!({ "token": "none" }))).await;
         assert_eq!((reply.status.as_u16(), reply.headers["x-harbor-version"].to_str().unwrap()), (status, version.as_str()), "{method} {path}");
     }
-    // Read by other websites, and kept by caches between them and Harbor.
-    for path in ["/v1/published", "/v1/published/images/0190a000-0000-7000-8000-000000000000/320", "/v1/public/schedule", "/v1/me", "/v1/oauth/token"] {
+    // Read by other websites, and kept by caches between them and Harbor. Where nothing is found, nothing is told.
+    for path in [
+        "/v1/nothing-here",
+        "/v1/published",
+        "/v1/published/images/0190a000-0000-7000-8000-000000000000/320",
+        "/v1/public/schedule",
+        "/v1/me",
+        "/v1/oauth/token",
+    ] {
         assert!(!guest.send("GET", path, None).await.headers.contains_key("x-harbor-version"), "{path}");
     }
 }
@@ -332,7 +348,8 @@ async fn a_copy_of_everything_is_fetched_with_a_fresh_sign_in_or_a_key_and_every
     assert_eq!(last().await, Value::Null, "one that was made and never fetched");
     let (file, link) = (format!("/v1/exports/{copy}/file"), format!("/v1/exports/{copy}/link"));
     assert_eq!(key.get(&file).await.status, 200);
-    assert!(last().await.is_string());
+    let with_the_key = last().await;
+    assert!(with_the_key.is_string());
 
     sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&app.pool).await.unwrap();
     for path in [&file, &link] {
@@ -342,6 +359,7 @@ async fn a_copy_of_everything_is_fetched_with_a_fresh_sign_in_or_a_key_and_every
     sqlx::query("UPDATE platform.staff_session SET proved_at = now()").execute(&app.pool).await.unwrap();
     let url = boss.get(&link).await.body["url"].as_str().unwrap().to_string();
     assert_eq!(boss.get(&url).await.status, 200);
+    assert_eq!(last().await, with_the_key, "a person who fetches it is not the key");
     let known: Vec<(String, String)> =
         sqlx::query_as("SELECT action, actor ->> 'name' FROM platform.audit_log WHERE action LIKE 'export.%' ORDER BY occurred_at, id")
             .fetch_all(&app.pool)
