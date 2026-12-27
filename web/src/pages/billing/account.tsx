@@ -282,7 +282,7 @@ function Credit({ account: a, onClose }: { account: Account; onClose: () => void
 }
 
 function GiftCard({ account: a, onClose }: { account: Account; onClose: () => void }) {
-  const owed = Math.max(0, a.owes_minor - a.credit_minor);
+  const owed = a.still_owed_minor;
   const [code, setCode] = useState(""), [chosen, setChosen] = useState(owed > 0 ? "owed" : "");
   const [besides, setBesides] = useState<Besides>();
   const whole = chosen === "whole", sum = (minor: number) => money(minor, a.currency);

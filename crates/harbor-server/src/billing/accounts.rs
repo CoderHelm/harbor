@@ -117,6 +117,8 @@ pub struct BillingAccount {
     /// What they owe. Below zero when they have paid ahead.
     pub owes_minor: i64,
     pub credit_minor: i64,
+    /// What is still to pay once their credit is used. Credit from money that came twice is kept apart and pays nothing by itself.
+    pub still_owed_minor: i64,
     pub methods: Vec<Method>,
     /// `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`.
     pub way_to_pay: String,
@@ -174,6 +176,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     if let Some(d) = &mut debt {
         d.news = !payments::news_waits(db, &[id]).await?.is_empty();
     }
+    let owes_minor = ledger::owes(db, id).await?;
     Ok(BillingAccount {
         id: b.id,
         club_id: b.club_id,
@@ -186,8 +189,9 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         terms_days: b.terms_days,
         po_number: b.po_number,
         blocked_since: b.blocked_since,
-        owes_minor: ledger::owes(db, id).await?,
+        owes_minor,
         credit_minor: ledger::credit(db, id).await?,
+        still_owed_minor: (owes_minor - ledger::free_credit(db, id).await?.max(0)).max(0),
         way_to_pay: way_to_pay.into(),
         methods,
         splits,

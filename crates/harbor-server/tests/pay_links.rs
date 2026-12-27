@@ -1208,7 +1208,15 @@ async fn a_settled_page_is_closed_when_the_provider_answers_again_and_a_late_pay
     assert_eq!((told["state"].as_str(), told["twice_minor"].as_i64()), (Some("paid"), Some(PRICE)));
     assert!(told["look"].as_str().unwrap().starts_with("Paid twice: 129.00 USD is still on this account."));
     assert_eq!((w.owes(0).await, w.credit(0).await.abs()), (0, PRICE));
-    // That money waits for a person and pays nothing by itself, so a page for the next bill stays open.
+    // That money waits for a person and pays nothing by itself. The next bill is owed in full, and a gift card pays all of it.
+    let card = w.done("POST", "/v1/billing/gift-cards", json!({ "account_id": w.accounts[1], "amount_minor": LOCKER + 500, "how": "cash" })).await;
+    bill(&w, LOCKER).await;
+    let account = format!("/v1/billing/accounts/{}", w.accounts[0]);
+    let now = w.get(&account).await;
+    assert_eq!((now["credit_minor"].as_i64(), now["still_owed_minor"].as_i64()), (Some(PRICE), Some(LOCKER)));
+    let used = w.done("POST", &format!("{account}/gift-card"), json!({ "code": card["code"] })).await;
+    assert_eq!((used["used_minor"].as_i64(), used["left_minor"].as_i64(), used["still_owed_minor"].as_i64()), (Some(LOCKER), Some(500), Some(0)));
+    // A page for the bill after it stays open.
     bill(&w, LOCKER).await;
     let (secret, page) = opened(&w).await;
     minutes_later(&w, 5).await;
