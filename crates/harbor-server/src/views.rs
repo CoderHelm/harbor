@@ -14,7 +14,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, expected_version};
 use crate::error::{Error, Problem, Result, Sent};
-use crate::list_kinds::{Kind, kind};
+use crate::list_kinds::{KINDS, Kind, kind};
 
 /// One person has at most this many of one list.
 const MOST: i64 = 100;
@@ -166,6 +166,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<ListVi
     responses((status = 201, body = ListView), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewListView>) -> Result<Answer> {
     let me = caller.person()?;
+    caller.need_any(&KINDS.iter().map(|k| k.right).collect::<Vec<_>>())?;
     let Json(body) = body?;
     let kind = kind(&body.list)?;
     let query = to_keep(kind, &caller, &body.query)?;
