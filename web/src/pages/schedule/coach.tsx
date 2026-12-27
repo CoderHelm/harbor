@@ -125,7 +125,7 @@ function HoldsForm({ i, onClose }: { i: Detail; onClose: () => void }) {
           <Choose label="Qualification" value={what} onChange={(e) => setWhat(e.target.value)}><option value="">Choose one</option>{kinds.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</Choose>
           <Field label="Level" inputMode="numeric" value={level} onChange={(e) => setLevel(e.target.value.replace(/\D/g, ""))} />
         </div>
-        {clubs.length > 1 && <Choose label="Counts at" value={club} onChange={(e) => setClub(e.target.value)}><option value="">Every club</option>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
+        {clubs.length > 1 && <Choose label="Counts at" value={club} onChange={(e) => setClub(e.target.value)}><option value="">All clubs</option>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
         <DateField label="Runs out on" optional hint="After this day they are only put on a class with a reason." value={until} onChange={setUntil} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!what}>Add</Button></footer>
       </form>

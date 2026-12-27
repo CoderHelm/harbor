@@ -17,7 +17,7 @@ Members get your own words from the moment you press **Publish**.
 5. Press **Send me a test** to get it in your own mailbox.
 6. Press **Publish**. **Save draft** keeps your work without sending it to anybody.
 
-Choose a club above the text to write one for that club alone. The others keep the text for every club.
+Choose a club above the text to write one for that club alone. The others keep the text for all clubs.
 
 ## Change it from a day on
 

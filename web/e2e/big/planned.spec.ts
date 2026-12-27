@@ -1,4 +1,4 @@
-import { expect as soon, type Page, test } from "@playwright/test";
+import { expect as soon, type Locator, type Page, test } from "@playwright/test";
 import { problems } from "../readable";
 import { world } from "./open";
 import { clubs } from "./world";
@@ -132,4 +132,49 @@ test("with 250 clubs a price is asked for once its club is known, in the currenc
   await expect(box.locator(".money-field")).toContainText("\u00a3");
   await price.fill("42");
   expect(await problems(page)).toEqual([]);
+});
+
+test("a fee of a policy, and one of a plan at some clubs, is written in the currency of the clubs it is for", async ({ page }) => {
+  const london = clubs.find((c) => c.currency === "GBP")!, own = { type: "money", name: "joining_fee", label: "Joining fee" };
+  const at = async (inside: Locator, label: string) => {
+    await inside.getByRole("button", { name: label, exact: true }).click();
+    await page.getByRole("combobox", { name: `Find: ${label}` }).fill(london.name);
+    await page.getByRole("option").filter({ hasText: london.name }).first().click();
+    await page.getByRole("button", { name: "Done" }).click();
+  };
+  const record = (id: string, kind: string, values: object) => ({
+    id, kind, title: "Ordinary", held_by: 0, later: [], live: null, missing: [], related: [], may: { write: true, publish: true },
+    draft: { version: 1, status: "writing", values, changes: [], problems: [], writers: [], outdated: false, retires: false, updated_at: "2026-12-24T12:00:00Z" },
+  });
+  await world(page, { role: "administrator" });
+  await page.route("**/v1/content/kinds", async (r) => {
+    const kinds = [];
+    for (const code of ["freeze_policy", "plan"]) kinds.push({ code, name: code, plural: code, section: code === "plan" ? "sell" : "rules", about: "", public: true, sold: false, needs_review: true, position: 1, title_from: "name", summary_from: [], fields: [] as object[] });
+    kinds[1]!.fields = [own, { type: "lines", name: "at_clubs", label: "Other terms at some clubs", fields: [{ type: "clubs", name: "clubs", label: "At", required: true }, own] }];
+    await r.fulfill({ json: kinds });
+  });
+  await page.route("**/v1/content/rule-1", (r) => r.fulfill({ json: record("rule-1", "freeze_policy", { name: "Ordinary" }) }));
+  await page.route("**/v1/content/plan-1", (r) => r.fulfill({ json: record("plan-1", "plan", { name: "Annual", at_clubs: [{}] }) }));
+  await page.route("**/v1/content/*/preview", (r) => r.fulfill({ json: { title: "Ordinary", facts: [], says: "A freeze costs nothing." } }));
+
+  await page.goto("/rules/freeze_policy/rule-1");
+  const fee = page.getByRole("textbox", { name: "Fee", exact: true });
+  await expect(fee).toBeDisabled();
+  await expect(page.getByText("Choose clubs with one currency first.")).toBeVisible();
+  await at(page.locator(".rule"), "Clubs");
+  await expect(fee).toBeEnabled();
+  await fee.fill("15");
+  await expect(page.locator(".money-field")).toContainText("\u00a3");
+  expect(await problems(page)).toEqual([]);
+
+  await page.goto("/plans/plan/plan-1");
+  const sums = page.getByLabel("Joining fee");
+  await expect(sums).toHaveCount(2);
+  await expect(sums.first()).toBeDisabled();
+  const line = page.locator(".row-fields");
+  await expect(line.getByLabel("Joining fee")).toBeDisabled();
+  await at(line, "At");
+  await expect(line.getByLabel("Joining fee")).toBeEnabled();
+  await expect(line.locator(".money-field")).toContainText("\u00a3");
+  await expect(sums.first()).toBeDisabled();
 });
