@@ -9995,6 +9995,11 @@ export interface components {
              * @description Their part, with tax.
              */
             amount_minor: number;
+            /**
+             * Format: int64
+             * @description The whole bill these days are on, which can hold more than them. Nothing where nobody had anything to pay.
+             */
+            bill_minor?: number | null;
             currency: string;
             /** Format: date */
             from: string;
@@ -10004,12 +10009,25 @@ export interface components {
             membership_old_id?: string | null;
             /** @description The number of the payer in the current system. */
             old_id?: string | null;
+            /**
+             * Format: int64
+             * @description What was paid on that bill, also with credit or a gift card.
+             */
+            paid_minor: number;
             payer: string;
             plan: string;
-            /** @description `paid`, `open`, or `on its way` for a bank payment that is not settled. */
+            /**
+             * @description `paid`, `open`, `on its way` for a bank payment that is not settled, `written off` when nothing is left to pay and a part
+             *     was given up, or `credited` when all of it was taken back.
+             */
             state: string;
             /** Format: date */
             to: string;
+            /**
+             * Format: int64
+             * @description What was written off of it. Nobody paid that.
+             */
+            written_off_minor: number;
         };
         BilledMonth: {
             /** @description One for each payer. */
@@ -13766,10 +13784,18 @@ export interface components {
              * @description What is still to be paid.
              */
             open_minor: number;
+            /**
+             * Format: int64
+             * @description What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it.
+             */
+            paid_minor: number;
             payer?: string | null;
             /** Format: uuid */
             person_id?: string | null;
-            /** @description `paid`, `open`, `overdue`, `credited` or `credit_note`. */
+            /**
+             * @description `paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay
+             *     on it and at least a part of it was written off.
+             */
             state: string;
             /** Format: int64 */
             total_minor: number;
@@ -14299,6 +14325,8 @@ export interface components {
             sums?: {
                 [key: string]: components["schemas"]["Sum"][];
             } | null;
+            /** @description The sums or the exact count take longer than the page. Ask the same question with `only=sums` for both. */
+            sums_later: boolean;
             total?: components["schemas"]["ListTotal"] | null;
         };
         ListTotal: {
@@ -14424,11 +14452,19 @@ export interface components {
              * @description What is still to be paid.
              */
             open_minor: number;
+            /**
+             * Format: int64
+             * @description What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it.
+             */
+            paid_minor: number;
             /** @description Who it was made out to, as they were called that day. */
             payer?: string | null;
             /** Format: uuid */
             person_id?: string | null;
-            /** @description `paid`, `open`, `overdue`, `credited` or `credit_note`. */
+            /**
+             * @description `paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay
+             *     on it and at least a part of it was written off.
+             */
             status: string;
             /** Format: int64 */
             total_minor: number;
@@ -19531,7 +19567,10 @@ export interface components {
             waits_to_charge: boolean;
         };
         RunCheck: {
-            /** @description Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later. */
+            /**
+             * @description Billed for the whole month: `paid`, `written_off` when nothing is left to pay and a part was given up, `on_its_way`, or `invoiced`
+             *     when it is paid later.
+             */
             billed: components["schemas"]["Tally"][];
             /** @description Fees for late cancels and no shows that were noted before the preview and are on no bill, and billed ones that are to be given back. */
             booking_fees: components["schemas"]["BookingFee"][];
@@ -24190,6 +24229,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -24260,6 +24301,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -27326,6 +27369,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -27396,6 +27441,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -27773,6 +27820,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -27843,6 +27892,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -29438,6 +29489,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -29508,6 +29561,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -30419,6 +30474,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -30489,6 +30546,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -32040,6 +32099,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -32110,6 +32171,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -33065,6 +33128,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -33135,6 +33200,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -36924,6 +36991,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -36994,6 +37063,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -37544,7 +37615,7 @@ export interface operations {
             query?: {
                 club_id?: string;
                 account_id?: string;
-                /** @description `open`, `overdue`, `paid` or `credit_notes`. */
+                /** @description `open`, `overdue`, `paid`, `written_off` or `credit_notes`. */
                 state?: string;
                 /** @description A number or part of a payer's name. */
                 search?: string;
@@ -37662,6 +37733,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -37732,6 +37805,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -39785,6 +39860,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -39855,6 +39932,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -45000,6 +45079,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -45070,6 +45151,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -45857,6 +45940,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -45927,6 +46012,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -47867,6 +47954,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -47937,6 +48026,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -48297,6 +48388,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -48367,6 +48460,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -53550,6 +53645,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -53620,6 +53717,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -53995,6 +54094,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -54065,6 +54166,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -54665,6 +54768,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -54735,6 +54840,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
