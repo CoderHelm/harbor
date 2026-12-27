@@ -10,7 +10,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::twice::Listed;
-use super::{Links, table};
+use super::{Counts, Links, table};
 use crate::db::fixed;
 use crate::error::{Error, Result};
 
@@ -29,18 +29,53 @@ fn of_membership(file: &str) -> &'static str {
     if file == "membership_payers" { PARTS } else { table(file) }
 }
 
+/// The clubs a load needs a person for, by name.
+#[derive(Default)]
+pub(crate) struct Clubs {
+    charged: BTreeSet<String>,
+    /// Those that are new, and those that nobody has decided about and where Harbor has charged nobody.
+    nobody_said: BTreeSet<String>,
+}
+
+impl Clubs {
+    pub(crate) fn of(counts: &[Counts]) -> Self {
+        let nobody_said: BTreeSet<String> = counts.iter().flat_map(|c| &c.nobody_said).cloned().collect();
+        Self { charged: counts.iter().flat_map(|c| &c.needs_person).filter(|c| !nobody_said.contains(*c)).cloned().collect(), nobody_said }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.charged.is_empty() && self.nobody_said.is_empty()
+    }
+
+    pub(super) fn count(mut self, counts: &mut Counts) {
+        counts.needs_person.append(&mut self.charged);
+        counts.needs_person.extend(self.nobody_said.iter().cloned());
+        counts.nobody_said.append(&mut self.nobody_said);
+    }
+
+    pub(crate) fn why(&self) -> String {
+        let names = |clubs: &BTreeSet<String>| clubs.iter().map(String::as_str).collect::<Vec<_>>().join(", ");
+        let mut said = Vec::new();
+        if !self.charged.is_empty() {
+            said.push(format!("This changes what members pay at {}, where Harbor charges. A person has to look at it and load it.", names(&self.charged)));
+        }
+        if !self.nobody_said.is_empty() {
+            said.push(format!(
+                "Nobody has said yet who charges the members at {}. Look at this and load it yourself the first time.",
+                names(&self.nobody_said)
+            ));
+        }
+        said.join(" ")
+    }
+}
+
 /// The refusal, which names the clubs.
-pub(super) fn needs_person(clubs: &BTreeSet<String>) -> Error {
-    Error::because(403, KIND, why(clubs.iter().map(String::as_str)))
+pub(super) fn needs_person(clubs: &Clubs) -> Error {
+    Error::because(403, KIND, clubs.why())
 }
 
 pub(super) fn is_for_a_person(e: &Error) -> bool {
     matches!(e, Error::Told(p) if p.kind == KIND)
-}
-
-pub(crate) fn why<'a>(clubs: impl Iterator<Item = &'a str>) -> String {
-    let clubs: Vec<&str> = clubs.collect();
-    format!("This changes what members pay at {}, where Harbor charges. A person has to look at it and load it.", clubs.join(", "))
 }
 
 /// Who sent it, or who loads it, is a program and no person.
@@ -65,9 +100,9 @@ pub(super) fn sum(folder: &Folder, recipe: Option<&Value>) -> String {
 
 /// The clubs Harbor may charge where these rows would change what somebody pays. A club nobody decided about, and
 /// one that is not in Harbor yet, count as Harbor's. With each row what it is in Harbor, when it is known.
-pub(super) async fn clubs(db: &mut PgConnection, listed: &Listed, links: &Links, file: &str, rows: &[(&Row, Option<Uuid>)]) -> Result<BTreeSet<String>> {
+pub(super) async fn clubs(db: &mut PgConnection, listed: &Listed, links: &Links, file: &str, rows: &[(&Row, Option<Uuid>)]) -> Result<Clubs> {
     if !matters(file) || rows.is_empty() {
-        return Ok(BTreeSet::new());
+        return Ok(Clubs::default());
     }
     let mut unknown: BTreeSet<String> = BTreeSet::new();
     let mut named: HashSet<(Uuid, Option<Uuid>)> = HashSet::new();
@@ -100,23 +135,28 @@ pub(super) async fn clubs(db: &mut PgConnection, listed: &Listed, links: &Links,
         ),
     };
     let sql = format!(
-        "SELECT DISTINCT c.name FROM (
+        "SELECT c.name, NOT billing.charged_here(c.id) AND NOT EXISTS (SELECT 1 FROM platform.run_by r WHERE r.club_id = c.id AND r.area = 'payments')
+         FROM platform.club c WHERE c.id IN (SELECT x.club FROM (
            SELECT club, payer FROM jsonb_to_recordset($1) r(club uuid, payer uuid)
            UNION SELECT coalesce(n.club_id, a.club_id), a.person_id FROM ({now}) n(club_id, account_id) JOIN billing.account a ON a.id = n.account_id
-         ) x JOIN platform.club c ON c.id = x.club WHERE $2::uuid[] IS NOT NULL AND platform.billed_by_harbor(x.club, x.payer)"
+         ) x WHERE $2::uuid[] IS NOT NULL AND platform.billed_by_harbor(x.club, x.payer))"
     );
     let told: Vec<Value> = named.iter().map(|(club, payer)| json!({ "club": club, "payer": payer })).collect();
-    let mut found: Vec<String> = sqlx::query_scalar(fixed(sql)).bind(json!(told)).bind(&memberships).bind(&there).fetch_all(db).await?;
-    found.extend(unknown);
-    Ok(found.into_iter().collect())
+    let found: Vec<(String, bool)> = sqlx::query_as(fixed(sql)).bind(json!(told)).bind(&memberships).bind(&there).fetch_all(db).await?;
+    let mut out = Clubs { charged: BTreeSet::new(), nobody_said: unknown };
+    for (name, open) in found {
+        let clubs = if open { &mut out.nobody_said } else { &mut out.charged };
+        clubs.insert(name);
+    }
+    Ok(out)
 }
 
 /// The same for what a complete delivery no longer has: prices for a time and freezes then stop counting.
-pub(super) async fn gone(db: &mut PgConnection, checked: &Checked, file: &str) -> Result<BTreeSet<String>> {
+pub(super) async fn gone(db: &mut PgConnection, checked: &Checked, file: &str) -> Result<Clubs> {
     if !["freezes", "price_changes", "membership_payers"].contains(&file) {
-        return Ok(BTreeSet::new());
+        return Ok(Clubs::default());
     }
-    let Some(rows) = checked.files.iter().find(|f| f.spec.name == file).map(|f| &f.rows).filter(|r| !r.is_empty()) else { return Ok(BTreeSet::new()) };
+    let Some(rows) = checked.files.iter().find(|f| f.spec.name == file).map(|f| &f.rows).filter(|r| !r.is_empty()) else { return Ok(Clubs::default()) };
     let refused = checked.problems.iter().filter(|p| p.file == file).filter_map(|p| p.old_id.as_deref());
     let keys: Vec<&str> = rows.iter().map(|r| r.id.as_str()).chain(refused).collect();
     let sql = format!(
@@ -129,5 +169,5 @@ pub(super) async fn gone(db: &mut PgConnection, checked: &Checked, file: &str) -
         if file == "membership_payers" { " AND platform.runner(m.club_id, 'payments', a.person_id) IS DISTINCT FROM 'here'" } else { "" }
     );
     let found: Vec<String> = sqlx::query_scalar(fixed(sql)).bind(&checked.source).bind(file).bind(keys).fetch_all(db).await?;
-    Ok(found.into_iter().collect())
+    Ok(Clubs { charged: found.into_iter().collect(), nobody_said: BTreeSet::new() })
 }

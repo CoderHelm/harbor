@@ -1,6 +1,6 @@
 //! Exports that arrive again and again. A delivery that looks odd waits for a person and changes nothing.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -113,9 +113,9 @@ async fn odd(db: &mut PgConnection, batch: Uuid) -> Result<Vec<String>> {
     let (source, feed): (String, String) = (row.get("source"), row.get("feed"));
     let mut why = Vec::new();
     let found: Vec<Counts> = row.get::<Option<Value>, _>("preview").map(serde_json::from_value).transpose()?.unwrap_or_default();
-    let clubs: BTreeSet<&str> = found.iter().flat_map(|c| &c.needs_person).map(String::as_str).collect();
+    let clubs = imports::program::Clubs::of(&found);
     if !clubs.is_empty() {
-        why.push(imports::program::why(clubs.into_iter()));
+        why.push(clubs.why());
     }
     if source != feed {
         why.push(format!("These files are from {source}, not from {feed}."));

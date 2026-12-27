@@ -11928,7 +11928,7 @@ export interface components {
              * @description Loaded before and not in this file. Nothing is done about them.
              */
             missing: number;
-            /** @description Clubs Harbor charges where these rows change what somebody pays. A program cannot load them. */
+            /** @description Clubs where these rows change what somebody pays, unless another system charges there. A program cannot load them. */
             needs_person?: string[];
             /** Format: int64 */
             refused: number;
@@ -11946,6 +11946,8 @@ export interface components {
              *     One can stand in more than one file, and one answer counts for all of them.
              */
             waiting?: components["schemas"]["Arrival"][];
+            /** @description Those of them where nobody has said yet who charges, such as a new club. */
+            nobody_said?: string[];
         };
         Cover: {
             asked_by?: string | null;
@@ -13692,7 +13694,7 @@ export interface components {
             /** @description The files were in another system's shape, so there is a mapping to look at. */
             mapped: boolean;
             name: string;
-            /** @description Clubs Harbor charges where this changes what somebody pays. Only a person can load it. */
+            /** @description Clubs where this changes what somebody pays, unless another system charges there. Only a person can load it. */
             needs_person: string[];
             /**
              * @description Memberships that began long ago and were never billed, by the files. They are left out until a person says for

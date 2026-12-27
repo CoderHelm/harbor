@@ -86,7 +86,7 @@ harbor bring --recipe harbour-desk.toml
 
 The last line says how it went: **Done** with the number of rows and how old they are, or **Failed** with the reason. The first time brings everything. After that it brings only what changed, and everything again as often as you chose.
 
-The first one ends with **Harbor did not load this and changed nothing**. That is right: Harbor knows nothing about your clubs yet, so a person looks at it first. Open it under **Your data**, compare the numbers and load it. The ones after it come in by themselves, as long as your current system charges at the clubs.
+The first one ends with **Harbor did not load this and changed nothing. Nobody has said yet who charges the members at** your clubs. That is right: a person looks at the first one. Open it under **Your data**, compare the numbers and load it yourself. The ones after it come in by themselves, as long as your current system charges at the clubs.
 
 ### 5. Keep it current
 

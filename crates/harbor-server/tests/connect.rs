@@ -179,23 +179,24 @@ impl Place {
         last
     }
 
-    /// The first delivery. Nobody has said yet who charges at these clubs, so nothing of it comes in before a person loads it.
+    /// The first delivery. Nothing of it comes in before a person loads it.
     async fn first(&self, change: impl FnOnce(&mut Command) -> &mut Command) {
-        self.moves().await;
-        self.fails(change, "A person has to look at it and load it.").await;
+        let clubs = self.moves().await.join(", ");
+        self.fails(change, &format!("Nobody has said yet who charges the members at {clubs}. Look at this and load it yourself the first time.")).await;
         assert_eq!(self.count("platform.club").await, 0);
         self.look_and_load().await;
     }
 
     /// Both clubs are going to move, and their current system charges there until then.
-    async fn moves(&self) {
+    async fn moves(&self) -> [&'static str; 2] {
         let lead = Browser::staff(&self.app, "grace@tidewater.example", &[("Administrator", None)]).await;
-        let clubs = if self.source == "court-book" { ["Tidewater Courts North", "Tidewater Courts South"] } else { ["Tidewater Pier", "Tidewater Mission"] };
+        let clubs = if self.source == "court-book" { ["Tidewater Courts North", "Tidewater Courts South"] } else { ["Tidewater Mission", "Tidewater Pier"] };
         for club in clubs {
             let about = json!({ "name": club, "source": self.source, "size": "small", "switch_on": "2099-06-01", "billing_day": 1 });
             let begun = lead.post("/v1/moves", about).await;
             assert_eq!(begun.status, 201, "{}", begun.body);
         }
+        clubs
     }
 
     async fn look_and_load(&self) {

@@ -366,9 +366,12 @@ pub struct Counts {
     /// One can stand in more than one file, and one answer counts for all of them.
     #[serde(default)]
     pub waiting: Vec<twice::Arrival>,
-    /// Clubs Harbor charges where these rows change what somebody pays. A program cannot load them.
+    /// Clubs where these rows change what somebody pays, unless another system charges there. A program cannot load them.
     #[serde(default)]
     pub needs_person: BTreeSet<String>,
+    /// Those of them where nobody has said yet who charges, such as a new club.
+    #[serde(default)]
+    pub nobody_said: BTreeSet<String>,
 }
 
 impl Counts {
@@ -551,7 +554,7 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
                     _ => counts.add(what),
                 }
             }
-            counts.needs_person.append(&mut program::clubs(db, &around.listed, links, file.spec.name, &touched).await?);
+            program::clubs(db, &around.listed, links, file.spec.name, &touched).await?.count(&mut counts);
             if !written.is_empty() {
                 let rows: Vec<_> = written.iter().map(|(r, _)| (*r, here.get(&r.id).map(|h| h.target))).collect();
                 let mut found = around.listed.look_at(db, &checked.source, None, links, file.spec.name, &rows).await?;
@@ -572,7 +575,7 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
         }
         if around.whole {
             counts.missing = missing(db, checked, file.spec.name, &file.rows).await?;
-            counts.needs_person.append(&mut program::gone(db, checked, file.spec.name).await?);
+            program::gone(db, checked, file.spec.name).await?.count(&mut counts);
             if file.spec.name == "price_changes" {
                 let (_, mut found) = around.listed.look_at_gone(db, checked, None, links).await?;
                 counts.waiting.append(&mut found.waiting);
@@ -1778,7 +1781,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     if !allowed && done == 0 {
         // As a whole, so nothing of it is in Harbor when a person has to look first.
         let (counts, _) = Box::pin(preview(&mut tx, &checked, overwrite, &around, &links)).await?;
-        let clubs: BTreeSet<String> = counts.into_iter().flat_map(|c| c.needs_person).collect();
+        let clubs = program::Clubs::of(&counts);
         if !clubs.is_empty() {
             return Err(program::needs_person(&clubs));
         }
@@ -1851,7 +1854,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             sqlx::query("SELECT platform.steady()").execute(&mut *tx).await?;
         }
         for file in &checked.files {
-            let clubs = if allowed { BTreeSet::new() } else { program::gone(&mut tx, &checked, file.spec.name).await? };
+            let clubs = if allowed { program::Clubs::default() } else { program::gone(&mut tx, &checked, file.spec.name).await? };
             if !clubs.is_empty() {
                 return Err(program::needs_person(&clubs));
             }
@@ -2661,7 +2664,7 @@ pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadCho
     }
     let files_sum: Option<String> = row.get("files_sum");
     let seen: Vec<Counts> = row.get::<Option<Value>, _>("preview").map(serde_json::from_value).transpose()?.unwrap_or_default();
-    let clubs: BTreeSet<String> = seen.into_iter().flat_map(|c| c.needs_person).collect();
+    let clubs = program::Clubs::of(&seen);
     let sent_by = row.get::<Value, _>("started_by");
     match by {
         None if choice.overwrite => return Err(Error::forbidden("Only a person who signed in can replace what was changed in Harbor. A key cannot.")),
@@ -2781,7 +2784,7 @@ pub struct Import {
     pub held_why: Vec<String>,
     /// A regular delivery that was checked and has not been looked at for anything odd yet. If nothing is, Harbor loads it.
     pub loads_itself: bool,
-    /// Clubs Harbor charges where this changes what somebody pays. Only a person can load it.
+    /// Clubs where this changes what somebody pays, unless another system charges there. Only a person can load it.
     pub needs_person: BTreeSet<String>,
     /// Stands for exactly these files, as they were checked. Send it with the load.
     pub files_sum: Option<String>,

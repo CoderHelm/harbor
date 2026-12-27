@@ -22,7 +22,7 @@ import "./move.css";
 type Import = Schemas["Import"];
 type Counts = Schemas["Counts"];
 const title = (file: string) => (file.charAt(0).toUpperCase() + file.slice(1)).replaceAll("_", " ");
-const sum = (counts: Counts[], of: keyof Omit<Counts, "file" | "waiting" | "needs_person">) => counts.reduce((n, c) => n + (c[of] ?? 0), 0);
+const sum = (counts: Counts[], of: keyof Omit<Counts, "file" | "waiting" | "needs_person" | "nobody_said">) => counts.reduce((n, c) => n + (c[of] ?? 0), 0);
 const compared: Record<string, string> = { memberships: "Membership prices", balances: "Balances owed", membership_payers: "The next bill of everybody who pays" };
 const words: Record<string, string> = { receiving: "Not finished", checking: "Checking", mapping: "Waiting for you", ready: "Ready to load", loading: "Loading", done: "Loaded", failed: "Stopped" };
 
@@ -321,7 +321,7 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
 }
 
 function Files({ counts }: { counts: Counts[] }) {
-  const columns: [keyof Omit<Counts, "file" | "waiting" | "needs_person">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"], ["held", "Run by Harbor"], ["left", "Not chosen"]];
+  const columns: [keyof Omit<Counts, "file" | "waiting" | "needs_person" | "nobody_said">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"], ["held", "Run by Harbor"], ["left", "Not chosen"]];
   const used = columns.filter(([c]) => ["rows", "created", "refused"].includes(c) || sum(counts, c) > 0);
   return (
     <div className="scroll" role="region" aria-label="The files, row by row" tabIndex={0}><table className={used.length < 4 ? "headed few" : "headed"}>

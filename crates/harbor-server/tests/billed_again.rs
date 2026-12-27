@@ -722,6 +722,7 @@ async fn pays(w: &World) -> Vec<String> {
 
 const PARTS: &str = "id,membership_id,person_id,company_id,pays,amount,currency,percent\n";
 const FOR_A_PERSON: &str = "This changes what members pay at Tidewater a, where Harbor charges. A person has to look at it and load it.";
+const THE_FIRST_TIME: &str = "Nobody has said yet who charges the members at Tidewater a. Look at this and load it yourself the first time.";
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_program_changes_nothing_that_harbor_charges_for(pool: PgPool) {
@@ -951,9 +952,12 @@ async fn the_first_load_into_a_new_club_is_made_by_a_person(pool: PgPool) {
     let key = with_key(&app, ALL).await;
     let (id, _) = sent(&w, &key, &files(&[row("Ma0", before())], &[])).await;
     let r = send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await;
-    assert_eq!((r.status, r.body["detail"].as_str()), (StatusCode::FORBIDDEN, Some(FOR_A_PERSON)), "{}", r.body);
+    assert_eq!((r.status, r.body["detail"].as_str()), (StatusCode::FORBIDDEN, Some(THE_FIRST_TIME)), "{}", r.body);
     assert_eq!(w.number("SELECT count(*) FROM platform.club WHERE $1::uuid IS NOT NULL").await, 0);
-    let sum = w.get(&format!("/v1/imports/{id}")).await["files_sum"].clone();
+    let import = w.get(&format!("/v1/imports/{id}")).await;
+    let of = import["preview"].as_array().unwrap().iter().find(|c| c["file"] == "memberships").unwrap();
+    assert_eq!((&of["needs_person"], &of["nobody_said"]), (&json!(["Tidewater a"]), &json!(["Tidewater a"])), "{of}");
+    let sum = import["files_sum"].clone();
     assert_eq!(send(&w.desk, "POST", &format!("/v1/imports/{id}/load"), json!({ "files_sum": sum }), None).await.status, StatusCode::ACCEPTED);
     crate::common::program(&app).await.run(Job::Load(id), None).await.unwrap();
     // Its old system goes on charging, so a program may keep it current.

@@ -58767,7 +58767,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Clubs Harbor charges where these rows change what somebody pays. A program cannot load them.",
+            "description": "Clubs where these rows change what somebody pays, unless another system charges there. A program cannot load them.",
             "uniqueItems": true
           },
           "refused": {
@@ -58793,6 +58793,14 @@
               "$ref": "#/components/schemas/Arrival"
             },
             "description": "New memberships that Harbor would charge for, and changes of those it charges already. They wait until a person says yes.\nOne can stand in more than one file, and one answer counts for all of them."
+          },
+          "nobody_said": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Those of them where nobody has said yet who charges, such as a new club.",
+            "uniqueItems": true
           }
         }
       },
@@ -63703,7 +63711,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Clubs Harbor charges where this changes what somebody pays. Only a person can load it.",
+            "description": "Clubs where this changes what somebody pays, unless another system charges there. Only a person can load it.",
             "uniqueItems": true
           },
           "never_billed": {
