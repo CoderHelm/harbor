@@ -1472,7 +1472,7 @@ async fn the_regular_work_on_payments_is_done_for_each_team(pool: PgPool) {
 
     // Billing runs nobody is at any more. Something holds the one of the first team, and the other goes on.
     for app in &apps {
-        sqlx::query("INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_by) VALUES ($1, $2, '2030-01-01', '2030-01-31', 'running', '{}', '{}')")
+        sqlx::query("INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_by, started_at) VALUES ($1, $2, '2030-01-01', '2030-01-31', 'running', '{}', '{}', now())")
             .bind(run)
             .bind(club)
             .execute(&app.pool)
@@ -1512,7 +1512,7 @@ async fn the_regular_work_on_payments_is_done_for_each_team(pool: PgPool) {
     // The work of the first team fails altogether, and the other team's is done.
     sqlx::query("ALTER TABLE platform.import_batch RENAME TO gone").execute(&owner_of(&s, "tidewater").await).await.unwrap();
     assert!(apps[0].run(Job::Tidy, None).await.is_err());
-    sqlx::query("INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_by) VALUES ($1, $2, '2030-02-01', '2030-02-28', 'running', '{}', '{}')")
+    sqlx::query("INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_by, started_at) VALUES ($1, $2, '2030-02-01', '2030-02-28', 'running', '{}', '{}', now())")
         .bind(Uuid::now_v7())
         .bind(club)
         .execute(&apps[1].pool)

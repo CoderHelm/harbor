@@ -128,7 +128,7 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
         <div><dt>Payers</dt><dd>{own ? <Link className="link" to={`/billing/${own.id}`}>{count(own.payers)}</Link> : <span className="quiet">Not yet known</span>}</dd></div>
         <div><dt>{own && less(own) ? "Billed" : "Total"}</dt><dd>{own ? money(own.total_minor, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
         {own && less(own) && <div><dt>Charged</dt><dd>{money(own.charged_minor!, own.currency)}</dd></div>}
-        {own && own.not_billed_payers > 0 && <div><dt>Waits for an answer</dt><dd>{money(own.not_billed_minor, own.currency)}</dd></div>}
+        {own && own.not_billed_payers > 0 && <div><dt>Waits for an answer</dt><dd><Link to={`/billing/${own.id}?waits=1#payers`}>{money(own.not_billed_minor, own.currency)}</Link></dd></div>}
         <div><dt>Difference to last month</dt><dd>{difference !== undefined && own ? signed(difference, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
         <div><dt>Needs attention</dt><dd>{waits ? <Problem>{count(waits)}</Problem> : "Nothing"}</dd></div>
       </dl>
@@ -140,7 +140,7 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
 /** The prices of plans and extras in a run that are far above what they cost before. One answer holds for everybody who pays the price. */
 export const PriceQuestions = ({ run: r }: { run: Schemas["BillingRun"] }) => (r.kind === "bill" ? r.prices.map((p) => <PriceQuestion key={`${p.about_id} ${p.price_minor}`} run={r} price={p} />) : null);
 
-function PriceQuestion({ run: r, price: p }: { run: Schemas["BillingRun"]; price: Schemas["PriceQuestion"] }) {
+export function PriceQuestion({ run: r, price: p }: { run: Schemas["BillingRun"]; price: Schemas["PriceQuestion"] }) {
   const can = useCan(r.club_id), zone = useZone(r.club_id), price = money(p.price_minor, r.currency), fee = p.kind === "fee";
   const say = useDo(
     (is_right: boolean, key) => ask(api.POST("/v1/billing/runs/{id}/prices", { params: { path: { id: r.id } }, headers: key, body: { about_id: p.about_id, price_minor: p.price_minor, is_right } })),

@@ -1,6 +1,9 @@
 /* Billing: a line of a sum that opens, the progress of a run, and an invoice on paper */
 .sum .link { font-weight: 400; text-align: left; } .sum .link[aria-pressed="true"] { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .sum small { white-space: normal; } .sum dd { text-align: right; } .sum > div { align-items: baseline; } .lines { white-space: pre-line; }
+#payers { scroll-margin-top: 72px; }
+/* A question beside the list, in the size of what stands under it */
+.drawer p + .sum { margin-top: 24px; } .drawer .now { flex-wrap: wrap; } .drawer .now h2 { font-size: 0.875rem; line-height: 1.25rem; }
 .listed { --head: var(--line); } .listed thead th { border-color: var(--line); }
 /* Who may do what is not shown stands under the head of the page */
 .top + .quiet { margin: -12px 0 28px; }

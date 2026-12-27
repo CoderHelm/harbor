@@ -306,3 +306,21 @@ async fn killed_at_any_step_credit_is_used_once_and_said_once(pool: PgPool) {
         }
     }
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn only_whoever_pays_nothing_at_all_is_said_to_pay_nothing(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    // The first two pay nothing for their own membership, and the first also pays for the third one.
+    for sql in [
+        "UPDATE memberships.membership_price_line SET amount_minor = 0 WHERE membership_id IN (SELECT id FROM memberships.membership WHERE account_id IN ($1, $2) AND $3::uuid IS NOT NULL)",
+        "UPDATE memberships.membership SET account_id = $1, payment_method_id = NULL WHERE account_id = $3 AND $2::uuid IS NOT NULL",
+    ] {
+        sqlx::query(sql).bind(w.accounts[0]).bind(w.accounts[1]).bind(w.accounts[2]).execute(&w.pool).await.unwrap();
+    }
+    let id = w.looked(false).await;
+    for (mark, account, total) in [("part_free", w.accounts[0], PRICE), ("free", w.accounts[1], 0)] {
+        let page = w.get(&format!("/v1/billing/runs/{id}/items?odd={mark}")).await;
+        let one = &page["items"][0];
+        assert_eq!((&page["count"], &one["account_id"], &one["total_minor"]), (&json!(1), &json!(account), &json!(total)), "{mark}: {page}");
+    }
+}

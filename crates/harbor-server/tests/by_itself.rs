@@ -1078,12 +1078,29 @@ async fn whoever_waits_for_an_answer_is_not_billed_when_a_person_starts_the_run(
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn one_yes_bills_everybody_who_shares_the_membership_in_a_run_by_a_person(pool: PgPool) {
-    let w = world(app(pool), &["good"; 4]).await;
+    let w = world(app(pool), &["good"; 5]).await;
     let payer: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
     let split = json!({ "membership_id": membership(&w, 1).await, "person_id": payer, "amount_minor": 4_300, "starts_on": "2020-01-01" });
     w.done("POST", "/v1/billing/splits", split).await;
     new_price(&w, PRICE * 10).await;
+    price(&w, 4, 0).await;
     let id = w.looked(false).await;
+    // Everybody in it is billed, waits, or has nothing to pay, in payers and in money.
+    let run = w.get(&format!("/v1/billing/runs/{id}")).await;
+    adds_up(&run, PRICE * 2, 2, (PRICE * 11, 2));
+    assert_eq!(run["nothing_to_pay"], 1, "{run}");
+    let of = async |by: &str| w.get(&format!("/v1/billing/runs/{id}/items?{by}")).await;
+    let (all, waits, rest) = (of("limit=200").await, of("waits=true").await, of("waits=false").await);
+    let minor = |v: &Value| v.as_i64().unwrap();
+    assert_eq!(minor(&all["count"]), minor(&run["payers"]) + minor(&run["not_billed_payers"]) + minor(&run["nothing_to_pay"]));
+    assert_eq!(minor(&all["total_minor"]), minor(&run["total_minor"]) + minor(&run["not_billed_minor"]));
+    assert_eq!((&waits["count"], &waits["total_minor"], minor(&rest["count"])), (&run["not_billed_payers"], &run["not_billed_minor"], 3));
+    // Each says whose answer it takes, and for both of them it is the same one.
+    let asked = waits["items"].as_array().unwrap().iter().find(|i| i["odd"] == json!(["raised"])).unwrap();
+    for item in waits["items"].as_array().unwrap() {
+        assert_eq!(item["waits_for"], json!([{ "id": asked["id"], "payer": asked["payer"] }]), "{item}");
+    }
+    assert!(rest["items"].as_array().unwrap().iter().all(|i| i["waits_for"] == json!([])), "{rest}");
     does(&w, id, "start").await;
     work(&w).await;
     let run = w.get(&format!("/v1/billing/runs/{id}")).await;
@@ -1093,6 +1110,7 @@ async fn one_yes_bills_everybody_who_shares_the_membership_in_a_run_by_a_person(
     work(&w).await;
     assert_eq!(w.provider_took().await, PRICE * 13);
     adds_up(&w.get(&format!("/v1/billing/runs/{id}")).await, PRICE * 13, 4, (0, 0));
+    assert_eq!(of("waits=true").await["count"], 0);
     w.sound().await;
 }
 
@@ -1245,6 +1263,16 @@ async fn who_shares_a_membership_with_somebody_set_aside_is_told_that_and_not_th
         .collect();
     said.sort();
     assert_eq!(said, [(PRICE - 4_300, 0, false), (PRICE * 10 + 4_300, 1, true)], "{held}");
+
+    // One yes is for both of them, and each is billed once.
+    let item = held["items"].as_array().unwrap().iter().find(|i| i["odd"].as_array().unwrap().iter().any(|o| o == "raised")).unwrap();
+    assert_eq!(confirms(&w.desk, &run, item, PRICE * 10 + 4_300).await.status, StatusCode::OK);
+    for _ in 0..3 {
+        work(&w).await;
+        a_day_later(&w).await;
+    }
+    assert_eq!(w.provider_took().await, PRICE * 13, "{:?}", all(&w).await);
+    w.sound().await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

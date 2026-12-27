@@ -19351,6 +19351,11 @@ export interface components {
             /** Format: int64 */
             total_minor: number;
             /**
+             * @description Who has to be answered for before this payer is billed: themselves, or somebody they share a membership with. Empty when they do
+             *     not wait.
+             */
+            waits_for: components["schemas"]["WaitsFor"][];
+            /**
              * Format: int64
              * @description Credit of theirs that waits for a decision, so it pays nothing here.
              */
@@ -19441,6 +19446,11 @@ export interface components {
             not_billed_minor: number;
             /** Format: int64 */
             not_billed_payers: number;
+            /**
+             * Format: int64
+             * @description Who is in the run and has nothing to pay this month. With `payers` and `not_billed_payers` they are everybody in it.
+             */
+            nothing_to_pay: number;
             /** Format: int64 */
             payers: number;
             /** Format: date */
@@ -21564,6 +21574,15 @@ export interface components {
             waits_long: number;
             /** Format: int64 */
             write_offs: number;
+        };
+        /** @description A payer whose amount is asked about. */
+        WaitsFor: {
+            /**
+             * Format: uuid
+             * @description The payer in the run.
+             */
+            id: string;
+            payer?: string | null;
         };
         WaiveFee: {
             reason: string;
@@ -25476,6 +25495,8 @@ export interface operations {
                 about?: string;
                 /** @description Words on a line, as in `by_line`. */
                 line?: string;
+                /** @description `true` for whoever waits for an answer and is not billed until somebody gives it. */
+                waits?: boolean;
                 search?: string;
                 offset?: number;
                 limit?: number;

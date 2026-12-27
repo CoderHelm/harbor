@@ -5646,6 +5646,15 @@
             }
           },
           {
+            "name": "waits",
+            "in": "query",
+            "description": "`true` for whoever waits for an answer and is not billed until somebody gives it.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "search",
             "in": "query",
             "required": false,
@@ -78944,6 +78953,7 @@
           "lines",
           "changes",
           "odd",
+          "waits_for",
           "raised"
         ],
         "properties": {
@@ -79092,6 +79102,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "waits_for": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitsFor"
+            },
+            "description": "Who has to be answered for before this payer is billed: themselves, or somebody they share a membership with. Empty when they do\nnot wait."
+          },
           "waits_minor": {
             "type": "integer",
             "format": "int64",
@@ -79192,6 +79209,7 @@
           "payers",
           "not_billed_minor",
           "not_billed_payers",
+          "nothing_to_pay",
           "needs_approval",
           "first_only",
           "by_itself",
@@ -79306,6 +79324,11 @@
           "not_billed_payers": {
             "type": "integer",
             "format": "int64"
+          },
+          "nothing_to_pay": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Who is in the run and has nothing to pay this month. With `payers` and `not_billed_payers` they are everybody in it."
           },
           "payers": {
             "type": "integer",
@@ -85558,6 +85581,26 @@
           "write_offs": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "WaitsFor": {
+        "type": "object",
+        "description": "A payer whose amount is asked about.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The payer in the run."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
