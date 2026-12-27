@@ -20,7 +20,7 @@ use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, begin_change, event, looked};
 use crate::developer::limits::{self, Limit};
 use crate::documents::{self, FILES, Question, club_for, download, fill, locked_file, needed, print_of, values};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::messages;
 use crate::messages::facts::{self, Facts, Happened, To, tame};
 use crate::messages::prepare::{self, write_now};
@@ -213,8 +213,9 @@ async fn covers(db: &mut PgConnection, signer: Uuid, first: Uuid, club: &Club) -
 /// Make a link for everything a person, or whoever signs for them, still has to sign.
 #[utoipa::path(post, path = "/v1/people/{id}/sign-links", operation_id = "makeSignLink", tag = "Documents", params(("id" = Uuid, Path)), request_body = NewSignLink,
     responses((status = 201, body = SigningLink), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewSignLink>) -> Result<Answer> {
+pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewSignLink>) -> Result<Answer> {
     let clubs = caller.clubs("documents.write")?;
+    let Json(body) = body?;
     let address = body.address.trim().trim_end_matches('/');
     if !(address.starts_with("https://") || address.starts_with("http://")) || address.len() > 300 || address.contains(char::is_whitespace) {
         return Err(Error::invalid("address", "Send Harbor's own address."));
@@ -533,7 +534,9 @@ pub async fn read_rule(State(app): State<App>, caller: Caller, Query(q): Query<A
 /// Change how a club hands over links to sign. Send back the version you read, or 0 when it never chose.
 #[utoipa::path(put, path = "/v1/document-rules", operation_id = "changeSigningRule", tag = "Documents", request_body = SigningRule,
     responses((status = 200, body = SigningRule), (status = 412, body = Problem)))]
-pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<SigningRule>) -> Result<Answer> {
+pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<SigningRule>) -> Result<Answer> {
+    caller.need_any(&["settings.manage"])?;
+    let Json(body) = body?;
     caller.need_at("settings.manage", body.club_id)?;
     let mut change = begin_change!(app, caller, headers, body, "PUT /v1/document-rules");
     let tx = &mut change.tx;
