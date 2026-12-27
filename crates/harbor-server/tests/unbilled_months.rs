@@ -28,6 +28,7 @@ fn end_of(month: NaiveDate) -> NaiveDate {
 
 /// Harbor has billed a payer up to a day, as far as is known.
 async fn through(w: &World, n: usize, day: Option<NaiveDate>) {
+    w.let_days_go_back().await;
     sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE account_id = $1").bind(w.accounts[n]).bind(day).execute(&w.pool).await.unwrap();
 }
 
