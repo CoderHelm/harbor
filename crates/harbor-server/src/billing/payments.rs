@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use harbor_core::paying::{Cause, Next, cause};
 use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
@@ -396,6 +396,21 @@ pub(super) fn unless_asked(went: Result<()>) -> Result<()> {
 /// The kind of refusal that is over as soon as the provider has answered.
 pub(super) const BEING_ASKED: &str = "being_asked";
 
+const CHARGED_NOW: &str =
+    "The card or bank account is being charged for this right now. Nothing was written down. Look again in a minute, and before you take other money.";
+
+/// Says it to somebody who takes no money.
+fn nothing_was_changed(no: Error) -> Error {
+    match no {
+        Error::Told(p) if p.detail == CHARGED_NOW => Error::because(
+            p.status,
+            &p.kind,
+            "The card or bank account is being charged for this bill right now, so nothing was changed. Try again in a minute.",
+        ),
+        no => no,
+    }
+}
+
 fn being_asked(asked: &provider::Asked, at_reader: bool) -> Option<Error> {
     let why = if !asked.answers.is_empty() {
         "The provider has just answered about a payment for this, and Harbor is writing that down. Nothing was changed. Look again in a minute, and before you take other money. If it still says this in an hour, tell whoever looks after Harbor."
@@ -404,7 +419,7 @@ fn being_asked(asked: &provider::Asked, at_reader: bool) -> Option<Error> {
     } else if at_reader {
         "The card reader is waiting for this payment. Cancel it there first. Nothing was written down."
     } else {
-        "The card or bank account is being charged for this right now. Nothing was written down. Look again in a minute, and before you take other money."
+        CHARGED_NOW
     };
     Some(Error::because(409, BEING_ASKED, why))
 }
@@ -2531,6 +2546,7 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
     let all = disputes(tx, pay.id).await?;
     let before = all.iter().find(|d| d.provider_ref == provider_ref);
     let counted: i64 = all.iter().filter(|d| d.state != "won").map(|d| d.counted_minor).sum();
+    let was_twice = still_twice(tx, pay.id).await?.is_some();
     let mut owed_again = false;
     let mut look: Option<String> = None;
     if state == "open" && before.is_some_and(|d| d.state == "open") {
@@ -2660,7 +2676,24 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
             matching::learned(tx, account, &format!("{NOT_COLLECTED}{payment}")).await?;
         }
     }
+    // What the bank left of money that came twice waits for nobody any more, so it pays what is owed. News is never refused
+    // because of a charge, so beside one the credit is left to the regular work.
+    if was_twice && still_twice(tx, pay.id).await?.is_none() && !on_its_way(tx, payer.id).await? {
+        pay_with_kept(tx, &club, payer, pay.id, &harbor()).await?;
+        owed_again &= debts::overdue(tx, payer.id, club.today + Days::new(1)).await? > 0;
+    }
     if owed_again { debts::open(tx, &club, payer.id).await } else { debts::look(tx, &club, payer.id).await }
+}
+
+/// Whether money of a payer may be moving at this moment. A page they have open is closed when less is owed.
+async fn on_its_way(tx: &mut PgConnection, account: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = $1 AND (state = 'pending' OR (state IN ('sent', 'unknown') AND cause <> 'link')))
+           OR EXISTS (SELECT 1 FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.account_id = $1 AND r.state IN ('sent', 'unknown'))",
+    )
+    .bind(account)
+    .fetch_one(tx)
+    .await?)
 }
 
 #[derive(FromRow)]
@@ -4141,7 +4174,7 @@ pub async fn keep_credit(State(app): State<App>, caller: Caller, Path(id): Path<
     pay_with_kept(&mut tx, &club, &payer, id, &caller.actor()).await?;
     debts::look(&mut tx, &club, payer.id).await?;
     let payment = one(&mut tx, id).await?;
-    stop_or_refuse(&app, &mut tx, Some(payer.id)).await?;
+    stop_or_refuse(&app, &mut tx, Some(payer.id)).await.map_err(nothing_was_changed)?;
     tx.commit().await?;
     app.publish().await;
     Ok(Json(payment))
