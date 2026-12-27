@@ -8,7 +8,7 @@ import { count, many } from "../../format";
 import { among, find } from "../../lists";
 import { type Session, useSession } from "../../session";
 import { Button, type Col, Dialog, Empty, Failed, Field, LinkButton, Loading, Page, PickerField, Rows, Tick, toast, useFirstWrong, useLine } from "../../ui";
-import { canGive, Changes, type Role, RoleTable, useClubs, useRoles, useStaff, Yes } from "./parts";
+import { canGive, Changes, type Role, RightsTable, useClubs, useRoles, useStaff, Yes } from "./parts";
 import { clubNames, grouped, right, why } from "./rights";
 import { DirectoryTick, NeedsDirectory, saveDirectory, touched } from "./rule";
 
@@ -127,7 +127,7 @@ function Fixed({ role, every, session }: { role: Role; every: string[]; session?
     <Page title={role.name} about={role.about} actions={copy(role, session)}>
       <p>{role.everything ? "This role can do everything at every club, and Harbor always keeps it." : "You can see this role and not change it, because it can do more than you can or reaches every club."}</p>
       <div className="narrow over-table"><NeedsDirectory key={role.version} role={role} may={setsDirectory(session, role, every)} /></div>
-      <RoleTable every={every} chosen={role.everything ? every : role.permissions} />
+      <RightsTable every={every} chosen={role.everything ? every : role.permissions} />
     </Page>
   );
 }
@@ -189,8 +189,7 @@ function Edit({ role, from, every, session, answered }: { role?: Role; from?: Ro
         </div>
         {(role ? setsDirectory(session, role, every) : everywhere(session)) && <DirectoryTick role={role} on={needs} onChange={setNeeds} />}
         <div>
-          {wrong("permissions") && <p className="wrong" role="alert">{wrong("permissions")}</p>}
-          <RoleTable every={every} chosen={form.permissions} session={session} onChange={(permissions) => setForm({ ...form, permissions })} />
+          <RightsTable every={every} chosen={form.permissions} session={session} error={wrong("permissions")} onChange={(permissions) => setForm({ ...form, permissions })} />
         </div>
         {holders && <Changes name={`Everyone with ${role!.name}`} gains={diff(form.permissions, start.permissions)} loses={diff(start.permissions, form.permissions)} clubs={clubs.data ?? []} />}
         {half && <p className="problem">{half}</p>}

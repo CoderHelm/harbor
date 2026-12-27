@@ -6,11 +6,10 @@
 .copy { display: flex; gap: 10px; } .copy input { flex: 1; min-width: 0; }
 .numbered { list-style: decimal; padding-left: 20px; display: grid; gap: 6px; margin: 16px 0; }
 .right-group { min-width: 0; margin: 0; padding: 0; border: 0; } .right-group legend { padding: 0 0 4px; color: var(--ink); font-weight: 600; }
-.rights { display: grid; gap: 20px; } .rights legend { width: 100%; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: .875rem; font-weight: 600; }
-/* What a role can do: an area in each row */
+/* What a role or a key can do: an area in each row, and under a sensitive right of a key what it opens */
 .one-role, .areas { max-width: 1240px; } .section > header + .areas { margin-top: 0; } p + .section:has(> .areas) { margin-top: 24px; }
 .areas > div { display: grid; grid-template-columns: 200px minmax(0, 1fr); padding: 3px 0; border-bottom: 1px solid var(--line); } .areas > div > b { padding-block: calc((var(--control) - 4px - 1lh) / 2); color: var(--ink); font-weight: 600; }
-.areas > div > :last-child { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 0 12px; } .areas .yes, .areas i { flex: none; width: 18px; height: 18px; margin-top: calc((1lh - 18px) / 2); color: var(--blue); } .areas .not { color: var(--mute); }
+.areas > div > :last-child { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 0 12px; } .areas .yes, .areas i { flex: none; width: 18px; height: 18px; margin-top: calc((1lh - 18px) / 2); color: var(--blue); } .areas .not { color: var(--mute); } .areas small { margin: 1px 0 4px; } .areas:has(small) > div > :last-child { grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); }
 .areas i::after { content: ""; display: block; width: 8px; margin: 8px 5px 0; border-top: 1.5px solid var(--mute); } .areas label:has(:disabled) { color: var(--mute); cursor: not-allowed; }
 .grants { display: grid; gap: 20px; justify-items: start; } .grant { display: grid; gap: 14px; justify-items: start; width: 100%; padding-bottom: 20px; border-bottom: 1px solid var(--line); } .grant > .field { width: 100%; max-width: 420px; }
 .pickers { max-width: 860px; margin-bottom: 28px; }

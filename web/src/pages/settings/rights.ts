@@ -36,7 +36,10 @@ const short: Record<string, string> = {
   "imports.run": "Move data in", "export.read": "Copy everything", "reports.read": "Reports", "audit.read": "Activity",
   "staff.manage": "Staff and roles", "settings.manage": "Sign in, keys, updates", "webhooks.manage": "Send events",
 };
-export const briefly = (permission: string) => short[permission] ?? right(permission);
+const shortForKeys: Record<string, string> = {
+  "billing.write": "Bills, cash and checks", "desk.use": "Desk, stock and guests", "access.manage": "Doors and entry rules", "settings.manage": "Keys and sign in",
+};
+export const briefly = (permission: string, key?: boolean) => (key && shortForKeys[permission]) || (short[permission] ?? right(permission));
 const words = new Map(rights.flatMap((g) => g.items));
 export const right = (permission: string) => words.get(permission) ?? permission;
 export const rightOfKey = (permission: string) => forKeys[permission] ?? right(permission);
