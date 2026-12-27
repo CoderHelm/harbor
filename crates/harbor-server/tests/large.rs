@@ -135,6 +135,7 @@ async fn questions(pool: &PgPool) -> Vec<String> {
                 "limit=25".into(),
                 "limit=25&sort=-to_match,name".into(),
                 "limit=25&sort=-missing,name".into(),
+                "limit=25&where=not_billed:empty:no&sort=-not_billed,name".into(),
                 "limit=25&search=har".into(),
                 "limit=25&where=waits:empty:no".into(),
                 format!("scope=club:{club}"),
