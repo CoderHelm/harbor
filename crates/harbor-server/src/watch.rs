@@ -48,6 +48,8 @@ pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
             ),
         ),
     ];
+    // Three tries came to nothing, and only a person begins it again.
+    asked.push(("stands_still", "SELECT count(*) FROM platform.job_try WHERE given_up_at IS NOT NULL".to_owned()));
     // A visitor's copy of the demo hands no events on.
     if app.place.is_none() {
         asked.push((

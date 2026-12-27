@@ -325,11 +325,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
                     }
                 }
             });
-            let increases: Vec<(uuid::Uuid,)> =
-                sqlx::query_as("SELECT id FROM memberships.price_increase WHERE state = 'scheduling'").fetch_all(&app.pool).await?;
-            for (id,) in increases {
-                app.start(Job::PriceIncrease(id)).await?;
-            }
+            harbor::jobs::take_up(&app, true).await?;
             app.start(Job::Schedule).await?;
             app.start(Job::Remind).await?;
             let keep = app.clone();

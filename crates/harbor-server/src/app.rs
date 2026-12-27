@@ -10,7 +10,7 @@ use axum::response::Response;
 use axum::routing::get;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{Connection, PgPool};
+use sqlx::PgPool;
 use tower_http::compression::CompressionLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 use utoipa::OpenApi;
@@ -33,7 +33,7 @@ use crate::{
     access, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, seal, signing, stock, stock_find, texts, webhooks,
 };
 use crate::{
-    adults, billing, blocks, change, club_find, club_sets, companies, company_find, content, events, export, family, imports, keys, mapping, memberships,
+    adults, billing, blocks, change, club_find, club_sets, companies, company_find, content, events, export, family, imports, jobs, keys, mapping, memberships,
     merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, staff, staff_find, updates, watch,
     web,
 };
@@ -243,16 +243,11 @@ impl App {
     /// The hourly work. Only one server does it for a database at a time, and another one leaves it out.
     async fn hourly(&self, deadline: Option<Instant>) -> Result<()> {
         let key = lock_key(HOURLY);
-        // Held by this connection, so a stop frees it. A server that lost its power says no goodbye, so the database has
-        // to find out by itself. The connection is quiet for as long as the work takes.
-        let mut held_by = self.pool.acquire().await?.detach();
-        sqlx::raw_sql("SET idle_session_timeout = '2h'; SET tcp_keepalives_idle = 30; SET tcp_keepalives_interval = 10; SET tcp_keepalives_count = 3")
-            .execute(&mut held_by)
-            .await?;
-        if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)").bind(key).fetch_one(&mut held_by).await? {
+        // The connection is quiet for as long as the work takes.
+        let Some(held_by) = jobs::hold(&self.pool, key).await? else {
             tracing::info!("the hourly work is being done by another server");
-            return Ok(held_by.close().await?);
-        }
+            return Ok(());
+        };
         let done = Box::pin(self.daily(deadline)).await;
         let free = let_go(held_by, key).await;
         done?;
@@ -279,12 +274,12 @@ impl App {
             Job::Route | Job::Send | Job::Word(_) | Job::Remind | Job::Sender(_) if self.place.is_some() => Box::pin(async { Ok(()) }),
             Job::Check(id) => Box::pin(imports::check(self, id)),
             Job::Load(id) => Box::pin(async move { self.or_later(job, imports::load(self, id, deadline).await?).await }),
-            Job::Export(id) => Box::pin(export::run(self, id)),
+            Job::Export(id) => Box::pin(async move { self.or_later(job, jobs::export(self, id).await?).await }),
             Job::Turn(id) => Box::pin(turn::run(self, id)),
             Job::Follow => Box::pin(self.follow()),
             Job::MemberCode(id) => Box::pin(developer::oauth::send_code(self, id)),
             Job::Memberships => Box::pin(async move { self.or_later(job, memberships::settle::run(self, Utc::now(), deadline).await?).await }),
-            Job::PriceIncrease(id) => Box::pin(async move { self.or_later(job, memberships::increases::run(self, id, deadline).await?).await }),
+            Job::PriceIncrease(id) => Box::pin(async move { self.or_later(job, jobs::increase(self, id, deadline).await?).await }),
             Job::Tidy => Box::pin(self.hourly(deadline)),
             Job::Route => Box::pin(routing::route(self)),
             Job::Send => Box::pin(routing::send(self)),
@@ -346,10 +341,13 @@ impl App {
         done
     }
 
-    /// Billing runs nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, card readers, and the look at stored cards.
+    /// Billing runs, price increases and exports nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, card readers, and the look at stored cards.
     async fn follow(&self) -> Result<()> {
         if let Err(e) = Box::pin(billing::runs::carry_on(self)).await {
             tracing::error!(error = %e, "billing runs could not be carried on");
+        }
+        if let Err(e) = Box::pin(jobs::take_up(self, false)).await {
+            tracing::error!(error = %e, "price increases and exports that stood still could not be begun again");
         }
         if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
             tracing::error!(error = %e, "could not follow the pages payers have open");
@@ -396,7 +394,7 @@ async fn tidy(app: &App) -> Result<()> {
         sqlx::query("UPDATE platform.import_batch SET files_removed_at = now(), sketch = NULL WHERE id = $1").bind(id).execute(&app.pool).await?;
     }
     let old: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT id, object_key FROM platform.export WHERE file_removed_at IS NULL AND object_key IS NOT NULL AND created_at < now() - interval '1 day'",
+        "SELECT id, object_key FROM platform.export WHERE file_removed_at IS NULL AND object_key IS NOT NULL AND coalesce(finished_at, created_at) < now() - interval '1 day'",
     )
     .fetch_all(&app.pool)
     .await?;
@@ -410,6 +408,8 @@ async fn tidy(app: &App) -> Result<()> {
         "DELETE FROM platform.staff_session WHERE expires_at < now() - interval '7 days'",
         "DELETE FROM platform.sign_in_attempt WHERE expires_at < now() - interval '1 day'",
         "DELETE FROM platform.outbox_event WHERE published_at < now() - interval '30 days'",
+        // The export says itself that it failed. A price increase keeps its row until a person goes on with it.
+        "DELETE FROM platform.job_try WHERE kind = 'export' AND given_up_at < now() - interval '1 day'",
     ] {
         sqlx::query(sql).execute(&app.pool).await?;
     }

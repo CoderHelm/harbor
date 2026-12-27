@@ -21,6 +21,7 @@ use crate::app::{App, Job};
 use crate::auth::{Caller, overlap};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result, Sent};
+use crate::jobs::{self, Held};
 
 /// Prices somebody set for one member. An increase leaves them alone unless it is told not to.
 const OWN: &[&str] = &["staff_override", "person_category", "complimentary", "employee"];
@@ -86,12 +87,15 @@ pub struct IncreaseRow {
     pub refused: i64,
     /// What it adds for one period of everyone together.
     pub more_minor: i64,
+    /// Why it stands still. Harbor began it three times, and a person has to go on with it.
+    pub stands_still: Option<String>,
 }
 
 pub(super) const ROWS: &str = "SELECT r.id, r.version, r.state, p.name AS plan, p.billing_cadence AS cadence, c.name AS club, r.effective_on, r.how, r.amount, r.own_prices, r.reason,
     coalesce(r.made_by->>'name', '') AS by, r.created_at, i.currency, coalesce(i.waiting, 0) AS waiting, coalesce(i.left_out, 0) AS left_out, coalesce(i.done, 0) AS done,
-    coalesce(i.refused, 0) AS refused, coalesce(i.more_minor, 0) AS more_minor
+    coalesce(i.refused, 0) AS refused, coalesce(i.more_minor, 0) AS more_minor, CASE WHEN r.state = 'scheduling' THEN t.reason END AS stands_still
   FROM memberships.price_increase r JOIN catalog.plan p ON p.id = r.plan_id LEFT JOIN platform.club c ON c.id = r.club_id
+  LEFT JOIN platform.job_try t ON t.kind = 'price_increase' AND t.job_id = r.id AND t.given_up_at IS NOT NULL
   LEFT JOIN LATERAL (SELECT min(currency)::text AS currency, count(*) FILTER (WHERE state = 'waiting') AS waiting, count(*) FILTER (WHERE state = 'left_out') AS left_out,
       count(*) FILTER (WHERE state = 'done') AS done, count(*) FILTER (WHERE state = 'refused') AS refused,
       (sum(to_minor - from_minor) FILTER (WHERE state IN ('waiting', 'done')))::bigint AS more_minor
@@ -328,16 +332,23 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
 }
 
 async fn drafted(tx: &mut PgConnection, caller: &Caller, id: Uuid, expected: i32) -> Result<()> {
+    match at(tx, caller, id, expected).await?.as_str() {
+        "draft" => Ok(()),
+        _ => Err(Error::conflict(DECIDED)),
+    }
+}
+
+const DECIDED: &str = "This increase was committed or dropped already.";
+
+/// Its state, held until the end of the transaction.
+async fn at(tx: &mut PgConnection, caller: &Caller, id: Uuid, expected: i32) -> Result<String> {
     may_see(tx, caller.clubs("memberships.write")?, id).await?;
     let (state, version): (String, i32) =
         sqlx::query_as("SELECT state, version FROM memberships.price_increase WHERE id = $1 FOR UPDATE").bind(id).fetch_one(tx).await?;
     if version != expected {
         return Err(Error::stale());
     }
-    if state != "draft" {
-        return Err(Error::conflict("This increase was committed or dropped already."));
-    }
-    Ok(())
+    Ok(state)
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -384,7 +395,7 @@ pub async fn leave_out(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     change.finish(&app, answer).await
 }
 
-/// Schedule a drafted increase for everyone in it. Only a person can.
+/// Schedule a drafted increase for everyone in it, or go on with one that stands still. Only a person can.
 #[utoipa::path(post, path = "/v1/price-increases/{id}/commit", operation_id = "commitPriceIncrease", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 202, body = Increase), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn commit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
@@ -408,24 +419,35 @@ async fn settle_draft(app: &App, caller: &Caller, id: Uuid, headers: &HeaderMap,
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    drafted(tx, caller, id, expected).await?;
+    let again = match at(tx, caller, id, expected).await?.as_str() {
+        "draft" => false,
+        "scheduling" if go && jobs::anew(tx, id).await? => true,
+        _ => return Err(Error::conflict(DECIDED)),
+    };
     let state = if go { "scheduling" } else { "dropped" };
     sqlx::query(
-        "UPDATE memberships.price_increase SET state = $2, version = version + 1, committed_at = CASE WHEN $2 = 'scheduling' THEN now() END WHERE id = $1",
+        "UPDATE memberships.price_increase SET state = $2, version = version + 1, committed_at = CASE WHEN $2 = 'scheduling' THEN coalesce(committed_at, now()) END WHERE id = $1",
     )
     .bind(id)
     .bind(state)
     .execute(&mut **tx)
     .await?;
     let shown = show(tx, id).await?;
-    if go && shown.about.waiting == 0 {
+    if go && !again && shown.about.waiting == 0 {
         return Err(Error::conflict("Nobody is left in this increase."));
     }
     let actor = caller.actor();
-    let action = if go { "price_increase.committed" } else { "price_increase.dropped" };
+    let action = match (go, again) {
+        (true, true) => "price_increase.gone_on",
+        (true, false) => "price_increase.committed",
+        (false, _) => "price_increase.dropped",
+    };
     let about = json!({ "plan": shown.about.plan, "on": shown.about.effective_on, "count": shown.about.waiting });
     audit(tx, &actor, action, ("price_increase", id), None, None, Some(about)).await?;
-    event(tx, &actor, action, ("price_increase", id), expected + 1, json!({ "effective_on": shown.about.effective_on, "count": shown.about.waiting })).await?;
+    if !again {
+        event(tx, &actor, action, ("price_increase", id), expected + 1, json!({ "effective_on": shown.about.effective_on, "count": shown.about.waiting }))
+            .await?;
+    }
     let answer = Answer::new(StatusCode::ACCEPTED, expected + 1, &shown)?;
     let answer = change.finish(app, answer).await?;
     if go {
@@ -437,6 +459,11 @@ async fn settle_draft(app: &App, caller: &Caller, id: Uuid, headers: &HeaderMap,
 /// Schedules the new price for each member in it. Returns whether it is finished. Each one is its own
 /// transaction with its mark, so this can stop anywhere and two at once share the work.
 pub async fn run(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool> {
+    carry(app, id, deadline, None).await
+}
+
+/// The same for whoever holds its lock. It stops before the next member once the lock is lost.
+pub(crate) async fn carry(app: &App, id: Uuid, deadline: Option<Instant>, held: Option<&Held>) -> Result<bool> {
     let about: Option<(String, Uuid, Value)> =
         sqlx::query_as("SELECT reason, plan_id, made_by FROM memberships.price_increase WHERE id = $1 AND state = 'scheduling'")
             .bind(id)
@@ -447,6 +474,11 @@ pub async fn run(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool>
     loop {
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Ok(false);
+        }
+        if let Some(held) = held
+            && !held.still().await
+        {
+            return Err(anyhow::anyhow!("the connection that held it was lost").into());
         }
         let mut tx = app.pool.begin().await?;
         let next: Option<(Uuid, NaiveDate, i64, i64)> = sqlx::query_as(
@@ -476,6 +508,9 @@ pub async fn run(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool>
             .bind(why)
             .execute(&mut *tx)
             .await?;
+        if held.is_some() {
+            jobs::went_on(&mut tx, id).await?;
+        }
         tx.commit().await?;
     }
     sqlx::query(

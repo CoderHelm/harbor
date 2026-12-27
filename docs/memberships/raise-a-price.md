@@ -28,10 +28,13 @@ Each member's increase is a change of its own. Until its day you can [undo it](u
 
 Harbor does not write to your members about it. Tell them yourself, in the time your terms ask for.
 
+Planning a long list takes a few minutes, and you can leave the page. If Harbor stops in the middle, it goes on by itself where it was, and nobody is raised twice.
+
 ## Troubleshooting
 
 | What it says | What to do |
 | --- | --- |
 | Choose a day that is still ahead. | An increase cannot begin today or earlier. |
+| Harbor began this three times and never came to the end. | Press **Go on**. Whoever is planned already stays planned, and the others follow. |
 | Nobody is left in this increase. | Everybody was left out. Look at the reasons in the list. |
 | Their price was $129.00 when this was looked at, and is $119.00 now. | Somebody changed this member in between, so nothing happened to them. Do it by hand if it is right. |

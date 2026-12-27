@@ -70,7 +70,7 @@ export const REFERENCE = [
       ["draftPriceIncrease", "Draft a price increase", "Counts and prices the change for everyone on a plan. Nothing changes until it is scheduled."],
       ["listPriceIncreaseMembers", "List the members in a price increase", "Lists the members a price increase is for."],
       ["leaveOutOfPriceIncrease", "Leave a member out of a price increase", "Leaves one member out of a drafted increase, or puts them back."],
-      ["commitPriceIncrease", "Schedule a price increase", "Schedules a drafted increase for everyone in it."],
+      ["commitPriceIncrease", "Schedule a price increase", "Schedules a drafted increase for everyone in it, or goes on with one that stands still."],
       ["dropPriceIncrease", "Delete a drafted price increase", "Drops a drafted increase. Nothing changes for anyone."],
     ] },
     { slug: "companies", name: "Companies", object: "Company", about: "Employers that pay a part of a membership for their people.", routes: [

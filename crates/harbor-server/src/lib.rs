@@ -41,6 +41,7 @@ pub mod files;
 pub mod floor;
 pub mod hosted;
 pub mod imports;
+pub mod jobs;
 pub mod keeping;
 pub mod keys;
 pub mod lists;

@@ -211,7 +211,7 @@ One row for each club that is not closed.
 | **`created`** | `from`, `to` |
 | **`name`**, **`club`** | Only to sort by |
 | **`effective_on`** | `from`, `to` |
-| `status` | `any`, `none`: `draft`, `scheduling`, `planned`, and `in_effect` from its day on |
+| `status` | `any`, `none`: `draft`, `scheduling`, `stands_still`, `planned`, and `in_effect` from its day on |
 | `club_id` | `any`, `none`, `empty`: it is for every club |
 | `plan_id` | `any`, `none` |
 
