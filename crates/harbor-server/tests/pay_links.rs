@@ -1309,7 +1309,6 @@ async fn a_second_payment_by_link_pays_nothing_until_somebody_decides(pool: PgPo
     assert_eq!(stands().await.1, None, "nothing of it is left");
 }
 
-
 /// A member whose month was paid in cash and came from the provider as well, so 129.00 waits for a decision.
 async fn came_twice(app: &App, name: &str) -> (World, Uuid) {
     let w = club(app.clone(), name, &["silent"]).await;
