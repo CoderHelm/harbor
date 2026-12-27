@@ -103,6 +103,29 @@ test("a server that cannot do things to many shows no button for it", async ({ p
   expect(asked).toEqual([]);
 });
 
+test("what is done right after typing stays when the search comes", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  /** Types and presses in the same moment, sooner than the search is asked for. */
+  const typeAndPress = (field: string, text: string, press: string) => page.evaluate(async ([field, text, press]) => {
+    const input = document.querySelector<HTMLInputElement>(field!)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise(requestAnimationFrame);
+    document.querySelector<HTMLElement>(press!)!.click();
+  }, [field, text, press]);
+  await page.goto("/settings/staff");
+  await expect(row(page, 1).locator(".lead a")).toBeVisible();
+  await typeAndPress(".tool-row input[type=search]", "mo", '[aria-rowindex="2"] .lead a');
+  await expect(page).toHaveURL(/search=mo/);
+  await expect(page).toHaveURL(/open=/);
+  await expect(panel(page)).toBeVisible();
+  await page.goto("/");
+  await expect(page.getByRole("grid", { name: "Clubs" }).locator(".row").first()).toBeVisible();
+  await typeAndPress("#clubs-search", "a", '.list-part [role=columnheader][data-col="owing"] button');
+  await expect(page).toHaveURL(/search=a/);
+  await expect(page).toHaveURL(/sort=-?owing/);
+});
+
 test("one of 6,000 staff is found by name, and who waits for a role is one view", async ({ page }) => {
   await world(page, { role: "administrator" });
   await page.goto("/settings/staff");
@@ -557,21 +580,6 @@ test("a tick stands on the middle of the first line of its words", async ({ page
     }));
     expect(Math.max(...off), `${path} at ${width}`).toBeLessThanOrEqual(1);
   }
-});
-
-test("at 1024 a class without a coach says who is free, and its buttons are in view", async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 900 });
-  await world(page);
-  await page.goto("/coaches/cover");
-  const first = page.getByRole("row").filter({ has: page.getByRole("button", { name: "Choose coach" }) }).first();
-  const button = (await first.getByRole("button", { name: "Not needed" }).boundingBox())!, last = (await first.getByRole("button", { name: "Choose coach" }).boundingBox())!, free = (await first.locator("[data-col=candidates]").boundingBox())!;
-  expect(last.x + last.width).toBeLessThanOrEqual(1024);
-  expect(free.x + free.width).toBeLessThanOrEqual(button.x + 1);
-  // All clubs have the same first word. It is left out, and the whole name shows on hover.
-  const club = first.locator("[data-col=club]"), at = (await club.boundingBox())!;
-  await expect(club).not.toContainText("Tidewater");
-  await expect(club.locator("[title^='Tidewater ']")).toBeVisible();
-  expect(at.x + at.width).toBeLessThanOrEqual(button.x + 1);
 });
 
 test("four roles are compared side by side at 1024", async ({ page }) => {

@@ -4,7 +4,7 @@
  *   npm run pictures
  *
  * Build Harbor with `./dev` first and leave it running. This starts a demo beside it, takes the pictures from one copy of it,
- * and then those of the guide for moving, which come from its browser test. HARBOR_DEMO names a demo that runs already,
+ * and then those of the guides for setting up and for moving, which come from your own Harbor. HARBOR_DEMO names a demo that runs already,
  * HARBOR_BIN another program and HARBOR_URL another Harbor for the guide.
  */
 import { spawn } from "node:child_process";
@@ -32,7 +32,7 @@ if (!(await answers(demo))) {
 }
 const env = { DATABASE_URL, HARBOR_DEMO: demo, HARBOR_STATE: join(kept, "copy.json") };
 const wrong = [];
-for (const [what, command, args, cwd] of [["docs", "node", ["shots/docs.mjs"]], ["front page", "node", ["shots/home.mjs"]], ["guide", "npm", ["run", "guide"], join(root, "web")]]) {
+for (const [what, command, args, cwd] of [["docs", "node", ["shots/docs.mjs"]], ["front page", "node", ["shots/home.mjs"]], ["install and set up", "npm", ["run", "pictures:set-up"]], ["guide", "npm", ["run", "guide"], join(root, "web")]]) {
   if (await run(command, args, { ...env, HARBOR_BIN: program, HARBOR_URL: own }, cwd)) wrong.push(what);
 }
 server?.kill();

@@ -722,7 +722,7 @@ async fn who_will_be_charged_is_told_once_a_run_is_approved_and_not_charged_befo
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn money_paid_at_the_desk_gets_one_receipt(pool: PgPool) {
-    let p = place(pool).await;
+    let p = place(pool).await.signed_in().await;
     p.sends().await;
     let account = account(&p.app.pool, p.ada, p.club).await;
     owe(&p.app.pool, account, 5_000).await;

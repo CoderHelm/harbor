@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { ADDRESS } from "../../infra/lib/releases.mjs";
 import { SITE } from "../config.mjs";
 import { DRAWINGS } from "../drawings.mjs";
 import { inline } from "../lib/draw.mjs";
 import { PAGES } from "../lib/pages.mjs";
 
-const all = ["/", "/docs/", "/privacy/", "/nowhere/", ...PAGES.map((p) => p.path)];
+const all = ["/", "/install/", "/docs/", "/privacy/", "/nowhere/", ...PAGES.map((p) => p.path)];
 /** The pages of the API come from one mold and are many. Each is read once in each look, on a screen of another size, and must fit at every width. */
 const mold = new Set(PAGES.filter((p) => p.api).map((p) => p.path)), WIDTHS = [390, 1024, 1440, 1728, 2560];
 
@@ -16,6 +17,8 @@ for (const colorScheme of ["light", "dark"]) for (const [n, some] of parts.entri
   test.setTimeout(400_000);
   const context = await browser.newContext({ baseURL, colorScheme, reducedMotion: "reduce" }), page = await context.newPage();
   const wrong = [], asked = new Set();
+  // The one address outside this site that a page reads: the number of the newest release.
+  await page.route(`${ADDRESS}/latest.json`, (route) => route.fulfill({ json: { version: "v1.2.3" }, headers: { "access-control-allow-origin": "*" } }));
   page.on("request", (r) => asked.add(new URL(r.url()).origin));
   page.on("pageerror", (e) => wrong.push(e.message));
   page.on("console", (m) => m.type() === "error" && !m.location().url.includes("/nowhere/") && wrong.push(m.text()));
@@ -28,7 +31,7 @@ for (const colorScheme of ["light", "dark"]) for (const [n, some] of parts.entri
     for (const v of violations) wrong.push(`${path} at ${width}: ${v.id}, ${v.nodes.slice(0, 3).map((n) => `${n.target} ${n.any[0]?.message ?? ""}`).join(" | ")}`);
   }
   expect(wrong).toEqual([]);
-  expect([...asked]).toEqual([baseURL]);
+  expect([...asked].sort()).toEqual([baseURL, ...(some.includes("/install/") ? [ADDRESS] : [])].sort());
   await context.close();
 });
 

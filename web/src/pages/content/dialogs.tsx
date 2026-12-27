@@ -104,7 +104,7 @@ export function Publish({ item, onClose, onDone }: { item: Item; onClose: () => 
         {check.error ? <Failed error={check.error} again={() => check.refetch()} /> : later && !on ? null : !c ? <Loading rows={1} label="Checking" /> : (
           <Effect title={c.ready ? "What changes" : "Put right first"}>
             {c.found.length > 0 && <Found found={c.found} here={item.id} onClose={onClose} />}
-            {c.ready && <p>{away ? "Nobody can buy or see it" : "It counts"} from {later ? date(c.starts_on) : "now"}.{c.memberships > 0 && ` ${keeps(c.memberships)}`}</p>}
+            {c.ready && <p>{away ? "Nobody can buy or see it" : "It counts"} from {later || c.starts_on > now ? date(c.starts_on) : "now"}.{c.memberships > 0 && ` ${keeps(c.memberships)}`}</p>}
           </Effect>
         )}
         <Trouble error={go.error} />
