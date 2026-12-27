@@ -30,9 +30,16 @@ const CACHING_OPTIMIZED = "658327ea-f89d-4fab-a63d-7e88639e58f6";
 const ALL_VIEWER_EXCEPT_HOST = "b689b0a8-53d0-40ab-baf2-68738e2966ac";
 /** The zone every CloudFront address is in, for records that point at one. */
 const CLOUDFRONT_ZONE = "Z2FDTNDATAQYW2";
-/** Says where a visitor calls from and which address they opened. Setting them replaces whatever the visitor sent under these names. */
+/** What only this install's edge knows. Harbor answers no request without it, so nobody goes around the edge. */
+const EDGE_KEY = { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] };
+/**
+ * Says where a visitor calls from and which address they opened. Setting them replaces whatever the visitor sent
+ * under these names. The key says that this has run, so where it is missing Harbor believes no address: at a place
+ * that an update has not reached, and when an update is taken back.
+ */
 const SAY_ADDRESS = `function handler(event) {
   event.request.headers["x-harbor-address"] = { value: event.viewer.ip };
+  event.request.headers["x-harbor-edge-ran"] = { value: "\${EdgeKey}" };
   event.request.headers["x-harbor-host"] = { value: event.request.headers.host.value };
   return event.request;
 }`;
@@ -309,7 +316,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       ...database("harbor_app"),
       // Seconds a page waits for a connection. A database that sleeps needs longer to wake.
       HARBOR_PATIENCE: when("Sleeps", "25", "4"),
-      HARBOR_EDGE_KEY: { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] },
+      HARBOR_EDGE_KEY: EDGE_KEY,
       HARBOR_SIGN_UP: when("HoldsMany", ref("SignUp")), HARBOR_TERMS: when("HoldsMany", ref("Terms")),
       HARBOR_MAY_CALL: sub(`https://${bucketName("files")}.s3.\${AWS::Region}.amazonaws.com`),
       HARBOR_URL: withAddress("https://${Address}"),
@@ -321,7 +328,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
     // 60 of them take 1,080 of the 1,669 that the database allows.
     // For one organization the helper sets it, because AWS refuses a limit in an account that has too little to spare.
     ReservedConcurrentExecutions: when("LimitsRequests", ref("RequestsAtOnce"), when("HoldsMany", 60)),
-    Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
+    Timeout: 29, MemorySize: 1024, networked: true,
+    // The edge first, so that a new program finds what the edge says and nobody shares a limit during an update.
+    DependsOn: ["Migration", "Edge"],
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends],
     statements: [connect("harbor_app"), canTellMissing],
     forOne: [allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "images", "documents"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/imports/images/*"), s3("files", "/documents/photos/*")]),
@@ -540,8 +549,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
     add(id.replace("Record", "TeamsRecord"), "AWS::Route53::RecordSet", { HostedZoneId: ref("HostedZone"), Name: sub("*.${Hostname}"), Type, AliasTarget: { DNSName: att("Edge", "DomainName"), HostedZoneId: CLOUDFRONT_ZONE } }, manyOnly);
   }
   add("SayAddress", "AWS::CloudFront::Function", {
-    Name: sub(`${NAME}-address`), AutoPublish: true, FunctionCode: SAY_ADDRESS, FunctionConfig: { Comment: "Says where a visitor calls from and which address they opened", Runtime: "cloudfront-js-2.0" },
-  }, makesDatabases);
+    Name: sub(`${NAME}-address`), AutoPublish: true, FunctionCode: { "Fn::Sub": [SAY_ADDRESS, { EdgeKey: EDGE_KEY }] }, FunctionConfig: { Comment: "Says where a visitor calls from and which address they opened", Runtime: "cloudfront-js-2.0" },
+  });
   // The same file for every team, and still kept apart for each address, so that nothing kept for one is ever given to another.
   add("CacheForEach", "AWS::CloudFront::CachePolicy", { CachePolicyConfig: {
     Name: sub(`${NAME}-for-each-address`), MinTTL: 0, DefaultTTL: DAY, MaxTTL: 365 * DAY,
@@ -550,8 +559,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
       CookiesConfig: { CookieBehavior: "none" }, QueryStringsConfig: { QueryStringBehavior: "none" },
     },
   } }, manyOnly);
-  const says = when("MakesDatabases", [{ EventType: "viewer-request", FunctionARN: att("SayAddress", "FunctionMetadata.FunctionARN") }]);
-  const behavior = (cache, rest = {}) => ({ TargetOriginId: "harbor", ViewerProtocolPolicy: "redirect-to-https", Compress: true, CachePolicyId: cache, OriginRequestPolicyId: ALL_VIEWER_EXCEPT_HOST, ...rest });
+  const behavior = (cache, rest = {}) => ({ TargetOriginId: "harbor", ViewerProtocolPolicy: "redirect-to-https", Compress: true, CachePolicyId: cache, OriginRequestPolicyId: ALL_VIEWER_EXCEPT_HOST,
+    FunctionAssociations: [{ EventType: "viewer-request", FunctionARN: att("SayAddress", "FunctionMetadata.FunctionARN") }], ...rest });
   add("Edge", "AWS::CloudFront::Distribution", {
     Tags: tags,
     DistributionConfig: {
@@ -562,11 +571,10 @@ export function template({ version, files, source, helper, updater, mailer }) {
       Origins: [{
         Id: "harbor", DomainName: sub("${Gateway}.execute-api.${AWS::Region}.${AWS::URLSuffix}"),
         CustomOriginConfig: { OriginProtocolPolicy: "https-only", OriginSSLProtocols: ["TLSv1.2"], OriginReadTimeout: 30 },
-        // Harbor answers only requests that carry this, so nobody goes around the edge.
-        OriginCustomHeaders: [{ HeaderName: "x-harbor-edge", HeaderValue: { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] } }],
+        OriginCustomHeaders: [{ HeaderName: "x-harbor-edge", HeaderValue: EDGE_KEY }],
       }],
-      DefaultCacheBehavior: behavior(CACHING_DISABLED, { AllowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "POST", "DELETE"], FunctionAssociations: says }),
-      CacheBehaviors: [behavior(when("HoldsMany", ref("CacheForEach"), CACHING_OPTIMIZED), { PathPattern: "/assets/*", AllowedMethods: ["GET", "HEAD"], FunctionAssociations: when("HoldsMany", says) })],
+      DefaultCacheBehavior: behavior(CACHING_DISABLED, { AllowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "POST", "DELETE"] }),
+      CacheBehaviors: [behavior(when("HoldsMany", ref("CacheForEach"), CACHING_OPTIMIZED), { PathPattern: "/assets/*", AllowedMethods: ["GET", "HEAD"] })],
     },
   });
 
