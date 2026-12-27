@@ -16,7 +16,7 @@ const open: Record<string, string> = {
 };
 
 /** The whole menu of the front desk. */
-const desk = ["/desk", "/entries", "/sales", "/stock", "/schedule", "/members", "/documents"];
+const desk = ["/desk", "/entries", "/sales", "/stock", "/schedule", "/members", "/emails-to-confirm", "/documents"];
 /** Roles that see no money of a whole club. */
 const without = ["Front desk", "Member services", "Schedule manager", "Coach"];
 

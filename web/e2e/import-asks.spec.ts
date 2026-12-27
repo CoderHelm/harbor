@@ -1,8 +1,8 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
+import { problems } from "./readable";
 import { base, test } from "./sign-in";
 
-const accessible = async (page: Page, name: string) => expect.soft((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${name}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+const accessible = async (page: Page, name: string) => expect.soft((await problems(page)).map((v) => `${name}: ${v}`)).toEqual([]);
 
 async function look(page: Page, name: string) {
   for (const colorScheme of ["light", "dark"] as const) {

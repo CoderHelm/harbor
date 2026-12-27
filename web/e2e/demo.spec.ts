@@ -281,7 +281,7 @@ test("a visitor can take every role, and each opens on its own first page", asyn
       const menu = page.getByRole("navigation", { name: "Menu" });
       // Checking in fills the screen, so the menu is looked at from the page next to it.
       await page.goto("/entries");
-      await expect(menu.getByRole("link")).toHaveText(["Front desk", "Check-ins", "Sales", "Stock", "Calendar", "Members", "Signatures"]);
+      await expect(menu.getByRole("link")).toHaveText(["Front desk", "Check-ins", "Sales", "Stock", "Calendar", "Members", "Emails and rights", "Signatures"]);
       await expect(page.getByRole("link", { name: /^Approvals/ })).toHaveCount(0);
       for (const to of ["/billing", "/owed", "/invoices", "/payments", "/matching", "/companies", "/coming", "/plans", "/changes", "/images", "/settings/tax-codes", "/billing-setup", "/moving-payments", "/activity"]) {
         await page.goto(to);
