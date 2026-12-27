@@ -88,6 +88,8 @@ export type Place = {
   alone?: boolean;
   /** Reached by a link, and in no menu. */
   linked?: boolean;
+  /** The page of the menu it belongs to, which is marked while this one is open. */
+  under?: string;
   /** Other words people look for it with. */
   also?: string;
 };
@@ -116,7 +118,7 @@ export const places: Place[] = [
   { area: "Members", name: "Messages", to: "/messages", page: Messages, needs: ["messages.send"], inner: { "*": Messages }, also: "email text quiet hours" },
   { area: "Members", name: "Kept to read", to: "/kept", page: Kept, needs: ["content.read"], inner: { ":kind": Kept, ":kind/:id/*": Entry }, linked: true },
   { area: "Billing", name: "Billing runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage, "pretend-pay/:id": PretendToPay }, below: { "share/:id": oneMember, "stored/:id": oneMember, "pretend/:id": oneMember, "pretend-pay/:id": oneMember }, also: "bill month charge" },
-  { area: "Billing", name: "Months not billed", to: "/unbilled", page: Unbilled, needs: ["billing.read"], linked: true, also: "missed left out unbilled" },
+  { area: "Billing", name: "Months not billed", to: "/unbilled", page: Unbilled, needs: ["billing.read"], linked: true, under: "/billing", also: "missed left out unbilled" },
   { area: "Billing", name: "Unpaid", to: "/owed", page: Unpaid, needs: ["billing.read"], also: "debt late failed payments declined" },
   { area: "Billing", name: "Invoices", to: "/invoices", page: Invoices, needs: ["billing.read"], inner: { ":id": InvoicePage }, below: { ":id": oneMember }, also: "bills credit notes" },
   { area: "Billing", name: "Payments", to: "/payments", page: Payments, needs: ["billing.read"], also: "charges refunds money" },

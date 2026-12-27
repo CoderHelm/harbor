@@ -3502,17 +3502,22 @@ pub(crate) async fn as_seen(tx: &mut PgConnection, payer: &Payer, m: &Meant) -> 
     Ok(())
 }
 
-/// What a bill still has open. Refuses one that has been paid.
+/// What a bill still has open. Refuses one that has nothing open, and says how that came.
 async fn still_open(tx: &mut PgConnection, payer: &Payer, bill: Uuid) -> Result<i64> {
-    let open: Option<i64> = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1 AND account_id = $2")
+    let found: Option<(i64, bool, bool)> = sqlx::query_as(
+        "SELECT s.open_minor, i.written_off_minor > 0, EXISTS (SELECT 1 FROM billing.settlement t WHERE t.invoice_id = i.id AND t.kind IN ('payment', 'balance', 'gift_card'))
+         FROM billing.invoice_standing s JOIN billing.invoice i ON i.id = s.id WHERE s.id = $1 AND s.account_id = $2",
+    )
         .bind(bill)
         .bind(payer.id)
         .fetch_optional(tx)
         .await?;
-    match open {
+    match found {
         None => Err(Error::invalid("invoice_id", "This invoice belongs to somebody else.")),
-        Some(open) if open <= 0 => Err(Error::conflict("This bill has been paid already. Nothing was taken.")),
-        Some(open) => Ok(open),
+        Some((open, ..)) if open > 0 => Ok(open),
+        Some((_, true, _)) => Err(Error::conflict("Nothing was taken. This bill was written off, so nothing is open on it. Take the money for their account.")),
+        Some((_, _, true)) => Err(Error::conflict("This bill has been paid already. Nothing was taken.")),
+        Some(_) => Err(Error::conflict("Nothing was taken. All of this bill was taken off, so nothing is open on it.")),
     }
 }
 

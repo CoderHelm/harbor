@@ -519,6 +519,11 @@ async fn compare(app: &App, club: Uuid) -> Result<()> {
     if mended > 0 {
         tracing::error!(alarm = "who_owes", %club, mended, "the list of who owes was not what the ledger says, and is put right");
     }
+    let bills: Vec<(Uuid, i64, i64, Vec<String>)> =
+        sqlx::query_as("SELECT bill, kept, open, differs FROM billing.mend_open($1)").bind(club).fetch_all(&app.pool).await?;
+    for (invoice, kept, open, differs) in bills {
+        tracing::error!(alarm = "who_owes", %club, %invoice, kept, open, differs = %differs.join(", "), "the lists kept something else about this invoice than it says, and it is put right");
+    }
     Ok(())
 }
 
