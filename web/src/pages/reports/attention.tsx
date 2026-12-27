@@ -32,12 +32,12 @@ export function Attention({ club }: { club: string }) {
     <section className="attention" aria-label="Needs attention">
       <h2>Needs attention</h2>
       <ul aria-label="Needs attention" aria-busy={loading}>
-        {loading ? [18, 22, 16].map((n) => <li key={n}><Bone width={`${n}ch`} /></li>)
+        {loading ? [29, 20, 30].map((n) => <li key={n}><Bone width={`${n}ch`} /></li>)
           : waits.slice(0, all ? undefined : FIRST).map((w) => <li key={w.key}>{w.to ? <Link to={w.to}>{line(w)}</Link> : line(w)}{w.since && <small>oldest {ago(w.since)}</small>}</li>)}
         {!loading && !waits.length && !failed && <li className="quiet">Nothing right now</li>}
         {!loading && Boolean(failed) && <li><span className="problem">{waits.length ? "Some of it did not load." : "This did not load."}</span> <button type="button" className="link" onClick={() => { void reviews.refetch(); void people.refetch(); }}>Try again</button></li>}
       </ul>
-      {loading && <span className="link" aria-hidden="true">{"\u00a0"}</span>}
+      {loading && <span className="link" aria-hidden="true" style={{ visibility: "hidden" }}>Show all 5</span>}
       {!loading && waits.length > FIRST && <button type="button" className="link" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show less" : `Show all ${waits.length}`}</button>}
     </section>
   );
