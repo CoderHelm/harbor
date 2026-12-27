@@ -150,6 +150,10 @@ async fn say_late(tx: &mut PgConnection, club: Uuid) -> Result<Option<Say>> {
     if not_yet(tx, club).await?.is_some() {
         return Ok(None);
     }
+    // Why Harbor paused it was just said. This is the reminder for whoever has not let it go on a day later.
+    if plan.paused_why.is_some() && plan.paused_at > Some(Utc::now() - Duration::days(1)) {
+        return Ok(None);
+    }
     let zone = zone(tx, club).await?;
     let new = late(tx, club, &plan, zone).await?.into_iter().find(|l| plan.said_late.is_none_or(|said| l.month > said));
     let Some(LateMonth { month, .. }) = new else { return Ok(None) };

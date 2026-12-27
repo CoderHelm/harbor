@@ -26,11 +26,12 @@ pub async fn look(app: &App) {
 pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
     let here = memberships::run_here(&mut *app.pool.acquire().await?).await?;
     let mut asked = vec![
-        // One that waits for an answer of the payment provider may take days, so only what Harbor has to do itself counts.
+        // One that waits for an answer of the payment provider may take days, so only what Harbor has to do itself counts, and only from
+        // the time on at which Harbor was there to see it.
         (
             "billing_stopped",
             "SELECT count(*) FROM billing.run r WHERE (r.by_itself AND r.told_at IS NOT NULL AND r.state IN ('ready', 'paused'))
-               OR r.updated_at < now() - interval '2 hours' AND (r.state = 'previewing' OR (r.state = 'running'
+               OR r.updated_at < now() - interval '2 hours' AND NOT EXISTS (SELECT 1 FROM billing.run_work WHERE run_id = r.id AND still_since > now() - interval '105 minutes') AND (r.state = 'previewing' OR (r.state = 'running'
                AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state IN ('new', 'invoiced'))
                AND NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND updated_at > now() - interval '2 hours')))"
                 .to_owned(),
@@ -40,7 +41,7 @@ pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
             "billing_waits",
             "SELECT count(*) FROM billing.run r WHERE r.state = 'running' AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state IN ('new', 'invoiced'))
                AND greatest(r.updated_at, (SELECT max(updated_at) FROM billing.run_item WHERE run_id = r.id)) BETWEEN now() - interval '2 hours' AND now() - interval '1 hour'
-               AND NOT EXISTS (SELECT 1 FROM billing.run_work WHERE run_id = r.id AND next_at > now() - interval '10 minutes')"
+               AND NOT EXISTS (SELECT 1 FROM billing.run_work WHERE run_id = r.id AND (next_at > now() - interval '10 minutes' OR still_since > now() - interval '45 minutes'))"
                 .to_owned(),
         ),
         // Nobody at these clubs is charged until a person says that the provider accepts them again.

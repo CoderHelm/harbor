@@ -1074,9 +1074,25 @@ pub async fn close_for(app: &App, payment: Uuid) -> Result<()> {
     if let Some(run) = run { close(app, run).await } else { Ok(()) }
 }
 
+/// Writes down in which runs nothing happens, so that the hours in which Harbor was off do not count as standing still. Whoever holds
+/// a run is at it.
+pub async fn see_still(app: &App) -> Result<()> {
+    let sql = "INSERT INTO billing.run_work AS w (run_id, tries, waiting, still_since)
+         SELECT r.id, 0, 0, now() FROM billing.run r LEFT JOIN billing.run_work k ON k.run_id = r.id
+           CROSS JOIN LATERAL (SELECT greatest(r.updated_at, max(i.updated_at)) AS at FROM billing.run_item i WHERE i.run_id = r.id) moved
+         WHERE r.state IN ('previewing', 'running') AND moved.at < now() - interval '10 minutes' AND (k.still_since IS NULL OR k.still_since < moved.at)
+         ORDER BY r.id FOR KEY SHARE OF r SKIP LOCKED
+       ON CONFLICT (run_id) DO UPDATE SET still_since = excluded.still_since";
+    sqlx::query(sql).execute(&app.pool).await?;
+    Ok(())
+}
+
 /// Goes on with runs nobody is at, because the program stopped or something went wrong. A run that only
 /// waits for a payment is left alone until it is time to ask about it.
 pub async fn carry_on(app: &App) -> Result<()> {
+    if let Err(e) = see_still(app).await {
+        tracing::error!(error = %e, "could not write down in which billing runs nothing happens");
+    }
     // Whoever works a month out holds the run until it is done.
     let previews: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM billing.run WHERE state = 'previewing' FOR UPDATE SKIP LOCKED").fetch_all(&app.pool).await?;
     for id in previews {

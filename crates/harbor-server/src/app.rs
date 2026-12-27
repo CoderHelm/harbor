@@ -327,8 +327,9 @@ impl App {
             }),
             Box::pin(developer::tidy(&self.pool)),
             Box::pin(async {
+                let seen = billing::runs::see_still(self).await;
                 watch::look(self).await;
-                Ok(())
+                seen
             }),
             Box::pin(setup::keep(self)),
         ];
