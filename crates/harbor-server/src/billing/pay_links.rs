@@ -265,7 +265,7 @@ async fn next(tx: &mut PgConnection, open: &Open) -> Result<Option<Ask>> {
 
 /// Asks about the page a payer has open, if any. With `close` it is closed first. The browser of
 /// whoever comes back from a page is not believed, so this is all that happens then too.
-async fn look(app: &App, account: Uuid, close: bool, pause: TimeDelta) -> Result<()> {
+async fn look(app: &App, account: Uuid, close: bool, pause: TimeDelta) -> Result<Option<Uuid>> {
     let mut tx = app.pool.begin().await?;
     not_long(&mut tx).await?;
     hold(&mut tx, account).await?;
@@ -280,8 +280,12 @@ async fn look(app: &App, account: Uuid, close: bool, pause: TimeDelta) -> Result
     }
     tx.commit().await?;
     match ask {
-        Some(ask) => send(app, ask).await,
-        None => Ok(()),
+        Some(ask) => {
+            let asked = ask.id;
+            send(app, ask).await?;
+            Ok(Some(asked))
+        }
+        None => Ok(None),
     }
 }
 
@@ -292,16 +296,58 @@ pub(super) async fn asks_for(db: &mut PgConnection, account: Uuid) -> Result<Opt
 
 /// The payer is back from the page. Whoever has the link can say so, so it asks only now and then.
 pub(crate) async fn back(app: &App, account: Uuid) -> Result<()> {
-    look(app, account, false, TimeDelta::seconds(5)).await
+    look(app, account, false, TimeDelta::seconds(5)).await.map(|_| ())
 }
 
 pub(super) async fn asked_by_staff(app: &App, account: Uuid) -> Result<()> {
-    look(app, account, false, TimeDelta::zero()).await
+    look(app, account, false, TimeDelta::zero()).await.map(|_| ())
 }
 
 /// Closes the page a payer has open, before staff take their money another way.
 pub(super) async fn close(app: &App, account: Uuid) -> Result<()> {
-    look(app, account, true, TimeDelta::zero()).await
+    look(app, account, true, TimeDelta::zero()).await.map(|_| ())
+}
+
+/// How long whoever takes other money waits for the provider to close a page.
+const CLOSES_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Closes the page a payer has open and waits for the answer, as long as a request may. Says whether they have paid there.
+pub(super) async fn close_and_hear(app: &App, account: Uuid) -> Result<bool> {
+    let page = open(&mut *app.pool.acquire().await?, account).await?.filter(Open::is_page);
+    let Some(page) = page else { return Ok(false) };
+    let latest = tokio::time::Instant::now() + CLOSES_WITHIN;
+    let latest = crate::asking::until().map_or(latest, |until| until.min(latest));
+    let asked = look(app, account, true, TimeDelta::zero()).await?;
+    loop {
+        let (paid, answered): (bool, bool) = sqlx::query_as(
+            "SELECT p.state = 'paid' OR l.page_state IS NOT DISTINCT FROM 'done', NOT EXISTS (SELECT 1 FROM billing.provider_ask WHERE id = $2 AND answered_at IS NULL)
+             FROM billing.payment p JOIN billing.method_link l ON l.payment_id = p.id WHERE p.id = $1",
+        )
+        .bind(page.id)
+        .bind(asked)
+        .fetch_one(&app.pool)
+        .await?;
+        if paid || answered || tokio::time::Instant::now() >= latest {
+            return Ok(paid);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+}
+
+/// A page a payment can still come from.
+pub(super) struct NotOver {
+    pub id: Uuid,
+    pub amount_minor: i64,
+    /// Nobody begins there any more, and what was begun before may still arrive.
+    pub closed: bool,
+    /// They have paid there.
+    pub done: bool,
+}
+
+/// The page of a payer until it is certain how it ended.
+pub(super) async fn not_over(db: &mut PgConnection, account: Uuid) -> Result<Option<NotOver>> {
+    let page = open(db, account).await?.filter(Open::is_page);
+    Ok(page.map(|o| NotOver { id: o.id, amount_minor: o.amount_minor, closed: o.gone_at.is_some(), done: o.page_state.as_deref() == Some("done") }))
 }
 
 /// Closes every page the payers of a club have open, and opens none for two hours. For handing the
@@ -417,7 +463,7 @@ pub(super) async fn heard(tx: &mut PgConnection, payment: Uuid, said: &Said) -> 
                 .await?;
             Ok(())
         }
-        Said::PageNow(PageNow::Closed) => {
+        Said::PageNow(PageNow::Closed | PageNow::Ended) => {
             let gone_at: Option<DateTime<Utc>> = sqlx::query_scalar(
                 "UPDATE billing.method_link SET gone_at = coalesce(gone_at, now()), closing_at = coalesce(closing_at, now()) WHERE payment_id = $1 AND page_state IS DISTINCT FROM 'done' RETURNING gone_at",
             )
@@ -448,12 +494,8 @@ async fn over(tx: &mut PgConnection, payment: Uuid, why: &str) -> Result<()> {
 /// A second payment on one page. It counts, so that the money can be given back.
 pub(super) async fn paid_again(tx: &mut PgConnection, payer: &Payer, pay: &Pay, provider_ref: &str, amount_minor: i64, currency: &str) -> Result<()> {
     if currency != pay.currency || amount_minor <= 0 {
-        sqlx::query("UPDATE billing.payment SET look = $2, version = version + 1 WHERE id = $1")
-            .bind(pay.id)
-            .bind(format!("The provider took something else on the same page, as {provider_ref}. Look at the provider, and give it back there."))
-            .execute(tx)
-            .await?;
-        return Ok(());
+        let what = format!("The provider took something else on the same page, as {provider_ref}. Look at the provider, and give it back there.");
+        return payments::note(tx, pay.id, Some(&what)).await;
     }
     let id = Uuid::now_v7();
     let new = sqlx::query(
@@ -465,7 +507,7 @@ pub(super) async fn paid_again(tx: &mut PgConnection, payer: &Payer, pay: &Pay, 
     .bind(pay.id)
     .bind(amount_minor)
     .bind(provider_ref)
-    .bind("They paid twice on the same page. What is not owed is their credit. Give one of the two back.")
+    .bind(payments::TWICE_ON_PAGE)
     .execute(&mut *tx)
     .await?;
     if new.rows_affected() == 0 {

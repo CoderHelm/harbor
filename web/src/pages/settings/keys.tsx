@@ -10,8 +10,8 @@ import { ClubPicker, Copy, RightsPicker, useClubs, when } from "./parts";
 import { clubNames, rightOfKey, sensitive } from "./rights";
 
 type Key = Schemas["ApiKey"];
-/** Only a person decides who comes in and what goes against the rules, so a key is not offered these. */
-const never = ["staff.manage", "settings.manage", "memberships.except"];
+/** Only a person decides who comes in, what goes against the rules and when they are away, so a key is not offered these. */
+const never = ["staff.manage", "settings.manage", "memberships.except", "schedule.away"];
 const gone = (k: Key) => Boolean(k.revoked_at) || Boolean(k.expires_at && new Date(k.expires_at) < new Date());
 
 export function Keys() {
