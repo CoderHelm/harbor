@@ -8846,7 +8846,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A page of the people who owe, with why. What a company owes is not in it. */
+        /** A page of the people and companies who owe, with why. */
         get: operations["pageUnpaid"];
         put?: never;
         post?: never;
@@ -9490,15 +9490,19 @@ export interface components {
             size_bytes: number;
         };
         Attention: {
-            /** @description The `standing` that finds these people. */
+            /** @description What they are called. `/v1/people` knows it as a `standing`. */
             code: string;
             /**
              * Format: int64
-             * @description How many people it finds.
+             * @description How many the list finds.
              */
             count: number;
-            /** @description The `where` that finds them in `/v1/people/page`. */
+            /** @description One `where` for `/v1/people/page`, as a page of an earlier version reads it. Read `list` and `filters` instead. */
             filter: string;
+            /** @description Each `where` that finds them in that list. Without one, it is the whole list. */
+            filters: string[];
+            /** @description The list that shows them: `people` for `/v1/people/page`, `unpaid` for `/v1/unpaid/page`. */
+            list: string;
         };
         AuditEntry: {
             action: string;
@@ -10517,7 +10521,7 @@ export interface components {
             name: string;
             /**
              * Format: int64
-             * @description Its members who have chosen no way to pay, and need one.
+             * @description Members at home there who have chosen no way to pay, and need one.
              */
             no_way_to_pay?: number | null;
             /**
@@ -10527,7 +10531,7 @@ export interface components {
             overdue_minor?: number | null;
             /**
              * Format: int64
-             * @description People who owe the club something.
+             * @description People and companies who owe the club something.
              */
             owing?: number | null;
             /** @description `planned`, `open` or `closed`. */
@@ -20854,6 +20858,8 @@ export interface components {
             card?: string | null;
             /** Format: int64 */
             invoices: number;
+            /** @description `person`, or `company`. A company has its name, the first of the clubs it owes, the email of its contact and what is said about the debt. Its `status` is `none`. */
+            kind: string;
             /**
              * Format: int64
              * @description How long the oldest part has been due. 0 when nothing is due yet.
