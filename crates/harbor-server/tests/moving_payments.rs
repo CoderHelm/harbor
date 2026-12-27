@@ -215,6 +215,7 @@ async fn harbor_never_bills_a_day_before_it_took_over(pool: PgPool) {
     let change = async |n: usize, sql: &'static str, day: chrono::NaiveDate| {
         sqlx::query(sql).bind(w.accounts[n]).bind(day).execute(&w.pool).await.unwrap();
     };
+    w.let_days_go_back().await;
     // Paid ahead over there, a year nobody said was paid, and somebody nobody billed since last month.
     change(1, "UPDATE memberships.membership SET billed_through = $2 WHERE account_id = $1", last).await;
     sqlx::query("INSERT INTO catalog.plan (id, name, billing_cadence) VALUES ('20000000-0000-7000-8000-0000000000aa', 'Yearly', 'yearly')")

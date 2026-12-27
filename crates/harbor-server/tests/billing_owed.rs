@@ -142,6 +142,7 @@ async fn a_year_that_began_long_ago_with_nothing_recorded_is_named(pool: PgPool)
     let w = world(app(pool), &["good", "good"]).await;
     sqlx::query("INSERT INTO catalog.plan (id, name, billing_cadence) VALUES ($1, 'Yearly', 'yearly')").bind(w.club).execute(&w.pool).await.unwrap();
     // It began five months ago, and nobody knows whether the old system took the money.
+    w.let_days_go_back().await;
     sqlx::query("UPDATE memberships.membership SET plan_id = $2, billed_through = NULL WHERE account_id = $1")
         .bind(w.accounts[0])
         .bind(w.club)

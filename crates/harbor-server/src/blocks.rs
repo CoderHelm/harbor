@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 const SCOPE: &[(&str, &str)] = &[("enter", "coming in"), ("book", "booking"), ("buy", "buying"), ("sign_in", "signing in")];
@@ -61,7 +61,9 @@ pub struct NewBlock {
 /// Stop a person from coming in, booking, buying or signing in.
 #[utoipa::path(post, path = "/v1/people/{id}/blocks", operation_id = "blockPerson", tag = "People", params(("id" = Uuid, Path)), request_body = NewBlock,
     responses((status = 201, body = Block), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewBlock>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewBlock>) -> Result<Answer> {
+    caller.need_any(&["people.write"])?;
+    let Json(body) = body?;
     match body.club_id {
         Some(club) => caller.need_at("people.write", club)?,
         None => caller.need("people.write")?,

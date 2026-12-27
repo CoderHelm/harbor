@@ -22,7 +22,7 @@ use crate::auth::Caller;
 use crate::catalog;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, FromRow, ToSchema)]
 #[schema(as = ContentReleaseRow)]
@@ -210,8 +210,9 @@ fn name(text: &str) -> Result<&str> {
 /// Put a release together.
 #[utoipa::path(post, path = "/v1/content/releases", operation_id = "addRelease", tag = "Content", request_body = NewRelease,
     responses((status = 201, body = Release), (status = 422, body = Problem)))]
-pub async fn add_release(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewRelease>) -> Result<Answer> {
+pub async fn add_release(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewRelease>) -> Result<Answer> {
     caller.need_any(&["content.write"])?;
+    let Json(body) = body?;
     let title = name(&body.name)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/content/releases").await? {
         Begin::New(change) => change,
@@ -293,14 +294,9 @@ pub struct ReleaseChange {
 /// Change a release that has not gone out. Needs `If-Match`.
 #[utoipa::path(patch, path = "/v1/content/releases/{id}", operation_id = "changeRelease", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = ReleaseChange,
     responses((status = 200, body = Release), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change_release(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<ReleaseChange>,
-) -> Result<Answer> {
+pub async fn change_release(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ReleaseChange>) -> Result<Answer> {
     caller.need_any(&["content.write"])?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/content/releases/{id} {expected}")).await? {
         Begin::New(change) => change,

@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{self, Answer, Begin, audit, event, expected_version};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// What an app may ask a member for, and how that reads on the sign-in page.
 pub const SCOPES: &[(&str, &str)] = &[
@@ -161,10 +161,11 @@ async fn checked(db: &mut PgConnection, body: AppFields) -> Result<AppFields> {
 /// Let a website or app in. The answer has its publishable key.
 #[utoipa::path(post, path = "/v1/apps", operation_id = "addApp", tag = "Developers", request_body = AppFields,
     responses((status = 201, body = RegisteredApp), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<AppFields>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<AppFields>) -> Result<Answer> {
     caller.need("settings.manage")?;
     caller.person()?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/apps").await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
@@ -193,10 +194,11 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
 /// Change an app. Send every field. Taking something away from what it may ask for also takes it from members signed in now.
 #[utoipa::path(put, path = "/v1/apps/{id}", operation_id = "changeApp", tag = "Developers", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AppFields,
     responses((status = 200, body = RegisteredApp), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AppFields>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AppFields>) -> Result<Answer> {
     caller.need("settings.manage")?;
     caller.person()?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PUT /v1/apps/{id} {expected}")).await? {
         Begin::New(change) => change,
