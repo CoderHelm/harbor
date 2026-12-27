@@ -139,7 +139,7 @@ test("a plan is written, approved by somebody else and gets a price", async () =
   await opens("Plans and prices", "written and not published yet");
 
   await ben.goto("/changes");
-  await ben.getByRole("link", { name: /^Review / }).first().click();
+  await ben.locator(".row", { hasText: "One Club" }).locator(".lead a").click();
   await ben.getByRole("button", { name: "Approve" }).click();
   await expect(ben.getByRole("button", { name: "Publish" })).toBeVisible();
 
