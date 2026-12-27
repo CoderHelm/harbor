@@ -841,7 +841,7 @@ impl LeftIncrease {
     }
 
     async fn is_done(&self) {
-        self.until("the end", "SELECT count(*) FROM memberships.price_increase WHERE state = 'done'").await;
+        self.until("the end", "SELECT count(*) FROM memberships.price_increase WHERE state = 'done' AND NOT EXISTS (SELECT 1 FROM platform.job_try)").await;
     }
 
     /// Every member is raised once, to the same price, and one message each goes out.
