@@ -16,6 +16,8 @@ const field = () => page.getByRole("combobox", { name: "Scan a card or type a na
 const nameOf = (c: Card) => `${c.first_name} ${c.last_name}`;
 
 async function axe(where = page) {
+  // Rows are pale while newer ones are on their way.
+  await expect(where.locator(".table-body.old")).toHaveCount(0);
   const { violations } = await new AxeBuilder({ page: where }).analyze();
   expect(violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
 }

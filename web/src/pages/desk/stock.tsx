@@ -5,8 +5,8 @@ import { count, money } from "../../format";
 import { type Answer, find } from "../../lists";
 import { useScope } from "../../scope";
 import { useEverywhere, useMay } from "../../session";
-import { Button, Choose, type Col, Dialog, Effect, Facts, Failed, Field, type FilterField, ListPage, Loading, MoneyField, Panel, PickerField, Problem, Section, TextButton, Tick, toast, type View } from "../../ui";
-import { club, useColumns, useCurrency } from "../lists/shared";
+import { Button, Choose, type Col, Dialog, Effect, Failed, Field, type FilterField, ListPage, Loading, MoneyField, Panel, PickerField, Problem, Section, Tick, toast, type View } from "../../ui";
+import { club, Facts, useColumns, useCurrency } from "../lists/shared";
 import { Sure, useChange, useWhen } from "./common";
 import { Rates, ratesOf, wantedRates } from "./rates";
 
@@ -64,8 +64,8 @@ function ItemPanel({ item: i, club, clubs, onClose }: { item: Item; club: Club; 
   const moves = useQuery({ queryKey: ["stock", "movements", i.id, club.id, i.on_hand], queryFn: () => ask(api.GET("/v1/stock/{id}/movements", { params: { path: { id: i.id }, query: { club_id: club.id } } })) });
   const retire = useChange((_: null, key) => ask(api.POST("/v1/stock/{id}/retire", { params: { path: { id: i.id } }, headers: key })), { fresh: ["stock", "list"], done: () => { toast(`${i.name} is no longer sold.`); onClose(); } });
   return (
-    <Panel title={i.name} about={i.counted ? `${i.on_hand} on hand` : "Not counted"} follows onClose={onClose} foot={<>{sets && <Button onClick={() => setOpen("edit")}>Edit</Button>}{i.counted && <Button kind="main" onClick={() => setOpen("count")}>Change the count</Button>}</>}>
-      <Facts rows={[["Price", money(i.price_minor, i.currency)], ["Members pay", i.rates.length > 0 && <>{i.rates.map((r) => <span key={r.plan_id ?? "every"} className="full">{money(r.price_minor, i.currency)}{r.plan && ` with ${r.plan}`}</span>)}</>], ["Tax", i.tax_rate ? `${i.tax_rate / 100}%` : "None"], ["Barcodes", i.barcodes.join(", ") || "None"], ["Low stock at", i.counted && (i.low_at ?? "Not set")]]} />
+    <Panel title={i.name} about={i.counted ? `${i.on_hand} on hand` : "Not counted"} follows onClose={onClose} foot={<>{i.counted && <Button kind="main" onClick={() => setOpen("count")}>Change the count</Button>}{sets && <Button onClick={() => setOpen("edit")}>Edit</Button>}{everywhere && <Button onClick={() => setOpen("retire")}>Stop selling it</Button>}</>}>
+      <Facts rows={[["Price", money(i.price_minor, i.currency)], ["Members pay", i.rates.length > 0 && <>{i.rates.map((r) => <span key={r.plan_id ?? "every"} className="own-line">{money(r.price_minor, i.currency)}{r.plan && ` with ${r.plan}`}</span>)}</>], ["Tax", i.tax_rate ? `${i.tax_rate / 100}%` : "None"], ["Barcodes", i.barcodes.join(", ") || "None"], ["Low stock at", i.counted && (i.low_at ?? "Not set")]]} />
       {i.counted && (
         <Section title="Stock history">
           {moves.error ? <Failed error={moves.error} again={() => moves.refetch()} /> : !moves.data ? <Loading rows={3} /> : !moves.data.length ? <p className="quiet">Nothing yet.</p> : (
@@ -73,7 +73,6 @@ function ItemPanel({ item: i, club, clubs, onClose }: { item: Item; club: Club; 
           )}
         </Section>
       )}
-      {everywhere && <p className="full"><TextButton onClick={() => setOpen("retire")}>Stop selling it</TextButton></p>}
       {open === "edit" && <ItemDialog item={i} club={club} onClose={() => setOpen(undefined)} />}
       {open === "count" && <CountDialog item={i} club={club} clubs={clubs} onClose={() => setOpen(undefined)} />}
       {open === "retire" && <Sure title={`Stop selling ${i.name}?`} does="Stop selling" busy={retire.busy} onDo={() => retire.go(null)} onClose={() => setOpen(undefined)}><p>It is removed from every club's desk. Old receipts still show it, and its barcode can be used for another item.</p>{retire.error && <Failed error={retire.error} />}</Sure>}

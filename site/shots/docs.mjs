@@ -129,7 +129,7 @@ const SHOTS = {
   week: { at: `/schedule?view=week&day=${day(0)}`, wide: 1180, high: 700, phone: 700 },
   class: { at: opened, show: (p) => p.locator(".panel"), small: 860 },
   book: { at: opened, go: async (p) => { await button(p, "Book someone").click(); await pick(p, "Person", free[0]); }, show: box },
-  cover: { at: "/coaches/cover", wide: 1000, high: 420, phone: 480 },
+  cover: { at: "/coaches/cover", go: (p) => p.locator(".row .lead a").first().click(), wide: 1180, high: 620, phone: 640 },
   publish: { at: `/schedule?day=${day(0)}`, go: async (p) => { if (p.viewportSize().width < 800) await button(p, "Filters").click(); await button(p, /^Publish/).click(); }, show: box },
   weekly: { at: "/weekly", high: 560, phone: 600 },
   closures: { at: "/closures", high: 420, phone: 480 },
@@ -147,8 +147,8 @@ const SHOTS = {
   "my-day": { at: "/my-day", role: "Coach", menu: true, high: 420, phone: 420 },
 };
 
-/** Where the page itself begins, under the bars that every page has. */
-const below = (p) => p.evaluate(() => Math.round(document.querySelector("main").getBoundingClientRect().top + scrollY));
+/** Where the page itself begins, under the bars that every page has. On a phone the panel of a row is the page. */
+const below = (p) => p.evaluate(() => Math.round(((innerWidth < 821 && document.querySelector(".panel")) || document.querySelector("main")).getBoundingClientRect().top + scrollY));
 
 /** How far a list that scrolls by itself goes into its next row. */
 const half = (p) => p.evaluate(() => {
