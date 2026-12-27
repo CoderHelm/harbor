@@ -53277,6 +53277,13 @@
             "format": "int64",
             "description": "Memberships. Null for whoever does not see the members of the club."
           },
+          "billed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`harbor`, `some_members` where Harbor bills some of them and the other system the rest, `other_system` while a move is\nplanned, or `nobody_said`. With the last two, what is billed each month is null, and so is what is owed unless something is\nstill open in Harbor. Null, as the four after it, for whoever does not see the billing of the club."
+          },
           "country": {
             "type": "string"
           },
@@ -53327,7 +53334,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "People who owe the club something. Null, as the three after it, for whoever does not see its billing."
+            "description": "People who owe the club something."
           },
           "state": {
             "type": "string",
@@ -53424,7 +53431,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Empty for whoever does not see the billing of the club."
+            "description": "What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Only of the members Harbor bills, and null where it bills none, or for whoever does not see the billing of the club."
           },
           "name": {
             "type": "string"
