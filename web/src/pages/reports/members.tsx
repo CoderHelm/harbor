@@ -59,7 +59,7 @@ function Counts({ views }: { views: ReactNode }) {
   const layout = useLayout("reports/members", columns);
   const rows = r?.rows ?? [], span = r && `${date(r.from)} to ${date(r.to)}`;
   const list: List<Row> = {
-    row: (n) => rows[n], need: () => undefined, total: r && { count: rows.length, exact: true }, sums: undefined, adding: undefined, add: () => undefined, markAt: () => undefined, placeOf: () => Promise.resolve(0),
+    row: (n) => rows[n], need: () => undefined, total: r && { count: rows.length, exact: true }, sums: undefined, markAt: () => undefined, placeOf: () => Promise.resolve(0),
     answers: JSON.stringify(query), ready: r !== undefined, busy: old, error: undefined, again: () => void q.refetch(), loaded: () => rows,
   };
   return (

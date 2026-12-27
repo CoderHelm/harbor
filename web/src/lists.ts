@@ -159,7 +159,9 @@ export function useList<T extends { id: string }>(name: string, question: Questi
     loaded: () => list?.blocks.flatMap((b) => b.rows) ?? [],
   };
 }
-export type List<T extends { id: string }> = ReturnType<typeof useList<T>>;
+type Whole<T extends { id: string }> = ReturnType<typeof useList<T>>;
+/** What a table shows. Rows the page has already come with their sums or have none, so nothing is added up later. */
+export type List<T extends { id: string }> = Omit<Whole<T>, "adding" | "add"> & Partial<Pick<Whole<T>, "adding" | "add">>;
 
 /** One found by a picker. `number` and `detail` tell two with one name apart. */
 export type Found = { id: string; name: string; number?: string | null; detail?: string | null; /** Such as "Free". */ state?: string | null; /** Why it is no good choice. */ problem?: string | null; group?: string | null; /** It can be chosen, and the server wants to know why. */ asks_reason?: boolean; /** False when the server would refuse it. */ can?: boolean };

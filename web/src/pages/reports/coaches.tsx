@@ -54,7 +54,7 @@ export function CoachesReport() {
   const layout = useLayout("reports/coaches", columns);
   const rows = r?.rows ?? [], span = r && `${date(r.from)} to ${date(r.to)}`;
   const list: List<Row> = {
-    row: (n) => rows[n], need: () => undefined, total: r && { count: rows.length, exact: true }, sums: undefined, adding: undefined, add: () => undefined, markAt: () => undefined, placeOf: () => Promise.resolve(0),
+    row: (n) => rows[n], need: () => undefined, total: r && { count: rows.length, exact: true }, sums: undefined, markAt: () => undefined, placeOf: () => Promise.resolve(0),
     answers: JSON.stringify(query), ready: r !== undefined, busy: old, error: undefined, again: () => void q.refetch(), loaded: () => rows,
   };
   const views = scope.kind === "club" ? undefined : <nav className="view-line" aria-label="Views">{(["coach", "club"] as const).map((b) => <button type="button" key={b} aria-current={by === b ? "true" : undefined} onClick={() => { setTyped(""); put({ by: b === "club" ? b : undefined, sort: undefined, search: undefined, open: undefined }); }}>By {b}</button>)}</nav>;

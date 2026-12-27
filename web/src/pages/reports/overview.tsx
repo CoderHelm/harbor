@@ -247,7 +247,7 @@ function Clubs({ clubs, old, error, again, numbers, by, onBy, odd, open, onOpen,
     });
   }, [clubs, regionOf, typed, sort, by, isOdd]);
   const list: List<Club> = {
-    row: (n) => rows[n], need: () => undefined, total: clubs && { count: rows.length, exact: true }, sums: undefined, adding: undefined, add: () => undefined, markAt: () => undefined, placeOf: () => Promise.resolve(0),
+    row: (n) => rows[n], need: () => undefined, total: clubs && { count: rows.length, exact: true }, sums: undefined, markAt: () => undefined, placeOf: () => Promise.resolve(0),
     answers: `${typed} ${sort}`, ready: clubs !== undefined, busy: old, error: undefined, again, loaded: () => rows,
   };
   return (
