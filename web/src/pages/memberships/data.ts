@@ -32,8 +32,12 @@ export function useUndo() {
   };
 }
 
-/** What a change is called. Somebody who cancels is leaving. */
-export const nameOf = (e: { kind: string; title: string }) => ({ cancel: "Leaving", buy_out: "Leaving early" })[e.kind] ?? e.title;
+/** What a change is called, everywhere it is said that it happens. */
+export const changeNames: Record<string, string> = {
+  freeze: "Freeze", unfreeze: "End of freeze", free_days: "Free days", change_plan: "Plan change", price: "Price change", transfer_club: "Club move", cancel: "Leaving", buy_out: "Leaving early", extend: "New last day",
+  transfer_person: "New holder", change_payer: "New payer", add_person: "Person joins", remove_person: "Person leaves", add_addon: "Extra starts", end_addon: "Extra ends", start_share: "Company pays", end_share: "Company stops paying",
+};
+export const nameOf = (e: { kind: string; title: string }) => changeNames[e.kind] ?? e.title;
 
 /** What was typed last, once it has been still for a moment. */
 export function useSettled<T>(value: T, wait = 250): T {

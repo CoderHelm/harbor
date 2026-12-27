@@ -222,6 +222,8 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "decideWriteOff",
             "findInvoices",
             "pageInvoices",
+            "pagePayments",
+            "markPayments",
             "markInvoices",
             "findPayments",
             "readMatching",

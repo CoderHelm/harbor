@@ -149,6 +149,13 @@ async fn held_against_them(w: &World) -> i64 {
     .await
 }
 
+/// What the list of declined payments says of each, the newest first.
+async fn listed(w: &World) -> Vec<(String, String)> {
+    let page = w.get("/v1/payments/page?where=status:any:declined").await;
+    let says = |p: &Value, what: &str| p[what].as_str().unwrap_or_default().to_string();
+    page["rows"].as_array().unwrap().iter().map(|p| (says(p, "standing"), says(p, "in_short"))).collect()
+}
+
 /// So many days go by at the club, with the regular work of each.
 async fn nights(w: &World, days: usize) {
     // A program from before this has no such table, and is judged by what it does to the payers.
@@ -232,6 +239,8 @@ async fn a_card_the_bank_turns_down_after_the_key_works_is_a_debt_like_any_other
             .await
             .unwrap();
     assert_eq!(opened, [0], "it begins on the day the bank said no");
+    let said = |standing: &str, why: &str| (standing.to_string(), why.to_string());
+    assert_eq!(listed(&w).await, [said("declined", "Not enough money"), said("missed", "Provider refused the club")]);
     assert_eq!(w.owes(0).await, PRICE);
     w.sound().await;
 }
@@ -341,6 +350,8 @@ async fn several_odd_answers_alike_lie_with_the_club(pool: PgPool) {
     bill(&w, run).await;
     let first = books.lock().unwrap().asked.len();
     assert!(BEFORE_IT_PAUSES.contains(&first), "it stopped after a few: {first}");
+    let said = listed(&w).await;
+    assert!(!said.is_empty() && said.iter().all(|(_, why)| why == "Provider refused the club"), "{said:?}");
     nights(&w, 9).await;
     assert_eq!((run_is(&w, run).await.0.as_str(), held_against_them(&w).await), ("paused", 0));
     assert_eq!(
