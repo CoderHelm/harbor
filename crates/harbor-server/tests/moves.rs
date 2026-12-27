@@ -5018,6 +5018,64 @@ async fn a_switch_lost_three_times_waits_for_a_person_who_goes_on(pool: PgPool) 
     assert_eq!((&end["state"], &end["failure"], shown().await.len()), (&json!("back"), &Value::Null, 0), "{end}");
 }
 
+/// Changes the card of Fay as an import would.
+async fn card_of_fay(pool: &PgPool, change: &str) {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
+    let sql = format!("UPDATE billing.payment_method SET {change} WHERE token_ref = 'tok_fay'");
+    assert_eq!(sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&mut *tx).await.unwrap().rows_affected(), 1);
+    tx.commit().await.unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_switch_of_some_that_was_cut_off_asks_again_whether_all_can_pay(pool: PgPool) {
+    let loses = app(pool.clone());
+    let works = App { work: Work::Here, ..loses.clone() };
+    let boss = someone(&loses, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&loses, &clubs(&[])).await;
+    card_of_fay(&pool, "proof = 'matched'").await;
+    let (club, fay) = (id(&pool, "clubs", "N").await, id(&pool, "people", "fay").await);
+    let foods = company(&pool, "Tidewater Foods").await;
+    let path = format!("/v1/moves/{north}/turns");
+    let stops = async |says: &str| {
+        let body = json!({ "what": "people", "who": { "people": [fay] } });
+        settle_who_pays(&boss, &north).await;
+        let at = asks_for(&boss, path.clone(), Some(body)).await["id"].as_str().unwrap().to_string();
+        match says {
+            "Harbor cannot charge everyone yet: Fay Lund." => card_of_fay(&pool, "ended_at = now()").await,
+            _ => {
+                share_with(&boss, &pool, Some(foods)).await;
+                settle_who_pays(&boss, &north).await;
+            }
+        }
+        // Its job was lost, and hours later the regular work begins it again.
+        look_after_turns(&works, 300).await;
+        let end = comes_to(&boss, &north, &at, "stopped").await;
+        assert!(end["failure"].as_str().unwrap().starts_with(says), "{end}");
+        assert_eq!(billed_by(&pool, club, fay).await, "there");
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.person_here WHERE ended_at IS NULL").fetch_one(&pool).await.unwrap();
+        let off = boss.send("POST", &format!("{path}/{at}/off"), Some(json!({ "payers": 1 }))).await;
+        assert_eq!((left, off.status.as_u16()), (0, 409), "{}", off.body);
+    };
+    stops("Harbor cannot charge everyone yet: Fay Lund.").await;
+    card_of_fay(&pool, "ended_at = NULL").await;
+    stops("Tidewater Foods pays for these people too").await;
+    let said: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'move.switch_stopped' AND actor ->> 'kind' = 'system'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(said, 2);
+
+    // With nothing open it goes through, however late.
+    sqlx::query("DELETE FROM billing.split").execute(&pool).await.unwrap();
+    settle_who_pays(&boss, &north).await;
+    let at = asks_for(&boss, path.clone(), Some(json!({ "what": "people", "who": { "people": [fay] } }))).await["id"].as_str().unwrap().to_string();
+    look_after_turns(&works, 300).await;
+    comes_to(&boss, &north, &at, "switched").await;
+    assert_eq!(billed_by(&pool, club, fay).await, "nobody", "only a person lets Harbor charge");
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_late_notice_says_why(pool: PgPool) {
     let (app, _, boss) = loses_jobs(&pool).await;
