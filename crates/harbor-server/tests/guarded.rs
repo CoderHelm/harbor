@@ -435,9 +435,10 @@ async fn what_is_shown_once_is_not_kept_for_a_repeat(pool: PgPool) {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// Ada, and the other record Ada has. Both have an account.
+/// Ada, and the other record Ada has. Both have an account, and the club knows whose the email is.
 async fn twice(p: &Place) -> Uuid {
     let (db, other) = (&p.app.pool, person(&p.app.pool, p.club, "Ada", "1985-02-03").await);
+    sqlx::query("INSERT INTO people.email_decision (person_id, email, decided_by) VALUES ($1, 'ada@example.com', '{}')").bind(p.ada).execute(db).await.unwrap();
     member(db, other, &[other], p.club, p.plan, "active").await;
     member(db, p.ada, &[p.ada], p.club, p.plan, "active").await;
     other
