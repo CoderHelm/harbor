@@ -37,11 +37,11 @@ export function Documents() {
 }
 
 function Unsigned() {
-  const { id: club } = useClub();
+  const club = useOneClub().club?.id;
   const people = useQuery({ queryKey: ["unsigned", club], enabled: Boolean(club), queryFn: () => ask(api.GET("/v1/documents/unsigned", { params: { query: { club_id: club! } } })) });
   const [sent, setSent] = useState<Record<string, string>>({});
   const writes = useMay("documents.write");
-  const send = useChange((id: string, key) => ask(api.POST("/v1/people/{id}/sign-links", { params: { path: { id } }, headers: key, body: { at_desk: false, send: true, address: window.location.origin, club_id: club || undefined } })), { fresh: ["messages"], done: (link, id) => setSent((s) => ({ ...s, [id]: link.signer })) });
+  const send = useChange((id: string, key) => ask(api.POST("/v1/people/{id}/sign-links", { params: { path: { id } }, headers: key, body: { at_desk: false, send: true, address: window.location.origin, club_id: club } })), { fresh: ["messages"], done: (link, id) => setSent((s) => ({ ...s, [id]: link.signer })) });
   if (!club) return <ChooseClub>Unsigned papers are shown for one club at a time.</ChooseClub>;
   if (people.error) return <Failed error={people.error} again={() => people.refetch()} />;
   if (!people.data) return <Loading />;
@@ -133,7 +133,7 @@ function NewRule({ onClose }: { onClose: () => void }) {
       <form onSubmit={(e) => { e.preventDefault(); add.go(new FormData(e.currentTarget)); }} noValidate>
         <Choose label="Text" name="template_id">{texts.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</Choose>
         <div className="two"><Field label="From age" optional name="age_from" inputMode="numeric" error={add.wrong("age_from")} autoComplete="off" /><Field label="Up to age" optional name="age_to" inputMode="numeric" hint="Enter 17 for everyone under 18" error={add.wrong("age_to")} autoComplete="off" /></div>
-        <div className="two"><Choose label="Plan" name="plan_id"><option value="">Any plan</option>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Choose><Choose label="Club" name="club_id"><option value="">Every club</option>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose></div>
+        <div className="two"><Choose label="Plan" name="plan_id"><option value="">Any plan</option>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Choose><Choose label="Club" name="club_id"><option value="">All clubs</option>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose></div>
         <div className="two"><Choose label="Signed by" name="signer">{Object.entries(signers).map(([v, w]) => <option key={v} value={v}>{w}</option>)}</Choose><Choose label="How often" name="renew_months" defaultValue="12"><option value="">Once</option><option value="12">Every year</option><option value="6">Every 6 months</option><option value="24">Every 2 years</option></Choose></div>
         <div><Tick label="Required to check in" name="stops_entry" defaultChecked /><Tick label="Ask again when the text changes" name="each_version" /></div>
         {add.error && !fields.some(add.wrong) && <Failed error={add.error} />}

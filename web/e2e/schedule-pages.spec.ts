@@ -36,7 +36,7 @@ const places: Record<string, [Where, ((page: Page) => Promise<void>)?]> = {
   "schedule week": [`/schedule?view=week&day=${day(7)}`],
   "schedule week of a room": [async (get, club) => `/schedule?view=week&day=${day(7)}&room=${await room(get, club)}`],
   "schedule class": [async (get, club) => { const s = await ride(get, club); return `/schedule?day=${s.starts_local.slice(0, 10)}&class=${s.id}`; }],
-  "schedule adding a class": ["/schedule", press("New class")],
+  "schedule adding a class": ["/schedule", press("Add a class")],
   "schedule publishing": ["/schedule?view=week", press(/^Publish$/)],
   "schedule weekly plan": ["/weekly"],
   "schedule programs": ["/programs"],

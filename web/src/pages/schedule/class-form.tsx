@@ -86,8 +86,8 @@ export function ClassForm({ club, start, weekly: always, offering, onClose }: { 
   const error = save.error ?? (weekly ? look.error : null);
   return (
     <Dialog title={offering ? `Add to ${offering.name}` : "Add a class"} wide onClose={onClose}>
-      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <FormWait groups={[["Class", "Repeats", "Day", "Time"], ["Coach", "Room", "Places"]]} /> : (
-        <form className="form" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
+      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <FormWait above groups={[["Class", "Repeats", "Day", "Time"], ["Coach", "Room", "Places"]]} /> : (
+        <form className="form above" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
           {loose(save.error, ...fields) && <Failed error={save.error} />}
           <Group>
             {!offering && <PickerField label="Class" empty="Choose a class" find={what_} value={activity ? [activity] : []} error={wrong(error, "activity_id")} onChange={([id = ""]) => setActivity(id)} />}
@@ -158,8 +158,8 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
   const told = !later && s.state === "published" && s.taken + s.waiting > 0 && (`${day}T${time}` !== s.starts_local || Number(length) !== s.minutes || space !== (s.space_id ?? "") || staff);
   return (
     <Dialog title={`Change ${s.name}`} wide onClose={onClose}>
-      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <FormWait groups={[["Class", "Repeats", "Day", "Time"], ["Coach", "Room", "Places"]]} /> : (
-        <form className="form" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
+      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <FormWait above groups={[["Class", "Repeats", "Day", "Time"], ["Coach", "Room", "Places"]]} /> : (
+        <form className="form above" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
           {loose(error, ...fields) && <Failed error={error} />}
           <Group>
             <DateField label="Day" value={day} onChange={setDay} />

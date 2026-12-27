@@ -1272,6 +1272,19 @@ async fn a_second_payment_by_link_pays_nothing_until_somebody_decides(pool: PgPo
     let whole: Vec<String> = w.get(&list).await["payments"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()).collect();
     assert_eq!((seen[0].as_str(), seen.len()), (page.to_string().as_str(), whole.len()));
     assert!(seen.len() > 1 && seen == whole);
+    // It is first on the page as well.
+    let (tab, mut there) = ("/v1/payments/page?where=status:any:look&sort=-paid_twice,-on&limit=1", Vec::new());
+    let mut after = String::new();
+    loop {
+        let part = w.get(&format!("{tab}{after}")).await;
+        there.extend(part["rows"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()));
+        let Some(next) = part["next"].as_str() else { break };
+        after = format!("&after={next}");
+    }
+    let (first, mut all) = (there[0] == whole[0], whole.clone());
+    there.sort_unstable();
+    all.sort_unstable();
+    assert!(first && there == all, "{} of {}", there.len(), all.len());
 
     // A release before this one let a bill use it. What somebody gives later is not taken for it.
     let used = async |amount: i64| {

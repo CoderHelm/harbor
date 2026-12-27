@@ -24,6 +24,9 @@ pub fn routes() -> Vec<Route> {
         ("changeBillingRun", person(Bills(Its)), json!({ "action": "start" })),
         ("checkBillingRun", May("billing.read", Its), none()),
         ("listBillingRunItems", May("billing.read", Its), none()),
+        ("listUnbilledMonths", May("billing.read", Named), club()),
+        ("billUnbilledMonth", person(Bills(Its)), json!({ "amount_minor": 1 })),
+        ("letUnbilledMonthGo", person(Bills(Its)), json!({ "amount_minor": 1, "reason": "x" })),
         ("compareBillingRun", Bills(Its), json!({ "file_name": "x", "csv": "x", "with_tax": true })),
         ("listComparisons", May("billing.read", Its), none()),
         ("findAccounts", May("accounts.read", Its), none()),
@@ -56,6 +59,8 @@ pub fn routes() -> Vec<Route> {
         // For the account of one member these ask for accounts.read, which tests/one_member.rs looks at.
         ("findInvoices", May("billing.read", Its), none()),
         ("pageInvoices", May("billing.read", Its), none()),
+        ("pagePayments", May("billing.read", Its), none()),
+        ("markPayments", May("billing.read", Its), none()),
         ("markInvoices", May("billing.read", Its), none()),
         ("createInvoice", May("billing.write", Its), json!({ "account_id": NOBODY, "lines": [{ "description": "x", "amount_minor": 1 }] })),
         ("readInvoice", May("accounts.read", Its), none()),
