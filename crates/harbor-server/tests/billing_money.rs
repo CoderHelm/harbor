@@ -485,6 +485,46 @@ async fn installments_are_charged_when_they_are_due(pool: PgPool) {
     w.sound().await;
 }
 
+/// Parts agreed for a bill give its money other days, and what is overdue follows with them. A promise and the club's days of grace
+/// change when somebody is asked or stopped, and not the day a bill had to be paid.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_is_overdue_follows_the_days_agreed_for_a_bill(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app.clone(), &["declined", "declined"]).await;
+    let made = invoice(&w, 0, 10_000).await;
+    invoice(&w, 1, 3_000).await;
+    sqlx::raw_sql("SET session_replication_role = replica; UPDATE billing.invoice SET due_on = due_on - 40, issued_on = issued_on - 40; SET session_replication_role = origin; SELECT billing.unpaid_again(array_agg(id)) FROM people.person;")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    debts::refresh(&crate::common::program(&app).await).await.unwrap();
+    let says = async || {
+        let rows = w.get("/v1/clubs/page").await["rows"].as_array().unwrap().clone();
+        rows.iter().find(|c| c["id"] == w.club.to_string()).unwrap()["overdue_minor"].as_i64()
+    };
+    let grace = async |days: i32| {
+        let settings = format!("/v1/clubs/{}/billing", w.club);
+        let version = w.get(&settings).await["settings"]["version"].as_i64();
+        let r = send(&w.desk, "PATCH", &settings, json!({ "grace_days": days }), version).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    };
+    assert_eq!(says().await, Some(13_000));
+    grace(60).await;
+    assert_eq!(says().await, Some(13_000), "it is overdue all the same, and nobody is stopped yet");
+    grace(0).await;
+    debts::daily(&crate::common::program(&app).await, w.club).await.unwrap();
+    let debt =
+        w.get("/v1/billing/debts").await["debts"].as_array().unwrap().iter().find(|d| d["account_id"] == w.accounts[1].to_string()).unwrap()["id"].clone();
+    let today = harbor::billing::settings::today("America/New_York");
+    w.done("POST", &format!("/v1/billing/debts/{}/promise", debt.as_str().unwrap()), json!({ "on": today + chrono::Days::new(5) })).await;
+    assert_eq!(says().await, Some(13_000));
+    w.sound().await;
+    let part = |days: u64, amount_minor: i64| json!({ "due_on": today + chrono::Days::new(days), "amount_minor": amount_minor });
+    w.done("POST", &format!("/v1/invoices/{}/installments", id(&made)), json!({ "parts": [part(0, 4_000), part(30, 6_000)] })).await;
+    assert_eq!(says().await, Some(3_000), "no part of it is overdue now");
+    w.sound().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_steps_of_a_debt_are_taken_once_each_and_end_with_the_debt(pool: PgPool) {
     let app = app(pool);

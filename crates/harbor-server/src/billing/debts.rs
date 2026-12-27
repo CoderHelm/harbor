@@ -499,6 +499,17 @@ pub async fn refresh(app: &App) -> Result<()> {
     )
     .execute(&app.pool)
     .await?;
+    let until = begun + Duration::from_secs(60);
+    let new: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM platform.club c WHERE NOT EXISTS (SELECT 1 FROM billing.falls_due_kept k WHERE k.club_id = c.id) ORDER BY id")
+            .fetch_all(&app.pool)
+            .await?;
+    for club in new {
+        if Instant::now() > until {
+            break;
+        }
+        keep_days(app, club, Some(until)).await?;
+    }
     Ok(())
 }
 
@@ -519,6 +530,35 @@ async fn compare(app: &App, club: Uuid) -> Result<()> {
         sqlx::query_as("SELECT bill, kept, open, differs FROM billing.mend_open($1)").bind(club).fetch_all(&app.pool).await?;
     for (invoice, kept, open, differs) in bills {
         tracing::error!(alarm = "who_owes", %club, %invoice, kept, open, differs = %differs.join(", "), "the lists kept something else about this invoice than it says, and it is put right");
+    }
+    keep_days(app, club, None).await
+}
+
+/// Compares what the people of a club owe by the day it had to be paid with their bills, and writes what differs. The first time that is
+/// all of it, and once it is done the lists read it. With `until` it may stop before, and goes on from there the next time.
+async fn keep_days(app: &App, club: Uuid, until: Option<Instant>) -> Result<()> {
+    let off: Vec<(Uuid, i64, i64)> =
+        sqlx::query_as("SELECT account_id, kept_minor, right_minor FROM billing.falls_due_off($1) ORDER BY account_id").bind(club).fetch_all(&app.pool).await?;
+    let payers: Vec<Uuid> = off.iter().map(|o| o.0).collect();
+    for some in payers.chunks(TOGETHER) {
+        if until.is_some_and(|t| Instant::now() > t) {
+            return Ok(());
+        }
+        let owes_nothing = "DELETE FROM billing.falls_due f WHERE f.account_id = ANY($1)
+            AND NOT EXISTS (SELECT 1 FROM billing.owing o WHERE o.account_id = f.account_id AND o.person_id IS NOT NULL AND o.open_minor > 0)";
+        sqlx::query(owes_nothing).bind(some).execute(&app.pool).await?;
+        sqlx::query(
+            "SELECT billing.unpaid_again(ARRAY(SELECT DISTINCT person_id FROM billing.owing WHERE account_id = ANY($1) AND person_id IS NOT NULL ORDER BY 1))",
+        )
+        .bind(some)
+        .execute(&app.pool)
+        .await?;
+    }
+    let first = sqlx::query("INSERT INTO billing.falls_due_kept (club_id) VALUES ($1) ON CONFLICT DO NOTHING").bind(club).execute(&app.pool).await?;
+    if first.rows_affected() == 0 && !off.is_empty() {
+        let (was_minor, is_minor) = off.iter().fold((0, 0), |sum, o| (sum.0 + o.1, sum.1 + o.2));
+        let payers = off.len();
+        tracing::error!(alarm = "who_owes", %club, payers, was_minor, is_minor, "what is overdue at a club was not what the bills say, and is put right");
     }
     Ok(())
 }

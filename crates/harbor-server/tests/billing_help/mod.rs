@@ -274,6 +274,7 @@ impl World {
         assert_eq!(self.unnamed().await, 0, "everybody is billed, excused or listed");
         assert_eq!(self.number("SELECT count(*) FROM billing.owing_off($1)").await, 0, "the list of who owes is what the ledger says");
         assert_eq!(self.number("SELECT count(*) FROM billing.mend_open($1)").await, 0, "what is kept as open is what the settlements leave");
+        assert_eq!(self.number("SELECT count(*) FROM billing.falls_due_off($1)").await, 0, "what is overdue is kept by the days the bills say");
         assert_eq!(
             self.number(
                 "SELECT count(*) FROM billing.payment p WHERE p.club_id = $1 AND p.cause <> 'history' AND NOT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id)

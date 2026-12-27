@@ -807,6 +807,17 @@ async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
+    // A club says the same before the days of its payers are written and after, also when only some clubs have them.
+    sqlx::query("TRUNCATE billing.falls_due_kept").execute(&pool).await.unwrap();
+    let before = page(&boss, "clubs", "sort=-overdue&limit=200").await["rows"].clone();
+    let kept = async || number(&pool, "SELECT count(*) FROM billing.falls_due_kept").await;
+    sqlx::query("INSERT INTO billing.falls_due_kept SELECT club_id FROM billing.falls_due WHERE due_on < platform.today(club_id) ORDER BY club_id LIMIT 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(page(&boss, "clubs", "sort=-overdue&limit=200").await["rows"], before);
+    harbor::billing::debts::refresh(&app).await.unwrap();
+    assert_eq!(kept().await, before.as_array().unwrap().len() as i64);
     let clubs = page(&boss, "clubs", "sort=-overdue&limit=200").await["rows"].as_array().unwrap().clone();
     assert_eq!(clubs.last().unwrap()["id"], other.to_string(), "the currency few clubs use comes last");
     let of = |c: &Value, what: &str| c[what].as_i64().unwrap();
@@ -814,7 +825,7 @@ async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
     assert!(usual.is_sorted_by(|a, b| a >= b) && usual[0] > 0, "{usual:?}");
     for c in &clubs {
         let at = c["id"].as_str().unwrap();
-        let late = format!("SELECT coalesce(sum(billing.overdue(a.id, platform.today(NULL))), 0)::bigint FROM billing.account a WHERE a.club_id = '{at}'");
+        let late = format!("SELECT coalesce(sum(billing.overdue(a.id, platform.today(a.club_id))), 0)::bigint FROM billing.account a WHERE a.club_id = '{at}'");
         assert_eq!(of(c, "overdue_minor"), number(&pool, &late).await, "{c}");
         assert_eq!(of(c, "active"), number(&pool, &format!("SELECT count(*) FROM memberships.membership WHERE state = 'active' AND club_id = '{at}'")).await);
         let owing = format!("SELECT count(DISTINCT person_id) FROM billing.owing WHERE open_minor > 0 AND club_id = '{at}'");

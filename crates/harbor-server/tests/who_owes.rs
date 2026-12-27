@@ -136,6 +136,11 @@ async fn off(pool: &PgPool) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM platform.club c, billing.owing_off(c.id)").fetch_one(pool).await.unwrap()
 }
 
+/// For how many payers something else is kept than is worked out from their bills.
+async fn days_off(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM platform.club c, billing.falls_due_off(c.id)").fetch_one(pool).await.unwrap()
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_list_is_what_the_ledger_and_the_rules_say_for_every_payer(pool: PgPool) {
     let (app, client) = filled(&pool).await;
@@ -403,11 +408,85 @@ async fn nobody_is_charged_or_left_out_because_of_a_kept_row(pool: PgPool) {
     assert_eq!((w.owes(0).await, w.owes(2).await), (0, 12_900));
 }
 
-/// Only the lists, the overview, and what keeps the rows of either list may read them. Whatever charges, stops or writes to somebody is not among them.
+/// The days that are over, added up, are what the rule says of each payer: today, on the days around every day that counts, and long after.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_is_kept_by_the_day_is_what_the_rule_says_on_every_day(pool: PgPool) {
+    let (app, _) = filled(&pool).await;
+    assert_eq!(days_off(&pool).await, 0);
+    // As after an update, when nothing is written yet: the regular work writes it club by club, and that is nothing to be told about.
+    sqlx::raw_sql("TRUNCATE billing.falls_due, billing.falls_due_kept").execute(&pool).await.unwrap();
+    let heard = Alarms::default();
+    let listening = tracing::subscriber::set_default(tracing_subscriber::registry().with(heard.clone()));
+    debts::refresh(&common::program(&app).await).await.unwrap();
+    drop(listening);
+    assert_eq!(*heard.0.lock().unwrap(), Vec::<String>::new());
+    assert_eq!(days_off(&pool).await, 0);
+    let kept: (i64, i64) =
+        sqlx::query_as("SELECT (SELECT count(*) FROM billing.falls_due_kept), (SELECT count(*) FROM platform.club)").fetch_one(&pool).await.unwrap();
+    assert_eq!(kept.0, kept.1);
+    // Whatever somebody can owe: parts of a bill, bills of the system before with and without a day, money given back, and credit.
+    let mixed = "SET session_replication_role = replica;
+        CREATE TABLE owes AS SELECT account_id, club_id, currency, row_number() OVER (ORDER BY account_id) % 9 AS k FROM billing.owing WHERE open_minor > 0;
+        CREATE TABLE parts AS SELECT gen_random_uuid() AS id, i.id AS invoice, i.open_minor + 500 AS total FROM (SELECT DISTINCT ON (account_id) id, account_id, open_minor FROM billing.invoice_standing
+          WHERE open_minor > 100 AND account_id IN (SELECT account_id FROM owes WHERE k IN (1, 2)) AND NOT EXISTS (SELECT 1 FROM billing.installment_plan p WHERE p.invoice_id = invoice_standing.id) ORDER BY account_id, id) i;
+        INSERT INTO billing.installment_plan (id, invoice_id, total_minor, actor) SELECT id, invoice, total, '{}' FROM parts;
+        INSERT INTO billing.installment (id, plan_id, position, due_on, amount_minor) SELECT gen_random_uuid(), id, n, current_date - 45 + n * 30, CASE WHEN n < 3 THEN total / 3 ELSE total - 2 * (total / 3) END FROM parts, generate_series(1, 3) n;
+        INSERT INTO billing.old_invoice (id, account_id, issued_on, due_on, amount_minor, open_minor)
+          SELECT gen_random_uuid(), account_id, current_date - 60, CASE WHEN n < 3 THEN current_date - 40 + n * 25 END, 3000, 700 * n FROM owes, generate_series(1, 3) n WHERE k IN (2, 3, 4);
+        CREATE TABLE more AS SELECT gen_random_uuid() AS id, o.*, CASE WHEN k = 6 THEN 'refund' WHEN k > 6 THEN 'payment' ELSE 'desk_sale' END AS kind, CASE WHEN k = 6 THEN 900 WHEN k > 6 THEN -1100 ELSE 1500 * k - 2500 END AS minor FROM owes o WHERE k > 2;
+        INSERT INTO billing.ledger_txn (id, club_id, kind, source_id) SELECT id, club_id, kind, id FROM more;
+        INSERT INTO billing.ledger_entry (id, txn_id, club_id, entry_date, ledger_code, account_id, amount_minor, currency, actor)
+          SELECT gen_random_uuid(), id, club_id, current_date - 4 * k::int + 16, 'receivable', account_id, minor, currency, '{}' FROM more;
+        SET session_replication_role = origin;
+        SELECT billing.keep_owing(array_agg(id)) FROM billing.account; SELECT billing.unpaid_again(array_agg(id)) FROM people.person;
+        SELECT count(*) FROM platform.club c, billing.mend_open(c.id);";
+    sqlx::raw_sql(mixed).execute(&pool).await.unwrap();
+    let days = "SELECT count(*), count(*) FILTER (WHERE x.kept IS DISTINCT FROM x.asked), count(DISTINCT x.asked) FROM (
+        SELECT (SELECT coalesce(sum(f.minor), 0) FROM billing.falls_due f WHERE f.account_id = o.account_id AND f.due_on < d.before) AS kept, billing.overdue(o.account_id, d.before) AS asked
+        FROM billing.owing o CROSS JOIN LATERAL (SELECT current_date + n AS before FROM unnest(ARRAY[-400, 0, 400]) n
+          UNION SELECT f.due_on + n FROM billing.falls_due f, unnest(ARRAY[-1, 0, 1, 2]) n WHERE f.account_id = o.account_id AND f.due_on > '-infinity') d WHERE o.open_minor > 0 AND o.person_id IS NOT NULL) x";
+    let (asked, off, sums): (i64, i64, i64) = sqlx::query_as(days).fetch_one(&pool).await.unwrap();
+    assert!(asked > 300 && sums > 20, "{asked} questions with {sums} sums show little");
+    assert_eq!(off, 0, "of {asked}");
+    assert_eq!(days_off(&pool).await, 0);
+
+    // Whatever makes it wrong, the daily work finds it, says so and puts it right. Another club is not looked at for it.
+    let club: Uuid = sqlx::query_scalar("UPDATE billing.falls_due SET minor = minor + 7 WHERE (account_id, due_on) = (SELECT account_id, due_on FROM billing.falls_due ORDER BY 1, 2 LIMIT 1) RETURNING club_id")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let gone = "DELETE FROM billing.falls_due WHERE account_id = (SELECT max(account_id::text)::uuid FROM billing.falls_due WHERE club_id = $1)";
+    assert!(sqlx::query(gone).bind(club).execute(&pool).await.unwrap().rows_affected() > 0);
+    let nobody = "INSERT INTO billing.falls_due (account_id, club_id, due_on, minor) VALUES (gen_random_uuid(), $1, current_date - 9, 1)";
+    sqlx::query(nobody).bind(club).execute(&pool).await.unwrap();
+    assert_eq!(days_off(&pool).await, 3);
+    let heard = Alarms::default();
+    let listening = tracing::subscriber::set_default(tracing_subscriber::registry().with(heard.clone()));
+    let app = common::program(&app).await;
+    debts::daily(&app, club).await.unwrap();
+    assert_eq!(days_off(&pool).await, 0);
+    debts::daily(&app, club).await.unwrap();
+    drop(listening);
+    assert_eq!(*heard.0.lock().unwrap(), ["who_owes"]);
+}
+
+/// A table of which the rule of what is overdue depends has to renew the days, or be written only together with one that does.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn every_table_that_says_what_is_overdue_renews_the_days(pool: PgPool) {
+    let read = "WITH RECURSIVE r (name) AS (SELECT 'billing.due_days' COLLATE \"C\" UNION
+        SELECT t[1] FROM r CROSS JOIN LATERAL (SELECT p.prosrc AS text FROM pg_proc p WHERE p.pronamespace::regnamespace::text || '.' || p.proname = r.name
+          UNION ALL SELECT pg_get_viewdef(c.oid) FROM pg_class c WHERE c.relkind = 'v' AND c.relnamespace::regnamespace::text || '.' || c.relname = r.name) b, regexp_matches(b.text, '((?:billing|platform|memberships|people|desk)\\.[a-z_]+)', 'g') t)
+      SELECT r.name FROM r JOIN pg_class c ON c.relkind = 'r' AND c.relnamespace::regnamespace::text || '.' || c.relname = r.name
+      WHERE NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid AND t.tgname LIKE 'touch%') ORDER BY 1";
+    let without: Vec<String> = sqlx::query_scalar(read).fetch_all(&pool).await.unwrap();
+    assert_eq!(without, ["billing.installment_plan", "billing.invoice", "billing.ledger_txn", "desk.sale"]);
+}
+
+/// Only the lists, the overview, and what keeps the rows may read them: `billing.owing`, and `billing.falls_due` with what is overdue. Whatever charges, stops or writes to somebody is not among them.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn only_lists_read_the_kept_rows(pool: PgPool) {
     let readers: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT p.proname::text FROM pg_proc p WHERE p.prosrc ~ 'billing\\.owing\\M' AND p.proname !~ '^(owing_|keep_owing$|unpaid_again$)'",
+        "SELECT DISTINCT p.proname::text FROM pg_proc p WHERE p.prosrc ~ 'billing\\.owing\\M' AND p.proname !~ '^(owing_|keep_owing$|unpaid_again$|falls_due_off$)'",
     )
     .fetch_all(&pool)
     .await
@@ -416,27 +495,35 @@ async fn only_lists_read_the_kept_rows(pool: PgPool) {
     // This one says why somebody has not paid, for the list of those who have not.
     let views: Vec<String> = sqlx::query_scalar("SELECT viewname::text FROM pg_views WHERE definition LIKE '%billing.owing%'").fetch_all(&pool).await.unwrap();
     assert_eq!(views, ["to_unpaid"]);
-    let (mut folders, mut files) = (vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")], Vec::new());
+    let (mut folders, mut texts) = (vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")], Vec::new());
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 folders.push(path);
-            } else if std::fs::read_to_string(&path).is_ok_and(|text| text.contains("billing.owing") || text.contains("OWING")) {
-                files.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            } else if let Ok(text) = std::fs::read_to_string(&path) {
+                texts.push((path.file_name().unwrap().to_string_lossy().into_owned(), text));
             }
         }
     }
-    files.sort();
+    let mut files: Vec<_> = texts.iter().filter(|(_, text)| text.contains("billing.owing") || text.contains("OWING")).map(|(name, _)| name.as_str()).collect();
+    files.sort_unstable();
     // past.rs only moves the days of a demo, in these rows as in all others.
     assert_eq!(files, ["club_find.rs", "debts.rs", "demo_large.sql", "invoice_find.rs", "ledger.rs", "overview.rs", "past.rs", "people.rs", "people_find.rs"]);
+    // The same for what is overdue by the day.
+    let days = "SELECT DISTINCT p.proname::text FROM pg_proc p WHERE p.prosrc ~ 'billing\\.falls_due\\M' ORDER BY 1";
+    let readers: Vec<String> = sqlx::query_scalar(days).fetch_all(&pool).await.unwrap();
+    assert_eq!(readers, ["falls_due_off", "unpaid_again"]);
+    let mut files: Vec<_> = texts.iter().filter(|(_, text)| text.contains("billing.falls_due")).map(|(name, _)| name.as_str()).collect();
+    files.sort_unstable();
+    assert_eq!(files, ["club_find.rs", "debts.rs", "demo_large.sql", "grants.sql", "past.rs"]);
     let debts = include_str!("../src/billing/debts.rs");
     let inside: Vec<&str> = debts
         .split("\nasync fn ")
         .flat_map(|f| f.split("\npub async fn "))
         .skip(1)
-        .filter(|f| f.contains("billing.owing"))
+        .filter(|f| f.contains("billing.owing") || f.contains("billing.falls_due"))
         .map(|f| f.split('(').next().unwrap())
         .collect();
-    assert_eq!(inside, ["refresh", "compare", "find"]);
+    assert_eq!(inside, ["refresh", "compare", "keep_days", "find"]);
 }

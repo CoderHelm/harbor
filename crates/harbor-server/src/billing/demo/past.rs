@@ -63,6 +63,7 @@ pub const MOVES: &[(&str, &str)] = &[
     ("billing.debt_step_done", "done_on"),
     ("billing.deposit", "created_at received_on"),
     ("billing.dispute", "created_at updated_at"),
+    ("billing.falls_due", "due_on"),
     ("billing.gift_card", "created_at"),
     ("billing.gift_card_move", "created_at"),
     ("billing.installment", "due_on"),
@@ -327,6 +328,7 @@ pub async fn sound(db: &PgPool) -> Result<()> {
             "the list of who is late is not what the bills say",
             "SELECT count(*) FROM (SELECT account_id, person_id, late_since, why, tries, told_on, invoices FROM billing.unpaid EXCEPT SELECT account_id, person_id, late_since, why, tries, told_on, invoices FROM billing.to_unpaid) x",
         ),
+        ("what is overdue is not what the bills say", "SELECT count(*) FROM platform.club c CROSS JOIN LATERAL billing.falls_due_off(c.id)"),
         ("the number of an invoice is missing", "SELECT count(*) FROM (SELECT 1 FROM billing.invoice GROUP BY club_id, kind HAVING max(number) <> count(*)) x"),
         (
             "the numbers of invoices do not rise with their days",
