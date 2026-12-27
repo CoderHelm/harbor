@@ -290,8 +290,15 @@ pub struct BilledHere {
     /// Their part, with tax.
     pub amount_minor: i64,
     pub currency: String,
-    /// `paid`, `open`, or `on its way` for a bank payment that is not settled.
+    /// `paid`, `open`, `on its way` for a bank payment that is not settled, `written off` when nothing is left to pay and a part
+    /// was given up, or `credited` when all of it was taken back.
     pub state: String,
+    /// The whole bill these days are on, which can hold more than them. Nothing where nobody had anything to pay.
+    pub bill_minor: Option<i64>,
+    /// What was paid on that bill, also with credit or a gift card.
+    pub paid_minor: i64,
+    /// What was written off of it. Nobody paid that.
+    pub written_off_minor: i64,
 }
 
 pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: &Turn) -> Result<Vec<BilledHere>> {
@@ -314,10 +321,12 @@ pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: 
                WHERE x.membership_id = m.id AND x.starts_on <= b.last_day AND (x.ends_on IS NULL OR x.ends_on >= b.first_day))) AS members,
            (SELECT source_key FROM platform.import_record r WHERE r.source = $2 AND r.file = 'people' AND r.target_id = p.id LIMIT 1) AS old_id,
            coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') AS payer, c.name AS plan, b.first_day, b.last_day, b.amount_minor::bigint AS amount_minor,
-           a.currency::text AS currency, CASE WHEN b.id IS NULL OR (SELECT open_minor FROM billing.invoice_standing WHERE id = b.id) <= 0 THEN 'paid'
-             WHEN EXISTS (SELECT 1 FROM billing.payment y WHERE y.invoice_id = b.id AND y.state = 'pending') THEN 'on its way' ELSE 'open' END AS state
+           a.currency::text AS currency, CASE WHEN s.credited_minor > 0 AND s.credited_minor = s.total_minor THEN 'credited' WHEN s.open_minor <= 0 AND i.written_off_minor > 0 THEN 'written off'
+             WHEN b.id IS NULL OR s.open_minor <= 0 THEN 'paid' WHEN EXISTS (SELECT 1 FROM billing.payment y WHERE y.invoice_id = b.id AND y.state = 'pending') THEN 'on its way' ELSE 'open' END AS state,
+           i.total_minor AS bill_minor, coalesce(s.settled_minor - i.written_off_minor, 0) AS paid_minor, coalesce(i.written_off_minor, 0) AS written_off_minor
          FROM bills b JOIN memberships.membership m ON m.id = b.membership_id JOIN catalog.plan c ON c.id = m.plan_id JOIN billing.account a ON a.id = coalesce(b.account_id, b.own)
          LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
+         LEFT JOIN billing.invoice i ON i.id = b.id LEFT JOIN billing.invoice_standing s ON s.id = b.id
          WHERE $4 <> 'people' OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id IN (b.holder, p.id))
          ORDER BY lower(coalesce(p.last_name, co.name)), lower(p.first_name), b.first_day",
     )

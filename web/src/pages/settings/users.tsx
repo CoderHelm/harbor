@@ -1,8 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useParams } from "react-router";
 import api, { Failure, sure } from "../../api";
-import { useKept } from "../../kept";
+import { useGoAfter, useKept } from "../../kept";
 import { many } from "../../format";
 import { useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, Loading, Page, Problem, Section, TextButton, toast } from "../../ui";
@@ -19,7 +19,7 @@ const first = (s: Staff) => s.name.split(" ")[0];
 const blank: Staff = { id: "", name: "", email: "", state: "invited", roles: [], group_roles: [], ways: [], has_directory: false, added_at: "", open_sessions: 0, version: 1 };
 
 export function Invite() {
-  const go = useNavigate();
+  const go = useGoAfter();
   const client = useQueryClient();
   const [roles, clubs, options, session] = [useRoles(), useClubs(), useOptions(), useSession()];
   const [form, setForm] = useState({ name: "", email: "", way: "" });

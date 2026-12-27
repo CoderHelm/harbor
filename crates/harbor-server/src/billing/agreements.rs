@@ -13,6 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::invoices::Payer;
+use crate::address::Address;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Problem, Result};
@@ -34,6 +35,7 @@ pub(crate) struct Given<'a> {
     pub version: &'a str,
     /// `link` or `desk`.
     pub how: &'a str,
+    pub from: &'a Address,
     pub headers: &'a HeaderMap,
     pub by: Value,
 }
@@ -44,7 +46,7 @@ pub(crate) async fn keep(tx: &mut PgConnection, payer: &Payer, setup: Uuid, kind
         return Err(Error::invalid("agreed", "The words have changed since. Read them again."));
     }
     let club: String = sqlx::query_scalar("SELECT name FROM platform.club WHERE id = $1").bind(payer.club_id).fetch_one(&mut *tx).await?;
-    let header = |name: &str| given.headers.get(name).and_then(|v| v.to_str().ok()).map(|v| v.chars().take(300).collect::<String>());
+    let browser = given.headers.get("user-agent").and_then(|v| v.to_str().ok()).map(|v| v.chars().take(300).collect::<String>());
     sqlx::query(
         "INSERT INTO billing.agreement (id, account_id, setup_id, kind, how, words_version, words, came_from, browser, recorded_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
@@ -55,8 +57,8 @@ pub(crate) async fn keep(tx: &mut PgConnection, payer: &Payer, setup: Uuid, kind
     .bind(given.how)
     .bind(given.version)
     .bind(agree::words(kind, &club))
-    .bind(header("x-forwarded-for"))
-    .bind(header("user-agent"))
+    .bind(given.from.known())
+    .bind(browser)
     .bind(given.by)
     .execute(tx)
     .await?;

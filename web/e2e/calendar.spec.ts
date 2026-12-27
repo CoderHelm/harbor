@@ -256,24 +256,50 @@ test("on a phone the day opens at now, and a swipe goes to the next", async ({ p
   await expect(page.getByText("Stroke Clinic").first()).toBeVisible();
 });
 
-test("a week of nine hundred classes opens and scrolls without a wait", async ({ page }) => {
-  await page.addInitScript(() => {
-    const w = window as unknown as { came: number; shown: number; fetch: typeof fetch }, ask = w.fetch;
-    w.fetch = async (...a) => { const r = await ask(...a); if (/\/v1\/schedule\?/.test(a[0] instanceof Request ? a[0].url : String(a[0]))) w.came = performance.now(); return r; };
-    const look = () => requestAnimationFrame(() => { if (document.querySelector("[data-id]")) w.shown = performance.now(); else look(); });
-    look();
-  });
+/** Counts how often each class is drawn. React tells this to its developer tools after every change of the page, and a class was drawn again when its element got new properties. */
+const countDraws = (page: Page) => page.addInitScript(() => {
+  type Part = { child: Part | null; sibling: Part | null; stateNode: unknown; memoizedProps: Record<string, unknown> | null };
+  const known = new WeakMap<object, unknown>(), draws = new Map<string, number>();
+  const look = (first: Part | null) => {
+    for (let part = first; part; part = part.sibling) {
+      const { stateNode: el, memoizedProps: its } = part;
+      if (el instanceof HTMLElement && its?.["data-id"] && known.get(el) !== its) {
+        known.set(el, its);
+        const one = `${String(its["data-id"])} ${String(its["data-of"])}`;
+        draws.set(one, (draws.get(one) ?? 0) + 1);
+      }
+      look(part.child);
+    }
+  };
+  const nothing = () => undefined;
+  Object.assign(window, { draws, __REACT_DEVTOOLS_GLOBAL_HOOK__: { supportsFiber: true, renderers: new Map(), inject: () => 1, checkDCE: nothing, onCommitFiberUnmount: nothing, onPostCommitFiberRoot: nothing, onCommitFiberRoot: (_: number, root: { current: Part }) => look(root.current) } });
+});
+
+// Counted and not timed, so that it says the same on a slow machine and on a fast one.
+test("a week of nine hundred classes draws only what comes into sight, and draws it once", async ({ page }) => {
+  await countDraws(page);
   await start(page, "/schedule");
-  // From the answer to the picture. It takes about 40 ms on a desk computer, and a shared machine is several times slower.
-  expect(await page.evaluate(() => { const w = window as unknown as { came: number; shown: number }; return w.shown - w.came; })).toBeLessThan(300);
-  const frames = await page.locator(".cal-week").evaluate((el) => new Promise<number[]>((done) => {
-    const all: number[] = [];
-    let last = performance.now();
-    const next = (at: number) => { all.push(at - last); last = at; el.scrollTop += 60; if (all.length < 120) requestAnimationFrame(next); else done(all.sort((a, b) => a - b)); };
-    requestAnimationFrame(next);
+  await page.waitForLoadState("networkidle");
+  const drawn = () => page.evaluate(() => { const all = [...(window as unknown as { draws: Map<string, number> }).draws.values()]; return { classes: all.length, most: Math.max(...all) }; });
+  const inPage = await page.locator(".cal-week [data-id]").count();
+  expect(inPage).toBeGreaterThan(100);
+  expect(inPage).toBeLessThan(450);
+  expect(await drawn(), "opened").toEqual({ classes: inPage, most: 1 });
+
+  const held = await page.locator(".cal-week").evaluate((el) => new Promise<number>((done) => {
+    let most = 0;
+    const next = () => {
+      most = Math.max(most, el.querySelectorAll("[data-id]").length);
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 1) return done(most);
+      el.scrollTop += 60;
+      requestAnimationFrame(next);
+    };
+    next();
   }));
-  // Half of the frames under two refreshes, without a graphics card.
-  expect(frames[60]!).toBeLessThan(34);
+  expect(held, "in the page at once").toBeLessThan(450);
+  await expect.poll(async () => (await drawn()).classes, "all of them came by").toBe(900);
+  // Once when it comes near, and once more when it is the first that Tab goes to.
+  expect((await drawn()).most, "scrolled").toBeLessThanOrEqual(2);
 });
 
 test("the name of a class is whole in the week, however wide the screen is", async ({ page }) => {
@@ -515,7 +541,7 @@ test("the calendar opened for a member books that member and leads back", async 
   await expect(theirs(page)).toBeVisible();
   await expect(at).toHaveAccessibleName(/Tidewater Pier/);
   // Whoever books moves nothing by accident.
-  for (const name of ["New class", "Publish", "Choose several"]) await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+  for (const name of ["Add a class", "Publish", "Choose several"]) await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
   await page.getByRole("radio", { name: "Day" }).click();
   await page.getByRole("button", { name: "Next day" }).click();
   await page.reload();
@@ -552,7 +578,7 @@ test("a class the member may not book says why, and the way out keeps the day an
   await expect(page).toHaveURL(/day=2027-01-14/);
   await expect(page).not.toHaveURL(/for=|at=/);
   await expect(page.getByRole("button", { name: /^Shown: / })).toHaveAccessibleName(/Tidewater Pier/);
-  await expect(page.getByRole("button", { name: "New class" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add a class" })).toBeVisible();
 });
 
 test("another club chosen while booking stays, and without the right to book nobody is booked", async ({ page }) => {
@@ -590,7 +616,7 @@ async function slowCoaches(page: Page, size = wide) {
     if (search) await new Promise<void>((done) => { waiting.push(done); });
     await route.fulfill({ json: { rows: rows.filter((r) => r.name.toLowerCase().includes(search.toLowerCase())) } }).catch(() => undefined);
   });
-  await page.getByRole("button", { name: "New class" }).click();
+  await page.getByRole("button", { name: "Add a class" }).click();
   const coach = page.getByRole("dialog").getByRole("button", { name: "Coach", exact: true }), list = page.getByRole("listbox", { name: "Coach" });
   return {
     coach, list,

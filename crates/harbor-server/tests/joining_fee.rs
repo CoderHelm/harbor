@@ -415,3 +415,99 @@ async fn the_published_plan_says_it_and_a_club_can_have_its_own(pool: PgPool) {
             .unwrap();
     assert_eq!(fees, [(Some(FEE), true), (Some(3_000), true)]);
 }
+
+/// What waits for somebody to decide: whether it is the fee, and what it comes to.
+async fn waiting(w: &World) -> Vec<(bool, i64)> {
+    let found = w.get(&format!("/v1/billing/unbilled?club_id={}", w.club)).await;
+    found["months"].as_array().unwrap().iter().map(|m| (m["joining_fee"].as_bool().unwrap(), m["amount_minor"].as_i64().unwrap())).collect()
+}
+
+/// A run left out the first month of a membership with a fee. One of the two is billed by hand, and nobody is billed for the other.
+async fn decided_apart(pool: PgPool, fee_is_billed: bool) {
+    let w = world(app(pool), &["good"]).await;
+    let desk = Desk::open(&w).await;
+    let id = desk.sell(&w, today(), json!({})).await;
+    let (first, last) = month();
+    let run = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_at, finished_at, created_at, left_over, left_who)
+         VALUES ($1, $2, $3, $4, 'done', '{}', $3, $3, $3, 1, ARRAY[$5]::uuid[])",
+    )
+    .bind(run)
+    .bind(w.club)
+    .bind(first)
+    .bind(last)
+    .bind(id)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO billing.run_item (id, run_id, account_id, group_no, memberships, state, net_minor, tax_minor, total_minor, previous_minor, currency, how, lines, changes, odd, tries)
+         VALUES (gen_random_uuid(), $1, $2, 1, ARRAY[$3::uuid], 'held', 0, 0, 0, 0, 'USD', 'card', '[]', '[]', '{}', 5)",
+    )
+    .bind(run)
+    .bind(w.accounts[0])
+    .bind(id)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    let left_over = "SELECT left_over::bigint FROM billing.run WHERE club_id = $1 ORDER BY created_at LIMIT 1";
+    let amount = |fee: bool| if fee { FEE } else { rest(today()) };
+    assert_eq!(waiting(&w).await, [(false, amount(false)), (true, FEE)]);
+
+    let address = |act: &str| format!("/v1/billing/unbilled/{id}/{first}/{act}");
+    let both = w.ask("POST", &address("bill"), json!({ "amount_minor": amount(false) + FEE })).await;
+    assert_eq!(both.status, StatusCode::CONFLICT, "{}", both.body);
+    let go = json!({ "amount_minor": amount(!fee_is_billed), "joining_fee": !fee_is_billed, "reason": "On us" });
+    w.done("POST", &address("let-go"), go.clone()).await;
+    assert_eq!(waiting(&w).await, [(fee_is_billed, amount(fee_is_billed))]);
+    assert_eq!(w.number(left_over).await, 1, "the other one still waits");
+    let bill_it = json!({ "amount_minor": amount(fee_is_billed), "joining_fee": fee_is_billed });
+    w.done("POST", &address("bill"), bill_it.clone()).await;
+    assert_eq!((waiting(&w).await, w.number(left_over).await), (vec![], 0));
+    let name = if fee_is_billed { "One Club, joining fee" } else { "One Club" };
+    let billed = (name.to_string(), amount(fee_is_billed));
+    assert_eq!(lines(&w, id).await, std::slice::from_ref(&billed));
+    for (act, body) in [("let-go", go), ("bill", bill_it)] {
+        let again = w.ask("POST", &address(act), body).await;
+        assert_eq!(again.status, StatusCode::CONFLICT, "{act}: {}", again.body);
+    }
+
+    // No run bills either of them again.
+    bill(&w, 0).await;
+    assert_eq!(lines(&w, id).await, std::slice::from_ref(&billed));
+    bill(&w, 1).await;
+    assert_eq!(lines(&w, id).await, [billed, ("One Club".to_string(), PRICE)]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_month_is_billed_by_hand_without_the_fee(pool: PgPool) {
+    decided_apart(pool, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_fee_is_billed_by_hand_without_the_month(pool: PgPool) {
+    decided_apart(pool, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nothing_is_decided_twice(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let desk = Desk::open(&w).await;
+    let id = desk.sell(&w, today(), json!({})).await;
+    let settle = async |change: Option<Uuid>| {
+        sqlx::query(
+            "INSERT INTO billing.missed_days (id, membership_id, change_id, club_id, first_day, last_day, settled_at, settled_by, how, reason)
+             VALUES (gen_random_uuid(), $1, $2, $3, $4, $4, now(), '{}', 'let_go', 'On us')",
+        )
+        .bind(id)
+        .bind(change)
+        .bind(w.club)
+        .bind(today())
+        .execute(&w.pool)
+        .await
+        .is_ok()
+    };
+    assert!(settle(None).await && settle(Some(id)).await, "the days and the fee are two things");
+    assert!(!settle(None).await && !settle(Some(id)).await, "each of them once");
+}

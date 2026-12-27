@@ -14,7 +14,7 @@ use crate::access::Club;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, and, audit, begin_change, event, expected_version, refused};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people::like;
 
 /// An item as it stands at one club.
@@ -238,10 +238,13 @@ async fn set_rates(tx: &mut PgConnection, item: Uuid, club: Uuid, rates: &[ItemR
     Ok(())
 }
 
-/// Add an item to a club's shelf.
+/// Add an item to a club's shelf. Only a person can do this.
 #[utoipa::path(post, path = "/v1/stock", operation_id = "addItem", tag = "Stock", request_body = ItemTerms,
     responses((status = 201, body = Shelf), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<ItemTerms>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<ItemTerms>) -> Result<Answer> {
+    caller.need_any(&["access.manage"])?;
+    caller.person()?;
+    let Json(body) = body?;
     caller.need_at("access.manage", body.club_id)?;
     let (name, category, barcodes) = check(&body)?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/stock");
@@ -284,10 +287,13 @@ async fn put_on_shelf(tx: &mut PgConnection, item: Uuid, club: &Club, terms: &It
     Ok(())
 }
 
-/// Change an item and its price at a club. Send `If-Match` with the version you read.
+/// Change an item and its price at a club. Send `If-Match` with the version you read. Only a person can do this.
 #[utoipa::path(put, path = "/v1/stock/{id}", operation_id = "changeItem", tag = "Stock", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = ItemTerms,
     responses((status = 200, body = Shelf), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ItemTerms>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ItemTerms>) -> Result<Answer> {
+    caller.need_any(&["access.manage"])?;
+    caller.person()?;
+    let Json(body) = body?;
     caller.need_at("access.manage", body.club_id)?;
     let version = expected_version(&headers)?;
     let (name, category, barcodes) = check(&body)?;
@@ -343,10 +349,11 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     change.finish(&app, Answer::new(StatusCode::OK, after.version, &after)?).await
 }
 
-/// Stop selling an item everywhere. Its history stays.
+/// Stop selling an item everywhere. Its history stays. Only a person can do this.
 #[utoipa::path(post, path = "/v1/stock/{id}/retire", operation_id = "retireItem", tag = "Stock", params(("id" = Uuid, Path)), responses((status = 204), (status = 404, body = Problem)))]
 pub async fn retire(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("access.manage")?;
+    caller.person()?;
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/stock/{id}/retire"));
     let tx = &mut change.tx;
     let done: Option<(i32,)> =
@@ -417,10 +424,15 @@ pub struct NewMovement {
 /// Change how many there are. Answers with the item as it stands after.
 #[utoipa::path(post, path = "/v1/stock/{id}/movements", operation_id = "moveStock", tag = "Stock", params(("id" = Uuid, Path)), request_body = NewMovement,
     responses((status = 201, body = Shelf), (status = 422, body = Problem)))]
-pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewMovement>) -> Result<Answer> {
+pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewMovement>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
+    let Json(body) = body?;
     caller.need_at("desk.use", body.club_id)?;
     if let Some(to) = body.to_club_id {
         caller.need_at("desk.use", to)?;
+    }
+    if !["delivery", "recount"].contains(&body.kind.as_str()) {
+        caller.person()?;
     }
     let why = body.reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/stock/{id}/movements"));

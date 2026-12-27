@@ -16,7 +16,8 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::desk::{Loan, day_start};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
+use crate::machines::{self, NotWorking};
 use crate::people;
 
 /// Whoever was refused longer ago than this has left.
@@ -79,6 +80,10 @@ pub struct Floor {
     pub in_today: i64,
     /// How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for.
     pub card_lengths: Vec<i32>,
+    /// How many machines of this club are paired and in use.
+    pub machines: i64,
+    /// What of them does not work now, machines that are quiet first.
+    pub not_working: Vec<NotWorking>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -167,7 +172,8 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtDes
     .fetch_one(&mut *db)
     .await?;
     let card_lengths = rule(&mut db, club.id).await?.card_lengths;
-    Ok(Json(Floor { waiting, came_in, in_today, card_lengths }))
+    let (machines, not_working) = machines::not_working(&mut db, club.id).await?;
+    Ok(Json(Floor { waiting, came_in, in_today, card_lengths, machines, not_working }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -219,7 +225,9 @@ async fn give_up(tx: &mut PgConnection, club: Uuid, person: Uuid, holder: Uuid) 
 /// See to somebody who waits at the desk, or to the next in line. Other desks see who has them, for five minutes or until they are left.
 #[utoipa::path(post, path = "/v1/desk/waiting/take", operation_id = "takeWaiting", tag = "Front desk", request_body = TakeWaiting,
     responses((status = 200, body = TakenWaiting), (status = 409, body = Problem)))]
-pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<TakeWaiting>) -> Result<Answer> {
+pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<TakeWaiting>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
+    let Json(body) = body?;
     caller.need_at("desk.use", body.club_id)?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/waiting/take");
     let tx = &mut change.tx;
@@ -266,7 +274,9 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
 
 /// Leave somebody who waits, so that another desk can see to them.
 #[utoipa::path(post, path = "/v1/desk/waiting/leave", operation_id = "leaveWaiting", tag = "Front desk", request_body = LeaveWaiting, responses((status = 204)))]
-pub async fn leave(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<LeaveWaiting>) -> Result<Answer> {
+pub async fn leave(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<LeaveWaiting>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
+    let Json(body) = body?;
     caller.need_at("desk.use", body.club_id)?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/waiting/leave");
     let tx = &mut change.tx;
@@ -286,7 +296,9 @@ pub struct NewLoan {
 /// Write down what somebody takes along and has to give back.
 #[utoipa::path(post, path = "/v1/desk/loans", operation_id = "lendItem", tag = "Front desk", request_body = NewLoan,
     responses((status = 201, body = Loan), (status = 422, body = Problem)))]
-pub async fn lend(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewLoan>) -> Result<Answer> {
+pub async fn lend(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewLoan>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
+    let Json(body) = body?;
     caller.need_at("desk.use", body.club_id)?;
     let item = body.item.trim();
     if item.is_empty() || item.chars().count() > 80 {

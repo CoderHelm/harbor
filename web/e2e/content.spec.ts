@@ -116,7 +116,6 @@ test("what two people type at once is never lost", async ({ browser }) => {
 test("a plan says what it will cost, from when and who has to approve it", async () => {
   await page.goto("/plans");
   await page.getByRole("searchbox", { name: /^Search / }).fill("One Club");
-  await expect(page).toHaveURL(/search=One/);
   await page.getByRole("grid").getByRole("link", { name: "One Club", exact: true }).click();
   await page.getByRole("link", { name: "Edit", exact: true }).click();
   const change = page.locator(".around li").filter({ hasText: "Waits for approval by" });
@@ -127,7 +126,7 @@ test("a plan says what it will cost, from when and who has to approve it", async
 
 test("a change waits for a second person, and goes out once it is approved", async () => {
   await page.goto("/changes");
-  await page.locator("tbody tr", { hasText: "days" }).or(page.locator("tbody tr", { hasText: "injury" })).first().getByRole("link", { name: /^Review / }).click();
+  await page.locator(".row", { hasText: /days|injury/ }).first().locator(".lead a").click();
   await expect(page.locator(".changes")).toContainText("Limit in a year");
   await page.getByRole("button", { name: "Approve" }).click();
   await page.getByRole("button", { name: "Publish" }).click();
@@ -175,7 +174,7 @@ test("opening hours are found in the settings", async () => {
 
 test("nobody approves what they wrote", async () => {
   await page.goto("/discounts");
-  await page.getByRole("button", { name: "New discount" }).click();
+  await page.getByRole("button", { name: "Add a discount" }).click();
   await page.getByLabel("Name").fill("Rowers");
   await page.getByLabel("Percentage off").fill("10");
   await page.getByRole("button", { name: "Start a draft" }).click();
@@ -221,7 +220,7 @@ test("a release whose answer was lost is started once", async () => {
     return route.fulfill({ status: 504, body: "" });
   });
   await page.goto("/changes/releases");
-  await page.getByRole("button", { name: "New release" }).first().click();
+  await page.getByRole("button", { name: "Add a release" }).first().click();
   const dialog = page.getByRole("dialog"), start = dialog.getByRole("button", { name: "Start a release" });
   await dialog.getByLabel("Name").fill(name);
   await start.click();

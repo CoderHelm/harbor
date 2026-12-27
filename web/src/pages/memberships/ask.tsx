@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { createContext, type FormEvent, type ReactNode, type RefObject, useContext, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import api, { ask, Failure, type Schemas, sure } from "../../api";
 import { useKept } from "../../kept";
 import { date, local } from "../../format";
@@ -39,6 +40,22 @@ function useBelow(form: RefObject<HTMLFormElement | null>, shown: unknown) {
   return below;
 }
 
+const Strict = createContext(false);
+/** Around changes made where nobody goes against the rules, whatever their role allows, such as the front desk. */
+export const ByTheRules = ({ children }: { children: ReactNode }) => <Strict value={true}>{children}</Strict>;
+/** Whether an exception is offered here to whoever is signed in. */
+export function useExcepts(club: string) {
+  const can = useCan(club)("memberships.except");
+  return !useContext(Strict) && can;
+}
+
+/** Who can go against the terms, and where. */
+export function WhoMay({ held }: { held: Held }) {
+  const can = useCan(held.club_id)("memberships.except");
+  if (can) return <p className="quiet">You can do it against the terms on <Link className="link" to={`/members/${held.holder_id ?? held.payer_id}`}>the member's page</Link>.</p>;
+  return <WhoCan to="do it against the terms" needs={["memberships.except"]} club={held.club_id} />;
+}
+
 /** Why somebody leaves or freezes is chosen from a list, so that it can be counted. */
 const listedFor = (kind: string | undefined) => (kind === "freeze" ? "for_freezing" : kind && ["cancel", "buy_out", "cool_off"].includes(kind) ? "for_leaving" : undefined);
 
@@ -54,7 +71,7 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   const [chosen, setChosen] = useState("");
   const [waive, setWaive] = useState(false);
   const [tried, setTried] = useState(false);
-  const excepts = useCan(held.club_id)("memberships.except");
+  const excepts = useExcepts(held.club_id);
   const fresh = useFresh();
   const undo = useUndo();
   const what = listedFor(wish?.change.kind), choices = useChoices(), reasons = choices?.reasons.filter((r) => what && r[what]) ?? [];
@@ -99,7 +116,7 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
           {shown ? <WhatChanges effect={shown} /> : wish && !failed ? <p className="quiet">Working it out...</p> : !wish && <p className="quiet">Fill in the rest to see what it does.</p>}
           {loose && <p role="alert"><Problem>{loose}</Problem></p>}
         </div>
-        {shown?.needs_waiver && !excepts && <WhoCan to="do it against the terms" needs={["memberships.except"]} club={held.club_id} />}
+        {shown?.needs_waiver && !excepts && <WhoMay held={held} />}
         {shown?.needs_waiver && excepts && <div><Tick label="Do it anyway, against the terms" checked={waive} onChange={(e) => setWaive(e.target.checked)} />{shown.second_person && <p className="quiet">This goes far enough against the rules that somebody else has to approve it first ({shown.second_person}).</p>}{wrong("waive") && <p className="wrong">Tick this to go ahead.</p>}</div>}
         <footer>
           {below.length > 0 && <TextButton onClick={() => form.current!.querySelector(".outcome dl > div:last-child")!.scrollIntoView({ block: "nearest" })}>{moreBelow(below)}</TextButton>}

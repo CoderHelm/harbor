@@ -5,9 +5,8 @@ import { useClub } from "../../club";
 import { date, local, many, money } from "../../format";
 import { Choose, DateField, Dialog, Failed, Field, Loading, MoneyField, PersonField, type Someone, TextButton, Tick } from "../../ui";
 import { addDays, addMonths } from "../../ui/dates";
-import { Change, From, noPrice, OwnPrice, priced, type Wish } from "./ask";
+import { Change, From, noPrice, OwnPrice, priced, useExcepts, type Wish } from "./ask";
 import { covered, type Held, holds, price, useChoices, useFamily, usePlans } from "./data";
-import { useCan } from "../billing/shared";
 
 type Its = { held: Held; onClose: () => void };
 const first = (m: Held) => (m.today < m.starts_on ? m.starts_on : m.today);
@@ -33,7 +32,7 @@ export function Freeze({ held, onClose }: Its) {
   const [free, setFree] = useState(false);
   const [seen, setSeen] = useState(false);
   const [beyond, setBeyond] = useState(false);
-  const excepts = useCan(held.club_id)("memberships.except");
+  const excepts = useExcepts(held.club_id);
   const ways = useQuery({
     queryKey: ["preview", held.id, "freezes", chosen ?? null], placeholderData: keepPreviousData,
     queryFn: () => ask(api.GET("/v1/memberships/{id}/freezes", { params: { path: { id: held.id }, query: { on: chosen ?? undefined } } })),

@@ -12,7 +12,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Request};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use common::{Browser, actor, app, folder, with_key};
-use harbor::address::{Address, COUNTED_AS};
+use harbor::address::{Address, COUNTED_AS, EDGE_RAN, EDGE_SAW};
 use harbor::app::{App, Job, behind, router, router_with};
 use harbor::developer::open;
 use harbor::developer::parts::{NotYet, Shared};
@@ -294,7 +294,7 @@ async fn members_and_websites_have_no_address_in_an_install(pool: PgPool) {
     assert!(paths.contains_key("/v1/people") && !paths.keys().any(|p| open::is_closed(p)));
     // The way past the door is for these tests. No program that is started takes it.
     for program in [include_str!("../src/main.rs"), include_str!("../src/aws.rs")] {
-        assert!(!program.replace("behind_the_edge", "").contains("behind"));
+        assert!(!program.contains("behind"));
     }
 }
 
@@ -473,55 +473,76 @@ async fn too_many_requests_are_told_when_to_come_back(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
     let w = World::new(pool).await;
-    // What the edge and the gateway in front of Harbor add stands at the end.
-    let ask = async |forwarded: &[&str]| {
-        let mut r = Request::get("/v1/public/clubs").header("x-harbor-key", &w.key);
-        for line in forwarded {
-            r = r.header("x-forwarded-for", *line);
+    let key = Uuid::now_v7().to_string();
+    // What the function at the edge wrote, and what the caller sends beside it.
+    let ask = async |saw: &str, ran: Option<&str>, forwarded: &str| {
+        let mut r = Request::get("/v1/public/clubs").header("x-harbor-key", &w.key).header("x-forwarded-for", forwarded).header(EDGE_SAW, saw);
+        if let Some(ran) = ran {
+            r = r.header(EDGE_RAN, ran);
         }
-        // Not read, wherever it says it comes from.
-        let mut r = r.header("x-harbor-address", "192.0.2.77").body(Body::empty()).unwrap();
-        // Who the gateway says called it is the same as what it writes last.
-        let edge = forwarded.last().and_then(|l| l.rsplit(", ").next());
-        let from = Address::behind_the_edge(r.headers(), edge);
+        let mut r = r.body(Body::empty()).unwrap();
+        let from = Address::from_the_edge(r.headers(), &key);
         r.extensions_mut().insert(from);
         behind(w.app.clone(), w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
     };
-    assert_eq!(ask(&["203.0.113.9, 198.51.100.7"]).await, 200);
-    sqlx::query("UPDATE members.rate SET n = 120, starts_at = to_timestamp(floor(extract(epoch FROM now()) / 60) * 60) WHERE bucket LIKE 'site:%'")
-        .execute(&w.app.pool)
-        .await
-        .unwrap();
-    for made_up in
-        [&["10.0.0.1, 203.0.113.9, 198.51.100.8"][..], &["203.0.113.10, 10.0.0.2, 203.0.113.9, 198.51.100.7"], &["10.0.0.3", "203.0.113.9, 198.51.100.7"]]
-    {
-        assert_eq!(ask(made_up).await, 429, "{made_up:?}");
+    let full = async || {
+        sqlx::query("UPDATE members.rate SET n = 120, starts_at = to_timestamp(floor(extract(epoch FROM now()) / 60) * 60) WHERE bucket LIKE 'site:%'")
+            .execute(&w.app.pool)
+            .await
+            .unwrap();
+    };
+    assert_eq!(ask("203.0.113.9", Some(&key), "203.0.113.9").await, 200);
+    full().await;
+    for made_up in ["10.0.0.1", "203.0.113.10, 10.0.0.2", "203.0.113.10, 203.0.113.9, 198.51.100.7"] {
+        assert_eq!(ask("203.0.113.9", Some(&key), made_up).await, 429, "{made_up}");
     }
-    assert_eq!(ask(&["203.0.113.9, 203.0.113.10, 198.51.100.7"]).await, 200);
-    // With nothing there, everybody counts as one.
-    assert_eq!(ask(&[]).await, 200);
+    assert_eq!(ask("203.0.113.10", Some(&key), "203.0.113.9").await, 200);
+    // Where the function has not run, the caller wrote all of it. Everybody then counts as one.
+    assert_eq!(ask("192.0.2.1", None, "192.0.2.1").await, 200);
+    full().await;
+    for (saw, ran) in [("192.0.2.2", None), ("192.0.2.3", Some("a guess")), ("192.0.2.4", Some(""))] {
+        assert_eq!(ask(saw, ran, saw).await, 429, "{saw}");
+    }
 }
 
 #[test]
-fn entries_in_another_order_are_not_believed() {
-    let read = |line: &str, gateway_saw: Option<&str>| {
-        let headers = HeaderMap::from_iter([(HeaderName::from_static("x-forwarded-for"), HeaderValue::from_str(line).unwrap())]);
-        Address::behind_the_edge(&headers, gateway_saw).0
+fn an_address_counts_only_when_the_edge_wrote_it() {
+    let read = |sent: &[(&'static str, &str)], key: &str| {
+        let mut headers = HeaderMap::new();
+        for (name, value) in sent {
+            headers.append(HeaderName::from_static(name), HeaderValue::from_str(value).unwrap());
+        }
+        Address::from_the_edge(&headers, key).0
     };
-    assert_eq!(read("192.0.2.1, 203.0.113.9, 198.51.100.7", Some("198.51.100.7")), "203.0.113.9");
-    assert_eq!(read("2001:db8::9, 2001:DB8:0::7", Some("2001:db8::7")), "2001:db8::9");
-    for (line, gateway_saw) in [
-        // Without the gateway's entry, the one before the last is the caller's own writing.
-        ("192.0.2.1, 203.0.113.9", Some("198.51.100.7")),
-        ("192.0.2.1, 203.0.113.9, 198.51.100.7", Some("203.0.113.9")),
-        ("192.0.2.1, 203.0.113.9, 198.51.100.7", None),
-        ("198.51.100.7", Some("198.51.100.7")),
-        ("me, 198.51.100.7", Some("198.51.100.7")),
-        ("192.0.2.1, nobody", Some("nobody")),
+    let ran = (EDGE_RAN, "the key");
+    // An address has one form, however it is written.
+    for (saw, counted) in [
+        ("203.0.113.9", "203.0.113.9"),
+        ("2001:DB8:0:0::9", "2001:db8::9"),
+        ("2001:0db8:0000:0000:0000:0000:0000:0009", "2001:db8::9"),
+        ("::ffff:203.0.113.9", "203.0.113.9"),
     ] {
-        assert_eq!(read(line, gateway_saw), "unknown", "{line}");
+        assert_eq!(read(&[(EDGE_SAW, saw), ran], "the key"), counted);
     }
-    assert_eq!(Address::behind_the_edge(&HeaderMap::new(), None).0, "unknown");
+    let saw = (EDGE_SAW, "203.0.113.9");
+    for (sent, key) in [
+        (&[][..], "the key"),
+        (&[ran], "the key"),
+        (&[saw], "the key"),
+        (&[("x-forwarded-for", "203.0.113.9"), ran], "the key"),
+        (&[saw, (EDGE_RAN, "another key")], "the key"),
+        (&[saw, (EDGE_RAN, "")], ""),
+        // Two of a name, apart or joined by the gateway, are never what the function wrote.
+        (&[saw, (EDGE_SAW, "192.0.2.1"), ran], "the key"),
+        (&[saw, (EDGE_RAN, "a guess"), ran], "the key"),
+        (&[(EDGE_SAW, "203.0.113.9,192.0.2.1"), ran], "the key"),
+        (&[(EDGE_SAW, "nobody"), ran], "the key"),
+        (&[(EDGE_SAW, ""), ran], "the key"),
+    ] {
+        assert_eq!(read(sent, key), "unknown", "{sent:?}");
+    }
+    assert_eq!(Address("unknown".into()).known(), None);
+    assert_eq!(Address("203.0.113.9".into()).known(), Some("203.0.113.9"));
 }
 
 #[test]
@@ -530,6 +551,7 @@ fn a_caller_learns_only_whether_a_named_address_is_theirs() {
         Address("203.0.113.9".into()).is_it(&HeaderMap::from_iter([(HeaderName::from_static(COUNTED_AS), HeaderValue::from_str(named).unwrap())]))
     };
     assert_eq!(ask("203.0.113.9").unwrap(), "yes");
+    assert_eq!(ask("::ffff:203.0.113.9").unwrap(), "yes");
     assert_eq!(ask("192.0.2.1").unwrap(), "no");
     assert_eq!(ask("").unwrap(), "no");
     assert!(Address("203.0.113.9".into()).is_it(&HeaderMap::new()).is_none());
@@ -826,7 +848,7 @@ async fn a_right_a_block_and_a_freeze_go_by_the_day_at_the_club(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn staff_say_who_is_an_adult_when_there_is_no_birth_date(pool: PgPool) {
     let w = World::new(pool).await;
-    let (reads, writes) = (with_key(&w.app, &["people.read"]).await, with_key(&w.app, &["people.write"]).await);
+    let (reads, writes) = (with_key(&w.app, &["people.read"]).await, common::with_person(&w.app, &["people.write"]).await);
     let gus = w.person("Gus").await;
     let path = format!("/v1/people/{gus}/adult");
     let say = async |adult: Value, how: &str| writes.send("PUT", &path, Some(json!({ "adult": adult, "how": how }))).await;
@@ -845,6 +867,9 @@ async fn staff_say_who_is_an_adult_when_there_is_no_birth_date(pool: PgPool) {
     }
     assert_eq!(reads.send("PUT", &path, Some(json!({ "adult": true, "how": "x" }))).await.status, 403);
     assert_eq!(writes.send("PUT", &format!("/v1/people/{}/adult", Uuid::now_v7()), Some(json!({ "adult": true, "how": "x" }))).await.status, 404);
+    // How they know is somebody's word.
+    let key = with_key(&w.app, &["people.write"]).await;
+    assert_eq!(key.send("PUT", &path, Some(json!({ "adult": true, "how": "x" }))).await.status, 403);
 
     let said = say(json!(true), "Saw an identity card").await;
     assert_eq!((said.status.as_u16(), said.body), (200, json!({ "person_id": gus, "birth_date": null, "adult_said": true })));
@@ -864,7 +889,7 @@ async fn staff_say_who_is_an_adult_when_there_is_no_birth_date(pool: PgPool) {
             .fetch_all(&w.app.pool)
             .await
             .unwrap();
-    assert_eq!((log.len(), &log[0].0), (4, &json!("test")));
+    assert_eq!((log.len(), log[0].0.as_str().unwrap().starts_with("person-")), (4, true), "by the name of whoever said it");
     assert_eq!((&log[1].1, &log[1].2), (&json!({ "adult_said": true }), &json!({ "adult_said": false, "reason": "A parent called" })));
     let told = with_key(&w.app, &["people.read", "memberships.read"]).await.get(&format!("/v1/people/{gus}/timeline")).await.body;
     let told: Vec<_> = told["past"].as_array().unwrap().iter().filter(|e| e["kind"] == "person").map(|e| (e["title"].clone(), e["text"].clone())).collect();

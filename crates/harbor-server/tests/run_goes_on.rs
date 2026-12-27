@@ -253,6 +253,7 @@ async fn months_ago(w: &World, run: Uuid, payer: usize, months: u32) -> NaiveDat
         .execute(&w.pool)
         .await
         .unwrap();
+    w.let_days_go_back().await;
     sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE account_id = $1")
         .bind(w.accounts[payer])
         .bind(then - Days::new(1))

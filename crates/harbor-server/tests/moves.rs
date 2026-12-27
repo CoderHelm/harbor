@@ -81,9 +81,16 @@ fn clubs(change: &[(&str, &str, &str)]) -> Folder {
     f
 }
 
+/// What the lists take as open on a bill is what its settlements leave, whatever came from elsewhere or went back there.
+async fn open_is_kept(pool: &PgPool) {
+    let off = "SELECT count(*) FROM platform.club c, billing.mend_open(c.id)";
+    assert_eq!(sqlx::query_scalar::<_, i64>(off).fetch_one(pool).await.unwrap(), 0);
+}
+
 async fn load(app: &App, files: &Folder) -> Import {
     let done = run_folder(app, files, "export", false, &actor()).await.unwrap();
     assert_eq!(done.state, "done", "{:?}", done.failure);
+    open_is_kept(&app.pool).await;
     done
 }
 
@@ -348,7 +355,14 @@ async fn a_delivery_that_looks_odd_waits_and_changes_nothing(pool: PgPool) {
 
     let first = send("0", phone.clone(), json!({ "whole": false })).await;
     assert!(first["state"] == "ready" && first["held_why"][0].as_str().unwrap().starts_with("The first delivery"), "{first}");
-    assert_eq!(send("1", clubs(&[]), json!({ "taken_at": "2030-01-01T10:00:00Z" })).await["state"], "done");
+    // It brings a new club with memberships, so a person looks at it first.
+    let whole = send("1", clubs(&[]), json!({ "taken_at": "2030-01-01T10:00:00Z" })).await;
+    assert!(whole["state"] == "ready" && whole["held_why"][0].as_str().unwrap().contains("A person has to look at it"), "{whole}");
+    let path = format!("/v1/imports/{}", whole["id"].as_str().unwrap());
+    let r = boss.send("POST", &format!("{path}/load"), Some(json!({ "files_sum": whole["files_sum"] }))).await;
+    assert_eq!(r.status, 202, "{}", r.body);
+    crate::common::program(&app).await.run(Job::Load(whole["id"].as_str().unwrap().parse().unwrap()), None).await.unwrap();
+    assert_eq!(boss.get(&path).await.body["state"], "done");
     let part = send("2", phone, json!({ "whole": false, "taken_at": "2030-01-01T10:05:00Z" })).await;
     assert_eq!((&part["state"], &part["counts"][0]["updated"], &part["counts"][0]["missing"]), (&json!("done"), &json!(1), &json!(0)), "{part}");
 
@@ -1668,10 +1682,33 @@ async fn everyone_who_pays_a_part_is_on_every_list_and_billed_to_the_cent(pool: 
         assert_eq!((&b["membership_old_id"], &b["members"]), (&json!("m4"), &json!([{ "name": "Fay Lund", "old_id": "fay" }])), "{b}");
     }
     let sheet = String::from_utf8(boss.get(&format!("{path}/billed.csv")).await.bytes).unwrap();
-    assert!(sheet.lines().any(|l| l.starts_with("m4,fay,Fay Lund,,Tidewater Foods,Solo,") && l.ends_with(",13.33,USD,open")), "{sheet}");
+    assert!(sheet.lines().any(|l| l.starts_with("m4,fay,Fay Lund,,Tidewater Foods,Solo,") && l.ends_with(",13.33,USD,open,13.33,0.00,0.00")), "{sheet}");
     let billed: Vec<_> =
         billed.as_array().unwrap().iter().map(|b| (b["payer"].as_str().unwrap(), b["amount_minor"].as_i64().unwrap(), b["state"].as_str().unwrap())).collect();
     assert_eq!(billed, [("Fay Lund", 4_027, "paid"), ("Cy Moss", 2_640, "paid"), ("Tidewater Foods", 1_333, "open")]);
+
+    // A part of the company's bill is paid and the rest given up, which nobody may enter there as paid.
+    let bill: Uuid = sqlx::query_scalar("SELECT id FROM billing.invoice WHERE total_minor = 1333").fetch_one(&pool).await.unwrap();
+    let settle = async |minor: i64, kind: &str| {
+        let put = "INSERT INTO billing.settlement (id, invoice_id, amount_minor, kind, source_id) VALUES (gen_random_uuid(), $1, $2, $3, $1)";
+        sqlx::query(put).bind(bill).bind(minor).bind(kind).execute(&pool).await.unwrap();
+    };
+    let company = async || {
+        let all = boss.get(&format!("{path}/billed")).await.body;
+        let row = all.as_array().unwrap().iter().find(|b| b["payer"] == "Tidewater Foods").unwrap().clone();
+        let sheet = String::from_utf8(boss.get(&format!("{path}/billed.csv")).await.bytes).unwrap();
+        let line = sheet.lines().find(|l| l.contains(",Tidewater Foods,")).unwrap().split(",USD,").nth(1).unwrap().to_string();
+        (json!([row["state"], row["bill_minor"], row["paid_minor"], row["written_off_minor"]]), line)
+    };
+    settle(500, "payment").await;
+    settle(833, "write_off").await;
+    assert_eq!(company().await, (json!(["written off", 1_333, 500, 833]), "written off,13.33,5.00,8.33".into()));
+    settle(-833, "write_off").await;
+    assert_eq!(company().await, (json!(["open", 1_333, 500, 0]), "open,13.33,5.00,0.00".into()));
+    let credit = json!({ "amount_minor": 1_333, "reason": "Never came" });
+    let credited = boss.send("POST", &format!("/v1/invoices/{bill}/credit"), Some(credit)).await;
+    assert_eq!(credited.status, 201, "{}", credited.body);
+    assert_eq!(company().await, (json!(["credited", 1_333, 0, 0]), "credited,13.33,0.00,0.00".into()));
 }
 
 /// Bills everybody in a run, and says whether it was ready to begin. The first run of a club
@@ -1729,6 +1766,7 @@ fn export(payer: &str, next: chrono::NaiveDate, amount: &str) -> Folder {
 
 /// Every bill and credit note in the order they were made, with what is still open on it.
 async fn bills(pool: &PgPool) -> Vec<(String, String, i64, i64)> {
+    open_is_kept(pool).await;
     sqlx::query_as(
         "SELECT coalesce(p.first_name, co.name), i.kind, i.total_minor, coalesce(s.open_minor, 0)::bigint FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id
          LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id LEFT JOIN billing.invoice_standing s ON s.id = i.id
@@ -3063,7 +3101,7 @@ enum By {
     Whole,
     /// Later, only the files that changed.
     Part,
-    /// The export without the ways to pay, which only a person may load, sent by a program with its key.
+    /// The export without the ways to pay, sent by a program with its key. Only a person may load those, or overwrite.
     Key,
     /// The whole export, picked up from the folder of the regular updates.
     Folder,
@@ -3100,7 +3138,8 @@ async fn sent(app: &App, boss: &Client, by: By, files: &Folder) -> Value {
     let path = format!("/v1/imports/{import}");
     // The first delivery to the folder waits for a person too.
     if boss.get(&path).await.body["state"] == "ready" {
-        let load = who.send("POST", &format!("{path}/load"), Some(json!({ "overwrite": true }))).await;
+        // Only a person may replace what was changed in Harbor.
+        let load = who.send("POST", &format!("{path}/load"), Some(json!({ "overwrite": by != By::Key }))).await;
         assert_eq!(load.status, 202, "{}", load.body);
     }
     app.run(Job::Load(import), None).await.unwrap();

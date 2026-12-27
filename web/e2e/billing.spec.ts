@@ -327,7 +327,7 @@ test("a page to pay on that the desk closed says so, and asks for nothing", asyn
   await page.getByRole("button", { name: "Take payment" }).click();
   await dialog.getByLabel("How").selectOption("cash");
   await dialog.getByRole("button", { name: /^Record / }).click();
-  await expect(dialog.getByText(/Harbor is closing it/)).toBeVisible();
+  await expect(dialog.getByText(/The page to pay this is closed/)).toBeVisible();
 
   // The payer paid nothing there, and comes back to the link.
   await other.goto(`/pay${secret}`);
@@ -414,6 +414,9 @@ for (const width of [1440, 390]) {
     await expect(save).toBeEnabled();
     await expect(dialog.locator(".sum").first()).toContainText(other);
     await expect(dialog.locator(".sum").first()).toContainText("Together");
+    // Tax is rounded on each bill, so the parts can come to a cent more or less than one bill.
+    const cents = async () => Math.round(Number((await dialog.locator(".sum > :last-child").first().innerText()).replace(/[^0-9.]/g, "")) * 100);
+    await expect(dialog.getByText("Each bill rounds its own tax")).toHaveCount((await cents()) === before.bills[0]!.total_minor ? 0 : 1);
     if (width === 1440) {
       const together = (await dialog.locator(".sum > :last-child").first().boundingBox())!, foot = (await dialog.locator("footer").boundingBox())!;
       expect(together.y + together.height, "the total can be seen without scrolling").toBeLessThanOrEqual(foot.y);
@@ -506,7 +509,7 @@ test("a payment without an answer is let go only by whoever looked at the provid
   const { payments } = await get<{ payments: { id: string }[] }>(page, "/v1/payments?state=paid&limit=1");
   const id = payments[0]!.id, paid = await get<object>(page, `/v1/payments/${id}`);
   const look = "The card reader no longer knows this payment. Look for it at the provider.";
-  await page.route(`**/v1/payments/${id}`, (route) => route.fulfill({ json: { ...paid, state: "unknown", taken_minor: null, paid: [], look } }));
+  await page.route(`**/v1/payments/${id}`, (route) => route.fulfill({ json: { ...paid, state: "unknown", standing: "unknown", taken_minor: null, paid: [], look } }));
   await page.goto(`/payments?open=${id}`);
   await page.getByRole("button", { name: "What became of it" }).click();
   const dialog = page.getByRole("dialog").last(), go = dialog.getByRole("button", { name: "Let go" });

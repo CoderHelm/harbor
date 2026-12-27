@@ -11,7 +11,7 @@ import { PaymentPanel, TakePayment } from "./payment";
 import { how, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Invoice = Schemas["Invoice"];
-const word: Record<string, string> = { paid: "Paid", open: "Not paid yet", overdue: "Overdue", credited: "Taken back", credit_note: "Credit note" };
+const word: Record<string, string> = { paid: "Paid", written_off: "Written off", open: "Not paid yet", overdue: "Overdue", credited: "Taken back", credit_note: "Credit note" };
 
 const writtenOffOf = (i: Invoice) => i.settlements.filter((s) => s.kind === "write_off").reduce((sum, s) => sum + s.amount_minor, 0);
 /** How a bill with nothing left to pay came to its end. One that was written off is not called paid. */

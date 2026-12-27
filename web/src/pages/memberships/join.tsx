@@ -1,9 +1,10 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import api, { ask, Failure } from "../../api";
 import { todayAt, useClub } from "../../club";
 import { age, date, local, many, money } from "../../format";
+import { useGoAfter } from "../../kept";
 import { Button, Choose, Columns, DateField, Facts, Failed, Field, Page, PersonField, PickerField, Problem, type Someone, Tick } from "../../ui";
 import { addMonths } from "../../ui/dates";
 import { among } from "../../lists";
@@ -18,7 +19,7 @@ import { useSave, wrongIn } from "./saving";
 /** Selling a membership at the desk: who, what, from when, and what it costs, on one page. */
 export function Join() {
   const [query] = useSearchParams();
-  const go = useNavigate();
+  const go = useGoAfter();
   const start = query.get("person") ?? "";
   const asked = useQuery({ queryKey: ["person", start], queryFn: () => ask(api.GET("/v1/people/{id}", { params: { path: { id: start } } })), enabled: start !== "" }).data;
   const [holder, setHolder] = useState<Someone | null>(null);

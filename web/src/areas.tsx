@@ -15,6 +15,7 @@ import { Payments } from "./pages/billing/payments";
 import { RunPage } from "./pages/billing/run";
 import { SharePage } from "./pages/billing/share";
 import { Runs } from "./pages/billing/runs";
+import { Unbilled } from "./pages/billing/unbilled";
 import { Setup } from "./pages/billing/setup";
 import { Access } from "./pages/desk/access";
 import { Documents } from "./pages/desk/documents";
@@ -38,6 +39,10 @@ import { Join } from "./pages/memberships/join";
 import { Import, MoveData } from "./pages/move";
 import { MoveOf } from "./pages/moving";
 import { MovingPayments } from "./pages/moving-payments";
+import { Attendance } from "./pages/reports/attendance";
+import { CoachesReport } from "./pages/reports/coaches";
+import { Members as MembersReport } from "./pages/reports/members";
+import { Overview } from "./pages/reports/overview";
 import { Classes } from "./pages/schedule/classes";
 import { Closures } from "./pages/schedule/closures";
 import { Coach } from "./pages/schedule/coach";
@@ -55,8 +60,9 @@ import { Invite, User } from "./pages/settings/users";
 import { CoachList } from "./pages/lists/coaches";
 import { StaffList } from "./pages/lists/staff";
 import { Way, Ways } from "./pages/settings/ways";
+import { DEMO } from "./pages/demo";
+import { SetUp, useLeft } from "./pages/set-up";
 import { YourTeam } from "./pages/team";
-import { Today } from "./pages/today";
 import { Updates } from "./pages/updates";
 import { may, type Session } from "./session";
 
@@ -69,6 +75,8 @@ export type Place = {
   area: (typeof order)[number]; /** Of a setting. */ part?: (typeof parts)[number]; name: string; to: string; page: ComponentType;
   /** Shown to people who may do any of these. */
   needs: string[];
+  /** And to people who may also do any of these. */
+  and?: string[];
   /** In the menu only for people who may do any of these. The others reach it by a link. */
   menu?: string[];
   /** In the menu only when this is so of whoever is signed in. */
@@ -81,6 +89,8 @@ export type Place = {
   alone?: boolean;
   /** Reached by a link, and in no menu. */
   linked?: boolean;
+  /** The page of the menu it belongs to, which is marked while this one is open. */
+  under?: string;
   /** Other words people look for it with. */
   also?: string;
 };
@@ -90,7 +100,7 @@ const oneMember = ["accounts.read"];
 
 /** Every page of Harbor. A new one adds its line here: the menu, the settings, the search and the address all read this list. */
 export const places: Place[] = [
-  { area: "Overview", name: "Overview", to: "/", page: Today, needs: ["people.read"], menu: ["billing.read"], also: "overview home start today" },
+  { area: "Overview", name: "Overview", to: "/", page: Overview, needs: ["reports.read", "billing.read"], also: "overview home start today" },
   { area: "Overview", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], when: (s) => s?.coach === true, also: "coach teach own classes" },
   { area: "Front desk", name: "Front desk", to: "/desk", page: FrontDesk, needs: ["desk.use"], alone: true, also: "check in scan sell guest front desk" },
   { area: "Front desk", name: "Check-ins", to: "/entries", page: Entries, needs: ["desk.use"], also: "visits door log entries who came in refused" },
@@ -110,6 +120,7 @@ export const places: Place[] = [
   { area: "Members", name: "Messages", to: "/messages", page: Messages, needs: ["messages.send"], inner: { "*": Messages }, also: "email text quiet hours" },
   { area: "Members", name: "Kept to read", to: "/kept", page: Kept, needs: ["content.read"], inner: { ":kind": Kept, ":kind/:id/*": Entry }, linked: true },
   { area: "Billing", name: "Billing runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage, "pretend-pay/:id": PretendToPay }, below: { "share/:id": oneMember, "stored/:id": oneMember, "pretend/:id": oneMember, "pretend-pay/:id": oneMember }, also: "bill month charge" },
+  { area: "Billing", name: "Months not billed", to: "/unbilled", page: Unbilled, needs: ["billing.read"], linked: true, under: "/billing", also: "missed left out unbilled" },
   { area: "Billing", name: "Unpaid", to: "/owed", page: Unpaid, needs: ["billing.read"], also: "debt late failed payments declined" },
   { area: "Billing", name: "Invoices", to: "/invoices", page: Invoices, needs: ["billing.read"], inner: { ":id": InvoicePage }, below: { ":id": oneMember }, also: "bills credit notes" },
   { area: "Billing", name: "Payments", to: "/payments", page: Payments, needs: ["billing.read"], also: "charges refunds money" },
@@ -121,12 +132,16 @@ export const places: Place[] = [
   { area: "Products", name: "Images", to: "/images", page: Images, needs: ["content.read"], menu: ["content.write"], also: "photos pictures media library" },
   { area: "Products", name: "Price changes", to: "/price-increases", page: Increases, needs: ["memberships.write", "billing.read"], inner: { ":id": Increase } },
   { area: "Products", name: "Approvals", to: "/changes", page: Reviews, needs: ["content.read"], inner: { releases: Releases, "releases/:id": OneRelease, calendar: Calendar }, also: "review approve publish release calendar changes yes second person", linked: true },
+  { area: "Reports", name: "Memberships", to: "/reports/members", page: MembersReport, needs: ["memberships.read"], and: ["reports.read"], also: "reports members joined left frozen growth plans" },
+  { area: "Reports", name: "Attendance", to: "/reports/attendance", page: Attendance, needs: ["schedule.read"], and: ["reports.read"], also: "reports classes fill rate no-shows coaches rooms" },
+  { area: "Reports", name: "Coaches' hours", to: "/reports/coaches", page: CoachesReport, needs: ["reports.read", "schedule.write"], also: "reports instructors pay payroll cover hours" },
   { area: "Settings", part: "Organization", name: "Clubs", to: "/settings/clubs", page: Clubs, needs: ["settings.manage"], inner: { new: NewClub }, also: "locations sites time zone currency" },
   { area: "Settings", part: "Organization", name: "Club hours", to: "/settings/club-hours", page: ClubHours, needs: ["content.read"], inner: { ":kind": ClubHours, ":kind/:id/*": Entry }, also: "opening hours holidays closed address contact" },
   ...(HOSTED ? [{ area: "Settings" as const, part: "Organization" as const, name: "Your organization", to: "/settings/team", page: YourTeam, needs: ["settings.manage"], also: "address delete close leave" }] : []),
   // Whoever runs a server with many teams updates it, and may be let in to help.
   HOSTED ? { area: "Settings", part: "Organization", name: "Support", to: "/settings/support", page: Help, needs: ["settings.manage"], also: "help let in" }
     : { area: "Settings", part: "Organization", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
+  ...(DEMO ? [] : [{ area: "Settings" as const, part: "Organization" as const, name: "Set up Harbor", to: "/set-up", page: SetUp, needs: ["settings.manage"], inner: { ":step": SetUp }, also: "install guide steps begin check alarms backups address certificate" }]),
   { area: "Settings", part: "People", name: "Staff", to: "/settings/staff", page: StaffList, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite users" },
   { area: "Settings", part: "People", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, compare: Compare, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", part: "People", name: "Sign in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
@@ -143,8 +158,10 @@ export const places: Place[] = [
 
 /** All that the emergency administrator can use. */
 const inAnEmergency = ["/settings/sign-in", "/settings/staff", "/settings/roles", "/activity"];
+/** Whether a page is there for somebody. */
+export const opens = (session: Session | undefined, p: Place) => may(session, p.needs) && may(session, p.and);
 /** The areas and pages somebody may use. */
-export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && !p.linked && may(session, p.needs) && may(session, p.menu) && (!p.when || p.when(session)) && (!session?.emergency || inAnEmergency.includes(p.to))) })).filter((a) => a.pages.length > 0);
+export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && !p.linked && opens(session, p) && may(session, p.menu) && (!p.when || p.when(session)) && (!session?.emergency || inAnEmergency.includes(p.to))) })).filter((a) => a.pages.length > 0);
 /** The page Harbor opens with: how the clubs stand for whoever runs them, and for everybody else the first page of their work. */
 export function firstOf(session?: Session) {
   const all = areasFor(session).flatMap((a) => a.pages).map((p) => p.to);
@@ -153,3 +170,10 @@ export function firstOf(session?: Session) {
 }
 /** The page an address belongs to. */
 export const placeOf = (path: string) => places.find((p) => p.to === path || (p.to !== "/" && path.startsWith(`${p.to}/`)));
+
+/** The same for the menu, which the steps of setting up leave once all are done. */
+export function useMenu(session: Session | undefined, here?: string) {
+  const left = useLeft();
+  const stays = here === "/set-up" || (left && !left.finished);
+  return areasFor(session).map((a) => ({ ...a, pages: a.pages.filter((p) => stays || p.to !== "/set-up") }));
+}

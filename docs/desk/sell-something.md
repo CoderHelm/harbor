@@ -16,6 +16,16 @@ The sale is paid, the item is off the count, and there is a receipt with a numbe
 4. Choose how it is paid. For cash, write what you were given, and Harbor works out the change.
 5. Press **Take** with the sum again.
 
+To take a part one way and the rest another way, write the cash you were given and press **Pay the rest another way**, or press **Pay only a part this way** and write how much. What was paid so far stands above, with what is left. The sale is made in one go when the whole sum is together. If you stop before that, nothing is sold, and Harbor lists what to give back.
+
+When whoever pays for the member has account credit, **Account credit** is one of the ways, with how much there is to spend. It pays as far as it goes, and you take the rest another way. What they owe comes first, so credit that a bill still needs is not in that sum.
+
+If the connection fails or the page closes right after you pressed **Take**, the desk says that Harbor has not said yet whether the sale was made. It asks again until it knows, also after you open the front desk again in the same window. Do not sell it again. You can go on with the next person meanwhile. Then the desk shows the receipt and the change, or why the sale was not made. The same sale is never made twice.
+
+Cash, a check or a wire was handed over already, so a sale that never reached Harbor is written down then. A sale on account or with account credit is only asked about. If it never arrived, nobody is charged, and **Put it back in the basket** starts it again.
+
+A return works the same way, so do not give the money back a second time while the desk is still asking. When somebody else signs in meanwhile, they are told when the sale was, and to look in **Sales** before doing it again.
+
 Members may pay less for some items. Open the member, and the basket shows their price with the usual one under it, also for what was scanned before. The price goes by the person the sale is for, not by who pays, so a child in a family membership has the member's price when a parent pays.
 
 Harbor adds the tax and takes the item from the stock. Point at **Tax** to see the rate of each item. For a member you can also press **On account**, if this club allows it. The sum stays on the balance until it is paid. When somebody else pays for the member, the button names them.
@@ -32,11 +42,13 @@ Sometimes the payment provider sends news about an earlier payment that somebody
 
 ## Give money back
 
-1. Open **Sales** and find the sale by its receipt number, the member or the item. Press it.
-2. Press **Return items** and choose what is returned.
-3. Write the reason. If it is damaged, say so, and it does not go back in stock.
+1. On the **Front desk**, press **More**, **Return items**. With a member open, what they bought stands there. Otherwise search by receipt number, member or item.
+2. Press **Choose**, and say how many of each item come back. Tick **Damaged** beside an item that cannot be sold again, and it does not go back in stock.
+3. Write the reason and press **Give back** with the sum.
 
-The money goes back the way it was paid, unless you choose **Refund another way**.
+You can do the same from **Sales**: press the sale, then **Return items**.
+
+The money goes back the way it was paid, and account credit comes back as credit, unless you choose **Refund another way**. That needs the right to issue refunds. So does a payment by card, which is refunded on the member's page under **Payments**.
 
 ## Say what is sold
 

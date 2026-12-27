@@ -22,7 +22,7 @@ use crate::access::need_for;
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::events;
 use crate::texts;
 
@@ -130,8 +130,9 @@ pub struct KindChoice {
 /// Switch a kind of message on or off, and choose how it goes.
 #[utoipa::path(put, path = "/v1/message-kinds/{kind}", operation_id = "changeMessageKind", tag = "Messages", params(("kind" = String, Path)), request_body = KindChoice,
     responses((status = 200, body = MessageKind), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn save(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, Json(body): Json<KindChoice>) -> Result<Answer> {
+pub async fn save(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, body: Sent<KindChoice>) -> Result<Answer> {
     caller.need("messages.send")?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/message-kinds/{key}"));
     let tx = &mut change.tx;
     let before = row(tx, &key).await?;
@@ -210,8 +211,9 @@ pub struct NewMessageKind {
 /// Add a message of your own for something that happens. It starts switched off, with a short text to change.
 #[utoipa::path(post, path = "/v1/message-kinds", operation_id = "addMessageKind", tag = "Messages", request_body = NewMessageKind,
     responses((status = 201, body = MessageKind), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewMessageKind>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewMessageKind>) -> Result<Answer> {
     caller.need("messages.send")?;
+    let Json(body) = body?;
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 80 {
         return Err(Error::invalid("name", "Give it a short name."));
@@ -443,13 +445,9 @@ pub struct SaveMessageDraft {
 /// Save a draft. It may be unfinished: it says what is still wrong, and nobody is sent it.
 #[utoipa::path(put, path = "/v1/message-kinds/{kind}/draft", operation_id = "saveMessageDraft", tag = "Messages", params(("kind" = String, Path)), request_body = SaveMessageDraft,
     responses((status = 200, body = MessageDraft), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save_draft(
-    State(app): State<App>,
-    caller: Caller,
-    Path(key): Path<String>,
-    headers: HeaderMap,
-    Json(body): Json<SaveMessageDraft>,
-) -> Result<Answer> {
+pub async fn save_draft(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, body: Sent<SaveMessageDraft>) -> Result<Answer> {
+    caller.need_any(&["messages.send"])?;
+    let Json(body) = body?;
     need_for(&caller, "messages.send", body.club_id)?;
     language("language", &body.language)?;
     if !text::fits(&body.text) {
@@ -506,13 +504,9 @@ pub struct PublishMessageText {
 /// Send the draft from now on, or from a later day. It is refused while a word is unknown or something it must say is missing.
 #[utoipa::path(post, path = "/v1/message-kinds/{kind}/publish", operation_id = "publishMessageText", tag = "Messages", params(("kind" = String, Path)), request_body = PublishMessageText,
     responses((status = 200, body = MessageTextVersion), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn publish(
-    State(app): State<App>,
-    caller: Caller,
-    Path(key): Path<String>,
-    headers: HeaderMap,
-    Json(body): Json<PublishMessageText>,
-) -> Result<Answer> {
+pub async fn publish(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, body: Sent<PublishMessageText>) -> Result<Answer> {
+    caller.need_any(&["messages.send"])?;
+    let Json(body) = body?;
     need_for(&caller, "messages.send", body.club_id)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/message-kinds/{key}/publish"));
     let tx = &mut change.tx;
@@ -580,13 +574,9 @@ pub struct CallOffMessageText {
 /// Call off a published text before its day. What is sent now stays.
 #[utoipa::path(post, path = "/v1/message-kinds/{kind}/call-off", operation_id = "callOffMessageText", tag = "Messages", params(("kind" = String, Path)), request_body = CallOffMessageText,
     responses((status = 200, body = MessageTextVersion), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn call_off(
-    State(app): State<App>,
-    caller: Caller,
-    Path(key): Path<String>,
-    headers: HeaderMap,
-    Json(body): Json<CallOffMessageText>,
-) -> Result<Answer> {
+pub async fn call_off(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, body: Sent<CallOffMessageText>) -> Result<Answer> {
+    caller.need_any(&["messages.send"])?;
+    let Json(body) = body?;
     need_for(&caller, "messages.send", body.club_id)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/message-kinds/{key}/call-off"));
     let tx = &mut change.tx;
@@ -627,7 +617,9 @@ pub struct MessageTextBack {
 /// Go back to an earlier text. It becomes a new version, so nothing in the history is lost.
 #[utoipa::path(post, path = "/v1/message-kinds/{kind}/back", operation_id = "bringBackMessageText", tag = "Messages", params(("kind" = String, Path)), request_body = MessageTextBack,
     responses((status = 200, body = MessageTextVersion), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn back(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, Json(body): Json<MessageTextBack>) -> Result<Answer> {
+pub async fn back(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, body: Sent<MessageTextBack>) -> Result<Answer> {
+    caller.need_any(&["messages.send"])?;
+    let Json(body) = body?;
     need_for(&caller, "messages.send", body.club_id)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/message-kinds/{key}/back"));
     let tx = &mut change.tx;
@@ -734,8 +726,9 @@ async fn preview_of(db: &mut PgConnection, key: &str, ask: &PreviewAsk) -> Resul
 /// See a message with examples filled in, as it stands on your screen. Nothing is saved or sent.
 #[utoipa::path(post, path = "/v1/message-kinds/{kind}/preview", operation_id = "previewMessage", tag = "Messages", params(("kind" = String, Path)), request_body = PreviewAsk,
     responses((status = 200, body = MessagePreview), (status = 404, body = Problem)))]
-pub async fn preview(State(app): State<App>, caller: Caller, Path(key): Path<String>, Json(body): Json<PreviewAsk>) -> Result<Json<MessagePreview>> {
+pub async fn preview(State(app): State<App>, caller: Caller, Path(key): Path<String>, body: Sent<PreviewAsk>) -> Result<Json<MessagePreview>> {
     caller.need_any(&["messages.send"])?;
+    let Json(body) = body?;
     if let Some(club) = body.club_id {
         caller.need_at("messages.send", club)?;
     }
@@ -751,14 +744,15 @@ pub struct TestSent {
 /// Send it to yourself, with examples filled in. It goes only to the address you sign in with.
 #[utoipa::path(post, path = "/v1/message-kinds/{kind}/test", operation_id = "sendTestMessage", tag = "Messages", params(("kind" = String, Path)), request_body = PreviewAsk,
     responses((status = 201, body = TestSent), (status = 403, body = Problem), (status = 409, body = Problem)))]
-pub async fn test(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, Json(body): Json<PreviewAsk>) -> Result<Answer> {
+pub async fn test(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, body: Sent<PreviewAsk>) -> Result<Answer> {
     caller.need_any(&["messages.send"])?;
-    if let Some(club) = body.club_id {
-        caller.need_at("messages.send", club)?;
-    }
     let Caller::Staff { email, .. } = &caller else {
         return Err(Error::forbidden("Only someone who is signed in can do this. It is sent to their own address."));
     };
+    let Json(body) = body?;
+    if let Some(club) = body.club_id {
+        caller.need_at("messages.send", club)?;
+    }
     app.may_send()?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/message-kinds/{key}/test"));
     let tx = &mut change.tx;

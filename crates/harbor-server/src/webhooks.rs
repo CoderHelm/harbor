@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, and, audit, begin_change, event, expected_version};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::outside::check_url;
 
 /// How long both secrets work after a change.
@@ -98,8 +98,9 @@ pub struct WithSecret {
 /// Tell another program what happens. The answer has the secret that signs each call.
 #[utoipa::path(post, path = "/v1/webhooks", operation_id = "addWebhook", tag = "Webhooks", request_body = EndpointFields,
     responses((status = 201, body = WithSecret), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<EndpointFields>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<EndpointFields>) -> Result<Answer> {
     caller.need("webhooks.manage")?;
+    let Json(body) = body?;
     checked(&body)?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/webhooks");
     let tx = &mut change.tx;
@@ -134,8 +135,9 @@ async fn locked(tx: &mut PgConnection, id: Uuid, expected: i32) -> Result<Endpoi
 /// Change a webhook, or switch it on or off. What happens while it is off is not sent later.
 #[utoipa::path(put, path = "/v1/webhooks/{id}", operation_id = "changeWebhook", tag = "Webhooks", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = EndpointFields,
     responses((status = 200, body = Endpoint), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EndpointFields>) -> Result<Answer> {
+pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<EndpointFields>) -> Result<Answer> {
     caller.need("webhooks.manage")?;
+    let Json(body) = body?;
     checked(&body)?;
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/webhooks/{id} {expected}"));

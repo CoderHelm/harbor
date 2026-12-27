@@ -12,6 +12,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::ready;
+use crate::address::Address;
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::billing::accounts::{begin_store, origin};
@@ -22,7 +23,7 @@ use crate::billing::pay_links;
 use crate::billing::payments::send;
 use crate::change::{Answer, Secret, audit, event};
 use crate::db::{fixed, not_long};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewLinks {
@@ -50,11 +51,12 @@ pub async fn create(
     caller: Caller,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
-    Json(body): Json<NewLinks>,
+    body: Sent<NewLinks>,
 ) -> Result<(StatusCode, Json<Vec<MethodLinkMade>>)> {
     for permission in caller.bills_a_club() {
         caller.need_at(permission, id)?;
     }
+    let Json(body) = body?;
     if !["card", "bank"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose a card or a bank account."));
     }
@@ -214,7 +216,7 @@ pub async fn read(State(app): State<App>, Json(body): Json<LinkSecret>) -> Resul
 /// Go to the provider's page from a link. Asking twice gives the same page while it is fresh.
 #[utoipa::path(post, path = "/v1/method-links/open", operation_id = "openMethodLink", tag = "Moving payments", security(()), request_body = OpenLink,
     responses((status = 200, body = LinkPage), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn open(State(app): State<App>, headers: HeaderMap, Json(OpenLink { secret, agreed }): Json<OpenLink>) -> Result<Answer> {
+pub async fn open(State(app): State<App>, from: Address, headers: HeaderMap, Json(OpenLink { secret, agreed }): Json<OpenLink>) -> Result<Answer> {
     let mut tx = app.pool.begin().await?;
     not_long(&mut tx).await?;
     let link = behind(&mut tx, &secret).await?;
@@ -230,6 +232,7 @@ pub async fn open(State(app): State<App>, headers: HeaderMap, Json(OpenLink { se
         let by = agreements::Given {
             version: agreed.as_deref().unwrap_or_default(),
             how: "link",
+            from: &from,
             headers: &headers,
             by: json!({ "kind": "link", "id": link.id, "name": "The payer" }),
         };

@@ -125,13 +125,15 @@ test("the invented clubs have a week of classes, and a change is only in the cop
   expect(status).toBe(200);
   expect((await timetable(page)).find((s) => s.id === its.id)!.state).toBe("cancelled");
 
-  // Whoever comes next finds it as it was.
+  // Whoever comes next finds it as it was. Their copy can be made from a later one of the day, with other ids.
   const other = await browser.newContext({ baseURL });
   const next = await other.newPage();
   await next.goto("/");
   await start(next).click();
   await expect(bar(next)).toBeVisible({ timeout: 30_000 });
-  expect(await timetable(next)).toEqual(before);
+  const same = (s: { name: string; starts_local: string }) => s.name === its.name && s.starts_local === its.starts_local;
+  const states = (all: typeof before) => all.filter(same).map((s) => s.state).toSorted();
+  expect(states(await timetable(next))).toEqual(states(before));
   await other.close();
 });
 
@@ -193,6 +195,26 @@ test("what the invented clubs sell and say is there with its pictures", async ()
   await expect(page.getByRole("complementary", { name: "Preview" })).toBeVisible();
   await pictures();
   await works("plan");
+});
+
+test("a club that has not moved yet says so, and refuses a change with the reason", async () => {
+  await page.goto("/payments");
+  const said = page.getByText("The other system still charges the members of Tidewater North Shore, and Harbor charges none of them.");
+  await expect(said).toBeVisible();
+  await expect(page.getByText(/^Nobody has said who charges/)).toHaveCount(0);
+  await page.locator(".who-charges").filter({ has: said }).getByRole("link", { name: "Go to the move" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Tidewater North Shore" })).toBeVisible();
+  await works("not-moved");
+  const refused = await page.evaluate(async () => {
+    const get = async (path: string) => (await fetch(path)).json();
+    const club = ((await get("/v1/clubs")) as { id: string; name: string }[]).find((c) => c.name === "Tidewater North Shore")!.id;
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    const [its] = ((await get(`/v1/schedule?club_id=${club}&from=${day(1)}&to=${day(6)}`)) as { sessions: { id: string }[] }).sessions;
+    const r = await fetch(`/v1/schedule/sessions/${its!.id}/cancel`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": crypto.randomUUID(), "x-harbor-request": "1" }, body: JSON.stringify({ reason: "The coach is ill" }) });
+    return { status: r.status, body: await r.text() };
+  });
+  expect(refused.status, refused.body).toBe(409);
+  expect(refused.body).toContain("still run by your current system");
 });
 
 test("who comes in can be looked at, and the page says it cannot be changed", async () => {

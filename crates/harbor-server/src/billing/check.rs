@@ -29,10 +29,11 @@ use crate::memberships::known;
 pub struct RunCheck {
     /// Every membership that runs on some day of the month. Each is in exactly one of the three lists.
     pub memberships: i64,
-    /// Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later.
+    /// Billed for the whole month: `paid`, `written_off` when nothing is left to pay and a part was given up, `on_its_way`, or `invoiced`
+    /// when it is paid later.
     pub billed: Vec<Tally>,
-    /// Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`, or
-    /// `billed_before` by another system.
+    /// Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`,
+    /// `billed_before` by another system, `by_hand` when somebody billed the month afterwards, or `let_go` when somebody decided not to.
     pub excused: Vec<Tally>,
     /// The names behind a freeze that nothing ends, also when a fee was billed for it. They are in one of the other lists too.
     pub endless_freezes: Vec<LeftOver>,
@@ -134,6 +135,8 @@ struct Standing {
     moving: bool,
     unknown: bool,
     too_much: bool,
+    /// At least a part of it was given up, and not paid.
+    written_off: bool,
 }
 
 pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
@@ -363,6 +366,9 @@ async fn stretches(db: &mut PgConnection, memberships: &[Uuid]) -> Result<Vec<St
          SELECT l.membership_id, l.once_key, NULL, i.issued_on, i.issued_on, 'harbor', false, NULL, 0,
            CASE WHEN l.billed_days_id IS NULL AND l.once_key = 'once:' || l.membership_id THEN l.net_minor ELSE 0 END, ARRAY[i.id]
          FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.membership_id = ANY($1) AND l.once_key LIKE 'once:%'
+         UNION ALL
+         SELECT membership_id, NULL, addon_id, first_day, last_day, CASE how WHEN 'billed' THEN 'by_hand' ELSE 'let_go' END, false, NULL, 0, 0, '{}'::uuid[]
+         FROM billing.missed_days WHERE membership_id = ANY($1) AND settled_at IS NOT NULL AND change_id IS NULL
          ORDER BY 1, 4",
     )
     .bind(memberships)
@@ -375,7 +381,8 @@ async fn standings(db: &mut PgConnection, invoices: Vec<Uuid>) -> Result<HashMap
         "SELECT s.id, s.total_minor, s.open_minor, a.collect = 'invoice' AS later,
            EXISTS (SELECT 1 FROM billing.payment p WHERE p.invoice_id = s.id AND p.state IN ('sent', 'pending')) AS moving,
            EXISTS (SELECT 1 FROM billing.payment p WHERE p.invoice_id = s.id AND p.state = 'unknown') AS unknown,
-           (SELECT coalesce(sum(p.taken_minor), 0) FROM billing.payment p WHERE p.invoice_id = s.id AND p.cause = 'run' AND p.state = 'paid') > s.total_minor AS too_much
+           (SELECT coalesce(sum(p.taken_minor), 0) FROM billing.payment p WHERE p.invoice_id = s.id AND p.cause = 'run' AND p.state = 'paid') > s.total_minor AS too_much,
+           (SELECT i.written_off_minor > 0 FROM billing.invoice i WHERE i.id = s.id) AS written_off
          FROM billing.invoice_standing s JOIN billing.account a ON a.id = s.account_id WHERE s.id = ANY($1)",
     )
     .bind(invoices)
@@ -590,13 +597,19 @@ fn place(m: &Member, known: &[Stretch], standings: &HashMap<Uuid, Standing>, (fi
     }
     if owed > 0 {
         return Some(match (open, bills.iter().all(|b| b.later || b.open_minor == 0), bills.iter().all(|b| b.moving || b.later || b.open_minor == 0)) {
+            (0, _, _) if bills.iter().any(|b| b.written_off) => Place::Billed("written_off", owed),
             (0, _, _) => Place::Billed("paid", owed),
             (_, true, _) => Place::Billed("invoiced", owed),
             (_, _, true) => Place::Billed("on_its_way", owed),
             _ => Place::Listed("not_paid", 0, open),
         });
     }
-    Some(Place::Excused(if here.iter().any(|s| s.billed_by != "harbor") {
+    let settled = |how: &str| here.iter().any(|s| s.billed_by == how);
+    Some(Place::Excused(if settled("by_hand") {
+        "by_hand"
+    } else if settled("let_go") {
+        "let_go"
+    } else if here.iter().any(|s| s.billed_by != "harbor") {
         "billed_before"
     } else if here.is_empty() {
         "paid_ahead"

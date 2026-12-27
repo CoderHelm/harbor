@@ -415,8 +415,7 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
     let s = Server::new(pool).await;
     let a = s.team("tidewater", "ada@example.com").await;
     let b = s.team("saltmarsh", "ben@example.com").await;
-    let all: Vec<String> = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect();
-    let key = auth::create_key(&s.app("tidewater").await.pool, "everything", &all).await.unwrap();
+    let key = common::a_key(&s.app("tidewater").await.pool, auth::PERMISSIONS).await;
 
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut there = BTreeMap::new();
@@ -1519,6 +1518,27 @@ async fn the_regular_work_on_payments_is_done_for_each_team(pool: PgPool) {
         .unwrap();
     busy.teams.tidy_all().await.unwrap();
     ends(&apps[1]).await;
+    s.end().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_team_sets_up_what_is_its_own_and_nothing_of_the_server(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut a = s.team("tidewater", "ada@example.com").await;
+    let r = a.at("tidewater").get("/v1/setup").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let steps = r.body["steps"].as_array().unwrap();
+    let has = |code: &str| steps.iter().find(|s| s["code"] == code);
+    // Whoever runs the server looks after these.
+    for code in ["address", "alarms", "backups"] {
+        assert!(has(code).is_none(), "{code}");
+    }
+    for code in ["payments", "test_payment"] {
+        let step = has(code).unwrap();
+        assert_eq!((&step["state"], &step["on_today"]), (&json!("not_yet"), &json!(false)), "{step}");
+    }
+    assert_eq!((&r.body["next"], &r.body["can_look"]), (&json!("administrator"), &json!(false)));
+    assert_eq!(a.post("/v1/setup/look", json!({})).await.status, 409);
     s.end().await;
 }
 
