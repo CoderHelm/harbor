@@ -9,7 +9,7 @@ import { club, options, useColumns } from "./shared";
 
 type Staff = Schemas["StaffRow"];
 const states: Record<string, string> = { active: "Active", waiting: "No role yet", invited: "Invited", off: "Turned off" };
-const at = (r: Schemas["RoleHeld"]) => (r.club_count == null ? "Every club" : r.club_count === 1 ? r.clubs[0]?.name : `${r.club_count} clubs`);
+const at = (r: Schemas["RoleHeld"]) => (r.club_count == null ? "All clubs" : r.club_count === 1 ? r.clubs[0]?.name : `${r.club_count} clubs`);
 /** What waits stands first, so that it is seen in a narrow column. */
 const Roles = ({ of: s }: { of: Staff }) => {
   const names = (waits: boolean) => [...new Set(s.roles.filter((r) => Boolean(r.waits) === waits).map((r) => r.name))].join(", "), waiting = names(true), others = names(false);
@@ -18,7 +18,7 @@ const Roles = ({ of: s }: { of: Staff }) => {
 /** Nothing where the server does not say it yet, as during an update. */
 const ways = (s: Partial<Staff>) => s.ways && ([...new Set(s.ways.map((w) => w.name))].join(", ") || <span className="quiet">Not yet</span>);
 function where(s: Staff) {
-  if (s.roles.some((r) => r.club_count == null)) return "Every club";
+  if (s.roles.some((r) => r.club_count == null)) return "All clubs";
   const all = new Map(s.roles.flatMap((r) => r.clubs.map((c) => [c.id, c.name] as const))), most = Math.max(all.size, ...s.roles.map((r) => r.club_count ?? 0));
   return most > 1 ? `${most} clubs` : [...all.values()][0];
 }
@@ -38,14 +38,14 @@ const all: Col<Staff>[] = [
 const longAgo = () => new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
 const viewsOf = (directory: boolean): View[] => [
   { id: "all", name: "All" }, { id: "invited", name: "Invited", where: ["status:any:invited"], order: ["status", "email", "last_seen"] }, { id: "waiting", name: "No role yet", where: ["status:any:waiting"], order: ["status", "email", "last_seen"] }, { id: "off", name: "Turned off", where: ["status:any:off"] },
-  { id: "every", name: "Every club", where: ["every_club:is:yes", "status:any:active"], later: true }, { id: "step", name: "Without two step", where: ["two_step:is:no", "status:any:active"], later: true }, { id: "unseen", name: "Not seen for 90 days", where: ["status:any:active", `last_seen:to:${longAgo()}`], sort: "last_seen", order: ["last_seen", "role", "club", "signs_in", "email"], later: true },
+  { id: "every", name: "All clubs", where: ["every_club:is:yes", "status:any:active"], later: true }, { id: "step", name: "Without two step", where: ["two_step:is:no", "status:any:active"], later: true }, { id: "unseen", name: "Not seen for 90 days", where: ["status:any:active", `last_seen:to:${longAgo()}`], sort: "last_seen", order: ["last_seen", "role", "club", "signs_in", "email"], later: true },
   ...(directory ? [{ id: "directory", name: "Waiting for the directory", where: ["waits_for_directory:is:yes"], order: ["role", "signs_in", "email", "last_seen"], later: true }] : []),
 ];
 const fieldsOf = (held: { id: string; name: string }[], signIn: { value: string; name: string }[], directory: boolean): FilterField[] => [
   club, { key: "role_id", name: "Role", kind: "pick", find: among("roles", held) }, { key: "signs_in", name: "Signs in with", kind: "choice", options: signIn },
   ...(directory ? [{ key: "waits_for_directory", name: "Waits for the directory", kind: "yes" } as const] : []),
   { key: "status", name: "Status", kind: "choice", options: options(states) }, { key: "can", name: "May", kind: "choice", options: rights.flatMap((g) => g.items.map(([value, name]) => ({ value, name }))) },
-  { key: "every_club", name: "Every club", kind: "yes" }, { key: "two_step", name: "Two step", kind: "yes" }, { key: "last_seen", name: "Last seen", kind: "day" },
+  { key: "every_club", name: "All clubs", kind: "yes" }, { key: "two_step", name: "Two step", kind: "yes" }, { key: "last_seen", name: "Last seen", kind: "day" },
 ];
 
 /** Everyone who works here and signs in to Harbor. */

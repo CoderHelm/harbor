@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
-import { Link } from "react-router";
+import { type ReactNode, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useClub, useToday } from "../../club";
 import { count, many, money } from "../../format";
-import { useMay } from "../../session";
-import { Button, Choose, type Col, DateField, Dialog, Empty, Failed, LinkButton, List, Loading, Page, Problem, Rows, Section, TextButton, Views } from "../../ui";
+import { useMay, useSession } from "../../session";
+import { Button, Choose, type Col, DateField, Empty, Failed, LinkButton, List, Loading, Page, Panel, Problem, Rows, Section, Segments, State, TextButton, ViewLine } from "../../ui";
+import { Facts } from "../lists/shared";
+import { Needs } from "../settings/entry";
 import { ask, dayName, longDay, shortDay, useChange, useOneClub } from "./data";
 import { places } from "./grid";
 import { clockOf, dayOf, monday, shift, span } from "./plan";
@@ -20,9 +22,18 @@ function useCovers() {
 }
 /** How many classes wait for somebody to take them. */
 export const useOpenCovers = () => useCovers().data?.filter((c) => c.state === "open").length;
-function Tabs() {
+/** Views of the list that stand behind its button. */
+export const moreCoaches = [{ id: "runs_out", name: "Runs out soon" }, { id: "free", name: "No class next week" }, { id: "left", name: "No longer teach" }];
+/** The three pages of the coaches have one head, so nothing moves from one to the next. */
+function Frame({ at, actions, children }: { at: "cover" | "pay"; actions?: ReactNode; children: ReactNode }) {
   const writes = useMay("schedule.write"), open = useOpenCovers();
-  return <Views label="Coaches" items={[{ to: "/coaches", name: "Everyone", end: true }, { to: "/coaches/cover", name: "Cover", waits: { count: open ?? 0, words: "without a coach" } }, ...(writes ? [{ to: "/coaches/pay", name: "Hours and pay" }] : [])]} />;
+  return (
+    <Page title="Coaches" fill actions={actions} views={<ViewLine views={[
+      { key: "all", name: "Everyone", to: "/coaches", on: false }, { key: "cover", name: "Cover", to: "/coaches/cover", on: at === "cover", waits: open },
+      ...(writes ? [{ key: "pay", name: "Hours and pay", to: "/coaches/pay", on: at === "pay" }] : []),
+      ...moreCoaches.map((v) => ({ key: v.id, name: v.name, to: `/coaches?view=${v.id}`, on: false, later: true })),
+    ]} />}>{children}</Page>
+  );
 }
 
 const lesson = { name: "Class", width: 160, sort: "name", cell: (c: Cover) => c.name };
@@ -32,7 +43,7 @@ const club = (lead: string): Col<Cover> => ({ key: "club", name: "Club", width: 
 const needs = (lead: string): Col<Cover>[] => [
   when,
   { key: "asked_by", name: "Cannot teach", width: 150, spare: 2, sort: "asked_by", cell: (c) => c.asked_by ?? <span className="quiet">No coach yet</span> },
-  { key: "candidates", name: "Free and qualified", width: 170, sort: "candidates", cell: (c) => (c.candidates.length ? <span title={c.candidates.map((x) => x.name).join(", ")}>{c.candidates[0]!.name}{c.candidates.length > 1 && <span className="quiet"> and {c.candidates.length - 1} more</span>}</span> : <Problem>Nobody</Problem>) },
+  { key: "candidates", name: "Free and qualified", width: 170, sort: "candidates", cell: (c) => (c.candidates.length ? <span title={c.candidates.map((x) => x.name).join(", ")}>{c.candidates[0]!.name}{c.candidates.length > 1 && <span className="quiet"> and {c.candidates.length - 1} more</span>}</span> : <Problem>Nobody</Problem>), phone: "right", small: (c) => (c.candidates.length ? <span className="quiet">{c.candidates.length} free</span> : <Problem>Nobody</Problem>) },
   club(lead),
   { key: "space", name: "Room", width: 100, spare: 1, held: (c) => c.space, cell: (c) => c.space },
 ];
@@ -53,52 +64,48 @@ const by = { name: (c: Cover) => c.name, when: (c: Cover) => c.starts_local, clu
 const wordsOf = (c: Cover) => `${c.name} ${c.club} ${c.asked_by ?? ""} ${c.taken_by ?? ""}`;
 const toClass = (c: Cover) => `/schedule?day=${c.on_date}&class=${c.session_id}`;
 
-/** Classes that need someone else, and who could take them. */
+const shows = [{ value: "open", name: "Needs cover" }, { value: "settled", name: "Settled" }] as const;
+
+/** Classes that need someone else, and who could take them. The row opens the choice. */
 export function CoverBoard() {
-  const q = useCovers();
-  const [giving, setGiving] = useState<Cover>();
-  const writes = useMay("schedule.write");
-  const back = useChange((c: Cover, key) => ask(api.POST("/v1/cover/{id}/withdraw", { params: { path: { id: c.id } }, headers: key })), (c) => (c.asked_by ? `${c.asked_by} teaches ${c.name} after all.` : `Nobody is asked to take ${c.name} any more.`));
-  const act: Col<Cover> = { key: "do", name: "What to do", width: 236, right: true, phone: "right", cell: (c) => <span className="row-actions"><Button small onClick={() => back.mutate(c)}>Not needed</Button><Button small onClick={() => setGiving(c)}>Choose coach</Button></span>, small: (c) => <Button small onClick={() => setGiving(c)}>Choose</Button> };
-  const open = q.data?.filter((c) => c.state === "open") ?? [], done = q.data?.filter((c) => c.state !== "open") ?? [], lead = leadOf(q.data?.map((c) => c.club) ?? []);
+  const q = useCovers(), [params, setParams] = useSearchParams(), show = params.get("show") === "settled" ? "settled" : "open";
+  const { rows, columns } = useMemo(() => {
+    const lead = leadOf(q.data?.map((c) => c.club) ?? []);
+    return { rows: q.data?.filter((c) => (c.state === "open") === (show === "open")), columns: show === "open" ? needs(lead) : settled(lead) };
+  }, [q.data, show]);
+  const turn = <Segments quiet label="Show" value={show} options={[...shows]} onChange={(x) => setParams(x === "open" ? {} : { show: x }, { replace: true })} />;
   return (
-    <Page title="Cover" about={q.data && (open.length ? `${many(open.length, "class needs", "classes need")} someone else.` : "Every class has its coach.")}>
-      <Tabs />
-      {back.error && <Failed error={back.error} />}
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={5} /> : (
-        <>
-          {open.length > 0 && (
-            <Section title="Needs cover">
-              <Rows<Cover> name="cover-open" label="Needs cover" rows={open} first={lesson} columns={writes ? [...needs(lead), act] : needs(lead)} by={by} sort="when" to={toClass} hint="Class, coach or club" words={wordsOf} />
-            </Section>
-          )}
-          {done.length > 0 && (
-            <Section title="Settled in the last two weeks">
-              <Rows<Cover> name="cover-settled" label="Settled" rows={done} first={lesson} columns={settled(lead)} by={by} sort="-when" to={toClass} hint="Class, coach or club" words={wordsOf} />
-            </Section>
-          )}
-          {!q.data.length && <Empty title="No cover needed">When a coach cannot teach, open the class in the timetable and ask for cover.</Empty>}
-        </>
+    <Frame at="cover">
+      {q.error ? <State error={q.error} again={() => q.refetch()} /> : (
+        <Rows<Cover>
+          name="cover" label={show === "open" ? "Needs cover" : "Settled in the last two weeks"} noun={["class", "classes"]} rows={rows} first={lesson} columns={columns} by={by} sort={show === "open" ? "when" : "-when"} to={toClass} hint="Class, coach or club" words={wordsOf} tools={turn}
+          empty={show === "open" ? <State title="Every class has its coach">When a coach cannot teach, open the class in the calendar and ask for cover.</State> : <State title="Nothing was settled in the last two weeks" />}
+          panel={(c, close) => <CoverPanel key={c.id} c={c} onClose={close} />}
+        />
       )}
-      {giving && <Give c={giving} onClose={() => setGiving(undefined)} />}
-    </Page>
+    </Frame>
   );
 }
 
-function Give({ c, onClose }: { c: Cover; onClose: () => void }) {
-  const [who, setWho] = useState(c.candidates[0]?.id ?? "");
+function CoverPanel({ c, onClose }: { c: Cover; onClose: () => void }) {
+  const [who, setWho] = useState(c.candidates[0]?.id ?? ""), writes = useMay("schedule.write") && c.state === "open", someone = c.candidates.length > 0;
   const take = useChange((_: void, key) => ask(api.POST("/v1/cover/{id}/take", { params: { path: { id: c.id } }, headers: key, body: { instructor_id: who } })), (now) => { onClose(); return `${now.taken_by} teaches ${c.name}.`; });
+  const back = useChange((_: void, key) => ask(api.POST("/v1/cover/{id}/withdraw", { params: { path: { id: c.id } }, headers: key })), () => { onClose(); return c.asked_by ? `${c.asked_by} teaches ${c.name} after all.` : `Nobody is asked to take ${c.name} any more.`; });
+  const busy = take.isPending || back.isPending, error = take.error ?? back.error;
   return (
-    <Dialog title={c.asked_by ? `Cover for ${c.asked_by}` : `A coach for ${c.name}`} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (!take.isPending) take.mutate(); }}>
-        {take.error && <Failed error={take.error} />}
-        <p>{c.name} at {c.club}, {longDay(c.on_date)}, {span(c)}.</p>
-        {c.note && <p className="quiet">{c.asked_by} says: {c.note}</p>}
-        {c.candidates.length ? <Choose label="Who teaches it" value={who} onChange={(e) => setWho(e.target.value)}>{c.candidates.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Choose>
-          : <p>Nobody who is qualified is free then. Open the class to give it to someone with a reason, or to cancel it.</p>}
-        <footer>{c.candidates.length ? <><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={take.isPending}>Give them the class</Button></> : <LinkButton kind="main" to={`/schedule?day=${c.on_date}&class=${c.session_id}`}>Open the class</LinkButton>}</footer>
-      </form>
-    </Dialog>
+    <Panel
+      title={c.name} about={`${longDay(c.on_date)}, ${span(c)}`} to={toClass(c)} follows onClose={onClose}
+      foot={writes && <>{someone ? <Button kind="main" busy={take.isPending} disabled={busy} onClick={() => take.mutate()}>Give them the class</Button> : <LinkButton kind="main" to={toClass(c)}>Open the class</LinkButton>}<Button busy={back.isPending} disabled={busy} onClick={() => back.mutate()}>Not needed</Button></>}
+    >
+      <Facts rows={[
+        ["Club", c.club], ["Room", c.space], ["Cannot teach", c.state !== "withdrawn" && (c.asked_by ?? "No coach yet")], ["They say", c.note],
+        ["Teaches it", c.state === "taken" ? c.taken_by : c.state === "withdrawn" && (c.asked_by ?? "Nobody")],
+        ["Free and qualified", c.state === "open" && !writes && (c.candidates.map((x) => x.name).join(", ") || <Problem>Nobody</Problem>)],
+      ]} />
+      {writes && (someone ? <Choose label="Who teaches it" hint="Everybody here is free then and qualified." value={who} onChange={(e) => setWho(e.target.value)}>{c.candidates.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Choose>
+        : <p><Problem>Nobody who is qualified is free then.</Problem> Open the class to give it to someone with a reason, or to cancel it.</p>)}
+      {error && <Failed error={error} />}
+    </Panel>
   );
 }
 
@@ -116,7 +123,12 @@ const order = { name: (r: Line) => r.name, classes: (r: Line) => r.classes, hour
 
 /** What was taught in a period, as payroll needs it. */
 export function Payroll() {
-  const { club, id } = useOneClub();
+  const session = useSession().data;
+  return session && <Needs session={session} any={["schedule.write"]}><Taught /></Needs>;
+}
+
+function Taught() {
+  const { id } = useOneClub();
   const today = useToday(id);
   const [first, setFrom] = useState<string | null>(), [last, setTo] = useState<string | null>();
   const from = first === undefined ? `${today.slice(0, 8)}01` : first, to = last === undefined ? today : last;
@@ -132,17 +144,17 @@ export function Payroll() {
     return [...out.values()].toSorted((a, b) => a.name.localeCompare(b.name));
   }, [q.data]);
   const [only, setOnly] = useState(false), without = useMemo(() => rows.filter((r) => r.unpaid), [rows]), unrated = without.reduce((n, r) => n + r.unpaid, 0);
+  const days = <span className="in-days"><DateField label="From" value={from} onChange={setFrom} /><DateField label="To" value={to} min={from ?? undefined} onChange={setTo} /></span>;
   return (
-    <Page title="Hours and pay" about={club && `Classes taught at ${club.name}, each at the rate of its day.`} actions={rows.length > 0 && <a className="button main" href={`/v1/payroll.csv?club_id=${id}&from=${from}&to=${to}`} download>Download for payroll</a>}>
-      <Tabs />
-      <div className="period"><DateField label="From" value={from} onChange={setFrom} /><DateField label="To" value={to} min={from ?? undefined} onChange={setTo} /></div>
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={6} /> : !rows.length ? <Empty title="Nothing was taught in these days" /> : (
-        <>
-          {unrated > 0 && <p className="over-table">{many(unrated, "class has", "classes have")} no rate, so {unrated === 1 ? "it is" : "they are"} not in the pay. <TextButton onClick={() => setOnly(!only)}>{only ? "Show everyone" : "Show only these coaches"}</TextButton></p>}
-          <Rows<Line> name="payroll" label="Hours and pay" rows={only && unrated ? without : rows} first={{ name: "Coach", width: 240, sort: "name", cell: (r) => r.name }} columns={lines} by={order} sort="name" to={(r) => `/coaches/${r.id}`} hint="Find a coach" words={(r) => r.name} />
-        </>
+    <Frame at="pay" actions={rows.length > 0 && <a className="button main" href={`/v1/payroll.csv?club_id=${id}&from=${from}&to=${to}`} download>Download for payroll</a>}>
+      {q.error ? <State error={q.error} again={() => q.refetch()} /> : (
+        <Rows<Line>
+          name="payroll" label="Hours and pay" noun={["coach", "coaches"]} rows={from && to ? q.data && (only && unrated ? without : rows) : []} first={{ name: "Coach", width: 240, sort: "name", cell: (r) => r.name }} columns={lines} by={order} sort="name" to={(r) => `/coaches/${r.id}`} hint="Find a coach" words={(r) => r.name} tools={days}
+          note={unrated > 0 && <>{many(unrated, "class has", "classes have")} no rate, so {unrated === 1 ? "it is" : "they are"} not in the pay. <TextButton onClick={() => setOnly(!only)}>{only ? "Show everyone" : "Show only these coaches"}</TextButton></>}
+          empty={from && to ? <State title="Nothing was taught in these days" /> : <State title="Choose the first and the last day" />}
+        />
       )}
-    </Page>
+    </Frame>
   );
 }
 

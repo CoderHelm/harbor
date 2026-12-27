@@ -127,11 +127,26 @@ async fn pass_on(State(demo): State<Arc<Demo>>, mut request: Request) -> Result<
         let Some(place) = demo.find(request.headers()).await? else {
             return Ok(demo.outside.clone().oneshot(request).await.unwrap_or_else(|never| match never {}));
         };
-        demo.places.app(place)
+        let app = demo.places.app(place);
+        if matches!(path, "/v1/desk/floor" | "/v1/access/machines") {
+            hear_machines(&app).await?;
+        }
+        app
     };
     request.extensions_mut().insert(app.clone());
     // The answer is always one, because a router turns every failure into an answer.
     Ok(on(demo.routes.clone(), app).oneshot(request).await.unwrap_or_else(|never| match never {}))
+}
+
+/// Nobody runs the invented machines, so those that worked when the copy was made are heard from as long as somebody looks.
+async fn hear_machines(app: &App) -> Result<()> {
+    sqlx::query(
+        "UPDATE access.machine SET last_seen_at = now() WHERE key_hash IS NOT NULL AND last_seen_at < now() - interval '1 minute'
+           AND last_seen_at > (SELECT max(last_seen_at) FROM access.machine WHERE key_hash IS NOT NULL) - interval '1 hour'",
+    )
+    .execute(&app.pool)
+    .await?;
+    Ok(())
 }
 
 #[derive(Serialize)]

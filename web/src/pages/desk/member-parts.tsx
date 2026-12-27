@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ChangeEvent, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { date, dayOf, moment, size } from "../../format";
 import { useMay } from "../../session";
-import { Button, Choose, Dialog, Facts, Failed, Field, List, Loading, Problem, Section, TextButton, Tick, toast } from "../../ui";
+import { Button, Choose, Dialog, Facts, Failed, Field, List, Loading, Problem, Section, TextButton, toast } from "../../ui";
 import { Say } from "../adult";
+import { useAddFile } from "./add-file";
 import { Face, save, useChange } from "./common";
 import { kindWords, whyWords } from "./documents";
 import { Visits } from "./entries";
@@ -25,19 +26,16 @@ export function MemberPapers({ person: p }: { person: Person }) {
   const writes = useMay("documents.write");
   const [health, setHealth] = useState<string>();
   const [open, setOpen] = useState<Doc>();
-  const [adding, setAdding] = useState<File>();
+  const file = useAddFile(p.id);
   const [taking, setTaking] = useState<Schemas["Attachment"]>();
-  const file = useRef<HTMLInputElement>(null);
   const send = useChange((sends: boolean, key) => ask(api.POST("/v1/people/{id}/sign-links", { params: { path: { id: p.id } }, headers: key, body: { at_desk: false, send: sends, address: window.location.origin, club_id: club || undefined } })), { fresh: ["messages"], done: setLink });
   const unknown = Boolean(send.wrong("adult"));
   const fetchFile = useChange(({ id, attached }: { id: string; name: string; attached?: boolean }) => ask(attached ? api.GET("/v1/attachments/{id}/file", { params: { path: { id } }, parseAs: "blob" }) : api.GET("/v1/documents/{id}/file", { params: { path: { id } }, parseAs: "blob" })), { done: (blob, asked) => save(blob as unknown as Blob, asked.name) });
-  const attach = useChange(({ f, hidden }: { f: File; hidden: boolean }, key) => ask(api.POST("/v1/people/{id}/attachments", { params: { path: { id: p.id }, query: { name: f.name, private: hidden } }, headers: { ...key, "content-type": f.type }, body: f as never, bodySerializer: (b: unknown) => b as BodyInit })), { fresh: ["papers"], done: () => { setAdding(undefined); toast("File added."); } });
   const remove = useChange((form: FormData, key) => ask(api.POST("/v1/attachments/{id}/remove", { params: { path: { id: taking!.id } }, headers: key, body: { why: String(form.get("why") ?? "").trim() } })), { fresh: ["papers"], done: () => { setTaking(undefined); toast("File removed."); } });
   if (papers.error) return <Failed error={papers.error} again={() => papers.refetch()} />;
   if (!papers.data) return <Loading />;
   const { needed, links_by_hand, documents, attachments, signers, hold, forget } = papers.data;
   const error = (unknown ? null : send.error) ?? fetchFile.error;
-  const pick = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; if (f) { attach.clear(); setAdding(f); } e.target.value = ""; };
   return (
     <>
       {error && <Failed error={error} />}
@@ -56,8 +54,8 @@ export function MemberPapers({ person: p }: { person: Person }) {
           ]} />
         )}
       </Section>
-      <Section title="Files" aside={writes && <TextButton onClick={() => file.current?.click()}>Add a file</TextButton>}>
-        <input ref={file} type="file" hidden accept="application/pdf,image/jpeg,image/png" onChange={pick} aria-label="File to add" />
+      <Section title="Files" aside={writes && <TextButton onClick={file.pick}>Add a file</TextButton>}>
+        {file.field}
         {!attachments.length ? <p className="quiet">No files yet. You can add a PDF or a photo of up to 4 MB.</p> : (
           <ul className="lines">{attachments.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[a.private && "Private", size(a.size_bytes), a.added_by, date(dayOf(a.created_at)), "not scanned for viruses"].filter(Boolean).join(", ")}</small></span>{writes && <Button small onClick={() => { remove.clear(); setTaking(a); }}>Remove</Button>}<Button small busy={fetchFile.busy} onClick={() => fetchFile.go({ id: a.id, name: a.name, attached: true })}>Download</Button></li>)}</ul>
         )}
@@ -65,17 +63,6 @@ export function MemberPapers({ person: p }: { person: Person }) {
       <Signers rows={signers} />
       <Keeping person={p} hold={hold} forget={forget} />
       {open && <Paper doc={open} busy={fetchFile.busy} onDownload={() => fetchFile.go({ id: open.id, name: `${open.title} ${p.first_name} ${p.last_name}.pdf` })} onHealth={() => { setHealth(open.id); setOpen(undefined); }} onClose={() => setOpen(undefined)} />}
-      {adding && (
-        <Dialog title={`Add ${adding.name}`} onClose={() => setAdding(undefined)}>
-          <form onSubmit={(e) => { e.preventDefault(); attach.go({ f: adding, hidden: new FormData(e.currentTarget).has("private") }); }}>
-            <Tick label="Contains an ID or health information" name="private" />
-            <p className="hint">Only staff who can see health information can open it, and each time is logged.</p>
-            <p className="hint">Harbor does not scan files for viruses. Only add files you trust.</p>
-            {attach.error && <Failed error={attach.error} />}
-            <footer><Button onClick={() => setAdding(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={attach.busy}>Add file</Button></footer>
-          </form>
-        </Dialog>
-      )}
       {link && (
         <Dialog title={link.sent ? "The link is on its way" : "A link to sign"} onClose={() => setLink(undefined)}>
           <p>{link.sent ? `${link.signer} will get it by email.` : `For ${link.signer} only.`} It works until {moment(link.expires_at)}.</p>

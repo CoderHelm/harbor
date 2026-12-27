@@ -11948,6 +11948,12 @@ export interface components {
             witnessed_by?: string | null;
         };
         Drawer: {
+            /** @description Whether its cash is in a deposit. Null when there was none to bring, and for whoever may not read the billing of the club. */
+            banked?: boolean | null;
+            /** @description What the deposit was written down with, such as the number of its slip. */
+            banked_as?: string | null;
+            /** Format: date */
+            banked_on?: string | null;
             /** Format: date-time */
             closed_at?: string | null;
             closed_by?: string | null;
@@ -12629,6 +12635,13 @@ export interface components {
              * @description Different people let in today.
              */
             in_today: number;
+            /**
+             * Format: int64
+             * @description How many machines of this club are paired and in use.
+             */
+            machines: number;
+            /** @description What of them does not work now, machines that are quiet first. */
+            not_working: components["schemas"]["NotWorking"][];
             /** @description The one who waits longest first. */
             waiting: components["schemas"]["InLine"][];
         };
@@ -16032,6 +16045,20 @@ export interface components {
              */
             why: string;
         };
+        /** @description A machine, or a scanner or door that belongs to one, that does not work now. */
+        NotWorking: {
+            /**
+             * Format: date-time
+             * @description When the machine was last heard from.
+             */
+            last_seen_at?: string | null;
+            /** Format: uuid */
+            machine_id: string;
+            /** @description The machine, or what belongs to it. */
+            name: string;
+            /** @description `quiet` when nobody heard from the machine for five minutes, or `broken` when the machine says that this does not answer it. */
+            why: string;
+        };
         Note: {
             /** @description Comes up at the front desk until someone has dealt with it. */
             at_desk: boolean;
@@ -16851,13 +16878,18 @@ export interface components {
             method: string;
             /**
              * Format: uuid
-             * @description Whose account is charged, for on account.
+             * @description Whose account is charged or whose credit is used.
              */
             payer_id?: string | null;
             reference?: string | null;
         };
         /** @description An account this person may charge to: their own, or that of someone who pays for them. */
         Payer: {
+            /**
+             * Format: int64
+             * @description Account credit they can spend at the desk. What is owed comes first, so it is not in it.
+             */
+            credit_minor: number;
             /**
              * Format: date
              * @description Set when the last payment asked of them was declined.
@@ -19281,7 +19313,7 @@ export interface components {
             payer?: string | null;
             /**
              * Format: uuid
-             * @description Whose account was charged.
+             * @description Whose account was charged, or whose credit was used.
              */
             payer_id?: string | null;
             reference?: string | null;

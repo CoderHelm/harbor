@@ -68,7 +68,7 @@ export function Switch({ move: m, lost }: { move: Move; lost?: boolean }) {
             <Effect><p>Harbor does everything it will do on the day, and then you go back. No member is told and Harbor can charge nobody. Leave billing on in your current system.</p></Effect>
           )}
           {start.error && <Failed error={start.error} />}
-          <div className="actions"><Button onClick={() => setAsking(undefined)}>Cancel</Button><Button kind="blue" busy={start.isPending} onClick={() => start.mutate(asking === "rehearse")}>{asking === "switch" ? "Switch now" : "Start the rehearsal"}</Button></div>
+          <div className="actions"><Button onClick={() => setAsking(undefined)}>Cancel</Button><Button kind="main" busy={start.isPending} onClick={() => start.mutate(asking === "rehearse")}>{asking === "switch" ? "Switch now" : "Start the rehearsal"}</Button></div>
         </Dialog>
       )}
     </>
