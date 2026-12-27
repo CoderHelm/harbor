@@ -76,7 +76,7 @@
         "tags": [
           "Access"
         ],
-        "summary": "Add a machine. The answer has a code that pairs it once, within 15 minutes.",
+        "summary": "Add a machine. The answer has a code that pairs it once, within 15 minutes. Only a person can do this.",
         "operationId": "addMachine",
         "requestBody": {
           "content": {
@@ -145,7 +145,7 @@
         "tags": [
           "Access"
         ],
-        "summary": "A new code for a machine, for the first time or for a new computer in its place. The old computer keeps working until the new one is paired.",
+        "summary": "A new code for a machine, for the first time or for a new computer in its place. The old computer keeps working until the new one is paired. Only a person can do this.",
         "operationId": "makePairCode",
         "parameters": [
           {
@@ -215,7 +215,7 @@
         "tags": [
           "Access"
         ],
-        "summary": "Switch a machine off for good. Its key stops working at once.",
+        "summary": "Switch a machine off for good. Its key stops working at once. Only a person can do this.",
         "operationId": "switchOffMachine",
         "parameters": [
           {
@@ -347,7 +347,7 @@
         "tags": [
           "Access"
         ],
-        "summary": "Say where and when a plan opens the door. Replaces what was there.",
+        "summary": "Say where and when a plan opens the door. Replaces what was there. Only a person can do this.",
         "operationId": "changePlanAccess",
         "parameters": [
           {
@@ -567,7 +567,7 @@
         "tags": [
           "Access"
         ],
-        "summary": "Take a desk or a door out of use. Its machines must be off first.",
+        "summary": "Take a desk or a door out of use. Its machines must be off first. Only a person can do this.",
         "operationId": "closePoint",
         "parameters": [
           {
@@ -703,7 +703,7 @@
         "tags": [
           "Access"
         ],
-        "summary": "Change what a club chose. Send back the version you read, or 0 when it never chose.",
+        "summary": "Change what a club chose. Send back the version you read, or 0 when it never chose. Only a person can do this.",
         "operationId": "changeEntryRules",
         "requestBody": {
           "content": {
@@ -2224,7 +2224,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Change how an account is collected. Needs `If-Match` with the version you read.",
+        "summary": "Change how an account is collected. Needs `If-Match` with the version you read. Only a person can, because it says whether a card is charged.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeAccount",
         "parameters": [
@@ -2393,7 +2393,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Give somebody account credit. It pays what they owe first, and then the next bills.",
+        "summary": "Give somebody account credit. It pays what they owe first, and then the next bills. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "giveCredit",
         "parameters": [
@@ -2474,7 +2474,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Pay with a gift card.",
+        "summary": "Pay with a gift card. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "useGiftCard",
         "parameters": [
@@ -3194,7 +3194,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Say what a credit was for, when Harbor cannot tell. Give the id of the credit, the credit note or the debt that was written off.\nA credit for billed days counts when those days are corrected, so nobody gets the money twice.",
+        "summary": "Say what a credit was for, when Harbor cannot tell. Give the id of the credit, the credit note or the debt that was written off.\nA credit for billed days counts when those days are corrected, so nobody gets the money twice. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "sayWhatCreditWasFor",
         "parameters": [
@@ -3389,7 +3389,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Charge what is due now, on the usual way to pay.",
+        "summary": "Charge what is due now, on the usual way to pay. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "chargeDebt",
         "parameters": [
@@ -4002,7 +4002,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Sell or give a gift card. Its code is shown once.",
+        "summary": "Sell or give a gift card. Its code is shown once. Only a person can give one as a present.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "sellGiftCard",
         "requestBody": {
@@ -4427,7 +4427,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen.",
+        "summary": "Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen. Only a person can.",
         "operationId": "changePaymentMethod",
         "parameters": [
           {
@@ -7078,7 +7078,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once.",
+        "summary": "Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "billBookingFee",
         "parameters": [
@@ -7409,7 +7409,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill.",
+        "summary": "Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "waiveBookingFee",
         "parameters": [
@@ -8579,7 +8579,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Add or replace one part of a club's billing settings. Only a person can change the payment provider and the debt steps.",
+        "summary": "Add or replace one part of a club's billing settings. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "setBillingPart",
         "parameters": [
@@ -10451,7 +10451,7 @@
         "tags": [
           "Companies"
         ],
-        "summary": "Add a company.",
+        "summary": "Add a company. Only a person can.",
         "operationId": "addCompany",
         "requestBody": {
           "content": {
@@ -10880,7 +10880,7 @@
         "tags": [
           "Companies"
         ],
-        "summary": "Change a company's name or who to talk to there.",
+        "summary": "Change a company's name or who to talk to there. Only a person can.",
         "operationId": "changeCompany",
         "parameters": [
           {
@@ -11157,7 +11157,7 @@
         "tags": [
           "Companies"
         ],
-        "summary": "Put people on a company's list. Those with an email Harbor knows are matched to their record.",
+        "summary": "Put people on a company's list. Those with an email Harbor knows are matched to their record. Only a person can.",
         "operationId": "addEmployees",
         "parameters": [
           {
@@ -11237,7 +11237,7 @@
         "tags": [
           "Companies"
         ],
-        "summary": "Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:\nfor another one, end this and add a new one. Memberships under it lose the company's part on the\nday after a new, sooner last day. A later last day, or more memberships of family, takes a person who just signed in.",
+        "summary": "Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:\nfor another one, end this and add a new one. Memberships under it lose the company's part on the\nday after a new, sooner last day. A later last day, or more memberships of family, takes a sign in from the last ten minutes. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeAgreement",
         "parameters": [
@@ -11336,7 +11336,7 @@
         "tags": [
           "Companies"
         ],
-        "summary": "Take someone off a company's list. The company stops paying its part tomorrow, for them and for\nfamily who only qualified through them.",
+        "summary": "Take someone off a company's list. The company stops paying its part tomorrow, for them and for\nfamily who only qualified through them. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "removeEmployee",
         "parameters": [
@@ -14262,7 +14262,7 @@
         "tags": [
           "Desk sales"
         ],
-        "summary": "Open the cash drawer at a desk.",
+        "summary": "Open the cash drawer at a desk. Only a person can do this.",
         "operationId": "openDrawer",
         "requestBody": {
           "content": {
@@ -14331,7 +14331,7 @@
         "tags": [
           "Desk sales"
         ],
-        "summary": "Count the drawer and close it. A difference is posted to the ledger with its note, and what it should be is said only after that.\nWhoever opened it counts it, or somebody who may read the billing of the club.",
+        "summary": "Count the drawer and close it. A difference is posted to the ledger with its note, and what it should be is said only after that.\nWhoever opened it counts it, or somebody who may read the billing of the club. Only a person can do this.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "countDrawer",
         "parameters": [
@@ -14526,7 +14526,7 @@
         "tags": [
           "Front desk"
         ],
-        "summary": "Let someone in without a card, let someone in though Harbor says no, or turn someone away.",
+        "summary": "Let someone in without a card, let someone in though Harbor says no, or turn someone away. Only a person can do this.",
         "operationId": "recordEntry",
         "requestBody": {
           "content": {
@@ -14897,7 +14897,7 @@
         "tags": [
           "Front desk"
         ],
-        "summary": "Take back an entry written at the desk by mistake, within ten minutes. It stays in the log, marked, and counts no longer.",
+        "summary": "Take back an entry written at the desk by mistake, within ten minutes. It stays in the log, marked, and counts no longer. Only a person can do this.",
         "operationId": "undoEntry",
         "parameters": [
           {
@@ -15176,7 +15176,7 @@
         "tags": [
           "Front desk"
         ],
-        "summary": "Make a guest pass.",
+        "summary": "Make a guest pass. One with a reason, beyond what a member has left, takes a person.",
         "operationId": "addGuest",
         "requestBody": {
           "content": {
@@ -15581,7 +15581,7 @@
         "tags": [
           "Desk sales"
         ],
-        "summary": "Choose the ways to pay a club takes at its desks.",
+        "summary": "Choose the ways to pay a club takes at its desks. Only a person can do this.",
         "operationId": "choosePayMethods",
         "requestBody": {
           "content": {
@@ -15653,7 +15653,7 @@
         "tags": [
           "Desk sales"
         ],
-        "summary": "Take money toward what someone owes. Never more than they owe.",
+        "summary": "Take money toward what someone owes. Never more than they owe. Only a person can do this.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "takeDeskPayment",
         "requestBody": {
@@ -16043,7 +16043,7 @@
         "tags": [
           "Desk sales"
         ],
-        "summary": "Sell what is in the cart. Only a person can put it on an account.",
+        "summary": "Sell what is in the cart. Only a person can do this.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "sell",
         "requestBody": {
@@ -16123,7 +16123,7 @@
         "tags": [
           "Desk sales"
         ],
-        "summary": "How a sale ended whose answer was lost, asked with its `Idempotency-Key`. Asking makes no sale and takes no money.",
+        "summary": "How a sale ended whose answer was lost, asked with its `Idempotency-Key`. Asking makes no sale and takes no money. Only a person can do this, and only the one who sent it.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "askAboutSale",
         "requestBody": {
@@ -16656,7 +16656,7 @@
         "tags": [
           "Front desk"
         ],
-        "summary": "Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down.",
+        "summary": "Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. Only a person can do this.",
         "operationId": "scan",
         "requestBody": {
           "content": {
@@ -17012,7 +17012,7 @@
         "tags": [
           "Documents"
         ],
-        "summary": "Change how long one kind is kept. Send back the version you read. A file that is stored already stays locked as\nlong as it was promised then, also when you choose fewer years.",
+        "summary": "Change how long one kind is kept. Send back the version you read. A file that is stored already stays locked as\nlong as it was promised then, also when you choose fewer years. Only a person can do this.",
         "operationId": "changeKeepRule",
         "requestBody": {
           "content": {
@@ -18229,7 +18229,7 @@
         "tags": [
           "Documents"
         ],
-        "summary": "Write down papers that were signed in the system before. They count from the day they were signed, are marked as\nsigned there, and hold no text, since Harbor never saw it.",
+        "summary": "Write down papers that were signed in the system before. They count from the day they were signed, are marked as\nsigned there, and hold no text, since Harbor never saw it. Each says who or which key brought it in. A key writes\nnone down for a text the person signed in Harbor.",
         "operationId": "recordSignedBefore",
         "requestBody": {
           "content": {
@@ -20952,7 +20952,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Say that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again.",
+        "summary": "Say that Harbor charges for new memberships, that one is the same as another under a new number, or that a change of one it charges is right. Then the files are checked again.",
         "operationId": "settleArrivals",
         "parameters": [
           {
@@ -21112,7 +21112,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Load what was checked. Read the import again until it is `done`.",
+        "summary": "Load what was checked. Read the import again until it is `done`. A key cannot load what changes what somebody pays at a club that Harbor charges, and never sends `overwrite`.",
         "operationId": "loadImport",
         "parameters": [
           {
@@ -21168,6 +21168,16 @@
           },
           "409": {
             "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23111,7 +23121,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Bill somebody for something that is not a membership.",
+        "summary": "Bill somebody for something that is not a membership. A key can bill only an account that Harbor does not charge by itself.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "createInvoice",
         "requestBody": {
@@ -23543,7 +23553,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended.",
+        "summary": "Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "creditInvoice",
         "parameters": [
@@ -23634,7 +23644,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Let what is left on an invoice be paid in parts. Each part is charged on its day.",
+        "summary": "Let what is left on an invoice be paid in parts. Each part is charged on its day. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "payInInstallments",
         "parameters": [
@@ -23820,6 +23830,58 @@
           },
           "422": {
             "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/keys/permissions": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "What a key can be given. What is missing here is only for people.",
+        "operationId": "listKeyPermissions",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/KeyPermission"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26522,7 +26584,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": "Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can change who pays.",
+        "summary": "Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "undoMembershipChange",
         "parameters": [
@@ -26670,7 +26732,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": "Sell a membership. A price other than the plan's own needs `memberships.write` as well. A key can name somebody else as the payer only when they pay for a membership of the holder already.",
+        "summary": "Sell a membership. A price other than the plan's own needs `memberships.write` as well. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "joinMembership",
         "requestBody": {
@@ -26899,7 +26961,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": "Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`, which no key has. Needs `If-Match` with the version its preview gave. Only a person can change who pays.",
+        "summary": "Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`. Needs `If-Match` with the version its preview gave. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeMembership",
         "parameters": [
@@ -27218,7 +27280,7 @@
         "tags": [
           "Messages"
         ],
-        "summary": "Add a way out for messages.",
+        "summary": "Add a way out for messages. Only a person can do this.",
         "operationId": "addMessageAdapter",
         "requestBody": {
           "content": {
@@ -27287,7 +27349,7 @@
         "tags": [
           "Messages"
         ],
-        "summary": "Switch a way out on or off. What waits for one that is off goes out when it is on again.",
+        "summary": "Switch a way out on or off. What waits for one that is off goes out when it is on again. Only a person can do this.",
         "operationId": "changeMessageAdapter",
         "parameters": [
           {
@@ -27443,7 +27505,7 @@
         "tags": [
           "Messages"
         ],
-        "summary": "Look the records up again. The answer is there some seconds later.",
+        "summary": "Look the records up again. The answer is there some seconds later. Only a person can do this.",
         "operationId": "checkSender",
         "parameters": [
           {
@@ -28914,7 +28976,7 @@
         "tags": [
           "Messages"
         ],
-        "summary": "Change where the buttons in messages lead. Send back the version you read.",
+        "summary": "Change where the buttons in messages lead. Send back the version you read. Only a person can do this.",
         "operationId": "changeMessageSetup",
         "requestBody": {
           "content": {
@@ -33968,7 +34030,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Take a payment. One on file is charged, and the answer says how that went. On a hosted\ninstall the answer can take a few seconds: read the payment again while it is `sent`.",
+        "summary": "Take a payment. One on file is charged, which only a person can do, and the answer says how that went. A key can write down\nwhat was paid by cash, check or wire. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "takePayment",
         "requestBody": {
@@ -34344,6 +34406,106 @@
         ]
       }
     },
+    "/v1/payments/{id}/keep-credit": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays the next\nbills from then on, and the payment is no longer\namong those to look at. Only a person who signed in can do this.",
+        "operationId": "keepPaymentAsCredit",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepCredit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/payments/{id}/let-go": {
       "post": {
         "tags": [
@@ -34439,7 +34601,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Clears the mark on a payment that somebody has looked at.",
+        "summary": "Clears the mark on a payment that somebody has looked at. Not while money that came twice is neither given back nor used:\nthat is given back, or kept as credit with a reason. Only a person can.",
         "operationId": "markPaymentLookedAt",
         "parameters": [
           {
@@ -34599,7 +34761,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Give back a payment or part of it, the way it was paid.",
+        "summary": "Give back a payment or part of it, the way it was paid. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "refundPayment",
         "parameters": [
@@ -35489,7 +35651,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Say whether somebody without a birth date is an adult. A birth date written down later counts for more.",
+        "summary": "Say whether somebody without a birth date is an adult. A birth date written down later counts for more. Only a person can do this.",
         "operationId": "sayAdult",
         "parameters": [
           {
@@ -35893,7 +36055,7 @@
         "tags": [
           "Access"
         ],
-        "summary": "Give a person a card.",
+        "summary": "Give a person a card. Only a person can do this.",
         "operationId": "addCard",
         "parameters": [
           {
@@ -35973,7 +36135,7 @@
         "tags": [
           "Access"
         ],
-        "summary": "Switch a card off, so it opens nothing.",
+        "summary": "Switch a card off, so it opens nothing. Only a person can do this.",
         "operationId": "endCard",
         "parameters": [
           {
@@ -36267,7 +36429,7 @@
         "tags": [
           "Access"
         ],
-        "summary": "The code a member shows at the door. It changes every short while, so ask again before it ends.",
+        "summary": "The code a member shows at the door. It changes every short while, so ask again before it ends. Only a person can do this.",
         "operationId": "readEntryCode",
         "parameters": [
           {
@@ -36841,7 +37003,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Make two records one. Everything of the other record moves to this one, and its id goes on working.",
+        "summary": "Make two records one. Everything of the other record moves to this one, also what it owes, and its id goes on working. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "mergePeople",
         "parameters": [
@@ -37998,7 +38160,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": "Count and look at a new price for everyone on a plan. Nothing changes until it is committed.",
+        "summary": "Count and look at a new price for everyone on a plan. Nothing changes until it is committed. Only a person can.",
         "operationId": "draftPriceIncrease",
         "requestBody": {
           "content": {
@@ -38429,7 +38591,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": "Schedule a drafted increase for everyone in it.",
+        "summary": "Schedule a drafted increase for everyone in it. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "commitPriceIncrease",
         "parameters": [
@@ -38518,7 +38680,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": "Drop a drafted increase. Nothing changes for anyone.",
+        "summary": "Drop a drafted increase. Nothing changes for anyone. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "dropPriceIncrease",
         "parameters": [
@@ -38715,7 +38877,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": "Leave one member out of a drafted increase, or put them back.",
+        "summary": "Leave one member out of a drafted increase, or put them back. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "leaveOutOfPriceIncrease",
         "parameters": [
@@ -40968,7 +41130,7 @@
         "tags": [
           "Documents"
         ],
-        "summary": "Write down how staff know that somebody may sign for a child.",
+        "summary": "Write down how staff know that somebody may sign for a child. Only a person can do this.",
         "operationId": "noteRightProof",
         "parameters": [
           {
@@ -42388,7 +42550,7 @@
         "tags": [
           "Administration"
         ],
-        "summary": "Say whether a role needs the company directory. Someone who came in another way keeps their other roles.",
+        "summary": "Say whether a role needs the company directory. Someone who came in another way keeps their other roles. Only a person can.",
         "operationId": "changeRoleDirectory",
         "parameters": [
           {
@@ -44813,7 +44975,7 @@
         "tags": [
           "Administration"
         ],
-        "summary": "Mark what happened with the emergency account as read, up to this one. Other administrators still see it.",
+        "summary": "Mark what happened with the emergency account as read, up to this one. Other administrators still see it. Only a person can.",
         "operationId": "readEmergencyNotices",
         "requestBody": {
           "content": {
@@ -45292,7 +45454,7 @@
         "tags": [
           "Administration"
         ],
-        "summary": "Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once.",
+        "summary": "Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once. Only a person can.",
         "operationId": "inviteToDirectory",
         "parameters": [
           {
@@ -45512,7 +45674,7 @@
         "tags": [
           "Administration"
         ],
-        "summary": "Who has to sign in with the company directory, and who can still come in when it does not work.",
+        "summary": "Who has to sign in with the company directory, and who can still come in when it does not work. Only a person can read it.",
         "operationId": "readSignInRule",
         "responses": {
           "200": {
@@ -45559,7 +45721,7 @@
         "tags": [
           "Administration"
         ],
-        "summary": "Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago.",
+        "summary": "Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago. Only a person can.",
         "operationId": "saveSignInRule",
         "parameters": [
           {
@@ -47078,7 +47240,7 @@
         "tags": [
           "Stock"
         ],
-        "summary": "Add an item to a club's shelf.",
+        "summary": "Add an item to a club's shelf. Only a person can do this.",
         "operationId": "addItem",
         "requestBody": {
           "content": {
@@ -47439,7 +47601,7 @@
         "tags": [
           "Stock"
         ],
-        "summary": "Change an item and its price at a club. Send `If-Match` with the version you read.",
+        "summary": "Change an item and its price at a club. Send `If-Match` with the version you read. Only a person can do this.",
         "operationId": "changeItem",
         "parameters": [
           {
@@ -47687,7 +47849,7 @@
         "tags": [
           "Stock"
         ],
-        "summary": "Stop selling an item everywhere. Its history stays.",
+        "summary": "Stop selling an item everywhere. Its history stays. Only a person can do this.",
         "operationId": "retireItem",
         "parameters": [
           {
@@ -47750,7 +47912,7 @@
         "tags": [
           "Moving payments"
         ],
-        "summary": "Take an exception back, so that it stops the switch again.",
+        "summary": "Take an exception back, so that it stops the switch again. Only a person can.",
         "operationId": "withdrawSwitchException",
         "parameters": [
           {
@@ -48133,7 +48295,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later.",
+        "summary": "Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "payAtTerminal",
         "parameters": [
@@ -50283,7 +50445,7 @@
       },
       "Arrival": {
         "type": "object",
-        "description": "A new membership at a club that Harbor charges.",
+        "description": "A membership that waits at a club that Harbor charges: a new one, or one whose price or terms the files change.",
         "required": [
           "number",
           "person",
@@ -50311,8 +50473,36 @@
             "type": "string",
             "description": "`monthly`, `yearly` or `once`."
           },
+          "changed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArrivalChange"
+            },
+            "description": "What is no longer as it was when somebody answered. An answer holds only for what it was given for."
+          },
           "currency": {
             "type": "string"
+          },
+          "differs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArrivalChange"
+            },
+            "description": "What the files change of one that Harbor charges already, as it is in Harbor and as the files have it. Empty for a new one."
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "later_prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LaterPrice"
+            },
+            "description": "Prices for a time, or from a day on, that come with it."
           },
           "membership_id": {
             "type": [
@@ -50325,6 +50515,9 @@
           "number": {
             "type": "string",
             "description": "Its number in the files."
+          },
+          "numbers": {
+            "$ref": "#/components/schemas/ArrivalNumbers"
           },
           "other": {
             "type": [
@@ -50340,6 +50533,10 @@
             ],
             "format": "date"
           },
+          "payer": {
+            "type": "string",
+            "description": "Who pays."
+          },
           "person": {
             "type": "string"
           },
@@ -50349,6 +50546,37 @@
           "starts_on": {
             "type": "string",
             "format": "date"
+          },
+          "was": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ArrivalPrice",
+                "description": "What Harbor charges for it now. Missing for a new one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ArrivalChange": {
+        "type": "object",
+        "required": [
+          "what",
+          "before",
+          "now"
+        ],
+        "properties": {
+          "before": {
+            "type": "string"
+          },
+          "now": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string",
+            "description": "`price`, `cadence`, `later_prices`, `plan`, `payer`, `people`, `club`, `starts_on`, `ends_on` or `billed_through`."
           }
         }
       },
@@ -50371,7 +50599,7 @@
           },
           "same": {
             "type": "boolean",
-            "description": "False when Harbor may charge for it. True when both are one membership. The old number then takes the new one, and the later last billed day stays."
+            "description": "False when Harbor may charge for it, or for a change when Harbor may charge what the files say. True when both are one membership. The old number then takes the new one, and the later last billed day stays."
           }
         }
       },
@@ -50386,6 +50614,62 @@
             "items": {
               "$ref": "#/components/schemas/ArrivalChoice"
             }
+          },
+          "files_sum": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `files_sum` of the import you looked at. When it is sent, answers for other files are refused."
+          }
+        }
+      },
+      "ArrivalNumbers": {
+        "type": "object",
+        "description": "Whom and what it is about, by the numbers of the files.",
+        "required": [
+          "club",
+          "payer",
+          "plan",
+          "people"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "payer": {
+            "type": "string"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Everybody it covers."
+          },
+          "plan": {
+            "type": "string"
+          }
+        }
+      },
+      "ArrivalPrice": {
+        "type": "object",
+        "required": [
+          "amount_minor",
+          "currency",
+          "cadence"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cadence": {
+            "type": "string",
+            "description": "`monthly`, `yearly` or `once`."
+          },
+          "currency": {
+            "type": "string"
           }
         }
       },
@@ -50883,7 +51167,7 @@
               "string",
               "null"
             ],
-            "description": "Shown to the instructor and to those who may change the schedule. Empty for everybody else."
+            "description": "Shown to the instructor and to those who may change the schedule. Empty for everybody else, and for a key."
           },
           "starts_at": {
             "type": "string",
@@ -52007,7 +52291,7 @@
               "string",
               "null"
             ],
-            "description": "Why staff let a late cancel go without its cost."
+            "description": "Why staff let a late cancel go without its cost. Only a person can."
           }
         }
       },
@@ -53587,6 +53871,13 @@
             "format": "int64",
             "description": "Memberships. Null for whoever does not see the members of the club."
           },
+          "billed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`harbor`, `some_members` where Harbor bills some of them and the other system the rest, `other_system` while a move is\nplanned, or `nobody_said`. With the last two, what is billed each month is null, and so is what is owed unless something is\nstill open in Harbor. Null, as the four after it, for whoever does not see the billing of the club."
+          },
           "country": {
             "type": "string"
           },
@@ -53637,7 +53928,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "People who owe the club something. Null, as the three after it, for whoever does not see its billing."
+            "description": "People who owe the club something."
           },
           "state": {
             "type": "string",
@@ -53734,7 +54025,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Empty for whoever does not see the billing of the club."
+            "description": "What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Only of the members Harbor bills, and null where it bills none, or for whoever does not see the billing of the club."
           },
           "name": {
             "type": "string"
@@ -56115,6 +56406,14 @@
             "format": "int64",
             "description": "Loaded before and not in this file. Nothing is done about them."
           },
+          "needs_person": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Clubs Harbor charges where these rows change what somebody pays. A program cannot load them.",
+            "uniqueItems": true
+          },
           "refused": {
             "type": "integer",
             "format": "int64"
@@ -56137,7 +56436,7 @@
             "items": {
               "$ref": "#/components/schemas/Arrival"
             },
-            "description": "New memberships that Harbor would charge for. They stay out until a person says so."
+            "description": "New memberships that Harbor would charge for, and changes of those it charges already. They wait until a person says yes.\nOne can stand in more than one file, and one answer counts for all of them."
           }
         }
       },
@@ -56863,13 +57162,6 @@
             "type": "string",
             "description": "`cash`, `check` or `wire`."
           },
-          "note": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "What whoever matched this has to know now. Only in the answer to matching it."
-          },
           "payments": {
             "type": "integer",
             "format": "int64"
@@ -57507,7 +57799,14 @@
               "string",
               "null"
             ],
-            "description": "Who wrote a paper from before down."
+            "description": "Who wrote a paper from before down, or the name of the key that brought it in."
+          },
+          "recorded_through": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`staff` or `key`."
           },
           "sent_to": {
             "type": [
@@ -60745,6 +61044,7 @@
           "name",
           "state",
           "started_by",
+          "sent_by_program",
           "overwrite",
           "counts",
           "rows_total",
@@ -60753,10 +61053,18 @@
           "mapped",
           "whole",
           "held_why",
+          "needs_person",
           "charged_there",
           "created_at"
         ],
         "properties": {
+          "allowed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person who loaded what a program sent."
+          },
           "charged_there": {
             "type": "array",
             "items": {
@@ -60790,6 +61098,13 @@
               "null"
             ]
           },
+          "files_sum": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stands for exactly these files, as they were checked. Send it with the load."
+          },
           "finished_at": {
             "type": [
               "string",
@@ -60802,7 +61117,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Why this delivery waits for a person. Nothing of it was loaded."
+            "description": "Why this waits for a person. Nothing of it was loaded."
           },
           "id": {
             "type": "string",
@@ -60821,6 +61136,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "needs_person": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Clubs Harbor charges where this changes what somebody pays. Only a person can load it.",
+            "uniqueItems": true
           },
           "overwrite": {
             "type": "boolean"
@@ -60851,6 +61174,10 @@
           "rows_total": {
             "type": "integer",
             "format": "int32"
+          },
+          "sent_by_program": {
+            "type": "boolean",
+            "description": "An API key or a regular delivery sent it, and no person."
           },
           "source": {
             "type": [
@@ -62156,6 +62483,18 @@
           }
         }
       },
+      "KeepCredit": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Why it is not given back."
+          }
+        }
+      },
       "KeepRule": {
         "type": "object",
         "description": "How long one kind of paper is kept.",
@@ -62182,6 +62521,27 @@
             "type": "integer",
             "format": "int32",
             "description": "Counted from the last of these: the day of the paper, the end of its validity, the end of their last\nmembership, and their 18th birthday."
+          }
+        }
+      },
+      "KeyPermission": {
+        "type": "object",
+        "required": [
+          "name",
+          "sensitive",
+          "needs_last_day"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "needs_last_day": {
+            "type": "boolean",
+            "description": "A key with it needs a last day, at most one year ahead."
+          },
+          "sensitive": {
+            "type": "boolean",
+            "description": "Give it only to a program that needs it."
           }
         }
       },
@@ -62410,6 +62770,30 @@
           "only_here",
           "twice_there"
         ]
+      },
+      "LaterPrice": {
+        "type": "object",
+        "required": [
+          "starts_on",
+          "amount_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
       },
       "LeaveOut": {
         "type": "object",
@@ -63740,6 +64124,13 @@
               }
             ]
           },
+          "files_sum": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `files_sum` of the import you looked at. Needed when a program sent the files and they change what members pay."
+          },
           "last_for": {
             "type": [
               "string",
@@ -63750,7 +64141,7 @@
           },
           "overwrite": {
             "type": "boolean",
-            "description": "Replace records that were changed in Harbor since they were loaded."
+            "description": "Replace records that were changed in Harbor since they were loaded. Never taken from a key."
           }
         }
       },
@@ -67867,7 +68258,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "Left out for a key that does not expire."
+            "description": "Left out for a key that does not expire. A key that can change something or see something sensitive needs it, at most one year ahead."
           },
           "name": {
             "type": "string",
@@ -67877,7 +68268,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Not `memberships.sell`, `memberships.write`, `memberships.except`, `billing.refund`, `schedule.own` or `schedule.away`, which are for people."
           }
         }
       },
@@ -68310,7 +68702,7 @@
           },
           "even_if_open": {
             "type": "boolean",
-            "description": "Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken."
+            "description": "Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`."
           },
           "how": {
             "type": "string",
@@ -68335,6 +68727,13 @@
           "more_than_owed": {
             "type": "boolean",
             "description": "Take more than they owe. The rest becomes account credit."
+          },
+          "open_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why cash, a check or a wire is taken although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. If that is paid too, they have paid twice and it has to be given back. Only for a person who has just signed in."
           },
           "owed_minor": {
             "type": [
@@ -72258,6 +72657,14 @@
               "null"
             ],
             "description": "What a person has to do about a payment nobody knows the end of. Only with `billing.write` at its club."
+          },
+          "twice_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What came twice, was never asked for or came back from a refund, and is still account credit, neither given back nor used. Until somebody gives it back or keeps it as credit with a reason, the payment stays among those to look at. Only with `billing.write` at its club."
           },
           "version": {
             "type": "integer",
@@ -84295,7 +84702,14 @@
           },
           "even_if_open": {
             "type": "boolean",
-            "description": "Use it although a card or bank payment has no answer yet, so both may be taken."
+            "description": "Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment."
+          },
+          "open_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in."
           }
         }
       },

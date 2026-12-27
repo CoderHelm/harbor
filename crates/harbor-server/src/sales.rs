@@ -20,7 +20,7 @@ use crate::billing::ledger::{Post, post};
 use crate::billing::payments::{self, ByHand, Meant, by_hand};
 use crate::billing::{invoices, settings};
 use crate::change::{self, Answer, audit, begin_change, event, refused};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 use crate::stock;
 use crate::tender::{self, Posting, Tender};
@@ -81,10 +81,13 @@ pub struct PayMethodChoice {
     pub methods: Vec<String>,
 }
 
-/// Choose the ways to pay a club takes at its desks.
+/// Choose the ways to pay a club takes at its desks. Only a person can do this.
 #[utoipa::path(put, path = "/v1/desk/pay-methods", operation_id = "choosePayMethods", tag = "Desk sales", request_body = PayMethodChoice,
     responses((status = 200, body = Vec<PayMethod>), (status = 422, body = Problem)))]
-pub async fn choose_methods(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<PayMethodChoice>) -> Result<Answer> {
+pub async fn choose_methods(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<PayMethodChoice>) -> Result<Answer> {
+    caller.need_any(&["access.manage"])?;
+    caller.person()?;
+    let Json(body) = body?;
     caller.need_at("access.manage", body.club_id)?;
     if !body.methods.iter().all(|m| tender::known(m)) {
         return Err(Error::invalid("methods", "That is not a way to pay."));
@@ -392,14 +395,14 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
     Ok(out)
 }
 
-/// Sell what is in the cart. Only a person can put it on an account.
+/// Sell what is in the cart. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/sales", operation_id = "sell", tag = "Desk sales", request_body = NewSale,
     responses((status = 201, body = Sale), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewSale>) -> Result<Answer> {
+pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewSale>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
+    caller.person()?;
+    let Json(mut body) = body?;
     caller.need_at("desk.use", body.club_id)?;
-    if body.payments.iter().any(|p| p.method == "on_account") {
-        caller.person()?;
-    }
     if body.lines.is_empty() || body.lines.len() > 200 {
         return Err(Error::invalid("lines", "Add something to the cart."));
     }
@@ -524,11 +527,13 @@ pub struct SaleEnded {
     pub sale: Option<Value>,
 }
 
-/// How a sale ended whose answer was lost, asked with its `Idempotency-Key`. Asking makes no sale and takes no money.
+/// How a sale ended whose answer was lost, asked with its `Idempotency-Key`. Asking makes no sale and takes no money. Only a person can do this, and only the one who sent it.
 #[utoipa::path(post, path = "/v1/desk/sales/ended", operation_id = "askAboutSale", tag = "Desk sales", request_body = SaleAsked,
     responses((status = 200, body = SaleEnded), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn ended(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<SaleAsked>) -> Result<Json<SaleEnded>> {
+pub async fn ended(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<SaleAsked>) -> Result<Json<SaleEnded>> {
+    caller.need_any(&["desk.use"])?;
     let person = caller.person()?;
+    let Json(body) = body?;
     caller.need_at("desk.use", body.club_id)?;
     if person != body.sent_by {
         return Err(Error::conflict("Somebody else sent this sale."));
@@ -543,9 +548,10 @@ pub async fn ended(State(app): State<App>, caller: Caller, headers: HeaderMap, J
 /// Take items back and give the money back. Never more than was sold. Only a person can.
 #[utoipa::path(post, path = "/v1/desk/sales/{id}/returns", operation_id = "returnSale", tag = "Desk sales", params(("id" = Uuid, Path)), request_body = NewReturn,
     responses((status = 201, body = Sale), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewReturn>) -> Result<Answer> {
+pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewReturn>) -> Result<Answer> {
     caller.person()?;
     caller.need_any(&["desk.use"])?;
+    let Json(mut body) = body?;
     let why = body.reason.trim().to_string();
     if why.is_empty() {
         return Err(Error::invalid("reason", "Give a reason for the return."));
@@ -663,10 +669,13 @@ async fn close_page(app: &App, caller: &Caller, body: &NewDeskPayment) -> Result
     }
 }
 
-/// Take money toward what someone owes. Never more than they owe.
+/// Take money toward what someone owes. Never more than they owe. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/payments", operation_id = "takeDeskPayment", tag = "Desk sales", request_body = NewDeskPayment,
     responses((status = 201, body = Sale), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn take_payment(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewDeskPayment>) -> Result<Answer> {
+pub async fn take_payment(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewDeskPayment>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
+    caller.person()?;
+    let Json(body) = body?;
     caller.need_at("desk.use", body.club_id)?;
     if body.payments.iter().any(|p| matches!(p.method.as_str(), "on_account" | "credit")) {
         return Err(Error::invalid("method", "A balance is not paid from the same account."));
@@ -730,8 +739,10 @@ pub struct NewDeskCharge {
 /// and only by a person who is signed in. What holds a charge back elsewhere holds it back here.
 #[utoipa::path(post, path = "/v1/desk/charges", operation_id = "chargeAtDesk", tag = "Desk sales", request_body = NewDeskCharge,
     responses((status = 201, body = payments::Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn charge(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewDeskCharge>) -> Result<Answer> {
+pub async fn charge(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewDeskCharge>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
     caller.person()?;
+    let Json(body) = body?;
     caller.need_at("desk.use", body.club_id)?;
     let mut db = app.pool.acquire().await?;
     let person = at_desk(&mut db, &caller, body.person_id).await.map_err(people::no_such("person_id"))?;
@@ -755,6 +766,7 @@ pub async fn charge(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         received_on: None,
         more_than_owed: false,
         even_if_open: false,
+        open_reason: None,
     };
     payments::take_with(app, caller, headers, ask, "desk.use", "POST /v1/desk/charges").await
 }
@@ -886,11 +898,13 @@ pub struct OpenDrawer {
     pub float_minor: i64,
 }
 
-/// Open the cash drawer at a desk.
+/// Open the cash drawer at a desk. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/drawers", operation_id = "openDrawer", tag = "Desk sales", request_body = OpenDrawer,
     responses((status = 201, body = Drawer), (status = 409, body = Problem)))]
-pub async fn open_one(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<OpenDrawer>) -> Result<Answer> {
+pub async fn open_one(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<OpenDrawer>) -> Result<Answer> {
     caller.need_any(&["desk.use"])?;
+    caller.person()?;
+    let Json(body) = body?;
     if body.float_minor < 0 {
         return Err(Error::invalid("float_minor", "This cannot be below zero."));
     }
@@ -945,11 +959,13 @@ pub struct CountDrawer {
 }
 
 /// Count the drawer and close it. A difference is posted to the ledger with its note, and what it should be is said only after that.
-/// Whoever opened it counts it, or somebody who may read the billing of the club.
+/// Whoever opened it counts it, or somebody who may read the billing of the club. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/drawers/{id}/count", operation_id = "countDrawer", tag = "Desk sales", params(("id" = Uuid, Path)), request_body = CountDrawer,
     responses((status = 200, body = Drawer), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CountDrawer>) -> Result<Answer> {
+pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<CountDrawer>) -> Result<Answer> {
     caller.need_any(&["desk.use"])?;
+    caller.person()?;
+    let Json(body) = body?;
     if body.counted_minor < 0 {
         return Err(Error::invalid("counted_minor", "This cannot be below zero."));
     }
