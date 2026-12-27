@@ -74,9 +74,15 @@ export function DemoBar({ name }: { name: string }) {
       // Loaded again, so that nothing the last role saw stays.
       window.location.replace(await landing(location.pathname + location.search, next, role));
     } catch (e) {
-      setProblem(e instanceof Failure ? e.message : "That did not work. Try again.");
+      if (!(e instanceof Failure && e.kind === "signed_out")) return setProblem(e instanceof Failure ? e.message : "That did not work. Try again.");
+      // The copy is gone. The first page says so, and offers whom they wanted to be.
+      const wanted = new URL(location.href);
+      wanted.searchParams.set("as", next.as);
+      keepSession();
+      sessionStorage.setItem(AFTER, wanted.pathname + wanted.search);
+      go("/sign-in", { replace: true });
     }
-  }, [role]);
+  }, [role, go]);
   // A link can name the role to look with.
   useEffect(() => {
     if (!asked) return;
