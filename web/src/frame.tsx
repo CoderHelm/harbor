@@ -88,7 +88,7 @@ export function Frame({ session, above, alone, children }: { session: Session; a
   );
 }
 
-const item = (p: Place, here?: Place) => <li key={p.to}><Link to={p.to} aria-current={p === here ? "page" : undefined}>{p.name}</Link></li>;
+const item = (p: Place, here?: Place) => <li key={p.to}><Link to={p.to} aria-current={p === here ? "page" : here?.under === p.to ? "true" : undefined}>{p.name}</Link></li>;
 
 /** The areas with the pages of the open one. When there are few, all of them stand open. */
 function AreaMenu({ areas, here, folded }: { areas: Area[]; here?: Place; folded: boolean }) {
@@ -154,11 +154,13 @@ function ScopeSwitch() {
     return [...first, ...all.filter((r) => !first.some((f) => f.id === r.id))].filter((r) => !only || r.id.startsWith("club:"));
   }, [clubs, regions, scope.param, only?.id]);
   const now = only ? `club:${only.id}` : scope.kind === "all" || whole ? "all" : `${scope.kind}:${scope.id}`;
-  const words = <span className="scope-name">{name || "\u00a0"}</span>;
+  // Here the bar names a club that nobody chose, because the page cannot show all of them.
+  const single = only && scope.kind !== "club" ? "One club at a time" : undefined;
+  const words = <span className="scope-name">{name || "\u00a0"}{single && <>{" "}<small>{single}</small></>}</span>;
   if (clubs.length < 2) return <span className="scope">{words}</span>;
   return (
     <PickerButton
-      look="scope" label={`Shown: ${name}. Change`} words={words} value={[now]} find={among(`scope ${now}`, rows)}
+      look="scope" label={`Shown: ${name}. ${single ? `${single}. ` : ""}Change`} words={words} value={[now]} find={among(`scope ${now}`, rows)}
       onChange={([id = "all"]) => {
         const last = JSON.parse(localStorage.getItem(LATEST) ?? "[]") as string[];
         if (id !== "all") localStorage.setItem(LATEST, JSON.stringify([id, ...last.filter((x) => x !== id)].slice(0, 4)));
