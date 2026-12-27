@@ -434,6 +434,47 @@ for (const path of ["/", "/?view=balances"]) test(`who charges and the steps tha
   await expect(page.locator(".row:not(.wait), .report-rows tbody tr").first()).toBeVisible();
 });
 
+/** The steps answer as they are told to, and it is counted how often they are asked for. `clubs` as in a new Harbor, when there are none. */
+async function stepsAnswer(page: Page, how: number | "never", clubs = true) {
+  const asked: string[] = [];
+  await open(page, { path: "about:blank" });
+  await page.route("**/v1/session", async (route) => { const said = answer("GET", route.request().url(), null, "administrator"); await route.fulfill({ json: { ...(said.body as object), setup: { left: 2, finished: false } } }); });
+  await page.route("**/v1/setup", async (route) => { asked.push(route.request().method()); if (how !== "never") await route.fulfill({ status: how, json: {} }); });
+  if (!clubs) for (const its of ["clubs", "regions"]) await page.route(`**/v1/${its}`, (r) => r.fulfill({ json: [] }));
+  return asked;
+}
+for (const how of [404, 500, "never"] as const) {
+  for (const path of ["/", "/?view=balances"]) test(`the overview stands without the steps, ${how}, ${path}`, async ({ page }) => {
+    const asked = await stepsAnswer(page, how);
+    await page.goto(path);
+    await expect(page.locator(".row:not(.wait), .report-rows tbody tr").first()).toBeVisible();
+    await page.waitForTimeout(3000);
+    await expect(page.locator(".row:not(.wait), .report-rows tbody tr").first()).toBeVisible();
+    await expect(page.getByRole("region", { name: "Set up Harbor" })).toHaveCount(0);
+    expect(asked.length).toBeLessThanOrEqual(2);
+  });
+  test(`the first page of a Harbor with no club stands without the steps, ${how}`, async ({ page }) => {
+    const asked = await stepsAnswer(page, how, false);
+    await page.goto("/");
+    await expect(page.getByText("Nothing here yet")).toBeVisible();
+    await page.waitForTimeout(3000);
+    await expect(page.getByText("Nothing here yet")).toBeVisible();
+    expect(asked.length).toBeLessThanOrEqual(2);
+  });
+  test(`the guide says that its steps could not be loaded, ${how}`, async ({ page }) => {
+    test.setTimeout(60_000);
+    const asked = await stepsAnswer(page, how);
+    await page.goto("/set-up");
+    const said = page.locator("main").getByRole("alert");
+    await expect(said).toContainText("The steps could not be loaded.", { timeout: 30_000 });
+    expect(asked.length).toBeLessThanOrEqual(2);
+    const before = asked.length;
+    await said.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(() => asked.length).toBe(before + 1);
+    await expect(said).toContainText("The steps could not be loaded.");
+  });
+}
+
 for (const [width, height] of [[1440, 900], [390, 844]] as const) for (const at of [undefined, "club-0-3"]) for (const path of ["/", "/?view=balances"]) test(`the overview stays where it is while it loads, ${width}, ${at ?? "all"}, ${path}`, async ({ page }) => {
   await page.setViewportSize({ width, height });
   await open(page, { path: "about:blank", at });

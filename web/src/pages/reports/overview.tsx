@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useToday } from "../../club";
@@ -54,10 +54,11 @@ const onlyOf = (clubs: Schemas["Club"][]) => (clubs.length === 1 ? clubs[0] : un
 
 /** Whether anybody is a member yet. Only whoever still sets Harbor up is asked, since the guide is their first page until then. */
 function useBegun() {
-  const setup = useSetup(), left = Boolean(setup.data?.next);
+  const setup = useSetup(), left = Boolean(setup.data?.next), [late, setLate] = useState(false);
   const people = useQuery({ queryKey: ["people", "any"], queryFn: () => ask(api.GET("/v1/people", { params: { query: { limit: 1 } } })), enabled: left });
-  // The guide on the page asks again after a failure, and may not take the page away with it.
-  if ((setup.isLoading && !setup.isFetched) || (left && people.isPending)) return undefined;
+  // The steps stand above the numbers, so they are waited for, but a slow answer holds nothing up.
+  useEffect(() => { const t = setTimeout(() => setLate(true), 1500); return () => clearTimeout(t); }, []);
+  if ((setup.isLoading && !setup.isFetched && !late) || (left && people.isPending)) return undefined;
   return !left || !people.data || people.data.people.length > 0;
 }
 
