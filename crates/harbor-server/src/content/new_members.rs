@@ -22,7 +22,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// How many of the newest members are asked for the price of today, and for how long somebody is new.
 const NEWEST: i64 = 5;
@@ -455,8 +455,9 @@ pub struct PublishNewMemberPrices {
 /// It is your approval of each one that nobody has approved yet, so it is refused for one you changed yourself.
 #[utoipa::path(post, path = "/v1/prices-for-new-members/publish", operation_id = "publishPricesForNewMembers", tag = "Content", request_body = PublishNewMemberPrices,
     responses((status = 200, body = NewMemberPrices), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn publish_new_member_prices(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<PublishNewMemberPrices>) -> Result<Answer> {
+pub async fn publish_new_member_prices(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<PublishNewMemberPrices>) -> Result<Answer> {
     caller.need_any(&["content.publish"])?;
+    let Json(body) = body?;
     let mut wanted: Vec<(Uuid, i32)> = body.prices.iter().map(|p| (p.id, p.version)).collect();
     wanted.sort_unstable();
     wanted.dedup_by_key(|p| p.0);

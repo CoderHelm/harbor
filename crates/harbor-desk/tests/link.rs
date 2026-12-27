@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use harbor::app::{App, Work, router};
 use harbor::files::Files;
+use harbor::signin::Install;
 use harbor_desk::desk::Desk;
 use harbor_desk::drivers::Simulated;
 use harbor_desk::link;
@@ -115,7 +116,7 @@ async fn place(pool: PgPool) -> Place {
         files,
         work: Work::Caller,
         secure_cookie: false,
-        sign_in: Arc::default(),
+        sign_in: Arc::new(Install { links: true, ..Install::default() }),
         directory: None,
         reader: None,
         reads_from: None,
@@ -138,13 +139,16 @@ async fn place(pool: PgPool) -> Place {
     sqlx::query("INSERT INTO access.point (id, club_id, name, kind) VALUES ($1, $2, 'Side door', 'door')").bind(point).bind(club).execute(&pool).await.unwrap();
     person(&pool, club, plan, "Ada", "TW1", "active").await;
     person(&pool, club, plan, "Ben", "TW2", "frozen").await;
-    // The machine is added over the API, as staff do.
-    let key = harbor::auth::create_key(&pool, "test", &["access.manage".into()]).await.unwrap();
+    // The machine is added over the API by somebody who signed in, as staff do.
+    let (token, _) = harbor::auth::sign_in_link(&pool, "administrator@example.com", "Administrator").await.unwrap();
     let wire = Wire::to(harbor);
-    let url = format!("{}/v1/access/machines", wire.address);
+    let at = wire.address.clone();
     let made: serde_json::Value = tokio::task::spawn_blocking(move || {
-        ureq::post(url)
-            .header("x-api-key", key)
+        let signed_in = ureq::post(format!("{at}/v1/session")).header("x-harbor-request", "1").send_json(serde_json::json!({ "token": token })).unwrap();
+        let cookie = signed_in.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+        ureq::post(format!("{at}/v1/access/machines"))
+            .header("cookie", cookie)
+            .header("x-harbor-request", "1")
             .send_json(serde_json::json!({ "point_id": point, "name": "Side door", "kind": "door" }))
             .unwrap()
             .body_mut()

@@ -14,7 +14,7 @@ The guide is [Signing in](../sign-in.md). This is what holds.
 - **The password of another system's database** is sealed the same way, for the reader function only, and is bound to the server, user and certificates it was typed for. Saving or removing it takes a person who has just signed in. The reader only makes encrypted connections with a checked certificate, and on AWS only to public addresses.
 - **Roles by club.** A role is a named list of permissions, held for every club or for named ones. A test asks every route as people with and without the permission, and as someone who has it at one club only. It fails when [a route](../routes.md) does not say what it needs.
 - **Nobody can raise their own rights,** or give anyone what they do not hold. The database refuses to lose the last administrator, also when two are removed at the same moment.
-- **Systems.** API keys with named permissions, clubs and an end date, shown once and stored as a hash. A key can never decide who comes in.
+- **Systems.** API keys with named permissions, clubs and an end date, shown once and stored as a hash. One that can change something or see something sensitive works for a year at most. A key can never decide who comes in, change a membership, take money from somebody or give it back.
 
 A staff session is a random value in a cookie that scripts cannot read, sent only to the same site, and stored as a hash. It is a new one at every sign in. It locks without use, ends after twelve hours at most, and the directory is asked about the person every hour. The most serious actions need a sign in from the last ten minutes. Changes made with a session must also carry a header that another site cannot send.
 

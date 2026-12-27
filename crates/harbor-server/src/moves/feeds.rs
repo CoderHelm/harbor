@@ -1,6 +1,6 @@
 //! Exports that arrive again and again. A delivery that looks odd waits for a person and changes nothing.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -112,6 +112,11 @@ async fn odd(db: &mut PgConnection, batch: Uuid) -> Result<Vec<String>> {
     .await?;
     let (source, feed): (String, String) = (row.get("source"), row.get("feed"));
     let mut why = Vec::new();
+    let found: Vec<Counts> = row.get::<Option<Value>, _>("preview").map(serde_json::from_value).transpose()?.unwrap_or_default();
+    let clubs: BTreeSet<&str> = found.iter().flat_map(|c| &c.needs_person).map(String::as_str).collect();
+    if !clubs.is_empty() {
+        why.push(imports::program::why(clubs.into_iter()));
+    }
     if source != feed {
         why.push(format!("These files are from {source}, not from {feed}."));
     }
@@ -171,7 +176,7 @@ pub async fn arrived(app: &App, batch: Uuid) -> Result<()> {
         return Ok(());
     }
     tx.commit().await?;
-    match imports::begin_load(&mut *app.pool.acquire().await?, batch, &LoadChoice::default(), &actor).await {
+    match imports::begin_load(&mut *app.pool.acquire().await?, batch, &LoadChoice::default(), None).await {
         Ok(()) => app.start(Job::Load(batch)).await,
         // Another load of this source is still running. The next look for deliveries tries again.
         Err(Error::Told(_)) => Ok(()),
@@ -552,7 +557,8 @@ pub async fn new_key(State(app): State<App>, caller: Caller, Path(source): Path<
         .bind(feed.id)
         .execute(&mut **tx)
         .await?;
-    let (id, key) = crate::auth::make_key(tx, &format!("Files from {source}"), &["imports.deliver".into()], None, None, &caller.actor()).await?;
+    let may = ["imports.deliver".to_string()];
+    let (id, key) = crate::auth::make_key(tx, &format!("Files from {source}"), &may, None, crate::auth::a_year_if_needed(&may), &caller.actor()).await?;
     sqlx::query("UPDATE platform.feed SET key_id = $2 WHERE id = $1").bind(feed.id).bind(id).execute(&mut **tx).await?;
     audit(tx, &caller.actor(), "feed.key_made", ("feed", feed.id), None, None, None).await?;
     let answer = Answer::unversioned(StatusCode::CREATED, &DeliveryKey { key: Some(Secret(key)) })?;

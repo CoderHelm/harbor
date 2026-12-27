@@ -26,6 +26,8 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "import.started": return "Sent files to move in";
     case "import.same_membership": return `Said that memberships ${after.number} and ${after.other} are the same one`;
     case "import.membership_allowed": return after.other ? `Let in membership ${after.number}, a second one beside ${after.other}` : `Let in membership ${after.number}, which Harbor charges for`;
+    case "import.change_allowed": return "Said that Harbor may charge what the files changed";
+    case "import.allowed": return "Looked at files a program sent, and loaded them";
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "import.balance_entered": return `Entered a balance by hand that did not come in: ${owing(after)}`;
     case "import.balance_left_out": return `Left out a balance that did not come in: ${owing(after)}`;

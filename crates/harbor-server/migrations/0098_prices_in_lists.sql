@@ -89,3 +89,13 @@ SELECT people.list_again(ARRAY(SELECT DISTINCT a.person_id FROM memberships.memb
   WHERE m.state = 'active' AND memberships.ever_costs(m.id) AND NOT EXISTS (SELECT 1 FROM memberships.membership_price_line x WHERE x.membership_id = m.id AND x.amount_minor > 0)));
 INSERT INTO catalog.plan_stale (plan_id) SELECT id FROM catalog.plan;
 SELECT catalog.keep_plan_counts(platform.today(NULL));
+
+-- A billed day stays also while Harbor waits with charging, or it would be billed again once the wait is over.
+CREATE OR REPLACE FUNCTION memberships.keep_billed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM billing.account a WHERE a.id = OLD.account_id AND platform.billed_by_harbor(OLD.club_id, a.person_id)
+      OR a.id = NEW.account_id AND platform.billed_by_harbor(NEW.club_id, a.person_id)) THEN
+    RAISE EXCEPTION 'membership % is billed up to %', OLD.id, OLD.billed_through USING ERRCODE = 'check_violation', CONSTRAINT = 'billed_days_stay';
+  END IF;
+  RETURN NEW;
+END $$;
