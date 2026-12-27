@@ -144,12 +144,12 @@ export const staff = byName(Array.from({ length: 6000 }, (_, n): Row & { name: s
 }));
 /** What no key can be given. */
 const forPeople = ["memberships.sell", "memberships.write", "memberships.except", "billing.refund", "schedule.own", "schedule.away"];
-const every_ = [...everything, "memberships.except", "billing.books", "schedule.own", "reports.read", "health.read", "content.publish", "imports.run", "settings.manage", "webhooks.manage"];
+const every_ = [...everything, "memberships.except", "billing.books", "schedule.own", "health.read", "content.publish", "imports.run", "settings.manage", "webhooks.manage"];
 const roleOf = (id: string, name: string, about: string, permissions: string[], groups = 0) => ({ id, name, about, permissions, everything: id === "role-admin", offered: [], offered_away: [], people: id === "role-admin" ? 6 : staff.filter((s) => (s.role_id as string[]).includes(id)).length, groups, version: 1 });
 export const roleRows = [
   roleOf("role-admin", "Administrator", "Runs Harbor for every club.", every_), roleOf("role-manager", "Club manager", "Runs a club: its members, staff, classes and money.", everything, 12),
   roleOf("role-coach", "Coach", "Teaches, and marks who came.", ["schedule.read"], 30), roleOf("role-desk", "Front desk", "Lets members in, sells and books.", roles["front-desk"].permissions, 48),
-  roleOf("role-finance", "Finance", "Bills, takes payments and closes the month.", ["people.read", "memberships.read", "accounts.read", "billing.read", "billing.write", "billing.refund"], 4),
+  roleOf("role-finance", "Finance", "Bills, takes payments and closes the month.", ["people.read", "memberships.read", "accounts.read", "billing.read", "billing.write", "billing.refund", "export.read"], 4),
   roleOf("role-care", "Maintenance", "Sees which rooms are in use.", ["schedule.read"]), roleOf("role-sales", "Membership adviser", "Shows people round and sells memberships.", ["people.read", "people.write", "memberships.read", "memberships.sell"], 21),
 ];
 /** One member of the staff, as their own page asks for them. */
