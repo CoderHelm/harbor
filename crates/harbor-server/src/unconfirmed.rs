@@ -19,7 +19,7 @@ use crate::auth::Caller;
 use crate::change::{self, Answer, Begin};
 use crate::db::fixed;
 use crate::emails::{explained, in_both};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::family;
 use crate::lists::{Ask, Asked, Field, Holds, List, ListMarks, ListPlace};
 use crate::people;
@@ -446,9 +446,10 @@ pub struct ConfirmImported {
 /// this. Nothing begins when others would be confirmed than those you counted, and one that changes on the way is left out.
 #[utoipa::path(post, path = "/v1/rights-to-confirm/{id}", operation_id = "confirmImportedRights", tag = "People", params(("id" = Uuid, Path)), request_body = ConfirmImported,
     responses((status = 202, body = RightsRun), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn confirm(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ConfirmImported>) -> Result<Answer> {
+pub async fn confirm(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ConfirmImported>) -> Result<Answer> {
     let mine = in_both(caller.clubs("people.write")?, caller.clubs("people.read")?);
     caller.proved_person()?;
+    let Json(body) = body?;
     let how = explained(&body.how)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/rights-to-confirm/{id}")).await? {
         Begin::New(change) => change,

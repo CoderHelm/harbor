@@ -12,7 +12,7 @@ Every command prints its own help with `--help`.
 
 | Command | What it does |
 | --- | --- |
-| `harbor serve` | Runs Harbor on this machine, and applies database changes first. With `--demo` it runs [a public demo](demo.md) |
+| `harbor serve` | Runs Harbor on this machine, and applies database changes first. With `--demo` it runs [a public demo](demo.md), and with `--past` as well its clubs have six months of billing |
 | `harbor migrate` | Applies database changes and stops |
 | `harbor demo` | Loads Tidewater, an invented group of clubs |
 | `harbor serve --teams <address>` | The same for [many teams](spec/09-hosted-clubs.md), each at a name below that address |
@@ -71,7 +71,7 @@ Works in a database that is empty or holds nothing but the invented clubs, and r
 harbor api-key "Reports" people.read audit.read
 ```
 
-[Keys, permissions, repeats and pages](developers/keys-and-rules.md) lists the permissions and what each allows.
+[Keys, permissions, repeats and pages](developers/keys-and-rules.md) lists the permissions and what each allows. A key that can change something or see something sensitive works for a year. Any other works until you turn it off.
 
 This needs to reach the database, so on AWS make the key on screen instead, under **Settings, API keys**. There you can also give it clubs and a last day.
 

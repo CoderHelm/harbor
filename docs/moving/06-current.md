@@ -42,6 +42,9 @@ Rights, and who is an adult, always wait. When a delivery gives somebody rights 
 | There are no members in this delivery, or far fewer than before. | Look at the export. If the number is right, load it. |
 | The first delivery has to hold everything. | Send a complete one. |
 | These files are from another system. | Correct the name in the command or the folder. |
+| This changes what members pay at a club where Harbor charges. | Compare it with your current system, then load it yourself. |
+
+A club counts as charged by Harbor until you say that its current system charges there. So the first import of a new club is always loaded by a person.
 
 ## Troubleshooting
 

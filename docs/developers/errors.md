@@ -32,7 +32,8 @@ When a request is refused, nothing was changed.
 
 | `type` | Why | What to do |
 | --- | --- | --- |
-| `forbidden` | The key does not have the permission, or not for this club. Or the route is only for people | Give the key what it needs. The route in the reference says what. |
+| `forbidden` | The key does not have the permission, or not for this club. Or the route is only for people | Give the key what it needs. The route in the reference says what. For a route that is only for people no permission helps. |
+| `needs_person` | The files change what members pay at a club that Harbor charges | Ask a person to open the import and load it. Nothing was loaded. |
 | `prove_again` | A person has to have signed in within the last ten minutes | Only for programs that act for a person in a browser. |
 | `directory_needed` | The person's role counts only after a sign in with the company directory | Only for programs that act for a person in a browser. |
 | `emergency` | The emergency administrator can only repair how staff sign in | Only for programs that act for a person in a browser. |

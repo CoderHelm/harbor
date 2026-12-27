@@ -4,23 +4,6 @@
  */
 
 export interface paths {
-    "/.well-known/oauth-authorization-server": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** How members sign in here, for OAuth libraries. */
-        get: operations["aboutMemberSignIn"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/access/machines": {
         parameters: {
             query?: never;
@@ -31,7 +14,7 @@ export interface paths {
         /** Every desk computer, door and gate. Those switched off come last. */
         get: operations["listMachines"];
         put?: never;
-        /** Add a machine. The answer has a code that pairs it once, within 15 minutes. */
+        /** Add a machine. The answer has a code that pairs it once, within 15 minutes. Only a person can do this. */
         post: operations["addMachine"];
         delete?: never;
         options?: never;
@@ -48,7 +31,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A new code for a machine, for the first time or for a new computer in its place. The old computer keeps working until the new one is paired. */
+        /** A new code for a machine, for the first time or for a new computer in its place. The old computer keeps working until the new one is paired. Only a person can do this. */
         post: operations["makePairCode"];
         delete?: never;
         options?: never;
@@ -65,7 +48,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch a machine off for good. Its key stops working at once. */
+        /** Switch a machine off for good. Its key stops working at once. Only a person can do this. */
         post: operations["switchOffMachine"];
         delete?: never;
         options?: never;
@@ -98,7 +81,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Say where and when a plan opens the door. Replaces what was there. */
+        /** Say where and when a plan opens the door. Replaces what was there. Only a person can do this. */
         put: operations["changePlanAccess"];
         post?: never;
         delete?: never;
@@ -134,7 +117,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take a desk or a door out of use. Its machines must be off first. */
+        /** Take a desk or a door out of use. Its machines must be off first. Only a person can do this. */
         post: operations["closePoint"];
         delete?: never;
         options?: never;
@@ -151,7 +134,7 @@ export interface paths {
         };
         /** What a club chose about coming in. */
         get: operations["readEntryRules"];
-        /** Change what a club chose. Send back the version you read, or 0 when it never chose. */
+        /** Change what a club chose. Send back the version you read, or 0 when it never chose. Only a person can do this. */
         put: operations["changeEntryRules"];
         post?: never;
         delete?: never;
@@ -289,10 +272,7 @@ export interface paths {
         /** The websites and apps that may use Harbor. */
         get: operations["listApps"];
         put?: never;
-        /**
-         * Let a website or app in. The answer has its publishable key. Once Harbor's own address is saved, a new app has to tie
-         *     every sign-in to the device. See `changeAppProof` for one that cannot.
-         */
+        /** Let a website or app in. The answer has its publishable key. */
         post: operations["addApp"];
         delete?: never;
         options?: never;
@@ -313,60 +293,6 @@ export interface paths {
         post?: never;
         /** Switch an app off for good. Its key stops working and every member signed in through it is signed out. */
         delete: operations["endApp"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/apps/{id}/own-sign-in": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The club's own sign-in that this app may hand over tokens of. */
-        get: operations["readOwnSignIn"];
-        /** Let an app hand over tokens that your own sign-in signed. The app needs a secret. Whoever can sign with these keys can be any member that is linked, so guard them well. */
-        put: operations["saveOwnSignIn"];
-        post?: never;
-        /** Stop taking tokens of the club's own sign-in, and sign out everybody who came in with one. */
-        delete: operations["removeOwnSignIn"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/apps/{id}/proof": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** How an app proves itself. */
-        get: operations["readAppProof"];
-        /** Say who runs an app and whether its tokens have to be tied to a key. Asking for a key signs out everybody whose tokens have none, and another company signs out everybody. */
-        put: operations["changeAppProof"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/apps/{id}/secret": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Make a secret for an app that has a server. It is shown once. The one before works for another day, unless `stop_old` is true. */
-        post: operations["makeAppSecret"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -490,7 +416,7 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change how an account is collected. Needs `If-Match` with the version you read.
+         * Change how an account is collected. Needs `If-Match` with the version you read. Only a person can, because it says whether a card is charged.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         patch: operations["changeAccount"];
@@ -523,7 +449,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Give somebody account credit. It pays what they owe first, and then the next bills.
+         * Give somebody account credit. It pays what they owe first, and then the next bills. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["giveCredit"];
@@ -543,7 +469,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Pay with a gift card.
+         * Pay with a gift card. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["useGiftCard"];
@@ -564,26 +490,6 @@ export interface paths {
         put?: never;
         /** Ask the club's provider for a page where a card or bank account can be stored. */
         post: operations["storePaymentMethod"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/accounts/{id}/move-rest": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Move what is left on a closed account to the one that took it over. Only a person can.
-         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
-         */
-        post: operations["moveRest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -706,7 +612,7 @@ export interface paths {
         put?: never;
         /**
          * Say what a credit was for, when Harbor cannot tell. Give the id of the credit, the credit note or the debt that was written off.
-         *     A credit for billed days counts when those days are corrected, so nobody gets the money twice.
+         *     A credit for billed days counts when those days are corrected, so nobody gets the money twice. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sayWhatCreditWasFor"];
@@ -743,7 +649,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Charge what is due now, on the usual way to pay.
+         * Charge what is due now, on the usual way to pay. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["chargeDebt"];
@@ -881,7 +787,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sell or give a gift card. Its code is shown once.
+         * Sell or give a gift card. Its code is shown once. Only a person can give one as a present.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sellGiftCard"];
@@ -968,7 +874,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen. */
+        /** Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen. Only a person can. */
         post: operations["changePaymentMethod"];
         delete?: never;
         options?: never;
@@ -1449,7 +1355,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once.
+         * Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["billBookingFee"];
@@ -1520,7 +1426,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill.
+         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["waiveBookingFee"];
@@ -1663,7 +1569,7 @@ export interface paths {
         get: operations["readBillingSettings"];
         put?: never;
         /**
-         * Add or replace one part of a club's billing settings. Only a person can change the payment provider and the debt steps.
+         * Add or replace one part of a club's billing settings. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["setBillingPart"];
@@ -1675,6 +1581,31 @@ export interface paths {
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         patch: operations["changeBillingSettings"];
+        trace?: never;
+    };
+    "/v1/clubs/{id}/billing/works-again": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the billing runs that stand still only because the payment provider refused this club's key, at every club with the same key
+         *     where you may bill. A run that somebody paused, or that met other trouble too, is not among them.
+         */
+        get: operations["listRunsToGoOn"];
+        put?: never;
+        /**
+         * Says that the payment provider accepts the club again, so that Harbor charges as before. The billing runs that are named go on in
+         *     the same step, each payer is charged once, and every other run waits. Only a person who signed in just now can say it.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["chargeAgain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/clubs/{id}/method-links": {
@@ -1932,7 +1863,7 @@ export interface paths {
         /** List companies. */
         get: operations["listCompanies"];
         put?: never;
-        /** Add a company. */
+        /** Add a company. Only a person can. */
         post: operations["addCompany"];
         delete?: never;
         options?: never;
@@ -1988,7 +1919,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change a company's name or who to talk to there. */
+        /** Change a company's name or who to talk to there. Only a person can. */
         patch: operations["changeCompany"];
         trace?: never;
     };
@@ -2038,7 +1969,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Put people on a company's list. Those with an email Harbor knows are matched to their record. */
+        /** Put people on a company's list. Those with an email Harbor knows are matched to their record. Only a person can. */
         post: operations["addEmployees"];
         delete?: never;
         options?: never;
@@ -2062,7 +1993,7 @@ export interface paths {
         /**
          * Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:
          *     for another one, end this and add a new one. Memberships under it lose the company's part on the
-         *     day after a new, sooner last day. A later last day, or more memberships of family, takes a person who just signed in.
+         *     day after a new, sooner last day. A later last day, or more memberships of family, takes a sign in from the last ten minutes. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         patch: operations["changeAgreement"];
@@ -2079,7 +2010,7 @@ export interface paths {
         put?: never;
         /**
          * Take someone off a company's list. The company stops paying its part tomorrow, for them and for
-         *     family who only qualified through them.
+         *     family who only qualified through them. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["removeEmployee"];
@@ -2600,7 +2531,7 @@ export interface paths {
         /** The drawers: those open now, then the last ones counted. Without the right to read billing only those you opened. */
         get: operations["listDrawers"];
         put?: never;
-        /** Open the cash drawer at a desk. */
+        /** Open the cash drawer at a desk. Only a person can do this. */
         post: operations["openDrawer"];
         delete?: never;
         options?: never;
@@ -2619,7 +2550,7 @@ export interface paths {
         put?: never;
         /**
          * Count the drawer and close it. A difference is posted to the ledger with its note, and what it should be is said only after that.
-         *     Whoever opened it counts it, or somebody who may read the billing of the club.
+         *     Whoever opened it counts it, or somebody who may read the billing of the club. Only a person can do this.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["countDrawer"];
@@ -2639,7 +2570,7 @@ export interface paths {
         /** Who came in, newest first. */
         get: operations["listEntries"];
         put?: never;
-        /** Let someone in without a card, let someone in though Harbor says no, or turn someone away. */
+        /** Let someone in without a card, let someone in though Harbor says no, or turn someone away. Only a person can do this. */
         post: operations["recordEntry"];
         delete?: never;
         options?: never;
@@ -2690,7 +2621,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take back an entry written at the desk by mistake, within ten minutes. It stays in the log, marked, and counts no longer. */
+        /** Take back an entry written at the desk by mistake, within ten minutes. It stays in the log, marked, and counts no longer. Only a person can do this. */
         post: operations["undoEntry"];
         delete?: never;
         options?: never;
@@ -2742,7 +2673,7 @@ export interface paths {
         /** The guests expected at a club today, and those who came. */
         get: operations["listGuests"];
         put?: never;
-        /** Make a guest pass. */
+        /** Make a guest pass. One with a reason, beyond what a member has left, takes a person. */
         post: operations["addGuest"];
         delete?: never;
         options?: never;
@@ -2827,7 +2758,7 @@ export interface paths {
         };
         /** The ways to pay, and which of them a club takes. */
         get: operations["listPayMethods"];
-        /** Choose the ways to pay a club takes at its desks. */
+        /** Choose the ways to pay a club takes at its desks. Only a person can do this. */
         put: operations["choosePayMethods"];
         post?: never;
         delete?: never;
@@ -2846,7 +2777,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take money toward what someone owes. Never more than they owe.
+         * Take money toward what someone owes. Never more than they owe. Only a person can do this.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["takeDeskPayment"];
@@ -2865,23 +2796,6 @@ export interface paths {
         };
         /** One person as the desk sees them: what this club needs to serve them, and nothing of another club. Nothing is written in the entry log. */
         get: operations["readDeskCard"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/people/{id}/rights": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Rights over this person, and of this person over others, that nobody has confirmed. Such a right signs, pays and books nothing. */
-        get: operations["listRightsAtDesk"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2938,10 +2852,30 @@ export interface paths {
         get: operations["listSales"];
         put?: never;
         /**
-         * Sell what is in the cart. Only a person can put it on an account.
+         * Sell what is in the cart. Only a person can do this.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sell"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/sales/ended": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * How a sale ended whose answer was lost, asked with its `Idempotency-Key`. Asking makes no sale and takes no money. Only a person can do this, and only the one who sent it.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["askAboutSale"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3028,7 +2962,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. */
+        /** Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. Only a person can do this. */
         post: operations["scan"];
         delete?: never;
         options?: never;
@@ -3099,7 +3033,7 @@ export interface paths {
         get: operations["listKeepRules"];
         /**
          * Change how long one kind is kept. Send back the version you read. A file that is stored already stays locked as
-         *     long as it was promised then, also when you choose fewer years.
+         *     long as it was promised then, also when you choose fewer years. Only a person can do this.
          */
         put: operations["changeKeepRule"];
         post?: never;
@@ -3311,7 +3245,8 @@ export interface paths {
         put?: never;
         /**
          * Write down papers that were signed in the system before. They count from the day they were signed, are marked as
-         *     signed there, and hold no text, since Harbor never saw it.
+         *     signed there, and hold no text, since Harbor never saw it. Each says who or which key brought it in. A key writes
+         *     none down for a text the person signed in Harbor.
          */
         post: operations["recordSignedBefore"];
         delete?: never;
@@ -3382,105 +3317,6 @@ export interface paths {
         put?: never;
         /** Stop a signed paper from counting. The paper stays as it was signed, with who took it back and why. */
         post: operations["takeBackDocument"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/email-changes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Changed emails that need a look: somebody objected, the email before could not be told, or it changed twice within seven days. */
-        get: operations["listEmailChanges"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/email-changes/{id}/settle": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Say that the emails on record now are right. It settles every change of this member that is still open, and if they were
-         *     kept out, they can sign in again. After an objection it is refused as long as they still have the email it was about:
-         *     put the right one in first, or say with `theirs` that it is right.
-         */
-        post: operations["settleEmailChange"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/emails-to-confirm": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Say that these emails are theirs and that they do hold these rights, after you looked at them. From then on they act for
-         *     those they hold confirmed rights over. A person who signed in within the last ten minutes does this, and only one who
-         *     looks after members at every club that knows them or anybody they hold rights over.
-         */
-        post: operations["confirmEmails"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/emails-to-confirm/marks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Places spread over the list of emails to confirm, for moving through it quickly. */
-        get: operations["markEmailsToConfirm"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/emails-to-confirm/page": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * A page of the emails of people who act or pay for others, and of rights over somebody, that nobody at the club has decided
-         *     about. With such an email somebody signs in and sees what is theirs. They act for nobody, and freeze or cancel no
-         *     membership that others are on. With such a right they act for nobody it is over. Somebody is here without a name in
-         *     `acts_for`, `pays_for` or `rights` when it is about a person whom only other clubs know. `where=apart:is:yes` leaves out the
-         *     rights that can be confirmed together with the others of their import, which `listImportsWithRights` counts.
-         */
-        get: operations["pageEmailsToConfirm"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3825,11 +3661,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /**
-         * Change someone's role in a household. Making someone the main contact replaces the one before. Where it makes an adult
-         *     of somebody who counts as a child, it takes a person who signed in within the last ten minutes. Where it makes a child
-         *     of somebody who can sign in, or whom somebody holds rights over, it takes a person.
-         */
+        /** Change someone's role in a household. Making someone the main contact replaces the one before. */
         patch: operations["changeHouseholdRole"];
         trace?: never;
     };
@@ -3842,7 +3674,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take someone out of a household. Their memberships stay as they are, and so do their ties and rights unless you name them. */
+        /** Take someone out of a household. Their memberships, ties and rights stay as they are. */
         post: operations["leaveHousehold"];
         delete?: never;
         options?: never;
@@ -3893,7 +3725,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add someone to a household, or move them into it. Adding somebody as a child who can sign in, or whom somebody holds rights over, takes a person. */
+        /** Add someone to a household, or move them into it. */
         post: operations["addToHousehold"];
         delete?: never;
         options?: never;
@@ -3962,7 +3794,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Say that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again. */
+        /** Say that Harbor charges for new memberships, that one is the same as another under a new number, or that a change of one it charges is right. Then the files are checked again. */
         post: operations["settleArrivals"];
         delete?: never;
         options?: never;
@@ -3996,12 +3828,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Load what was checked. Read the import again until it is `done`. Rights over somebody, another email for whoever holds
-         *     such rights, a birth date in place of another, and whatever makes an adult of a child or a child of somebody who can
-         *     sign in are loaded for a person who sent these files, looks after people at every club and signed in within the last
-         *     ten minutes. For anybody else, such as a key, the rest is loaded and these wait. See `importWaiting`.
-         */
+        /** Load what was checked. Read the import again until it is `done`. A key cannot load what changes what somebody pays at a club that Harbor charges, and never sends `overwrite`. */
         post: operations["loadImport"];
         delete?: never;
         options?: never;
@@ -4095,28 +3922,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/imports/{id}/waiting": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Rights over somebody, emails of those who hold them, and birth dates that an import brought and that wait for a person to allow them, 100 at a time. */
-        get: operations["importWaiting"];
-        put?: never;
-        /**
-         * Allow what waits of an import, or leave it out. Allowing rights also decides that the emails of whoever gets them are
-         *     theirs, so send those along. When one is missing, nothing is settled and the answer is `email_undecided`. A person who
-         *     signed in within the last ten minutes does this, at a club that knows everybody it is about.
-         */
-        post: operations["settleImportWaiting"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/instructor-away/{id}/end": {
         parameters: {
             query?: never;
@@ -4126,7 +3931,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take back a time away. */
+        /**
+         * Take back a time away. One that has begun ends now, and what they missed until then stays missed.
+         *     One that is over is taken back whole, as a mistake, and only by someone who may change the schedule.
+         */
         post: operations["endInstructorAway"];
         delete?: never;
         options?: never;
@@ -4247,8 +4055,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark an instructor as away. Sessions they teach then must be given to someone else first. */
+        /** Mark an instructor as away. Their sessions stay as they are and count as uncovered until someone else takes them. */
         post: operations["addInstructorAway"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instructors/{id}/away/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Look at what an absence would leave to do. Nothing is changed. */
+        get: operations["previewInstructorAway"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4335,7 +4160,7 @@ export interface paths {
         get: operations["findInvoices"];
         put?: never;
         /**
-         * Bill somebody for something that is not a membership.
+         * Bill somebody for something that is not a membership. A key can bill only an account that Harbor does not charge by itself.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["createInvoice"];
@@ -4406,7 +4231,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended.
+         * Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["creditInvoice"];
@@ -4426,7 +4251,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Let what is left on an invoice be paid in parts. Each part is charged on its day.
+         * Let what is left on an invoice be paid in parts. Each part is charged on its day. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["payInInstallments"];
@@ -4448,6 +4273,23 @@ export interface paths {
         put?: never;
         /** Make a key. It is in this answer and nowhere else. */
         post: operations["makeKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/keys/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a key can be given. What is missing here is only for people. */
+        get: operations["listKeyPermissions"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4633,7 +4475,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What the member owes, at each club where they pay. Only their own accounts, and only at the clubs of the app. */
+        /** What the member owes, at each club where they pay. Only their own accounts. */
         get: operations["readMyBalance"];
         put?: never;
         post?: never;
@@ -4712,23 +4554,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/me/identity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Link the member who is signed in to their account in the club's own sign-in, so that its tokens sign them in from now on. Needs a sign-in from the last ten minutes. */
-        post: operations["linkMyAccount"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/me/memberships": {
         parameters: {
             query?: never;
@@ -4777,7 +4602,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Freeze or cancel, where the plan allows it. Refused with `email_undecided` as its preview is.
+         * Freeze or cancel, where the plan allows it.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["changeMyMembership"];
@@ -4796,10 +4621,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * See what a freeze or a cancellation does. Nothing is saved. When others are on the membership and nobody at the club has
-         *     confirmed the member's email, both this and the change are refused with `email_undecided`.
-         */
+        /** See what a freeze or a cancellation does. Nothing is saved. */
         post: operations["previewMyChange"];
         delete?: never;
         options?: never;
@@ -4868,7 +4690,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Where the member is signed in. An app that another company runs sees only the sign-ins it made itself. */
+        /** Where the member is signed in. */
         get: operations["listMySessions"];
         put?: never;
         post?: never;
@@ -4907,59 +4729,6 @@ export interface paths {
         /** A link to Harbor's own page for signing. It works once and is only for this member. */
         post: operations["makeMySignLink"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/member-sign-in": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** How members sign in here. */
-        get: operations["readMemberSignIn"];
-        /** Save whether members can sign in, Harbor's own address, and the ways members may sign in. From a browser it has to be the address the browser is on. Passkeys work only at the host they were made for, so another host ends them. */
-        put: operations["changeMemberSignIn"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/member-sign-in/providers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The other companies that members may sign in with. */
-        get: operations["listMemberProviders"];
-        put?: never;
-        /** Let members sign in with another company that speaks OpenID Connect. Harbor asks it only who somebody is, and never for a name or an email. */
-        post: operations["addMemberProvider"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/member-sign-in/providers/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Stop letting members sign in with a company. Their links to it are removed, and they sign in another way. */
-        delete: operations["removeMemberProvider"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5027,7 +4796,7 @@ export interface paths {
         get: operations["previewUndo"];
         put?: never;
         /**
-         * Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can change who pays.
+         * Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["undoMembershipChange"];
@@ -5064,7 +4833,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sell a membership. A price other than the plan's own needs `memberships.write` as well. A key can name somebody else as the payer only when they pay for a membership of the holder already.
+         * Sell a membership. A price other than the plan's own needs `memberships.write` as well. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["joinMembership"];
@@ -5118,7 +4887,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`, which no key has. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
+         * Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`. Needs `If-Match` with the version its preview gave. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["changeMembership"];
@@ -5172,7 +4941,7 @@ export interface paths {
         /** The ways messages can go out. */
         get: operations["listMessageAdapters"];
         put?: never;
-        /** Add a way out for messages. */
+        /** Add a way out for messages. Only a person can do this. */
         post: operations["addMessageAdapter"];
         delete?: never;
         options?: never;
@@ -5188,7 +4957,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Switch a way out on or off. What waits for one that is off goes out when it is on again. */
+        /** Switch a way out on or off. What waits for one that is off goes out when it is on again. Only a person can do this. */
         put: operations["changeMessageAdapter"];
         post?: never;
         delete?: never;
@@ -5207,7 +4976,7 @@ export interface paths {
         /** What the domain of a sender said about SPF, DKIM and DMARC when it was last read. */
         get: operations["readSenderCheck"];
         put?: never;
-        /** Look the records up again. The answer is there some seconds later. */
+        /** Look the records up again. The answer is there some seconds later. Only a person can do this. */
         post: operations["checkSender"];
         delete?: never;
         options?: never;
@@ -5480,7 +5249,7 @@ export interface paths {
         };
         /** Where the buttons in messages lead, for every club. */
         get: operations["readMessageSetup"];
-        /** Change where the buttons in messages lead. Send back the version you read. */
+        /** Change where the buttons in messages lead. Send back the version you read. Only a person can do this. */
         put: operations["changeMessageSetup"];
         post?: never;
         delete?: never;
@@ -6501,8 +6270,8 @@ export interface paths {
         get: operations["findPayments"];
         put?: never;
         /**
-         * Take a payment. One on file is charged, and the answer says how that went. On a hosted
-         *     install the answer can take a few seconds: read the payment again while it is `sent`.
+         * Take a payment. One on file is charged, which only a person can do, and the answer says how that went. A key can write down
+         *     what was paid by cash, check or wire. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["takePayment"];
@@ -6583,6 +6352,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/{id}/keep-credit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays the next
+         *     bills from then on, and the payment is no longer
+         *     among those to look at. Only a person who signed in can do this.
+         */
+        post: operations["keepPaymentAsCredit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/{id}/let-go": {
         parameters: {
             query?: never;
@@ -6609,7 +6399,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Clears the mark on a payment that somebody has looked at. */
+        /**
+         * Clears the mark on a payment that somebody has looked at. Not while money that came twice is neither given back nor used:
+         *     that is given back, or kept as credit with a reason. Only a person can.
+         */
         post: operations["markPaymentLookedAt"];
         delete?: never;
         options?: never;
@@ -6644,7 +6437,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Give back a payment or part of it, the way it was paid.
+         * Give back a payment or part of it, the way it was paid. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["refundPayment"];
@@ -6698,7 +6491,7 @@ export interface paths {
         /** Find people. What they owe, and finding people by it, takes `billing.read`. */
         get: operations["findPeople"];
         put?: never;
-        /** Add a person. Their email counts as decided only when somebody adds them who signed in within the last ten minutes. */
+        /** Add a person. */
         post: operations["addPerson"];
         delete?: never;
         options?: never;
@@ -6754,11 +6547,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /**
-         * Change a person. Needs `If-Match` with the version you read. Another birth date than the one that is there, and anything
-         *     that makes an adult of somebody who counts as a child, takes a person who signed in within the last ten minutes. What
-         *     makes a child of somebody who can sign in, or whom somebody holds rights over, takes a person.
-         */
+        /** Change a person. Needs `If-Match` with the version you read. */
         patch: operations["changePerson"];
         trace?: never;
     };
@@ -6770,11 +6559,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /**
-         * Say whether somebody without a birth date is an adult. A birth date written down later counts for more.
-         *     Anything but "no" may let them sign in, so a person who signed in within the last ten minutes says it. A person also
-         *     says "no" of somebody who can sign in.
-         */
+        /** Say whether somebody without a birth date is an adult. A birth date written down later counts for more. Only a person can do this. */
         put: operations["sayAdult"];
         post?: never;
         delete?: never;
@@ -6844,7 +6629,7 @@ export interface paths {
         /** The cards a person carries, newest first. */
         get: operations["listCards"];
         put?: never;
-        /** Give a person a card. */
+        /** Give a person a card. Only a person can do this. */
         post: operations["addCard"];
         delete?: never;
         options?: never;
@@ -6861,7 +6646,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch a card off, so it opens nothing. */
+        /** Switch a card off, so it opens nothing. Only a person can do this. */
         post: operations["endCard"];
         delete?: never;
         options?: never;
@@ -6904,28 +6689,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/people/{id}/email": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Correct a member's email. Whoever has the email before is told and can say that it was not them. Sign-ins that stood on
-         *     it end, and money online waits until somebody signs in with the new one. Sending the one that is there changes nothing but
-         *     says that it is theirs, which it needs before they act for somebody with it. A person who
-         *     signed in within the last ten minutes does this, and only one who looks after members at every club that knows this one or anybody they hold rights over.
-         */
-        put: operations["changeEmail"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/people/{id}/entry-code": {
         parameters: {
             query?: never;
@@ -6933,7 +6696,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The code a member shows at the door. It changes every short while, so ask again before it ends. */
+        /** The code a member shows at the door. It changes every short while, so ask again before it ends. Only a person can do this. */
         get: operations["readEntryCode"];
         put?: never;
         post?: never;
@@ -7059,7 +6822,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make two records one. Everything of the other record moves to this one, and its id goes on working.
+         * Make two records one. Everything of the other record moves to this one, also what it owes, and its id goes on working. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["mergePeople"];
@@ -7203,7 +6966,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Where a member is signed in. For somebody who is kept from signing in, that is where they are signed in again when that ends. */
+        /** Where a member is signed in now. */
         get: operations["listMemberSignIns"];
         put?: never;
         post?: never;
@@ -7275,7 +7038,7 @@ export interface paths {
         /** List price increases. */
         get: operations["listPriceIncreases"];
         put?: never;
-        /** Count and look at a new price for everyone on a plan. Nothing changes until it is committed. */
+        /** Count and look at a new price for everyone on a plan. Nothing changes until it is committed. Only a person can. */
         post: operations["draftPriceIncrease"];
         delete?: never;
         options?: never;
@@ -7344,7 +7107,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Schedule a drafted increase for everyone in it.
+         * Schedule a drafted increase for everyone in it. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["commitPriceIncrease"];
@@ -7364,7 +7127,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Drop a drafted increase. Nothing changes for anyone.
+         * Drop a drafted increase. Nothing changes for anyone. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["dropPriceIncrease"];
@@ -7385,7 +7148,7 @@ export interface paths {
         get: operations["listPriceIncreaseMembers"];
         put?: never;
         /**
-         * Leave one member out of a drafted increase, or put them back.
+         * Leave one member out of a drafted increase, or put them back. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["leaveOutOfPriceIncrease"];
@@ -7747,10 +7510,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Give one person rights for another. A person who signed in within the last ten minutes does this, at a club that knows both.
-         *     It is refused with `email_undecided` as long as nobody has decided whose an email of the one who gets them is.
-         */
+        /** Give one person rights for another. */
         post: operations["addRelationship"];
         delete?: never;
         options?: never;
@@ -7771,7 +7531,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change what one person may do for another, or until when. More rights or a later end needs what giving them needs. Less of either does not. */
+        /** Change what one person may do for another, or until when. */
         patch: operations["changeRelationship"];
         trace?: never;
     };
@@ -7784,7 +7544,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** End a tie now. Its rights stop at once. At a club that another system runs, one that came from its files ends there and with the next load. */
+        /** End a tie now. Its rights stop at once. */
         post: operations["endRelationship"];
         delete?: never;
         options?: never;
@@ -7800,7 +7560,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Write down how staff know that somebody may sign for a child. */
+        /** Write down how staff know that somebody may sign for a child. Only a person can do this. */
         put: operations["noteRightProof"];
         post?: never;
         delete?: never;
@@ -7980,79 +7740,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/rights-to-confirm": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Imports that brought rights over somebody which nobody at the club has confirmed, newest first, up to 50. Harbor knows only the last import of each right. */
-        get: operations["listImportsWithRights"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/rights-to-confirm/marks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Places spread over the list of rights to confirm, for moving through it quickly. */
-        get: operations["markRightsToConfirm"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/rights-to-confirm/page": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A page of the rights over somebody that nobody has confirmed. Filter by `import_id` for those that one import brought and that still are as it brought them. */
-        get: operations["pageRightsToConfirm"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/rights-to-confirm/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** How many rights over somebody one import brought that can be confirmed together, how many are confirmed, how many are left out and why, and how far confirming them came. */
-        get: operations["readImportedRights"];
-        put?: never;
-        /**
-         * Confirm the rights of one import that you looked at. Harbor goes on with it by itself, and `readImportedRights` says how far
-         *     it is. As each one is confirmed, its holder acts for that person. Somebody who signed in within the last ten minutes does
-         *     this. Nothing begins when others would be confirmed than those you counted, and one that changes on the way is left out.
-         */
-        post: operations["confirmImportedRights"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/roles": {
         parameters: {
             query?: never;
@@ -8097,7 +7784,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Say whether a role needs the company directory. Someone who came in another way keeps their other roles. */
+        /** Say whether a role needs the company directory. Someone who came in another way keeps their other roles. Only a person can. */
         put: operations["changeRoleDirectory"];
         post?: never;
         delete?: never;
@@ -8349,6 +8036,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/schedule/uncovered": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Classes from now on that need somebody else: nobody was put on them, whoever was is away, or somebody asked for cover. */
+        get: operations["listUncovered"];
+        put?: never;
+        /**
+         * Settle classes that need somebody else: give each to a coach, ask several, or cancel it.
+         *     Each class is settled whole or left as it is, and one that is refused does not hold up the others.
+         */
+        post: operations["settleUncovered"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/seasons": {
         parameters: {
             query?: never;
@@ -8549,7 +8257,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark what happened with the emergency account as read, up to this one. Other administrators still see it. */
+        /** Mark what happened with the emergency account as read, up to this one. Other administrators still see it. Only a person can. */
         post: operations["readEmergencyNotices"];
         delete?: never;
         options?: never;
@@ -8636,7 +8344,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once. */
+        /** Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once. Only a person can. */
         post: operations["inviteToDirectory"];
         delete?: never;
         options?: never;
@@ -8685,9 +8393,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Who has to sign in with the company directory, and who can still come in when it does not work. */
+        /** Who has to sign in with the company directory, and who can still come in when it does not work. Only a person can read it. */
         get: operations["readSignInRule"];
-        /** Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago. */
+        /** Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago. Only a person can. */
         put: operations["saveSignInRule"];
         post?: never;
         delete?: never;
@@ -8930,7 +8638,7 @@ export interface paths {
         /** What a club sells and how many it has. */
         get: operations["listStock"];
         put?: never;
-        /** Add an item to a club's shelf. */
+        /** Add an item to a club's shelf. Only a person can do this. */
         post: operations["addItem"];
         delete?: never;
         options?: never;
@@ -8980,7 +8688,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Change an item and its price at a club. Send `If-Match` with the version you read. */
+        /** Change an item and its price at a club. Send `If-Match` with the version you read. Only a person can do this. */
         put: operations["changeItem"];
         post?: never;
         delete?: never;
@@ -9016,7 +8724,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop selling an item everywhere. Its history stays. */
+        /** Stop selling an item everywhere. Its history stays. Only a person can do this. */
         post: operations["retireItem"];
         delete?: never;
         options?: never;
@@ -9034,7 +8742,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Take an exception back, so that it stops the switch again. */
+        /** Take an exception back, so that it stops the switch again. Only a person can. */
         delete: operations["withdrawSwitchException"];
         options?: never;
         head?: never;
@@ -9122,7 +8830,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later.
+         * Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["payAtTerminal"];
@@ -9327,23 +9035,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description What an OAuth library asks first (RFC 8414), so nobody has to type addresses. */
-        AboutSignIn: {
-            authorization_endpoint: string;
-            authorization_response_iss_parameter_supported: boolean;
-            code_challenge_methods_supported: string[];
-            dpop_signing_alg_values_supported: string[];
-            grant_types_supported: string[];
-            /** @example https://harbor.example.com */
-            issuer: string;
-            response_modes_supported: string[];
-            response_types_supported: string[];
-            revocation_endpoint: string;
-            revocation_endpoint_auth_methods_supported: string[];
-            scopes_supported: string[];
-            token_endpoint: string;
-            token_endpoint_auth_methods_supported: string[];
-        };
         Accept: {
             /** Format: uuid */
             account_id?: string | null;
@@ -9665,42 +9356,6 @@ export interface components {
              */
             scopes?: string[];
         };
-        /** @description How an app proves itself. */
-        AppProof: {
-            /** @description Whether it has a secret, which only a server can keep. */
-            has_secret: boolean;
-            /** @description Whether every token has to be tied to a key (RFC 9449). */
-            needs_key: boolean;
-            /**
-             * Format: date-time
-             * @description The secret before the newest one works until then.
-             */
-            old_secret_until?: string | null;
-            /**
-             * @description The company that runs the app, when it is not the club. Members see it.
-             * @example Example Fitness Ltd
-             */
-            run_by?: string | null;
-            /**
-             * Format: int32
-             * @description The version of the app.
-             */
-            version: number;
-        };
-        AppProofFields: {
-            needs_key: boolean;
-            /** @description Leave out when the club runs it. */
-            run_by?: string | null;
-        };
-        /** @description An app's secret. Harbor keeps only its hash, so this is the one time it can be read. */
-        AppSecret: {
-            /**
-             * Format: date-time
-             * @description The one before works until then. Null when there was none.
-             */
-            old_secret_until?: string | null;
-            secret?: components["schemas"]["Secret"] | null;
-        };
         ApprovalAnswer: {
             approved: boolean;
             /** @description What should change. Needed to send it back. */
@@ -9711,7 +9366,7 @@ export interface components {
             id: string;
             name: string;
         };
-        /** @description A new membership at a club that Harbor charges. */
+        /** @description A membership that waits at a club that Harbor charges: a new one, or one whose price or terms the files change. */
         Arrival: {
             /**
              * Format: int64
@@ -9725,7 +9380,15 @@ export interface components {
             billed_through?: string | null;
             /** @description `monthly`, `yearly` or `once`. */
             cadence: string;
+            /** @description What is no longer as it was when somebody answered. An answer holds only for what it was given for. */
+            changed?: components["schemas"]["ArrivalChange"][];
             currency: string;
+            /** @description What the files change of one that Harbor charges already, as it is in Harbor and as the files have it. Empty for a new one. */
+            differs?: components["schemas"]["ArrivalChange"][];
+            /** Format: date */
+            ends_on?: string | null;
+            /** @description Prices for a time, or from a day on, that come with it. */
+            later_prices?: components["schemas"]["LaterPrice"][];
             /**
              * Format: uuid
              * @description The other one, when it is in Harbor already.
@@ -9733,6 +9396,7 @@ export interface components {
             membership_id?: string | null;
             /** @description Its number in the files. */
             number: string;
+            numbers?: components["schemas"]["ArrivalNumbers"];
             /**
              * @description The number of one that covers the same person on the same plan and the same days, which may be this one.
              *     Its id in Harbor when it has no number there.
@@ -9740,20 +9404,46 @@ export interface components {
             other?: string | null;
             /** Format: date */
             other_starts_on?: string | null;
+            /** @description Who pays. */
+            payer?: string;
             person: string;
             plan: string;
             /** Format: date */
             starts_on: string;
+            was?: components["schemas"]["ArrivalPrice"] | null;
+        };
+        ArrivalChange: {
+            before: string;
+            now: string;
+            /** @description `price`, `cadence`, `later_prices`, `plan`, `payer`, `people`, `club`, `starts_on`, `ends_on` or `billed_through`. */
+            what: string;
         };
         ArrivalChoice: {
             number: string;
             /** @description The other number, when one was named. */
             other?: string | null;
-            /** @description False when Harbor may charge for it. True when both are one membership. The old number then takes the new one, and the later last billed day stays. */
+            /** @description False when Harbor may charge for it, or for a change when Harbor may charge what the files say. True when both are one membership. The old number then takes the new one, and the later last billed day stays. */
             same: boolean;
         };
         ArrivalChoices: {
             choices: components["schemas"]["ArrivalChoice"][];
+            /** @description The `files_sum` of the import you looked at. When it is sent, answers for other files are refused. */
+            files_sum?: string | null;
+        };
+        /** @description Whom and what it is about, by the numbers of the files. */
+        ArrivalNumbers: {
+            club: string;
+            payer: string;
+            /** @description Everybody it covers. */
+            people: string[];
+            plan: string;
+        };
+        ArrivalPrice: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description `monthly`, `yearly` or `once`. */
+            cadence: string;
+            currency: string;
         };
         Arrived: {
             /** @description False while the directory has not answered. Send the same request again. */
@@ -9778,15 +9468,8 @@ export interface components {
              */
             instructor_id: string;
             note?: string | null;
-        };
-        AskEmail: {
-            /**
-             * @description Whether a person at the club decided that it is theirs. Nobody did when a key or a feed brought it, or when
-             *     Harbor cannot tell. Allowing rights for them decides it.
-             */
-            decided: boolean;
-            /** @example ada@example.com */
-            email: string;
+            /** @description Tell the coaches it is offered to. Nobody is told when it is left out. */
+            tell_coaches?: boolean;
         };
         AskForApproval: {
             /** @description What the second person should know. */
@@ -9810,24 +9493,6 @@ export interface components {
             state: string;
             why: string;
         };
-        /** @description Somebody a waiting row is about, with what tells them from another of the same name. */
-        AskPerson: {
-            /** Format: date */
-            birth_date?: string | null;
-            /** @description Every email they can sign in with now, the main one first. */
-            emails: components["schemas"]["AskEmail"][];
-            /** Format: uuid */
-            id: string;
-            /** @description Their record came with this import. */
-            is_new: boolean;
-            /** @example Ada Moss */
-            name: string;
-        };
-        AskProblem: {
-            detail: string;
-            /** Format: uuid */
-            id: string;
-        };
         AskToForget: {
             /** @description Such as "Asked by email on 4 May". It stays in the audit log, so nothing about what is deleted. */
             why: string;
@@ -9841,20 +9506,6 @@ export interface components {
             ][];
             /** @description A letter to the current provider with what is still wanted. */
             letter: string;
-        };
-        AsksDone: {
-            /** @description Those that wait on, with the reason. */
-            refused: components["schemas"]["AskProblem"][];
-            /** Format: int64 */
-            settled: number;
-        };
-        AsksSettled: {
-            /** @description False leaves them out, and what is in Harbor stays. */
-            allow: boolean;
-            /** @description For rights: the emails of whoever gets them that nobody has decided about, as `importWaiting` gave them and you looked at them. */
-            emails?: components["schemas"]["TheirEmails"][];
-            /** @description Up to 100, as `importWaiting` gives them. */
-            ids: string[];
         };
         Assign: {
             /** Format: uuid */
@@ -9957,9 +9608,27 @@ export interface components {
             ends_at: string;
             /** Format: uuid */
             id: string;
+            /** @description Shown to the instructor and to those who may change the schedule. Empty for everybody else, and for a key. */
             reason?: string | null;
             /** Format: date-time */
             starts_at: string;
+        };
+        /** @description What an absence would leave to do. */
+        AwayPreview: {
+            /** @description Every class of theirs from now on within that time, soonest first. */
+            classes: components["schemas"]["Uncovered"][];
+            /** @description How many more there are at clubs you may not see. */
+            elsewhere: number;
+            /** Format: date-time */
+            ends_at: string;
+            ends_local: string;
+            /** Format: uuid */
+            instructor_id: string;
+            name: string;
+            /** Format: date-time */
+            starts_at: string;
+            starts_local: string;
+            time_zone: string;
         };
         /** @description What the member owes at one club. */
         Balance: {
@@ -10153,6 +9822,11 @@ export interface components {
             /** @description By the words on the lines, without tax. All corrections are together under `Corrections`. */
             by_line: components["schemas"]["Tally"][];
             by_state: components["schemas"]["Tally"][];
+            /**
+             * @description Why it cannot be started or go on as things are, such as a payment provider that refuses the club. To let a paused run go on
+             *     is to say that the provider accepts the club again.
+             */
+            cannot_charge?: string | null;
             corrections: components["schemas"]["RunCorrections"];
             /** Format: int64 */
             net_minor: number;
@@ -10162,6 +9836,8 @@ export interface components {
              * @description What the same payers owed last month, without tax.
              */
             previous_minor: number;
+            /** @description Whether it only stands still because the provider refused the club. `chargeAgain` lets such runs go on together. */
+            refused: boolean;
             /** Format: int64 */
             tax_minor: number;
         };
@@ -10313,7 +9989,7 @@ export interface components {
             times: number;
         };
         CancelBooking: {
-            /** @description Why staff let a late cancel go without its cost. */
+            /** @description Why staff let a late cancel go without its cost. Only a person can. */
             waive?: string | null;
         };
         CancelEnrolment: {
@@ -10383,7 +10059,7 @@ export interface components {
             quantity: number;
             /**
              * Format: int64
-             * @description The price the clerk saw. The sale is refused if it has changed since.
+             * @description The price the clerk saw, which is the member's own for a member who has one. The sale is refused if it has changed since.
              */
             unit_minor: number;
         };
@@ -10663,6 +10339,8 @@ export interface components {
             title?: string | null;
             /** Format: int32 */
             turnover_minutes: number;
+            /** @description It needs a coach and nobody who leads it is there: nobody was put on it, or whoever was is away. */
+            uncovered: boolean;
             /** Format: int32 */
             version: number;
             /** Format: int32 */
@@ -10675,27 +10353,6 @@ export interface components {
             kinds: components["schemas"]["ClassKind"][];
             /** @description Who writes each part of a class, before Harbor takes over and after. */
             parts: components["schemas"]["ClassPart"][];
-        };
-        ClosedBalance: {
-            /**
-             * Format: uuid
-             * @description The closed account.
-             */
-            account_id: string;
-            club: string;
-            currency: string;
-            /**
-             * Format: uuid
-             * @description The account that took it over.
-             */
-            kept_id: string;
-            kept_payer: string;
-            /**
-             * Format: int64
-             * @description Below zero when the kept account is asked for too much, and above it when it is asked for too little.
-             */
-            owed_minor: number;
-            payer: string;
         };
         Club: {
             currency: string;
@@ -10800,6 +10457,11 @@ export interface components {
              * @description Everything that waits for somebody: the next seven numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days.
              */
             waits: number;
+            /**
+             * Format: int64
+             * @description Payers whose payment the provider did not try, and whom nobody has looked at for a week.
+             */
+            waits_long: number;
             /** Format: int64 */
             write_offs: number;
         };
@@ -10888,6 +10550,12 @@ export interface components {
              * @description Memberships. Null for whoever does not see the members of the club.
              */
             active?: number | null;
+            /**
+             * @description `harbor`, `some_members` where Harbor bills some of them and the other system the rest, `other_system` while a move is
+             *     planned, or `nobody_said`. With the last two, what is billed each month is null, and so is what is owed unless something is
+             *     still open in Harbor. Null, as the four after it, for whoever does not see the billing of the club.
+             */
+            billed_by?: string | null;
             country: string;
             currency: string;
             /** Format: int64 */
@@ -10912,7 +10580,7 @@ export interface components {
             overdue_minor?: number | null;
             /**
              * Format: int64
-             * @description People who owe the club something. Null, as the three after it, for whoever does not see its billing.
+             * @description People who owe the club something.
              */
             owing?: number | null;
             /** @description `planned`, `open` or `closed`. */
@@ -10945,7 +10613,7 @@ export interface components {
             id: string;
             /**
              * Format: int64
-             * @description What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Empty for whoever does not see the billing of the club.
+             * @description What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Only of the members Harbor bills, and null where it bills none, or for whoever does not see the billing of the club.
              */
             monthly_minor?: number | null;
             name: string;
@@ -11058,20 +10726,6 @@ export interface components {
              */
             payers: number;
         };
-        ConfirmImported: {
-            /** Format: date-time */
-            as_of: string;
-            /**
-             * @description How you know. It stays in the history of each of them, with your name and the time.
-             * @example Compared with the signed forms
-             */
-            how: string;
-            /**
-             * Format: int64
-             * @description As `readImportedRights` gave it.
-             */
-            ready: number;
-        };
         ConnectionTest: {
             /** @description `works`, `refused` or `unknown`. None while the provider has not answered. */
             answer?: string | null;
@@ -11094,11 +10748,6 @@ export interface components {
         Contact: {
             city?: string | null;
             country?: string | null;
-            /**
-             * @description Whether a person at the club decided that this email is theirs. Until then they act for nobody new with it, and for
-             *     nobody at all when a key, a feed or the member brought it. Null for what is no email.
-             */
-            decided?: boolean | null;
             /** Format: uuid */
             id: string;
             is_primary: boolean;
@@ -11709,6 +11358,8 @@ export interface components {
              * @description Loaded before and not in this file. Nothing is done about them.
              */
             missing: number;
+            /** @description Clubs Harbor charges where these rows change what somebody pays. A program cannot load them. */
+            needs_person?: string[];
             /** Format: int64 */
             refused: number;
             /**
@@ -11720,16 +11371,22 @@ export interface components {
             same: number;
             /** Format: int64 */
             updated: number;
-            /** @description New memberships that Harbor would charge for. They stay out until a person says so. */
+            /**
+             * @description New memberships that Harbor would charge for, and changes of those it charges already. They wait until a person says yes.
+             *     One can stand in more than one file, and one answer counts for all of them.
+             */
             waiting?: components["schemas"]["Arrival"][];
         };
         Cover: {
-            asked_by: string;
-            /** Format: uuid */
-            asked_by_id: string;
+            asked_by?: string | null;
+            /**
+             * Format: uuid
+             * @description Who cannot teach it. Empty when nobody was on the class yet.
+             */
+            asked_by_id?: string | null;
             /** Format: int32 */
             booked: number;
-            /** @description Who is qualified and free. Only for open requests. */
+            /** @description Who is qualified and free, among those who were asked when they were asked by name. Only for open requests. */
             candidates: components["schemas"]["Candidate"][];
             club: string;
             /** Format: uuid */
@@ -11755,6 +11412,8 @@ export interface components {
             /** Format: date-time */
             taken_at?: string | null;
             taken_by?: string | null;
+            /** @description Whoever asked chose to tell the coaches. When they did, whoever could not teach it hears who takes it. */
+            told: boolean;
         };
         Covered: {
             first_name: string;
@@ -11933,7 +11592,8 @@ export interface components {
         Decide: {
             /**
              * @description `allow` to charge this way to pay again. For a payment the provider could not collect at first,
-             *     `collected` when it did after all, or `not_collected` when it will not try again.
+             *     `collected` when it did after all, or `not_collected` when it will not try again. For one that is `refused`, `again` to charge
+             *     it now, or `ask_for_card` when another way to pay is needed. Then the bill is a debt from today.
              */
             action: string;
             /** @description For `not_collected` within ten days: the provider said that it will not try again. */
@@ -11990,8 +11650,6 @@ export interface components {
             id: string;
             /** @description `cash`, `check` or `wire`. */
             kind: string;
-            /** @description What whoever matched this has to know now. Only in the answer to matching it. */
-            note?: string | null;
             /** Format: int64 */
             payments: number;
             /** Format: date */
@@ -12026,6 +11684,8 @@ export interface components {
             last_in?: string | null;
             last_name: string;
             loans: components["schemas"]["Loan"][];
+            /** @description The plans by which they pay a member's price here today. Empty when they pay the usual one. */
+            member_of: string[];
             payers: components["schemas"]["Payer"][];
             /** Format: uuid */
             person_id: string;
@@ -12208,8 +11868,10 @@ export interface components {
             link_by?: string | null;
             /** @description Where the code went that they typed in, when the club asks for one. */
             proven_by?: string | null;
-            /** @description Who wrote a paper from before down. */
+            /** @description Who wrote a paper from before down, or the name of the key that brought it in. */
             recorded_by?: string | null;
+            /** @description `staff` or `key`. */
+            recorded_through?: string | null;
             /** @description Where Harbor sent it. */
             sent_to?: string | null;
             /** @description `self`, `guardian` or `payer`. */
@@ -12309,144 +11971,6 @@ export interface components {
             agreed: boolean;
             /** @description The words that were read, as the page gave them. */
             text: string;
-        };
-        /** @description Somebody got another email, and it needs a look. */
-        EmailChange: {
-            /** @description The emails that were told. */
-            before: string[];
-            /**
-             * Format: int64
-             * @description How many times it changed in the last seven days.
-             */
-            changes: number;
-            email: string;
-            /** Format: uuid */
-            id: string;
-            /** Format: date-time */
-            made_at: string;
-            name: string;
-            /** @description The message could not be sent for hours, or Harbor cannot send any here. Call the member instead. */
-            not_sent: boolean;
-            /**
-             * Format: date-time
-             * @description When somebody with the old email said they did not ask for it. Nobody can sign in as this person until it is settled.
-             */
-            objected_at?: string | null;
-            /** Format: uuid */
-            person_id: string;
-            /**
-             * Format: date-time
-             * @description When somebody first signed in with the new email.
-             */
-            proved_at?: string | null;
-            /** @description They still have the new email. After an objection, put the right one in its place before you settle it. */
-            still_there: boolean;
-            /**
-             * Format: date-time
-             * @description Null when the message has not gone out.
-             */
-            told_at?: string | null;
-        };
-        EmailFields: {
-            /**
-             * @description Null takes the one before away and puts none in its place.
-             * @example ada@example.com
-             */
-            email?: string | null;
-            /**
-             * @description How you know that it is theirs. It stays in the history with your name and the time.
-             * @example Came to the desk with a passport
-             */
-            how: string;
-            /**
-             * Format: uuid
-             * @description The id of the contact it takes the place of. Leave out for their main email.
-             */
-            instead_of?: string | null;
-        };
-        EmailProblem: {
-            detail: string;
-            /** Format: uuid */
-            person_id: string;
-        };
-        EmailSettled: {
-            /**
-             * @description How you know which email is right.
-             * @example Came to the desk with a passport
-             */
-            how: string;
-            /** @description The new email is theirs, although somebody with the old one said it was not them. */
-            theirs?: boolean;
-        };
-        /** @description Somebody with something that nobody at the club has decided about: an email, when they act or pay for others, or a right. */
-        EmailToConfirm: {
-            /**
-             * @description Whom they hold rights over, now or from a later day, as far as your clubs know them.
-             * @example [
-             *       "Ben Moss"
-             *     ]
-             */
-            acts_for: string[];
-            /** Format: date */
-            birth_date?: string | null;
-            /** @description Where they are at home. */
-            club?: string | null;
-            /** @description Their first email. */
-            email?: string | null;
-            /** @description Emails of theirs that nobody has decided about. */
-            emails: string[];
-            /**
-             * @description A key, a feed or a script brought their record, an email or a right they hold. Look at these first. Harbor knows only
-             *     the last import of each, so false does not say that nothing of it came that way.
-             */
-            from_a_program: boolean;
-            /**
-             * Format: uuid
-             * @description Who it is.
-             */
-            id: string;
-            /**
-             * @description All that they may do for others once everything is confirmed.
-             * @example [
-             *       "view",
-             *       "sign_for"
-             *     ]
-             */
-            may: string[];
-            /** @example Ada Moss */
-            name: string;
-            /** @description Others on the memberships they pay for, as far as your clubs know them. */
-            pays_for: string[];
-            /** @description Rights they hold that nobody confirmed, over people whom your clubs know. */
-            rights: components["schemas"]["RightToConfirm"][];
-            /** @description Those of their emails that others have too. Whoever reads such an email can sign in as any of them. */
-            shared: components["schemas"]["SharedEmail"][];
-            /**
-             * @description Why you cannot confirm it. `child`: they are under 18 and would sign or pay for somebody. `club`: a club that you do not
-             *     look after knows them or somebody they act for. Null when you can.
-             */
-            why?: string | null;
-        };
-        EmailsConfirmed: {
-            /**
-             * @description How you know. It stays in the history of each of them, with your name and the time.
-             * @example Compared with the signed forms
-             */
-            how: string;
-            /**
-             * @description Up to 100 people, each with every email that `pageEmailsToConfirm` gave for them, and with those of the rights that
-             *     they do hold. A right you leave out goes on waiting. End one that is wrong with `endRelationship`.
-             */
-            people: components["schemas"]["TheirsConfirmed"][];
-        };
-        EmailsDone: {
-            /** Format: int64 */
-            confirmed: number;
-            /** @description Those that stay as they were, with the reason. */
-            refused: components["schemas"]["EmailProblem"][];
-        };
-        EmailsToConfirm: components["schemas"]["ListPlace"] & {
-            rows: components["schemas"]["EmailToConfirm"][];
         };
         /** @description Something about the emergency account that every administrator should know. */
         EmergencyNotice: {
@@ -12814,7 +12338,10 @@ export interface components {
             cause: string;
             /** Format: uuid */
             club_id: string;
-            /** @description The provider's own code, or the same as `cause` without `billing.read` at the club. */
+            /**
+             * @description The provider's own code, or the same as `cause` without `billing.read` at the club. For `refused`, it is `kind_off` when
+             *     the club's account does not take this kind of payment or card, and `refused` otherwise.
+             */
             code: string;
             /**
              * Format: date-time
@@ -12826,7 +12353,10 @@ export interface components {
             happened_at: string;
             /** @description Whether charging by itself is held back until somebody decides. */
             held: boolean;
-            /** @description `declined`, `returned`, `inquiry`, `fraud_report`, `incoming`, `dispute`, or `news` for something the provider said that Harbor could not act on. */
+            /**
+             * @description `declined`, `returned`, `inquiry`, `fraud_report`, `incoming`, `dispute`, `news` for something the provider said that Harbor could not act on,
+             *     or `refused` when the provider did not even ask the bank.
+             */
             kind: string;
             method?: string | null;
             /**
@@ -12841,10 +12371,14 @@ export interface components {
             payment_id: string;
             /** Format: uuid */
             person_id?: string | null;
+            /** @description For `refused`: what the provider said, with `billing.read` at the club. */
+            said?: string | null;
             /** @description Whether the bank waits for an answer. Without `answer_by`, the provider has not said until when. */
             to_answer: boolean;
             /** @description What the payer can be told. */
             to_say: string;
+            /** @description Whether the provider did not try it, and nobody has looked at it for a week. */
+            waits_long: boolean;
         };
         Family: {
             blocks: components["schemas"]["Block"][];
@@ -13493,18 +13027,20 @@ export interface components {
             role: string;
         };
         Import: {
+            /** @description The person who loaded what a program sent. */
+            allowed_by?: string | null;
             /** @description Clubs of this source where Harbor charges nobody, because the system before still does until somebody switches. */
             charged_there: string[];
             chosen?: components["schemas"]["Chosen"] | null;
             counts: components["schemas"]["Counts"][];
             /** Format: date-time */
             created_at: string;
-            /** @description Who allowed those that came with it, when that was whoever sent the files. */
-            decided_by?: string | null;
             failure?: string | null;
+            /** @description Stands for exactly these files, as they were checked. Send it with the load. */
+            files_sum?: string | null;
             /** Format: date-time */
             finished_at?: string | null;
-            /** @description Why this delivery waits for a person. Nothing of it was loaded. */
+            /** @description Why this waits for a person. Nothing of it was loaded. */
             held_why: string[];
             /** Format: uuid */
             id: string;
@@ -13513,6 +13049,8 @@ export interface components {
             /** @description The files were in another system's shape, so there is a mapping to look at. */
             mapped: boolean;
             name: string;
+            /** @description Clubs Harbor charges where this changes what somebody pays. Only a person can load it. */
+            needs_person: string[];
             overwrite: boolean;
             preview?: components["schemas"]["Counts"][] | null;
             reconcile?: components["schemas"]["Reconcile"] | null;
@@ -13520,6 +13058,8 @@ export interface components {
             rows_done: number;
             /** Format: int32 */
             rows_total: number;
+            /** @description An API key or a regular delivery sent it, and no person. */
+            sent_by_program: boolean;
             /** @description The old system, from harbor.json. */
             source?: string | null;
             started_by: string;
@@ -13530,28 +13070,10 @@ export interface components {
              * @description When the export was made in the other system.
              */
             taken_at?: string | null;
-            /**
-             * Format: int64
-             * @description Rights over somebody, emails of those who hold them, and birth dates that wait for a person to allow them.
-             */
-            waiting: number;
             /** Format: int64 */
             warnings: number;
             /** @description Everything there was, or only what changed since the delivery before. */
             whole: boolean;
-        };
-        /** @description Something an import brought that waits for a person. */
-        ImportAsk: {
-            holder?: components["schemas"]["AskPerson"] | null;
-            /** Format: uuid */
-            id: string;
-            /** @description Whom it is about. */
-            person: components["schemas"]["AskPerson"];
-            /**
-             * @description What it would change, in words.
-             * @example Ada Moss can book for and pay for Ben Moss.
-             */
-            says: string;
         };
         ImportProblem: {
             column?: string | null;
@@ -13568,66 +13090,6 @@ export interface components {
             their_file?: string | null;
             /** Format: int64 */
             their_line?: number | null;
-        };
-        /** @description An import with rights that nobody has confirmed. */
-        ImportWithRights: {
-            by?: string | null;
-            /** Format: date-time */
-            finished_at?: string | null;
-            /** Format: uuid */
-            id: string;
-            /**
-             * Format: int64
-             * @description How many have to be looked at one by one.
-             */
-            left_out: number;
-            /** @example Members and families */
-            name: string;
-            /**
-             * Format: int64
-             * @description How many can be confirmed together.
-             */
-            ready: number;
-            /** @description Whether they are being confirmed right now. */
-            running: boolean;
-        };
-        /** @description What confirming the rights of one import would do. The rights themselves are in `pageRightsToConfirm`. */
-        ImportedRights: {
-            /**
-             * Format: date-time
-             * @description When they were counted. Send it along too.
-             */
-            as_of: string;
-            /**
-             * Format: int64
-             * @description How many of this import were confirmed together already.
-             */
-            confirmed: number;
-            /**
-             * Format: int64
-             * @description Left out: nobody has decided whose an email of the holder is.
-             */
-            email_undecided: number;
-            /** @example Members and families */
-            name: string;
-            /**
-             * Format: int64
-             * @description Left out: a club that you do not look after knows the holder or somebody they act for.
-             */
-            other_clubs: number;
-            /**
-             * Format: int64
-             * @description How many would be confirmed. Send it along, so that nobody confirms others than were counted.
-             */
-            ready: number;
-            run?: components["schemas"]["RightsRun"] | null;
-            /** @description Whether rights of this import are being confirmed right now, by you or somebody else. */
-            running: boolean;
-            /**
-             * Format: int64
-             * @description Left out: the holder is under 18 and would sign or pay for somebody.
-             */
-            too_young: number;
         };
         /** @description Somebody who was not let in and has not come in since. */
         InLine: {
@@ -13921,6 +13383,17 @@ export interface components {
             /** Format: int64 */
             total_minor: number;
         };
+        /** @description A price for members. It goes by the person the sale is for, not by who pays. */
+        ItemRate: {
+            readonly plan?: string | null;
+            /**
+             * Format: uuid
+             * @description Empty for every member.
+             */
+            plan_id?: string | null;
+            /** Format: int64 */
+            price_minor: number;
+        };
         ItemTerms: {
             barcodes: string[];
             category?: string | null;
@@ -13937,6 +13410,8 @@ export interface components {
             on_hand?: number | null;
             /** Format: int64 */
             price_minor: number;
+            /** @description What members pay here instead. Left out, it stays as it is, and an empty list ends it. */
+            rates?: components["schemas"]["ItemRate"][] | null;
             /**
              * Format: int32
              * @description Hundredths of a percent, added to the price.
@@ -14010,6 +13485,10 @@ export interface components {
             export_code?: string | null;
             name: string;
         };
+        KeepCredit: {
+            /** @description Why it is not given back. */
+            reason: string;
+        };
         /** @description How long one kind of paper is kept. */
         KeepRule: {
             /** @description Deleted by itself when the time is up. Otherwise only for somebody who asked. */
@@ -14024,6 +13503,13 @@ export interface components {
              *     membership, and their 18th birthday.
              */
             years: number;
+        };
+        KeyPermission: {
+            name: string;
+            /** @description A key with it needs a last day, at most one year ahead. */
+            needs_last_day: boolean;
+            /** @description Give it only to a program that needs it. */
+            sensitive: boolean;
         };
         KindChoice: {
             /** Format: int32 */
@@ -14097,6 +13583,14 @@ export interface components {
         };
         /** @enum {string} */
         LastRunKind: "same" | "other_method" | "other_amount" | "only_there" | "only_here" | "twice_there";
+        LaterPrice: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: date */
+            starts_on: string;
+        };
         LeaveOut: {
             /** @description False puts them back in. */
             left_out: boolean;
@@ -14114,10 +13608,6 @@ export interface components {
             desk_id?: string | null;
             /** Format: uuid */
             person_id: string;
-        };
-        Leaving: {
-            /** @description Ties of this person that end with it, such as the rights over a child they no longer live with. */
-            end_ties?: string[];
         };
         LedgerAccount: {
             /**
@@ -14566,12 +14056,14 @@ export interface components {
         };
         LoadChoice: {
             chosen?: components["schemas"]["Chosen"] | null;
+            /** @description The `files_sum` of the import you looked at. Needed when a program sent the files and they change what members pay. */
+            files_sum?: string | null;
             /**
              * Format: uuid
              * @description The move for which this is the last import before the switch.
              */
             last_for?: string | null;
-            /** @description Replace records that were changed in Harbor since they were loaded. */
+            /** @description Replace records that were changed in Harbor since they were loaded. Never taken from a key. */
             overwrite?: boolean;
         };
         /** @description Something of the club they still have. */
@@ -14678,8 +14170,6 @@ export interface components {
             recipe: components["schemas"]["Recipe"];
             /** @description The answers of an earlier import from the same files are filled in. */
             remembered: boolean;
-            /** @description Whose answers those are, when Harbor knows. Look them over, since you answer for them once you save. */
-            remembered_by?: string | null;
             review: components["schemas"]["Review"];
             tables: components["schemas"]["Sketch"][];
             /** @description Harbor's words for each field that has only a few. */
@@ -14692,6 +14182,15 @@ export interface components {
             booking_id: string;
             /** @description `attended`, `no_show`, or `booked` to undo either. */
             state: string;
+        };
+        /** @description An instructor, the time away that was saved, and what it leaves to do. */
+        MarkedAway: components["schemas"]["Instructor"] & {
+            away: components["schemas"]["Away"];
+            /**
+             * Format: int64
+             * @description Sessions from now on within that time that have nobody to teach them.
+             */
+            uncovered: number;
         };
         Marks: {
             marks: components["schemas"]["Mark"][];
@@ -14793,35 +14292,6 @@ export interface components {
         MemberPage: components["schemas"]["ListPlace"] & {
             rows: components["schemas"]["MemberRow"][];
         };
-        /** @description Another company that members may sign in with. */
-        MemberProvider: {
-            client_id: string;
-            /** Format: uuid */
-            id: string;
-            /** @example https://accounts.example.com */
-            issuer: string;
-            /**
-             * @description What stands on the button.
-             * @example Example Mail
-             */
-            name: string;
-            /**
-             * Format: int64
-             * @description Members linked to an account there.
-             */
-            people: number;
-            problem?: string | null;
-            /**
-             * @description The address to give the provider, exactly.
-             * @example https://harbor.example.com/v1/oauth/back
-             */
-            return_address?: string | null;
-            /**
-             * @description `checking`, `problem` or `on`.
-             * @example on
-             */
-            state: string;
-        };
         MemberRow: {
             /** Format: int32 */
             age?: number | null;
@@ -14861,8 +14331,6 @@ export interface components {
              * @example Tidewater website
              */
             app: string;
-            /** @description It does nothing as long as this person is kept from signing in, and works again after that. */
-            blocked: boolean;
             /**
              * @description The browser and the device, as far as they are known.
              * @example Safari on iPhone
@@ -14874,46 +14342,6 @@ export interface components {
             last_used_at?: string | null;
             /** Format: date-time */
             signed_in_at: string;
-            /** @description Whether it works on this device only. A copy of one that is not tied works elsewhere too. */
-            tied: boolean;
-        };
-        MemberSignInFields: {
-            /**
-             * @description Scheme and host, with nothing after them.
-             * @example https://harbor.example.com
-             */
-            address: string;
-            /** @description Left as it is when this is left out. */
-            old_password?: boolean | null;
-            /** @description Whether members can sign in at all. Left as it is when this is left out. */
-            on?: boolean | null;
-            /** @description Left as it is when this is left out. */
-            passkeys?: boolean | null;
-            /** @description `off`, `alone` or `with_code`. Left as it is when this is left out. */
-            password?: string | null;
-        };
-        /** @description How members sign in here. */
-        MemberSignInSettings: {
-            /**
-             * @description Harbor's own address. Members cannot use a passkey, and apps cannot tie tokens to a key, until it is saved.
-             * @example https://harbor.example.com
-             */
-            address?: string | null;
-            /** @description Whether a member may show the password of the system the club comes from, once. */
-            old_password: boolean;
-            /** @description Whether members can sign in at all. While it is off, `/v1/me` and `/v1/oauth` answer `404` like an address Harbor does not have. */
-            on: boolean;
-            /** @description Whether members may sign in with a passkey. */
-            passkeys: boolean;
-            /**
-             * @description `off`, `alone` when a password is enough by itself, or `with_code` when a code by email follows it.
-             * @example off
-             */
-            password: string;
-            /** @description Whether Harbor can send a code by email here. Where it cannot, no page offers one. */
-            sends_codes: boolean;
-            /** Format: int32 */
-            version: number;
         };
         Membership: components["schemas"]["MembershipTerms"] & {
             freezes: components["schemas"]["Freeze"][];
@@ -15027,8 +14455,6 @@ export interface components {
             state: string;
         };
         Merge: {
-            /** @description What `comparePeople` has in `undecided`, once you looked at them and know that they are this person's. */
-            emails?: string[];
             /** Format: uuid */
             other_id: string;
             /**
@@ -15438,13 +14864,6 @@ export interface components {
         MoveFreeze: {
             frozen: boolean;
         };
-        MoveRest: {
-            /**
-             * Format: int64
-             * @description What was on the closed account when you looked at it.
-             */
-            owed_minor: number;
-        };
         MoveRow: {
             /** Format: int32 */
             billing_day: number;
@@ -15491,6 +14910,8 @@ export interface components {
             sale_id?: string | null;
         };
         MyDay: {
+            /** @description When they are away, from now on. */
+            away: components["schemas"]["Away"][];
             /** @description Days in the week around it with something on. */
             busy_days: string[];
             /** @description Cover they could take, soonest first. */
@@ -15622,9 +15043,13 @@ export interface components {
              * @description Whole days, on the calendar of the instructor's first club.
              */
             first_day: string;
+            /** @description When it begins on the first day, such as `12:00`. The whole day when it is left out. */
+            from_time?: string | null;
             /** Format: date */
             last_day: string;
             reason?: string | null;
+            /** @description When it ends on the last day. */
+            to_time?: string | null;
         };
         NewBlock: {
             /**
@@ -15937,8 +15362,6 @@ export interface components {
             qualification_id: string;
         };
         NewHome: {
-            /** @description Ties of this person that end with it, as when they are taken out. */
-            end_ties?: string[];
             /** @description Leave the household they are in now. */
             leave_others?: boolean;
             name: string;
@@ -15949,17 +15372,11 @@ export interface components {
             person_id: string;
         };
         NewHomePerson: {
-            /** @description Ties of this person that end with it, as when they are taken out. */
-            end_ties?: string[];
             /** @description Move them here: they leave the household they are in now. */
             leave_others?: boolean;
             /** Format: uuid */
             person_id: string;
             role: string;
-        };
-        NewIdentity: {
-            /** @description A token your own sign-in signed for this member. */
-            token: string;
         };
         NewImport: {
             delivery?: components["schemas"]["FeedDelivery"] | null;
@@ -16024,11 +15441,12 @@ export interface components {
             clubs?: string[] | null;
             /**
              * Format: date-time
-             * @description Left out for a key that does not expire.
+             * @description Left out for a key that does not expire. A key that can change something or see something sensitive needs it, at most one year ahead.
              */
             expires_at?: string | null;
             /** @description What it is for. */
             name: string;
+            /** @description Not `memberships.sell`, `memberships.write`, `memberships.except`, `billing.refund`, `schedule.own` or `schedule.away`, which are for people. */
             permissions: string[];
         };
         NewLetterRule: {
@@ -16068,13 +15486,6 @@ export interface components {
             name: string;
             /** Format: uuid */
             point_id: string;
-        };
-        NewMemberProvider: {
-            client_id: string;
-            /** @description Kept encrypted where only the sign-in function can read it, and never shown again. */
-            client_secret: string;
-            issuer: string;
-            name: string;
         };
         NewMembership: (components["schemas"]["SetPrice"] | null) & {
             /** Format: uuid */
@@ -16193,7 +15604,7 @@ export interface components {
             again?: boolean;
             /** Format: int64 */
             amount_minor: number;
-            /** @description Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. */
+            /** @description Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`. */
             even_if_open?: boolean;
             /** @description `stored` for a way to pay on file, or `cash`, `check` or `wire`. */
             how: string;
@@ -16209,6 +15620,8 @@ export interface components {
             method_id?: string | null;
             /** @description Take more than they owe. The rest becomes account credit. */
             more_than_owed?: boolean;
+            /** @description Why cash, a check or a wire is taken although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. If that is paid too, they have paid twice and it has to be given back. Only for a person who has just signed in. */
+            open_reason?: string | null;
             /**
              * Format: int64
              * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken.
@@ -16494,11 +15907,6 @@ export interface components {
             provider_account_id: string;
         };
         NewTie: {
-            /**
-             * @description The emails of whoever gets the rights that you looked at and that are theirs. Needed for each one with `decided`
-             *     false on their record, since whoever reads it can use these rights.
-             */
-            emails?: string[];
             /** Format: date */
             ends_on?: string | null;
             /**
@@ -16892,32 +16300,6 @@ export interface components {
             /** Format: date */
             to: string;
         };
-        /** @description A right over somebody that nobody has confirmed. */
-        OpenRight: {
-            /** @description Where the holder is at home. */
-            club?: string | null;
-            /** Format: date */
-            ends_on?: string | null;
-            /** @example Ada Moss */
-            holder: string;
-            /** Format: uuid */
-            holder_id: string;
-            /** Format: uuid */
-            id: string;
-            /** @example Leo Moss */
-            person: string;
-            /** Format: uuid */
-            person_id: string;
-            rights: string[];
-            /**
-             * @description `ready` when it can be confirmed. `email`: nobody has decided whose an email of the holder is. `child`: the holder is
-             *     under 18 and would sign or pay for somebody. `club`: a club that you do not look after knows the holder or somebody they act for.
-             */
-            why: string;
-        };
-        OpenRights: components["schemas"]["ListPlace"] & {
-            rows: components["schemas"]["OpenRight"][];
-        };
         OpenSession: {
             /** @description The browser and the kind of machine. */
             device: string;
@@ -16995,27 +16377,6 @@ export interface components {
             name: string;
             /** @description The region it is over, which these clubs are in. */
             region?: string | null;
-        };
-        /** @description A club's own sign-in, for one of its apps. */
-        OwnSignIn: {
-            /**
-             * @description What has to stand in `aud`: Harbor's own address, unless you choose another.
-             * @example https://harbor.example.com
-             */
-            audience: string;
-            /**
-             * @description What stands in `iss` of the tokens it signs.
-             * @example https://login.example.com
-             */
-            issuer: string;
-            /** @description The public keys it signs with, as a JSON Web Key Set. Up to five, so that they can be changed without a gap. */
-            keys: Record<string, never>;
-        };
-        OwnSignInFields: {
-            /** @description Leave out for Harbor's own address. */
-            audience?: string | null;
-            issuer: string;
-            keys: Record<string, never>;
         };
         OwnWay: {
             email: string;
@@ -17114,11 +16475,6 @@ export interface components {
             settles: string[];
             /** @description What has to be put right first. Empty when they can be made one. */
             stops: components["schemas"]["MergeStop"][];
-            /**
-             * @description Emails of either that no person has decided about, when one of them holds rights over somebody else. Whoever reads
-             *     one can use these rights afterwards, so `mergePeople` takes them in `emails` from whoever looked at them.
-             */
-            undecided: string[];
         };
         /** @description The code to type into a machine, once. */
         PairCode: {
@@ -17148,11 +16504,6 @@ export interface components {
         };
         /** @description A document that still has to be signed. */
         Paper: {
-            /**
-             * Format: uuid
-             * @description The club that wants it.
-             */
-            club_id: string;
             /** Format: uuid */
             id: string;
             /**
@@ -17388,6 +16739,32 @@ export interface components {
             made: string[];
             pattern?: components["schemas"]["Pattern"] | null;
         };
+        /** @description A run that stands still only because the provider refused its club. */
+        PausedRun: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date */
+            month: string;
+            /**
+             * Format: int64
+             * @description Who is still to be billed or charged.
+             */
+            payers: number;
+            /** Format: uuid */
+            run_id: string;
+            sums: components["schemas"]["Sum"][];
+        };
+        /** @description What goes on when the provider accepts the club's key again, as far as you may bill there. */
+        PausedRuns: {
+            /** Format: int64 */
+            clubs: number;
+            /** Format: int64 */
+            payers: number;
+            runs: components["schemas"]["PausedRun"][];
+            /** @description One sum for each currency. */
+            sums: components["schemas"]["Sum"][];
+        };
         PayLinkMade: {
             /**
              * Format: int64
@@ -17589,6 +16966,11 @@ export interface components {
             taken_minor?: number | null;
             /** @description What a person has to do about a payment nobody knows the end of. Only with `billing.write` at its club. */
             to_do?: string | null;
+            /**
+             * Format: int64
+             * @description What came twice, was never asked for or came back from a refund, and is still account credit, neither given back nor used. Until somebody gives it back or keeps it as credit with a reason, the payment stays among those to look at. Only with `billing.write` at its club.
+             */
+            twice_minor?: number | null;
             /** Format: int32 */
             version: number;
         };
@@ -17785,12 +17167,6 @@ export interface components {
         PersonTie: {
             /** Format: date */
             ends_on?: string | null;
-            /**
-             * @description What staff can do with it here. `change` is everything. At a club that another system runs it is `end` for one that
-             *     was given in Harbor, and `nothing` for one that came from the files of that system. It is `settle` when Harbor changed
-             *     such a one too, so that its line among the changes made in Harbor has to be settled before the files count again.
-             */
-            here: string;
             /** @description Whether this person holds the rights, or the other one does. */
             holds: boolean;
             /** Format: uuid */
@@ -17804,11 +17180,6 @@ export interface components {
             rights: string[];
             /** Format: date */
             starts_on?: string | null;
-            /**
-             * @description Nobody at the club gave these rights, as far as Harbor can tell. The holder cannot use them as a member until somebody
-             *     confirms them with `confirmEmails`.
-             */
-            unconfirmed: boolean;
             /** Format: int32 */
             version: number;
         };
@@ -18116,6 +17487,7 @@ export interface components {
             looked_at?: string | null;
             name?: string | null;
             provider: string;
+            refused?: components["schemas"]["RefusedConnection"] | null;
             settings: {
                 [key: string]: string;
             };
@@ -18562,11 +17934,6 @@ export interface components {
             /** @description Every row is accounted for and all money agrees. */
             agrees: boolean;
             files: components["schemas"]["FileProof"][];
-            /**
-             * @description Closed accounts at these clubs that still have something on them. What the payer of the kept account owes is wrong by
-             *     that much, until a person moves it with `moveRest`.
-             */
-            left_over?: components["schemas"]["ClosedBalance"][];
             money: components["schemas"]["MoneyProof"][];
         };
         RecordPage: components["schemas"]["ListPlace"] & {
@@ -18665,6 +18032,17 @@ export interface components {
             /** @description Some of the values that are wrong, when the rows differ. */
             values: string[];
         };
+        /** @description An account that the provider refuses, for whoever sees the settings. */
+        RefusedConnection: {
+            /** @description Other clubs that use the same key and wait as well, as far as you may see them. */
+            other_clubs: string[];
+            /** @description The provider's own words. */
+            said: string;
+            /** Format: date-time */
+            since: string;
+            /** @description What it means for the club. */
+            text: string;
+        };
         Region: {
             /**
              * Format: int64
@@ -18720,11 +18098,6 @@ export interface components {
             /** @description Whether somebody new can join through it. */
             may_join: boolean;
             name: string;
-            /**
-             * Format: int64
-             * @description Those of them whose sign-in is not tied to their device, so a copy of it works elsewhere.
-             */
-            not_tied: number;
             /** @description The sites that may use the key from a browser. */
             origins: string[];
             /** @description Where members come back to after signing in. */
@@ -18753,8 +18126,6 @@ export interface components {
             /** @description How it reads from this person, such as "Guardian of". */
             reads: string;
             rights: string[];
-            /** @description Nobody at the club has confirmed these rights yet. Do not act on them, such as when a child is picked up. */
-            unconfirmed: boolean;
         };
         Release: {
             notes?: string;
@@ -19391,101 +18762,12 @@ export interface components {
         RevokeAsk: {
             /** @description The app's publishable key. */
             client_id?: string | null;
-            /** @description For an app with a server: its secret, unless it is sent with `Authorization: Basic`. */
-            client_secret?: string | null;
             /** @description The refresh token or the access token. */
             token?: string | null;
-        };
-        /** @description A right that waits to be confirmed, and who can do it. */
-        RightAtDesk: {
-            /** @description You can confirm it with `confirmEmails`. */
-            can_confirm: boolean;
-            /** @description Emails of the holder that nobody has decided about. They are confirmed along with the right. Empty when you cannot confirm it. */
-            emails: string[];
-            /** Format: date */
-            ends_on?: string | null;
-            /** @example Ada Moss */
-            holder: string;
-            /** Format: uuid */
-            holder_id: string;
-            /** Format: uuid */
-            id: string;
-            /** @example Leo Moss */
-            person: string;
-            /** Format: uuid */
-            person_id: string;
-            rights: string[];
-            /**
-             * Format: int32
-             * @description Send it along when you confirm, so that nobody confirms more than was on the screen.
-             */
-            version: number;
-            /**
-             * @description The names of up to three staff of this club who can, when you cannot.
-             * @example [
-             *       "Marta Quill"
-             *     ]
-             */
-            who_can: string[];
         };
         RightProof: {
             /** @description Such as "Birth certificate seen at the desk". Not a number from it. */
             how: string;
-        };
-        /** @description Rights of one person that you looked at. */
-        RightSeen: {
-            /** Format: uuid */
-            id: string;
-            /** Format: int32 */
-            version: number;
-        };
-        /** @description Rights over somebody that nobody at the club has confirmed. */
-        RightToConfirm: {
-            /** Format: date */
-            ends_on?: string | null;
-            /** Format: uuid */
-            id: string;
-            /** @example Ben Moss */
-            name: string;
-            /**
-             * Format: uuid
-             * @description Whom the rights are over.
-             */
-            person_id: string;
-            rights: string[];
-            /**
-             * Format: int32
-             * @description Send it along when you confirm, so that nobody confirms more than was on the screen.
-             */
-            version: number;
-            /** @description What stands in the way of confirming it as it is: `email`, `child` or `club`, as in `pageRightsToConfirm`. Null when nothing does. */
-            why?: string | null;
-        };
-        /** @description Confirming the rights of one import together. */
-        RightsRun: {
-            /**
-             * Format: int64
-             * @description How many were to be confirmed.
-             */
-            asked: number;
-            /** @example Grace Lin */
-            by?: string | null;
-            /**
-             * Format: int64
-             * @description How many are confirmed so far.
-             */
-            confirmed: number;
-            /** Format: date-time */
-            finished_at?: string | null;
-            /**
-             * Format: int64
-             * @description How many are left. After the end these are the ones that changed since they were counted.
-             */
-            left: number;
-            /** Format: date-time */
-            started_at: string;
-            /** @description `running`, `done`, or `stopped` when whoever started it may not confirm rights any more. */
-            state: string;
         };
         Role: {
             about: string;
@@ -19858,6 +19140,18 @@ export interface components {
             lines: components["schemas"]["SaleLine"][];
             payments: components["schemas"]["SalePayment"][];
         };
+        SaleAsked: {
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: uuid
+             * @description Who sent the sale. Nobody else hears how it ended.
+             */
+            sent_by: string;
+        };
+        SaleEnded: {
+            sale?: components["schemas"]["Sale"] | null;
+        };
         SaleHead: {
             by?: string | null;
             club: string;
@@ -19898,6 +19192,11 @@ export interface components {
             id: string;
             /** Format: uuid */
             item_id: string;
+            /**
+             * Format: int64
+             * @description The usual price, when a member paid less.
+             */
+            list_minor?: number | null;
             name: string;
             /** Format: int64 */
             off_minor: number;
@@ -20082,10 +19381,6 @@ export interface components {
         };
         /** @description Given out in the first answer only. A repeat of the request gets `null` here and `shown_once`, because it is not kept. */
         Secret: string;
-        SecretAsk: {
-            /** @description True when somebody else may have the secret in use now. */
-            stop_old?: boolean;
-        };
         SendTo: {
             name: string;
             url?: components["schemas"]["Secret"] | null;
@@ -20157,6 +19452,10 @@ export interface components {
             /** @description Everyone who teaches it from now on. */
             staff?: components["schemas"]["Assign"][] | null;
             starts_local?: string | null;
+            /** @description Tell a coach who is new on it, and whoever it is taken from. Nobody is told when it is left out. */
+            tell_coaches?: boolean | null;
+            /** @description Whether everyone booked is told of a new time, room or instructor. They are when it is left out. */
+            tell_members?: boolean | null;
             title?: string | null;
             /** Format: int32 */
             turnover_minutes?: number | null;
@@ -20317,8 +19616,73 @@ export interface components {
             /** @description `open`, `harbor`, `theirs`, or `entered` for a class, a booking or a change to a membership, which few systems export. */
             state: string;
         };
+        /** @description What to do about one class. */
+        SettleClass: {
+            /** @description `assign`, `ask` or `cancel`. */
+            action: string;
+            /** @description For `ask`: who is asked. Everybody at the club who is qualified and free when it is empty. */
+            ask?: string[];
+            /**
+             * Format: uuid
+             * @description For `assign`: who takes it.
+             */
+            instructor_id?: string | null;
+            /** @description For `ask`: a line for those who are asked. */
+            note?: string | null;
+            /** @description For `cancel`: why, told to everyone booked. For `assign`: why somebody without the qualification takes it. */
+            reason?: string | null;
+            /** Format: uuid */
+            session_id: string;
+            /** @description Tell the coach who takes it and whoever could not teach it, or those who are asked. Nobody is told when it is left out. */
+            tell_coaches?: boolean;
+            /** @description Tell everyone booked or waiting. Nobody is told when it is left out. */
+            tell_members?: boolean;
+            /**
+             * Format: int32
+             * @description The version you looked at. When somebody was faster, the class is left as it is and you hear who.
+             */
+            version: number;
+        };
+        SettleMany: {
+            /** @description 1 to 50, each of them once. Send more in parts, so that what is done can be shown. */
+            classes: components["schemas"]["SettleClass"][];
+        };
         SettleUnseen: {
             reason: string;
+        };
+        /** @description What came of one class. */
+        SettledClass: {
+            action: string;
+            /** @description Who teaches it now. */
+            coach?: string | null;
+            done: boolean;
+            /** @description The field at fault, when there is one. */
+            field?: string | null;
+            /** @description Empty when there is no such class for you. */
+            name?: string | null;
+            /** Format: uuid */
+            session_id: string;
+            starts_local?: string | null;
+            /**
+             * Format: int32
+             * @description How many coaches are to be told: who takes it and who could not teach it, or everybody asked. Whoever cannot sign in is not counted.
+             */
+            told_coaches: number;
+            /**
+             * Format: int32
+             * @description How many people booked or waiting are to be told.
+             */
+            told_members: number;
+            /** Format: int32 */
+            version?: number | null;
+            /** @description Why it was left as it is. */
+            why?: string | null;
+        };
+        SettledClasses: {
+            /** @description One for each class, in the order they were sent. */
+            classes: components["schemas"]["SettledClass"][];
+            done: number;
+            refused: number;
         };
         /** @description Something put against an invoice. */
         Settlement: {
@@ -20417,16 +19781,6 @@ export interface components {
             mark: string;
             shares: components["schemas"]["SharedBill"][];
         };
-        /** @description An email that several people have. */
-        SharedEmail: {
-            /** @example family@example.com */
-            email: string;
-            /**
-             * Format: int64
-             * @description How many people whom your clubs know have it, with this one.
-             */
-            people: number;
-        };
         SheetLine: {
             /** Format: date */
             day: string;
@@ -20470,6 +19824,8 @@ export interface components {
             on_hand: number;
             /** Format: int64 */
             price_minor: number;
+            /** @description What members pay for it here, when that is less than the price. */
+            rates: components["schemas"]["ItemRate"][];
             /**
              * Format: int64
              * @description How many were sold at this club in the last 30 days. Only in the list of what a club sells.
@@ -20959,6 +20315,27 @@ export interface components {
          * @enum {string}
          */
         Subject: "people" | "memberships" | "plans" | "clubs" | "balances" | "notes" | "payment_methods" | "payments" | "invoices" | "price_changes" | "freezes" | "ignore";
+        SuggestedCoach: {
+            /** Format: int32 */
+            classes_that_day: number;
+            club: string;
+            /**
+             * Format: uuid
+             * @description The club of the class when they work there, or else the first of theirs.
+             */
+            club_id: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description Whether they can sign in to Harbor. Without that no message reaches them. */
+            signs_in: boolean;
+            /**
+             * Format: int64
+             * @description How often they taught this activity at this club in the last 8 weeks.
+             */
+            taught: number;
+            why: components["schemas"]["WhyThisCoach"][];
+        };
         Sum: {
             /** Format: int64 */
             amount_minor: number;
@@ -21123,8 +20500,19 @@ export interface components {
             /** Format: date */
             starts_on: string;
         };
+        Teaches: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description `lead`, `assistant` or `cover`. */
+            role: string;
+            /** @description Whether they can sign in to Harbor. Without that no message reaches them. */
+            signs_in: boolean;
+        };
         /** @description Someone who teaches a session. */
         Teaching: {
+            /** @description They are away then. They stay on the class until somebody takes it over. Always false on a weekly pattern. */
+            away: boolean;
             /**
              * Format: uuid
              * @description An open request for someone else to take it.
@@ -21228,32 +20616,7 @@ export interface components {
             /** @description The heading of a paper, or the subject of a message. */
             title: string;
         };
-        /** @description Emails of one person that you looked at. */
-        TheirEmails: {
-            /**
-             * @example [
-             *       "ada@example.com"
-             *     ]
-             */
-            emails: string[];
-            /** Format: uuid */
-            person_id: string;
-        };
-        /** @description What you looked at of one person. */
-        TheirsConfirmed: {
-            /**
-             * @example [
-             *       "ada@example.com"
-             *     ]
-             */
-            emails?: string[];
-            /** Format: uuid */
-            person_id: string;
-            rights?: components["schemas"]["RightSeen"][];
-        };
         TieChange: {
-            /** @description As in `addRelationship`. Only more rights or a later end need it. */
-            emails?: string[];
             /**
              * Format: date
              * @description The last day they hold. Null for no end.
@@ -21278,8 +20641,6 @@ export interface components {
             rights: string[];
             /** Format: uuid */
             to_person_id: string;
-            /** @description Nobody at the club has confirmed these rights yet, so the holder cannot use them. */
-            unconfirmed: boolean;
             /** Format: int32 */
             version: number;
         };
@@ -21313,6 +20674,11 @@ export interface components {
             planned: number;
             sessions: components["schemas"]["ClassSession"][];
             time_zone: string;
+            /**
+             * Format: int64
+             * @description Sessions in this span that begin later than now and have nobody to teach them.
+             */
+            uncovered: number;
         };
         /** @description A class they are booked into today at this club. */
         TodayClass: {
@@ -21331,12 +20697,12 @@ export interface components {
         Todo: {
             /**
              * Format: uuid
-             * @description The note, the account or the right it is about.
+             * @description The note or the account it is about.
              */
             about_id?: string | null;
             /** Format: int64 */
             amount_minor?: number | null;
-            /** @description `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, `unconfirmed` for a right that nobody has confirmed, or `clock` while the clock of the club is not certain. */
+            /** @description `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, or `clock` while the clock of the club is not certain. */
             code: string;
             currency?: string | null;
             text: string;
@@ -21345,14 +20711,12 @@ export interface components {
         TokenAsk: {
             /** @description The app's publishable key. */
             client_id?: string | null;
-            /** @description For an app with a server: its secret, unless it is sent with `Authorization: Basic`. */
-            client_secret?: string | null;
             /** @description For `authorization_code`: the code that came back. */
             code?: string | null;
             /** @description For `authorization_code`: what the challenge was made from. */
             code_verifier?: string | null;
             /**
-             * @description `authorization_code`, `refresh_token` or `urn:ietf:params:oauth:grant-type:token-exchange`.
+             * @description `authorization_code` or `refresh_token`.
              * @example authorization_code
              */
             grant_type?: string | null;
@@ -21360,24 +20724,18 @@ export interface components {
             redirect_uri?: string | null;
             /** @description For `refresh_token`: the newest one. It works once. */
             refresh_token?: string | null;
-            /** @description For token exchange: what the sign-in may be used for, with spaces between. Leave out for everything the app may ask for. */
-            scope?: string | null;
-            /** @description For token exchange: the token your own sign-in signed. */
-            subject_token?: string | null;
-            /** @description For token exchange: always `urn:ietf:params:oauth:token-type:jwt`. */
-            subject_token_type?: string | null;
         };
         /** @description A problem that also has the fields OAuth libraries look for. */
         TokenProblem: components["schemas"]["Problem"] & {
             /**
-             * @description `invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type`, `invalid_dpop_proof` or `use_dpop_nonce`.
+             * @description `invalid_request`, `invalid_client`, `invalid_grant` or `unsupported_grant_type`.
              * @example invalid_grant
              */
             error: string;
             error_description: string;
         };
         Tokens: {
-            /** @description Send it as `Authorization`, after the `token_type` and a space. */
+            /** @description Send it as `Authorization: Bearer`. */
             access_token: string;
             /**
              * Format: int64
@@ -21385,14 +20743,12 @@ export interface components {
              * @example 600
              */
             expires_in: number;
-            /** @description Only after a token exchange. */
-            issued_token_type?: string | null;
             /** @description Replaces the one you had. Using an old one again signs the member out. */
             refresh_token: string;
             /** @example profile bookings */
             scope: string;
             /**
-             * @description `DPoP` when it is tied to a key, and `Bearer` when not.
+             * @description Always `Bearer`.
              * @example Bearer
              */
             token_type: string;
@@ -21494,6 +20850,76 @@ export interface components {
             reason_by?: string | null;
             /** Format: date */
             to: string;
+        };
+        /** @description A class that needs somebody else. */
+        Uncovered: {
+            /** @description Who is away, or asked for somebody else to take it. */
+            absent: components["schemas"]["Teaches"][];
+            /** Format: uuid */
+            activity_id: string;
+            /** @description Who was asked by name. Empty when everybody at the club who is qualified and free was asked. */
+            asked: components["schemas"]["Candidate"][];
+            /** Format: int32 */
+            booked: number;
+            /** @description Whether you may do something about it here. */
+            can: boolean;
+            /** Format: int32 */
+            capacity: number;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** @description The best coaches who are free and qualified, the best one first. */
+            coaches: components["schemas"]["SuggestedCoach"][];
+            /**
+             * Format: uuid
+             * @description An open request for somebody to take it.
+             */
+            cover_id?: string | null;
+            /** Format: uuid */
+            group_id: string;
+            kind: string;
+            /** Format: int32 */
+            minutes: number;
+            /** @description How many more would do. */
+            more: number;
+            name: string;
+            /** @description You may ask others to take it, and nothing more. */
+            only_ask: boolean;
+            /**
+             * Format: int32
+             * @description Everyone booked or waiting, who would be told.
+             */
+            people: number;
+            /** @description Who still teaches it. */
+            present: components["schemas"]["Teaches"][];
+            /** @description Why nothing can be done about it here. */
+            problem?: string | null;
+            /** Format: uuid */
+            session_id: string;
+            space?: string | null;
+            /** Format: date-time */
+            starts_at: string;
+            starts_local: string;
+            /** @description `planned` or `published`. */
+            state: string;
+            /** @description Nobody who is there leads it. False when only an assistant is missing. */
+            uncovered: boolean;
+            /**
+             * Format: int32
+             * @description Send it back when you settle the class, so that nobody settles it twice.
+             */
+            version: number;
+            /** Format: int32 */
+            waiting: number;
+        };
+        UncoveredClasses: {
+            /** @description Soonest first, and 500 at most. */
+            classes: components["schemas"]["Uncovered"][];
+            /**
+             * Format: int64
+             * @description How many there are in all.
+             */
+            total: number;
         };
         /** @description How a membership goes on once a change is undone. */
         Undoing: {
@@ -21645,8 +21071,10 @@ export interface components {
              */
             amount_minor?: number | null;
             code: string;
-            /** @description Use it although a card or bank payment has no answer yet, so both may be taken. */
+            /** @description Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. */
             even_if_open?: boolean;
+            /** @description Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in. */
+            open_reason?: string | null;
         };
         Verdict: {
             /** @description What is wrong. Needed for `wrong`. */
@@ -21787,6 +21215,11 @@ export interface components {
              * @description Payout lines and deposits that do not match.
              */
             unmatched: number;
+            /**
+             * Format: int64
+             * @description Payers whose payment the provider did not try, and whom nobody has looked at for a week.
+             */
+            waits_long: number;
             /** Format: int64 */
             write_offs: number;
         };
@@ -22019,6 +21452,11 @@ export interface components {
         Why: {
             reason: string;
         };
+        /**
+         * @description Why a coach is suggested, or what speaks against it.
+         * @enum {string}
+         */
+        WhyThisCoach: "here" | "taught_before" | "there_that_day" | "within_hours" | "outside_hours" | "few_classes";
         WithSecret: {
             endpoint: components["schemas"]["Endpoint"];
             secret?: components["schemas"]["Secret"] | null;
@@ -22033,6 +21471,10 @@ export interface components {
             /** @description Sent back to say that the payer agreed to these words and no others. */
             version: string;
         };
+        WorksAgain: {
+            /** @description The paused billing runs that go on at once, of those that `listRunsToGoOn` names. The others wait until somebody lets them. */
+            runs?: string[];
+        };
     };
     responses: never;
     parameters: never;
@@ -22042,35 +21484,6 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    aboutMemberSignIn: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AboutSignIn"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     listMachines: {
         parameters: {
             query?: {
@@ -23202,330 +22615,6 @@ export interface operations {
             };
         };
     };
-    readOwnSignIn: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OwnSignIn"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    saveOwnSignIn: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["OwnSignInFields"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OwnSignIn"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    removeOwnSignIn: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done, with nothing to say */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readAppProof: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AppProof"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    changeAppProof: {
-        parameters: {
-            query?: never;
-            header: {
-                "If-Match": string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AppProofFields"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AppProof"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Somebody changed it since you read it. Read it again */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    makeAppSecret: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SecretAsk"];
-            };
-        };
-        responses: {
-            /** @description Made */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AppSecret"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     readAttachment: {
         parameters: {
             query?: never;
@@ -24143,59 +23232,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StoreSetup"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description It does not fit with how things are now */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    moveRest: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MoveRest"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BillingAccount"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -24957,6 +23993,8 @@ export interface operations {
                 payment_id?: string;
                 /** @description Only the ones that wait for a person. */
                 held?: boolean;
+                /** @description Only the ones that the provider did not try and that nobody has looked at for a week. */
+                waits_long?: boolean;
             };
             header?: never;
             path?: never;
@@ -27930,6 +26968,99 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listRunsToGoOn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PausedRuns"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    chargeAgain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorksAgain"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingSettings"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -32278,57 +31409,6 @@ export interface operations {
             };
         };
     };
-    listRightsAtDesk: {
-        parameters: {
-            query: {
-                club_id: string;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RightAtDesk"][];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     listDeskPlans: {
         parameters: {
             query: {
@@ -32508,6 +31588,66 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    askAboutSale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaleAsked"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaleEnded"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -34137,304 +33277,6 @@ export interface operations {
             };
         };
     };
-    listEmailChanges: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EmailChange"][];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    settleEmailChange: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EmailSettled"];
-            };
-        };
-        responses: {
-            /** @description Done, with nothing to say */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description They still have the email somebody objected to */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    confirmEmails: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EmailsConfirmed"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EmailsDone"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    markEmailsToConfirm: {
-        parameters: {
-            query: {
-                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
-                scope?: string;
-                /** @description Words to look for. A row has to hold all of them. */
-                search?: string;
-                /**
-                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
-                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
-                 *     Write a comma inside a value as `%2C`.
-                 */
-                where: string[];
-                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
-                sort?: string;
-                /** @description The rows below this place, from `next`. */
-                after?: string;
-                /** @description The rows above this place, from `prev`. */
-                before?: string;
-                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
-                until?: string;
-                /** @description The rows from this value of the first field in `sort` on. */
-                starts?: string;
-                /** @description 50 when it is left out, and 200 at most. */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ListMarks"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    pageEmailsToConfirm: {
-        parameters: {
-            query: {
-                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
-                scope?: string;
-                /** @description Words to look for. A row has to hold all of them. */
-                search?: string;
-                /**
-                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
-                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
-                 *     Write a comma inside a value as `%2C`.
-                 */
-                where: string[];
-                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
-                sort?: string;
-                /** @description The rows below this place, from `next`. */
-                after?: string;
-                /** @description The rows above this place, from `prev`. */
-                before?: string;
-                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
-                until?: string;
-                /** @description The rows from this value of the first field in `sort` on. */
-                starts?: string;
-                /** @description 50 when it is left out, and 200 at most. */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EmailsToConfirm"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     listEndlessFreezes: {
         parameters: {
             query?: {
@@ -35566,11 +34408,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["Leaving"] | null;
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Done */
             200: {
@@ -35592,15 +34430,6 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -36154,6 +34983,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readMapping: {
@@ -36444,111 +35282,6 @@ export interface operations {
             };
         };
     };
-    importWaiting: {
-        parameters: {
-            query?: {
-                /** @description The id of the last one you have. */
-                after?: string;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ImportAsk"][];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    settleImportWaiting: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AsksSettled"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AsksDone"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description It does not fit with how things are now */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     endInstructorAway: {
         parameters: {
             query?: never;
@@ -36589,6 +35322,15 @@ export interface operations {
             };
             /** @description There is none, or none that you may see */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -37048,7 +35790,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Instructor"];
+                    "application/json": components["schemas"]["MarkedAway"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -37069,8 +35811,74 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description It does not fit with how things are now */
-            409: {
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewInstructorAway: {
+        parameters: {
+            query: {
+                /** @description Days on the calendar of the instructor's first club. */
+                first_day: string;
+                last_day: string;
+                /** @description When it begins on the first day, such as `12:00`. The whole day when it is left out. */
+                from_time?: string;
+                /** @description When it ends on the last day. */
+                to_time?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwayPreview"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -37839,6 +36647,44 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listKeyPermissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyPermission"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -38781,75 +37627,6 @@ export interface operations {
             };
         };
     };
-    linkMyAccount: {
-        parameters: {
-            query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewIdentity"];
-            };
-        };
-        responses: {
-            /** @description Done, with nothing to say */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The request cannot be read */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description It does not fit with how things are now */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Too many requests. `Retry-After` says how many seconds to wait */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     listMyMemberships: {
         parameters: {
             query?: never;
@@ -39546,242 +38323,6 @@ export interface operations {
             };
             /** @description Too many requests. `Retry-After` says how many seconds to wait */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readMemberSignIn: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MemberSignInSettings"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    changeMemberSignIn: {
-        parameters: {
-            query?: never;
-            header: {
-                "If-Match": string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MemberSignInFields"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MemberSignInSettings"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Somebody changed it since you read it. Read it again */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listMemberProviders: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MemberProvider"][];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    addMemberProvider: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewMemberProvider"];
-            };
-        };
-        responses: {
-            /** @description Made */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MemberProvider"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    removeMemberProvider: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done, with nothing to say */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -44672,13 +43213,6 @@ export interface operations {
                  * @example profile bookings
                  */
                 scope?: string;
-                /**
-                 * @description `login` to have the member prove who they are once more.
-                 * @example login
-                 */
-                prompt?: string;
-                /** @description The thumbprint of the key the tokens will be tied to (RFC 9449). A code that is caught is then of no use with another key. */
-                dpop_jkt?: string;
             };
             header?: never;
             path?: never;
@@ -44738,15 +43272,6 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["TokenProblem"];
-                };
-            };
             /** @description Too many requests. `Retry-After` says how many seconds to wait */
             429: {
                 headers: {
@@ -44761,10 +43286,7 @@ export interface operations {
     makeMemberTokens: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description A proof made with the key the tokens are tied to (RFC 9449) */
-                DPoP?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -45252,6 +43774,77 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    keepPaymentAsCredit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeepCredit"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -46461,88 +45054,6 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    changeEmail: {
-        parameters: {
-            query?: never;
-            header: {
-                "If-Match": string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EmailFields"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Profile"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description It does not fit with how things are now */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Somebody changed it since you read it. Read it again */
-            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -49604,15 +48115,6 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
             /** @description Somebody changed it since you read it. Read it again */
             412: {
                 headers: {
@@ -49666,15 +48168,6 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description It does not fit with how things are now */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -50337,295 +48830,6 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listImportsWithRights: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ImportWithRights"][];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    markRightsToConfirm: {
-        parameters: {
-            query: {
-                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
-                scope?: string;
-                /** @description Words to look for. A row has to hold all of them. */
-                search?: string;
-                /**
-                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
-                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
-                 *     Write a comma inside a value as `%2C`.
-                 */
-                where: string[];
-                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
-                sort?: string;
-                /** @description The rows below this place, from `next`. */
-                after?: string;
-                /** @description The rows above this place, from `prev`. */
-                before?: string;
-                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
-                until?: string;
-                /** @description The rows from this value of the first field in `sort` on. */
-                starts?: string;
-                /** @description 50 when it is left out, and 200 at most. */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ListMarks"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    pageRightsToConfirm: {
-        parameters: {
-            query: {
-                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
-                scope?: string;
-                /** @description Words to look for. A row has to hold all of them. */
-                search?: string;
-                /**
-                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
-                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
-                 *     Write a comma inside a value as `%2C`.
-                 */
-                where: string[];
-                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
-                sort?: string;
-                /** @description The rows below this place, from `next`. */
-                after?: string;
-                /** @description The rows above this place, from `prev`. */
-                before?: string;
-                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
-                until?: string;
-                /** @description The rows from this value of the first field in `sort` on. */
-                starts?: string;
-                /** @description 50 when it is left out, and 200 at most. */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OpenRights"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readImportedRights: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ImportedRights"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    confirmImportedRights: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConfirmImported"];
-            };
-        };
-        responses: {
-            /** @description Accepted, and still to be done */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RightsRun"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description It does not fit with how things are now */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -51785,6 +49989,111 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listUncovered: {
+        parameters: {
+            query?: {
+                /** @description Every club whose schedule you look after when it is left out. Coaches are suggested for one club at a time only. */
+                club_id?: string;
+                /** @description Today when it is left out. */
+                from?: string;
+                /** @description Two weeks in all when it is left out, and 45 days at most. */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UncoveredClasses"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    settleUncovered: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettleMany"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettledClasses"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

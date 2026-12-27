@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::{
     About, Answer, BY_LOOKING, Charge, Keys, Lists, Missed, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply,
-    StorePage, hmac_sha256, same, send, text,
+    StorePage, Whom, hmac_sha256, same, send, text,
 };
 use crate::files::Files;
 
@@ -159,12 +159,18 @@ fn declined(error: &Value, provider_ref: Option<String>) -> Outcome {
 }
 
 /// How a page stands, by the session with its payment in it.
+///
+/// Stripe says that "No further processing will occur" on an expired session (docs.stripe.com/api/checkout/sessions/object),
+/// that its payment is only made once somebody confirms (docs.stripe.com/changelog/2022-08-01/deferred-paymentintent-checkout-session),
+/// and that a canceled one takes no more tries (docs.stripe.com/payments/paymentintents/lifecycle).
 fn page_now(session: &Value) -> Answer {
-    match (text(session, "/status").as_deref(), session.get("payment_intent").filter(|v| v.is_object()).map(intent)) {
+    let payment = session.get("payment_intent");
+    let none_named = payment.is_some_and(|p| p.is_null() || text(p, "/status").as_deref() == Some("canceled"));
+    match (text(session, "/status").as_deref(), payment.filter(|v| v.is_object()).map(intent)) {
         (_, Some(Answer::Charge(paid @ Outcome::Paid { .. }))) => Answer::Charge(paid),
         (_, Some(Answer::Charge(Outcome::Pending { .. }))) => Answer::PageNow(PageNow::Paying),
         (Some("open"), _) => Answer::PageNow(PageNow::Open),
-        (Some("expired"), _) => Answer::PageNow(PageNow::Closed),
+        (Some("expired"), _) => Answer::PageNow(if none_named { PageNow::Ended } else { PageNow::Closed }),
         // A bank account can still wait for its owner to confirm it, and be charged then.
         (Some("complete"), Some(Answer::Charge(Outcome::Declined { code, .. }))) if code == "authentication_required" => Answer::PageNow(PageNow::Paying),
         // The page is over, and the bank turned the payment down afterwards.
@@ -193,6 +199,21 @@ fn intent(v: &Value) -> Answer {
     })
 }
 
+/// Whom a refusal is about, by Stripe's page on error codes. A code that can mean either is left out.
+fn whom(status: u16, error: &Value) -> Whom {
+    let named = |path| text(error, path).unwrap_or_default();
+    match (status, named("/code").as_str(), named("/param").as_str()) {
+        (_, "api_key_expired" | "platform_api_key_expired" | "secret_key_required" | "account_invalid" | "testmode_charges_only", _) => Whom::Club,
+        (_, "tls_version_unsupported", _) => Whom::Club,
+        (_, "capability_not_active" | "payment_method_unactivated" | "sepa_unsupported_account", _) => Whom::Kind,
+        // Stripe holds the request back until somebody looks at the account.
+        (_, "action_blocked" | "anomalous_money_movement_request" | "inactive_api_operation_confirmation_required", _) => Whom::Club,
+        (_, "resource_missing", "payment_method" | "customer") => Whom::Payer,
+        (401 | 403, ..) => Whom::Club,
+        _ => Whom::Odd,
+    }
+}
+
 /// A reply that is not a yes. Only one that says nothing was done may be taken as a no.
 fn trouble(reply: &Reply) -> Answer {
     let error = reply.body.get("error").unwrap_or(&Value::Null);
@@ -202,7 +223,7 @@ fn trouble(reply: &Reply) -> Answer {
     match reply.status {
         _ if known => Answer::Unknown { why: message },
         402 => Answer::Charge(declined(error, text(error, "/payment_intent/id"))),
-        400 | 401 | 403 | 404 => Answer::Refused { why: message },
+        400 | 401 | 403 | 404 => Answer::Refused { about: whom(reply.status, error), why: message },
         _ => Answer::Unknown { why: message },
     }
 }
@@ -229,9 +250,9 @@ fn read_refund(reply: &Reply) -> Answer {
         return refund_outcome(&reply.body);
     }
     match trouble(reply) {
-        Answer::Charge(_) => Answer::Refused { why: "Stripe refused the refund.".into() },
+        Answer::Charge(_) => Answer::refused("Stripe refused the refund."),
         // Stripe answers 400 when a refund is more than what is left, and nothing was given back.
-        Answer::Refused { why } if reply.status == 400 => Answer::Refund(RefundOutcome::Failed { provider_ref: None, why }),
+        Answer::Refused { why, .. } if reply.status == 400 => Answer::Refund(RefundOutcome::Failed { provider_ref: None, why }),
         other => other,
     }
 }
@@ -334,7 +355,7 @@ impl Stripe<'_> {
     /// Makes sure that money is only ever asked for, and looked for, at one account. Says whether everything that was
     /// ever asked for under this reference was asked there, so that what is not there never happened.
     async fn at_its_account(&self, reference: Uuid, first: bool) -> Result<bool, Answer> {
-        let unsure = |_| Answer::Refused { why: "Harbor could not write down which Stripe account this is asked at, so it was not sent.".into() };
+        let unsure = |_| Answer::refused("Harbor could not write down which Stripe account this is asked at, so it was not sent.");
         let place = place(reference);
         let key = hex::encode(hmac_sha256(self.keys.api_key.as_bytes(), b"harbor"));
         if self.files.get(&place).await.map_err(unsure)?.is_none() {
@@ -350,9 +371,7 @@ impl Stripe<'_> {
             return Ok(kept.from_the_start);
         }
         let there = kept.account.as_deref().and_then(|a| a.split(' ').next()).unwrap_or("that is not known");
-        Err(Answer::Refused {
-            why: format!("This was asked at the Stripe account {there}, and the key in Harbor may belong to another one. Nothing was asked again."),
-        })
+        Err(Answer::refused(format!("This was asked at the Stripe account {there}, and the key in Harbor may belong to another one. Nothing was asked again.")))
     }
 
     /// Every item of a list, page after page.
@@ -552,7 +571,7 @@ impl Stripe<'_> {
 /// The words of an answer that is not the one that was asked for.
 fn why(answer: Answer) -> String {
     match answer {
-        Answer::Refused { why } | Answer::Unknown { why } | Answer::Charge(Outcome::Declined { text: why, .. }) => why,
+        Answer::Refused { why, .. } | Answer::Unknown { why } | Answer::Charge(Outcome::Declined { text: why, .. }) => why,
         _ => "Stripe's answer could not be read.".into(),
     }
 }
@@ -718,10 +737,10 @@ impl Provider for Stripe<'_> {
     async fn notice(&self, headers: &HashMap<String, String>, body: &[u8]) -> Answer {
         let header = headers.get("stripe-signature").map(String::as_str).unwrap_or_default();
         if !signed(header, body, &self.keys.notice_secret, Utc::now().timestamp()) {
-            return Answer::Refused { why: "The signature is not right.".into() };
+            return Answer::refused("The signature is not right.");
         }
-        let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::Refused { why: "The notice could not be read.".into() } };
-        let (Some(id), Some(kind)) = (text(&v, "/id"), text(&v, "/type")) else { return Answer::Refused { why: "The notice has no id.".into() } };
+        let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::refused("The notice could not be read.") };
+        let (Some(id), Some(kind)) = (text(&v, "/id"), text(&v, "/type")) else { return Answer::refused("The notice has no id.") };
         or(self.about(&kind, v.pointer("/data/object").unwrap_or(&Value::Null)).await, |about| {
             Answer::Notices(vec![Notice { id, kind, about, seen: Default::default() }])
         })
@@ -764,7 +783,11 @@ mod tests {
         let intent = |status: &str| json!({ "id": "pi_1", "status": status });
         assert_eq!(now("open", Value::Null), Some(PageNow::Open));
         assert_eq!(now("open", intent("requires_payment_method")), Some(PageNow::Open));
-        assert_eq!(now("expired", Value::Null), Some(PageNow::Closed));
+        assert_eq!(now("expired", Value::Null), Some(PageNow::Ended));
+        assert_eq!(now("expired", intent("canceled")), Some(PageNow::Ended));
+        assert_eq!(now("expired", intent("requires_action")), Some(PageNow::Closed), "they can still confirm it");
+        assert_eq!(now("expired", intent("requires_payment_method")), Some(PageNow::Closed));
+        assert_eq!(now("expired", json!("pi_1")), Some(PageNow::Closed), "it does not say how the payment stands");
         assert_eq!(now("expired", intent("processing")), Some(PageNow::Paying));
         assert_eq!(now("complete", intent("processing")), Some(PageNow::Paying));
         assert_eq!(now("complete", intent("requires_action")), Some(PageNow::Paying));
@@ -818,6 +841,35 @@ mod tests {
         }
         assert!(matches!(reply(200, Value::Null), Answer::Unknown { .. }));
         assert!(matches!(reply(401, json!({ "error": { "message": "Invalid API Key" } })), Answer::Refused { .. }));
+    }
+
+    #[test]
+    fn a_refusal_says_whom_it_is_about() {
+        let about = |status, error: Value| match read_charge(&Reply { status, body: json!({ "error": error }), retry: false }) {
+            Answer::Refused { about, .. } => Some(about),
+            _ => None,
+        };
+        for (status, error) in [
+            (401, json!({ "message": "Invalid API Key provided" })),
+            (403, json!({ "message": "The provided key does not have the required permissions" })),
+            (400, json!({ "code": "account_invalid" })),
+        ] {
+            assert_eq!(about(status, error.clone()), Some(Whom::Club), "{error}");
+        }
+        for param in ["payment_method", "customer"] {
+            assert_eq!(about(400, json!({ "code": "resource_missing", "param": param })), Some(Whom::Payer));
+        }
+        for error in
+            [json!({ "code": "resource_missing", "param": "mandate" }), json!({ "code": "livemode_mismatch" }), json!({ "code": "from next year" }), json!({})]
+        {
+            assert_eq!(about(400, error.clone()), Some(Whom::Odd), "{error}");
+        }
+        for code in ["payment_method_unactivated", "capability_not_active", "sepa_unsupported_account"] {
+            assert_eq!(about(400, json!({ "code": code, "param": "payment_method" })), Some(Whom::Kind), "{code}");
+        }
+        // The same key again, whatever it is refused with.
+        assert_eq!(about(401, json!({ "type": "idempotency_error" })), None);
+        assert_eq!(about(403, json!({ "code": "idempotency_key_in_use" })), None);
     }
 
     #[test]

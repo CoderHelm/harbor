@@ -29,6 +29,8 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "import.rights_confirmed": return `Confirmed ${many(Number(after.confirmed ?? 0), "right")} from the import ${after.import}${after.stopped ? " before it was stopped" : ""}. ${after.left_out ? `${count(Number(after.left_out))} left out. ` : ""}${after.reason}`;
     case "import.same_membership": return `Said that memberships ${after.number} and ${after.other} are the same one`;
     case "import.membership_allowed": return after.other ? `Let in membership ${after.number}, a second one beside ${after.other}` : `Let in membership ${after.number}, which Harbor charges for`;
+    case "import.change_allowed": return "Said that Harbor may charge what the files changed";
+    case "import.allowed": return "Looked at files a program sent, and loaded them";
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "export.started": return "Took a copy of everything";
     case "update.asked": return `Asked for the update to ${after.version}`;

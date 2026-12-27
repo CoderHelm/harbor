@@ -103,6 +103,7 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
         ("/v1/invoices/{}/installments", json!({ "parts": [] }), s(invoice)),
         ("/v1/payments/{}/ask", nothing(), s(payment.0)),
         ("/v1/payments/{}/looked", nothing(), s(payment.0)),
+        ("/v1/payments/{}/keep-credit", why(), s(payment.0)),
         ("/v1/payments/{}/refunds", why(), s(payment.0)),
         ("/v1/bookings/{}/bill-fee", json!({ "not_charged_elsewhere": true }), s(booking)),
         ("/v1/bookings/{}/waive-fee", why(), s(booking)),
@@ -141,7 +142,10 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
         assert_eq!(desk.get(&format!("/v1/{path}?club_id={}&from={}&to={}", there.club, month().0, month().1)).await.status, 403, "{path}");
     }
     assert_eq!(desk.get(&format!("/v1/clubs/{}/billing", there.club)).await.status, 403);
+    let works_again = format!("/v1/clubs/{}/billing/works-again", there.club);
+    assert_eq!(desk.get(&works_again).await.status, 403);
     for (path, body) in [
+        (works_again.as_str(), json!({ "runs": [] })),
         ("/v1/billing/runs", json!({ "club_id": there.club, "month": month().0 })),
         ("/v1/billing/deposits", wire),
         ("/v1/billing/accounts", json!({ "club_id": there.club, "company_id": company })),

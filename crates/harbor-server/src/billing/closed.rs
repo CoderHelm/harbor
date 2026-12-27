@@ -17,7 +17,7 @@ use super::{debts, settings};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow, ToSchema)]
 pub struct ClosedBalance {
@@ -53,9 +53,10 @@ pub struct MoveRest {
 /// Move what is left on a closed account to the one that took it over. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/move-rest", operation_id = "moveRest", tag = "Billing", params(("id" = Uuid, Path)), request_body = MoveRest,
     responses((status = 200, body = BillingAccount), (status = 403, body = Problem), (status = 409, body = Problem)))]
-pub async fn move_rest(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<MoveRest>) -> Result<Answer> {
+pub async fn move_rest(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<MoveRest>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/accounts/{id}/move-rest"));
     let tx = &mut change.tx;
     hold_both(tx, id).await?;

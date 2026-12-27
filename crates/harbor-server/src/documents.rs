@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use axum::Json;
 use axum::body::Bytes;
+use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -20,7 +21,7 @@ use crate::access::{AtClub, Club, need_for};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version, looked, refused};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::keeping::{self, Signer};
 use crate::memberships::{Priced, prices_of};
 use crate::pdf;
@@ -244,8 +245,9 @@ pub struct NewTemplate {
 /// Start a template. It is a draft until it is published.
 #[utoipa::path(post, path = "/v1/document-templates", operation_id = "addDocumentTemplate", tag = "Documents", request_body = NewTemplate,
     responses((status = 201, body = Template), (status = 422, body = Problem)))]
-pub async fn add_template(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewTemplate>) -> Result<Answer> {
+pub async fn add_template(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewTemplate>) -> Result<Answer> {
     caller.need("documents.write")?;
+    let Json(body) = body?;
     if body.name.trim().is_empty() {
         return Err(Error::invalid("name", "Give it a name staff will know."));
     }
@@ -287,8 +289,9 @@ async fn insert_draft(tx: &mut PgConnection, template: Uuid, number: i32, text: 
 /// Save the draft of a template. Send `If-Match` with the draft's version, or 0 for the first draft.
 #[utoipa::path(put, path = "/v1/document-templates/{id}/draft", operation_id = "saveDraft", tag = "Documents", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     request_body = Text, responses((status = 200, body = Template), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save_draft(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Text>) -> Result<Answer> {
+pub async fn save_draft(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Text>) -> Result<Answer> {
     caller.need("documents.write")?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/document-templates/{id}/draft {expected}"));
     let tx = &mut change.tx;
@@ -426,7 +429,9 @@ fn own() -> String {
 /// Ask for a paper to be signed.
 #[utoipa::path(post, path = "/v1/document-requirements", operation_id = "addRequirement", tag = "Documents", request_body = NewRequirement,
     responses((status = 201, body = Requirement), (status = 422, body = Problem)))]
-pub async fn add_requirement(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewRequirement>) -> Result<Answer> {
+pub async fn add_requirement(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewRequirement>) -> Result<Answer> {
+    caller.need_any(&["documents.write"])?;
+    let Json(body) = body?;
     need_for(&caller, "documents.write", body.club_id)?;
     if !["self", "payer"].contains(&body.signer.as_str()) {
         return Err(Error::invalid("signer", "Use self or payer."));
@@ -629,8 +634,10 @@ pub struct DocumentRow {
     pub proven_by: Option<String>,
     /// A paper from before: the name of the system it was signed in.
     pub signed_in: Option<String>,
-    /// Who wrote a paper from before down.
+    /// Who wrote a paper from before down, or the name of the key that brought it in.
     pub recorded_by: Option<String>,
+    /// `staff` or `key`.
+    pub recorded_through: Option<String>,
     /// Taken back or found wrong: it does not count from then on.
     pub taken_back_at: Option<DateTime<Utc>>,
     pub taken_back_why: Option<String>,
@@ -645,7 +652,7 @@ pub struct DocumentRow {
     pub has_health_answers: bool,
     pub created_at: DateTime<Utc>,
 }
-pub(crate) const DOCUMENT: &str = "SELECT d.id, d.kind, d.title, c.name AS club, d.signed_name, s.first_name || ' ' || s.last_name AS signer, d.signed_as, d.signed_through, d.proven_by, d.signed_in, d.recorded_by->>'name' AS recorded_by, w.created_at AS taken_back_at, w.why AS taken_back_why, l.made_by->>'name' AS link_by, l.sent_to, d.witnessed_by->>'name' AS witnessed_by, d.good_until, d.file_sha256,
+pub(crate) const DOCUMENT: &str = "SELECT d.id, d.kind, d.title, c.name AS club, d.signed_name, s.first_name || ' ' || s.last_name AS signer, d.signed_as, d.signed_through, d.proven_by, d.signed_in, d.recorded_by->>'name' AS recorded_by, d.recorded_by->>'kind' AS recorded_through, w.created_at AS taken_back_at, w.why AS taken_back_why, l.made_by->>'name' AS link_by, l.sent_to, d.witnessed_by->>'name' AS witnessed_by, d.good_until, d.file_sha256,
     EXISTS (SELECT 1 FROM documents.answer a WHERE a.document_id = d.id AND a.health) AS has_health_answers, d.created_at
   FROM documents.document d LEFT JOIN platform.club c ON c.id = d.club_id LEFT JOIN documents.sign_link l ON l.id = d.sign_link_id
   LEFT JOIN documents.withdrawal w ON w.document_id = d.id LEFT JOIN people.person s ON s.id = d.signer_person_id";
@@ -922,11 +929,14 @@ pub struct FileName {
     pub private: bool,
 }
 
+type AskedName = std::result::Result<Query<FileName>, QueryRejection>;
+
 /// Keep a file on a person: a PDF, JPEG or PNG of up to 4 MB. The body is the file itself.
 #[utoipa::path(post, path = "/v1/people/{id}/attachments", operation_id = "addAttachment", tag = "Documents", params(("id" = Uuid, Path), FileName),
     request_body(content = Vec<u8>, content_type = "application/octet-stream"), responses((status = 201, body = Attachment), (status = 422, body = Problem)))]
-pub async fn attach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<FileName>, bytes: Bytes) -> Result<Answer> {
+pub async fn attach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, q: AskedName, bytes: Bytes) -> Result<Answer> {
     let clubs = caller.clubs("documents.write")?;
+    let Query(q) = q.map_err(|e| Error::invalid("name", e.body_text()))?;
     app.may_keep_files()?;
     let name = q.name.trim();
     if name.is_empty() || name.chars().count() > 200 {
@@ -1002,8 +1012,9 @@ pub struct TakeOff {
 /// Take an attached file off a person. The audit log keeps who did it.
 #[utoipa::path(post, path = "/v1/attachments/{id}/remove", operation_id = "removeAttachment", tag = "Documents", params(("id" = Uuid, Path)), request_body = TakeOff,
     responses((status = 204), (status = 404, body = Problem)))]
-pub async fn detach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TakeOff>) -> Result<Answer> {
+pub async fn detach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<TakeOff>) -> Result<Answer> {
     caller.need_any(&["documents.write"])?;
+    let Json(body) = body?;
     let why = keeping::words("why", &body.why, "Give a reason for removing it.")?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/attachments/{id}/remove"));
     let tx = &mut change.tx;
@@ -1148,8 +1159,9 @@ pub struct NewLetterRule {
 /// File a letter on the person whenever something happens.
 #[utoipa::path(post, path = "/v1/letter-rules", operation_id = "addLetterRule", tag = "Documents", request_body = NewLetterRule,
     responses((status = 201, body = LetterRule), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add_letter_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewLetterRule>) -> Result<Answer> {
+pub async fn add_letter_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewLetterRule>) -> Result<Answer> {
     caller.need("documents.write")?;
+    let Json(body) = body?;
     let kind = body.event_type.trim();
     if !crate::events::MADE.contains(&kind.split(':').next().unwrap_or_default()) {
         return Err(Error::invalid("event_type", "Choose when it is written."));

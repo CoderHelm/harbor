@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::{emails, people};
 
 pub const RIGHTS: &[(&str, &str)] =
@@ -297,8 +297,9 @@ pub struct NewHome {
 
 /// Start a household.
 #[utoipa::path(post, path = "/v1/households", operation_id = "startHousehold", tag = "People", request_body = NewHome, responses((status = 201, body = Home), (status = 422, body = Problem)))]
-pub async fn start(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewHome>) -> Result<Answer> {
+pub async fn start(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewHome>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let name = called(&body.name)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/households").await? {
         Begin::New(change) => change,
@@ -362,8 +363,9 @@ async fn locked(db: &mut PgConnection, id: Uuid, expected: i32) -> Result<()> {
 /// Rename a household.
 #[utoipa::path(patch, path = "/v1/households/{id}", operation_id = "renameHousehold", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = HomeChange,
     responses((status = 200, body = Home), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn rename(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<HomeChange>) -> Result<Answer> {
+pub async fn rename(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<HomeChange>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let name = called(&body.name)?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/households/{id} {expected}")).await? {
@@ -401,8 +403,9 @@ pub struct NewHomePerson {
 /// Add someone to a household, or move them into it. Adding somebody as a child who can sign in, or whom somebody holds rights over, takes a person.
 #[utoipa::path(post, path = "/v1/households/{id}/people", operation_id = "addToHousehold", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewHomePerson,
     responses((status = 201, body = Home), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewHomePerson>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewHomePerson>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let role = role(&body.role)?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/households/{id}/people {expected}")).await? {
@@ -476,8 +479,9 @@ async fn place(db: &mut PgConnection, id: Uuid, expected: i32, clubs: &Option<Ve
 /// of somebody who can sign in, or whom somebody holds rights over, it takes a person.
 #[utoipa::path(patch, path = "/v1/household-people/{id}", operation_id = "changeHouseholdRole", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = RoleChange,
     responses((status = 200, body = Home), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RoleChange>) -> Result<Answer> {
+pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<RoleChange>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let new = role(&body.role)?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/household-people/{id} {expected}")).await? {
@@ -759,9 +763,10 @@ pub(crate) async fn old_enough(db: &mut PgConnection, person: Uuid, name: &str, 
 /// It is refused with `email_undecided` as long as nobody has decided whose an email of the one who gets them is.
 #[utoipa::path(post, path = "/v1/relationships", operation_id = "addRelationship", tag = "People", request_body = NewTie,
     responses((status = 201, body = TieMade), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewTie>) -> Result<Answer> {
+pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewTie>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
     caller.proved_person()?;
+    let Json(body) = body?;
     if body.from_person_id == body.to_person_id {
         return Err(Error::invalid("to_person_id", "Choose someone else. Nobody needs rights for themselves."));
     }
@@ -825,8 +830,9 @@ pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap,
 /// Change what one person may do for another, or until when. More rights or a later end needs what giving them needs. Less of either does not.
 #[utoipa::path(patch, path = "/v1/relationships/{id}", operation_id = "changeRelationship", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = TieChange,
     responses((status = 200, body = TieMade), (status = 403, body = Problem), (status = 404, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TieChange>) -> Result<Answer> {
+pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<TieChange>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let given = rights(&body.rights)?;
     let today = crate::db::today(&mut *app.pool.acquire().await?, None).await?;

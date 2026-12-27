@@ -4,7 +4,7 @@
 mod common;
 
 use chrono::NaiveDate;
-use common::desk::{Place, account, id, keyed, member, owe, person, place};
+use common::desk::{ALLOWED, Place, account, id, keyed, member, owe, person, place};
 use common::{Client, with_person};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -252,6 +252,43 @@ async fn nobody_is_stopped_before_the_days_of_grace_are_over(pool: PgPool) {
     assert_eq!(card().await["decision"]["reason"], "owes", "the same with fresh settings");
 }
 
+/// The door goes by the same days as the steps for a debt, and asks nobody for what the club or the provider has to settle.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_is_stopped_for_a_card_the_provider_did_not_ask_for(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    member(db, p.ada, &[p.ada], p.club, p.plan, "active").await;
+    let a = account(db, p.ada, p.club).await;
+    let rule = json!({ "club_id": p.club, "owes_limit_minor": 0, "code_seconds": 30, "allow_list_hours": 24, "guest_passes_month": 2, "version": 0 });
+    assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule)).await.status, 200);
+    bill(db, a, 4_500, -10).await;
+    let sql = async |sql: &str| sqlx::query(sqlx::AssertSqlSafe(sql.to_string())).bind(a).execute(db).await.unwrap().rows_affected();
+    sql("INSERT INTO billing.provider_account (id, club_id, provider, kinds, key_name, settings, state) SELECT gen_random_uuid(), club_id, 'demo', '{card}', 'one', '{}', 'on' FROM billing.account WHERE id = $1").await;
+    sql("INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind, is_default) VALUES (gen_random_uuid(), $1, 'demo', 'tok_good', 'card', true)").await;
+    let card = async || p.staff.get(&format!("/v1/desk/people/{}?club_id={}", p.ada, p.club)).await.body;
+    let reason = async || card().await["decision"]["reason"].as_str().unwrap().to_string();
+    assert_eq!(reason().await, "owes");
+
+    sql("INSERT INTO billing.provider_refusal (id, provider_account_id, said, began_at) SELECT gen_random_uuid(), o.id, 'No such key.', now() - interval '9 days' FROM billing.provider_account o JOIN billing.account a ON a.club_id = o.club_id WHERE a.id = $1").await;
+    let said = card().await;
+    assert_eq!(
+        (&said["decision"]["reason"], &said["payers"][0]["overdue_minor"]),
+        (&json!("ok"), &json!(4_500)),
+        "the provider refuses the club, and it is shown"
+    );
+    let ends = "UPDATE billing.provider_refusal SET ended_at = now(), ended_by = '{}' WHERE $1::uuid IS NOT NULL";
+    assert_eq!(sql(ends).await, 1);
+    assert_eq!(reason().await, "ok", "those days are no days of grace");
+    assert_eq!(sql("UPDATE billing.provider_refusal SET began_at = now() - interval '2 days' WHERE $1::uuid IS NOT NULL").await, 1);
+    assert_eq!(reason().await, "owes", "enough days are left without them");
+
+    sql("INSERT INTO billing.payment (id, club_id, account_id, method_id, how, amount_minor, currency, state, cause, actor) SELECT gen_random_uuid(), a.club_id, a.id, m.id, 'card', 4500, 'USD', 'missed', 'staff', '{}' FROM billing.account a JOIN billing.payment_method m ON m.account_id = a.id WHERE a.id = $1").await;
+    sql("INSERT INTO billing.payment_failure (id, payment_id, account_id, method_id, kind, code, cause, next) SELECT gen_random_uuid(), id, account_id, method_id, 'refused', 'refused', 'unknown', 'person' FROM billing.payment WHERE account_id = $1").await;
+    assert_eq!(reason().await, "ok", "somebody has to look at it first");
+    assert_eq!(sql("UPDATE billing.payment_failure SET lifted_at = now(), lifted_by = '{}' WHERE account_id = $1").await, 1);
+    assert_eq!(reason().await, "owes");
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn of_a_bill_in_parts_only_the_parts_that_were_due_count(pool: PgPool) {
     let p = place(pool).await;
@@ -415,7 +452,7 @@ async fn letting_in_against_the_rules_needs_a_reason_and_can_be_taken_back(pool:
     let front = with_person(&p.app, &["people.read", "desk.use"]).await;
     assert_eq!(front.send("POST", "/v1/desk/entries", Some(body(true, json!("Trial day")))).await.status, 403);
     assert_eq!(front.send("POST", "/v1/desk/entries", Some(body(false, json!("Came to the wrong club")))).await.status, 201);
-    assert_eq!(p.post("/v1/desk/entries", body(true, json!("Trial day"))).await.status, 403);
+    assert_eq!(p.by_key().await.post("/v1/desk/entries", body(true, json!("Trial day"))).await.status, 403);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM access.entry WHERE let_in").await, 0);
     let manager = p.signed_in().await;
     let ask = |let_in: bool, note: Value| manager.post("/v1/desk/entries", body(let_in, note));
@@ -518,6 +555,113 @@ async fn item(p: &Place, name: &str, price: i64, on_hand: i32) -> Uuid {
     id(&p.made("/v1/stock", json!({ "club_id": p.club, "name": name, "barcodes": [format!("BC-{name}")], "price_minor": price, "tax_rate": 800, "counted": true, "on_hand": on_hand })).await)
 }
 
+/// What the desk is told Ada or Leo pays for one, and what a sale of it at that price answers.
+async fn sells(p: &Place, to: Option<Uuid>, item: Uuid, unit: i64) -> common::Reply {
+    let total = unit + (unit * 800 + 5_000) / 10_000;
+    let sale = json!({ "club_id": p.club, "person_id": to, "lines": [{ "item_id": item, "quantity": 1, "unit_minor": unit }], "payments": [{ "method": "check", "reference": "41", "amount_minor": total }] });
+    p.post("/v1/desk/sales", sale).await
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn members_pay_their_own_price(pool: PgPool) {
+    let p = place(pool).await.signed_in().await;
+    let other: Uuid =
+        p.one("INSERT INTO catalog.plan (id, name, billing_cadence, people_covered) VALUES (gen_random_uuid(), 'Swim', 'monthly', 1) RETURNING id").await;
+    let shake = item(&p, "Shake", 1000, 20).await;
+    let path = format!("/v1/stock/{shake}");
+    let edit = async |price: i64, rates: Value| {
+        let was = p.scan("BC-Shake").await["item"].clone();
+        let mut terms = json!({ "club_id": p.club, "name": "Shake", "barcodes": ["BC-Shake"], "price_minor": price, "tax_rate": 800, "counted": true });
+        if !rates.is_null() {
+            terms["rates"] = rates;
+        }
+        p.if_match(was["version"].as_i64().unwrap() as i32, "PUT", &path, terms).await
+    };
+    let every = json!([{ "price_minor": 800 }, { "plan_id": p.plan, "price_minor": 700 }]);
+    for wrong in [json!([{ "price_minor": 1000 }]), json!([{ "price_minor": -1 }]), json!([{ "price_minor": 800 }, { "price_minor": 700 }])] {
+        assert_eq!(edit(1000, wrong).await.status, 422);
+    }
+    assert_eq!(edit(1000, json!([{ "plan_id": Uuid::now_v7(), "price_minor": 700 }])).await.status, 409, "no such membership");
+    assert_eq!(edit(1000, every).await.status, 200);
+    assert_eq!(p.scan("BC-Shake").await["item"]["rates"][1]["plan"], "Family");
+
+    // Nobody named, and somebody without a membership, pay the usual price. So does Ada, who only pays for Leo's.
+    let covers_leo = member(&p.app.pool, p.ada, &[p.leo], p.club, p.plan, "active").await;
+    for to in [None, Some(p.ada)] {
+        assert_eq!((sells(&p, to, shake, 700).await.status.as_u16(), sells(&p, to, shake, 1000).await.status.as_u16()), (409, 201));
+    }
+    let card = async |who: Uuid| p.staff.get(&format!("/v1/desk/people/{who}?club_id={}", p.club)).await.body["member_of"].clone();
+    assert_eq!((card(p.ada).await, card(p.leo).await), (json!([]), json!([p.plan])));
+    // Leo has the price of the plan, whoever pays. The usual price is refused, so nobody is charged too much unseen.
+    let usual = sells(&p, Some(p.leo), shake, 1000).await;
+    assert!(usual.status == 409 && usual.body["detail"].as_str().unwrap().contains("7.00"), "{}", usual.body);
+    let sold = sells(&p, Some(p.leo), shake, 700).await;
+    let line = &sold.body["lines"][0];
+    assert_eq!(
+        (sold.status.as_u16(), &line["unit_minor"], &line["list_minor"], &line["tax_minor"]),
+        (201, &json!(700), &json!(1000), &json!(56)),
+        "{}",
+        sold.body
+    );
+    // A plan without a price of its own has the one for every member.
+    let una = person(&p.app.pool, p.club, "Una", "1990-01-01").await;
+    member(&p.app.pool, una, &[una], p.club, other, "active").await;
+    assert_eq!((sells(&p, Some(una), shake, 700).await.status.as_u16(), sells(&p, Some(una), shake, 800).await.status.as_u16()), (409, 201));
+
+    // What comes back is what was paid, also when the price has changed since.
+    assert_eq!(edit(1000, json!([])).await.status, 200);
+    assert_eq!((sells(&p, Some(p.leo), shake, 700).await.status.as_u16(), sells(&p, Some(p.leo), shake, 1000).await.status.as_u16()), (409, 201));
+    let back = json!({ "reason": "Not opened", "lines": [{ "line_id": line["id"], "quantity": 1, "to_shelf": true }], "payments": [{ "method": "check", "reference": "41", "amount_minor": 756 }] });
+    let back = p.post(&format!("/v1/desk/sales/{}/returns", id(&sold.body)), back).await;
+    assert_eq!((back.status.as_u16(), &back.body["total_minor"]), (201, &json!(756)), "{}", back.body);
+
+    // Left out, the prices stay, and then they have to be lower than the new usual one.
+    assert_eq!(edit(1000, json!([{ "price_minor": 800 }])).await.status, 200);
+    assert_eq!((edit(800, Value::Null).await.status.as_u16(), edit(900, Value::Null).await.status.as_u16()), (422, 200));
+    assert_eq!(sells(&p, Some(p.leo), shake, 800).await.status, 201);
+    // Not while the membership is frozen, nor after it has ended.
+    sqlx::query("INSERT INTO memberships.membership_freeze (id, membership_id, starts_on) VALUES (gen_random_uuid(), $1, '2020-02-01')")
+        .bind(covers_leo)
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
+    assert_eq!((sells(&p, Some(p.leo), shake, 800).await.status.as_u16(), card(p.leo).await), (409, json!([])));
+    sqlx::query("UPDATE memberships.membership_freeze SET ends_on = '2020-03-01'").execute(&p.app.pool).await.unwrap();
+    assert_eq!(sells(&p, Some(p.leo), shake, 800).await.status, 201);
+    sqlx::query("UPDATE memberships.membership SET ends_on = '2020-04-01' WHERE id = $1").bind(covers_leo).execute(&p.app.pool).await.unwrap();
+    assert_eq!(sells(&p, Some(p.leo), shake, 800).await.status, 409);
+    balanced(&p).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_membership_of_another_club_has_the_price_where_it_opens_the_door(pool: PgPool) {
+    let p = place(pool).await;
+    let shake = id(&p
+        .made("/v1/stock", json!({ "club_id": p.club, "name": "Shake", "barcodes": ["BC-Shake"], "price_minor": 1000, "tax_rate": 800, "counted": true, "on_hand": 9, "rates": [{ "price_minor": 800 }] }))
+        .await);
+    member(&p.app.pool, p.ada, &[p.ada], p.other_club, p.plan, "active").await;
+    assert_eq!((sells(&p, Some(p.ada), shake, 800).await.status.as_u16(), sells(&p, Some(p.ada), shake, 1000).await.status.as_u16()), (409, 201));
+    sqlx::query(
+        "INSERT INTO access.plan_access (id, plan_id, every_club, days, opens, closes) VALUES (gen_random_uuid(), $1, true, '{1,2,3,4,5,6,7}', 0, 1440)",
+    )
+    .bind(p.plan)
+    .execute(&p.app.pool)
+    .await
+    .unwrap();
+    assert_eq!(sells(&p, Some(p.ada), shake, 800).await.status, 201);
+    // A club that gets the item for the first time starts at the same prices.
+    p.made(
+        &format!("/v1/stock/{shake}/movements"),
+        json!({ "club_id": p.club, "kind": "transfer", "to_club_id": p.other_club, "quantity": 2, "reason": "They ran out" }),
+    )
+    .await;
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM desk.item_rate WHERE price_minor = 800").await, 2);
+    // Whoever works at the desk sells at these prices and does not set them.
+    let desk = Place { staff: with_person(&p.app, &["desk.use"]).await, ..p };
+    let terms = json!({ "club_id": desk.club, "name": "Shake", "barcodes": [], "price_minor": 1000, "tax_rate": 800, "counted": true, "rates": [{ "price_minor": 1 }] });
+    assert_eq!(desk.if_match(1, "PUT", &format!("/v1/stock/{shake}"), terms).await.status, 403);
+}
+
 async fn balanced(p: &Place) {
     assert_eq!(
         p.one::<i64>("SELECT count(*) FROM (SELECT txn_id FROM billing.ledger_entry GROUP BY txn_id, currency HAVING sum(amount_minor) <> 0) x").await,
@@ -534,22 +678,22 @@ async fn on(p: &Place, code: &str) -> i64 {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_key_puts_nothing_on_an_account_and_gives_nothing_back(pool: PgPool) {
+async fn a_key_sells_nothing_and_gives_nothing_back(pool: PgPool) {
     let p = place(pool).await;
-    let person = p.signed_in().await;
+    let key = p.by_key().await;
     let balls = item(&p, "Balls", 500, 10).await;
     p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 10_000 })).await;
     let sale = |pay: Value| json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "lines": [{ "item_id": balls, "quantity": 1, "unit_minor": 500 }], "payments": pay });
     let owed = json!([{ "method": "on_account", "amount_minor": 540, "payer_id": p.ada }]);
-    assert_eq!(p.post("/v1/desk/sales", sale(owed.clone())).await.status, 403);
-    person.made("/v1/desk/sales", sale(owed)).await;
-    // What was paid in cash it can write down, and only a person takes it back.
+    assert_eq!(key.post("/v1/desk/sales", sale(owed.clone())).await.status, 403);
+    p.made("/v1/desk/sales", sale(owed)).await;
     let cash = json!([{ "method": "cash", "amount_minor": 540 }]);
+    assert_eq!(key.post("/v1/desk/sales", sale(cash.clone())).await.status, 403);
     let sold = p.made("/v1/desk/sales", sale(cash.clone())).await;
     let back = json!({ "point_id": p.desk, "reason": "Wrong size", "lines": [{ "line_id": sold["lines"][0]["id"], "quantity": 1, "to_shelf": true }], "payments": cash });
     let path = format!("/v1/desk/sales/{}/returns", id(&sold));
-    assert_eq!(p.post(&path, back.clone()).await.status, 403);
-    assert_eq!(person.post(&path, back).await.status, 201);
+    assert_eq!(key.post(&path, back.clone()).await.status, 403);
+    assert_eq!(p.post(&path, back).await.status, 201);
     balanced(&p).await;
 }
 
@@ -801,6 +945,73 @@ async fn a_repeated_sale_is_one_sale(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn asking_how_a_sale_ended_makes_none(pool: PgPool) {
+    let p = place(pool).await.signed_in().await;
+    let other = p.signed_in().await;
+    let water = item(&p, "Water", 200, 50).await;
+    let by = |who: &Place, key: &str| {
+        let mut c = Client::new(&p.app);
+        c.headers.clone_from(&who.staff.headers);
+        c.with("idempotency-key", key)
+    };
+    let me = id(&p.staff.get("/v1/session").await.body);
+    let sale = json!({ "club_id": p.club, "person_id": p.ada, "lines": [{ "item_id": water, "quantity": 1, "unit_minor": 200 }], "payments": [{ "method": "on_account", "amount_minor": 216, "payer_id": p.ada }] });
+    let asked = json!({ "club_id": p.club, "sent_by": me });
+    let sell = async |key: &str| by(&p, key).send("POST", "/v1/desk/sales", Some(sale.clone())).await;
+    let ask = async |key: &str| by(&p, key).send("POST", "/v1/desk/sales/ended", Some(asked.clone())).await;
+
+    let made = sell("one").await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    for _ in 0..2 {
+        let end = ask("one").await;
+        assert_eq!((end.status.as_u16(), &end.body["sale"]["id"]), (200, &made.body["id"]), "{}", end.body);
+    }
+    // One that never came is not made by asking, and not when it comes after that.
+    assert_eq!(ask("two").await.body, json!({ "sale": null }));
+    let late = sell("two").await;
+    assert_eq!((late.status.as_u16(), &late.body["type"]), (422, &json!("key_reused")));
+    assert_eq!(ask("two").await.body, json!({ "sale": null }));
+    assert_eq!((p.one::<i64>("SELECT count(*) FROM desk.sale").await, on(&p, "receivable").await), (1, 216));
+
+    // Nobody else hears of it, and their question uses nothing up.
+    assert_eq!(by(&other, "one").send("POST", "/v1/desk/sales/ended", Some(asked.clone())).await.status, 409);
+    let elsewhere = json!({ "club_id": p.other_club, "sent_by": me });
+    assert_eq!(by(&p, "one").send("POST", "/v1/desk/sales/ended", Some(elsewhere)).await.status, 404);
+    assert_eq!(ask("one").await.body["sale"]["id"], made.body["id"]);
+
+    // Sent and asked about at the same moment, both hear the same.
+    let mut sold = 1;
+    for round in 0..12 {
+        let key = format!("race {round}");
+        let (path, body) = if round % 2 == 0 {
+            (["/v1/desk/sales", "/v1/desk/sales/ended"], [&sale, &asked])
+        } else {
+            (["/v1/desk/sales/ended", "/v1/desk/sales"], [&asked, &sale])
+        };
+        let both = futures(
+            (0..2)
+                .map(|n| {
+                    let (key, path, body) = (key.clone(), path[n], body[n].clone());
+                    let c = by(&p, &key);
+                    async move { c.send("POST", path, Some(body)).await }
+                })
+                .collect(),
+        )
+        .await;
+        let (sent, end) = if round % 2 == 0 { (&both[0], &both[1]) } else { (&both[1], &both[0]) };
+        assert_eq!(end.status, 200, "{}", end.body);
+        if sent.status == 201 {
+            assert_eq!(end.body["sale"]["id"], sent.body["id"]);
+            sold += 1;
+        } else {
+            assert_eq!((sent.status.as_u16(), &end.body["sale"]), (422, &Value::Null), "{}", sent.body);
+        }
+    }
+    assert_eq!((p.one::<i64>("SELECT count(*) FROM desk.sale").await, on(&p, "receivable").await), (sold, sold * 216));
+    balanced(&p).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_count_is_always_the_sum_of_its_movements(pool: PgPool) {
     let p = place(pool).await;
     let towel = item(&p, "Towel", 900, 20).await;
@@ -926,4 +1137,53 @@ async fn nothing_is_said_about_what_is_not_there(pool: PgPool) {
         .await;
     let moved = async |club: Uuid| p.staff.get(&format!("/v1/stock/{}/movements?club_id={club}", id(&made))).await.status;
     assert_eq!((moved(p.club).await, moved(p.other_club).await), (axum::http::StatusCode::OK, axum::http::StatusCode::NOT_FOUND));
+}
+
+/// A key counts, writes down what came and reads. Everything somebody at the desk answers for is left to them.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_counts_the_stock_and_neither_sells_nor_lets_anybody_in(pool: PgPool) {
+    let p = place(pool).await;
+    let club = p.club;
+    let item = json!({ "club_id": club, "name": "Balls", "barcodes": ["777"], "price_minor": 500, "tax_rate": 0, "counted": true, "on_hand": 4 });
+    let balls = id(&p.made("/v1/stock", item.clone()).await);
+    let key = common::with_key(&p.app, ALLOWED).await;
+    let asks = async |path: &str, body: Value| {
+        let again = Client { app: p.app.clone(), headers: key.headers.clone() }.with("idempotency-key", &Uuid::now_v7().to_string());
+        again.send("POST", path, Some(body)).await
+    };
+    let moves = format!("/v1/stock/{balls}/movements");
+    let came = asks(&moves, json!({ "club_id": club, "kind": "delivery", "quantity": 6 })).await;
+    assert_eq!((came.status.as_u16(), &came.body["on_hand"]), (201, &json!(10)), "{}", came.body);
+    let counted = asks(&moves, json!({ "club_id": club, "kind": "recount", "quantity": 9 })).await;
+    assert_eq!((counted.status.as_u16(), &counted.body["on_hand"]), (201, &json!(9)), "{}", counted.body);
+    let pass = json!({ "club_id": club, "host_person_id": p.ada, "name": "Ben Ortiz" });
+    assert_eq!(asks("/v1/desk/guests", pass).await.status, 201);
+    for path in ["/v1/desk/entries", "/v1/desk/sales", "/v1/stock"] {
+        assert_eq!(key.get(&format!("{path}?club_id={club}")).await.status, 200, "{path}");
+    }
+
+    let rows = async || -> (i64, i64, i64, i64) {
+        sqlx::query_as("SELECT (SELECT count(*) FROM access.entry), (SELECT count(*) FROM desk.sale), (SELECT count(*) FROM desk.drawer), (SELECT count(*) FROM desk.stock_movement)")
+            .fetch_one(&p.app.pool)
+            .await
+            .unwrap()
+    };
+    let before = rows().await;
+    let line = json!([{ "item_id": balls, "quantity": 1, "unit_minor": 500 }]);
+    for (path, body) in [
+        (moves.as_str(), json!({ "club_id": club, "kind": "write_off", "quantity": 1, "reason": "Broken" })),
+        ("/v1/desk/scan", json!({ "club_id": club, "point_id": p.desk, "text": "777" })),
+        ("/v1/desk/entries", json!({ "club_id": club, "person_id": p.ada, "let_in": true, "note": "Trial" })),
+        ("/v1/desk/sales", json!({ "club_id": club, "point_id": p.desk, "lines": line, "payments": [{ "method": "check", "amount_minor": 500 }] })),
+        ("/v1/desk/payments", json!({ "club_id": club, "person_id": p.ada, "payments": [{ "method": "check", "amount_minor": 500 }] })),
+        ("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 1_000 })),
+        ("/v1/desk/guests", json!({ "club_id": club, "name": "Ben Ortiz", "extra_reason": "Trial" })),
+        ("/v1/stock", item),
+    ] {
+        let r = asks(path, body).await;
+        assert_eq!((r.status.as_u16(), &r.body["detail"]), (403, &json!("Only a person who signed in can do this. A key cannot.")), "{path}");
+    }
+    let code = key.get(&format!("/v1/people/{}/entry-code", p.ada)).await;
+    assert_eq!(code.status, 403, "it opens the door as that member");
+    assert_eq!(rows().await, before);
 }

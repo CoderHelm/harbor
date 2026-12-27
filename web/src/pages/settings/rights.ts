@@ -6,28 +6,30 @@ export const rights: { group: string; items: [string, string][] }[] = [
   { group: "Members", items: [["people.read", "See members and contact details"], ["people.write", "Edit members"]] },
   { group: "Memberships", items: [["memberships.read", "See memberships"], ["memberships.sell", "Sell and freeze memberships"], ["memberships.write", "Change terms, prices and end memberships"], ["memberships.except", "Allow exceptions to the rules"]] },
   { group: "Money", items: [["accounts.read", "See one member's balance, bills and payments"], ["billing.read", "See billing for the whole club"], ["billing.books", "See the books"], ["billing.write", "Take payments, send bills and refund up to the club's limit"], ["billing.refund", "Give back more than the limit, and approve"]] },
-  { group: "Schedule", items: [["schedule.own", "See their own classes and check people in"], ["schedule.read", "See the schedule"], ["schedule.write", "Change the schedule"], ["bookings.write", "Book and cancel for members"]] },
+  { group: "Schedule", items: [["schedule.own", "See their own classes and check people in"], ["schedule.away", "Say when they are away, and ask for cover"], ["schedule.read", "See the schedule"], ["schedule.write", "Change the schedule"], ["bookings.write", "Book and cancel for members"]] },
   { group: "Front desk", items: [["desk.use", "Check members in"], ["access.manage", "Manage doors, entry and what is sold"]] },
   { group: "Documents and messages", items: [["documents.read", "See signed documents"], ["documents.write", "Collect signatures"], ["health.read", "See answers about health and private files"], ["messages.send", "Send messages to members"]] },
   { group: "Products", items: [["content.read", "See drafts of plans and club hours"], ["content.write", "Write plans, prices and club hours"], ["content.publish", "Approve and publish"]] },
   { group: "Data", items: [["imports.run", "Move data in"], ["export.read", "Take a copy of everything"], ["reports.read", "See reports about whole clubs"], ["audit.read", "See activity"]] },
   { group: "Settings", items: [["staff.manage", "Invite people and change roles"], ["settings.manage", "Change sign-in, API keys, websites and updates"], ["webhooks.manage", "Send events to other systems"]] },
 ];
-/** Off unless somebody chooses them for a key, and marked wherever they show. */
-export const sensitive = ["health.read", "accounts.read", "billing.read", "billing.write", "billing.refund", "reports.read"];
 /** Only someone who may do everything can give these to a key. */
 export const guarded = ["health.read"];
 /** What some mean for a key, which can do less with them than a person. */
 const forKeys: Record<string, string> = {
-  "billing.write": "Send bills and take payments, also from a card on file. It gives nothing back",
-  "billing.refund": "Give money back: refunds, credit and credit notes, up to the limit of the club",
+  "billing.write": "Send bills, and record cash, checks and wires",
+  "desk.use": "See the front desk, count the stock and make guest passes",
+  "access.manage": "See doors and entry rules",
+  "settings.manage": "See API keys and sign-in",
 };
+/** What a new key starts with: the least there is. Whoever makes it adds what the program needs. */
+export const toStart = ["schedule.read"];
 /** The same in a word or two, for a table where the area stands at the left. */
 const short: Record<string, string> = {
   "people.read": "See", "people.write": "Edit",
   "memberships.read": "See", "memberships.sell": "Sell and freeze", "memberships.write": "Change and end", "memberships.except": "Allow exceptions",
   "accounts.read": "One member's bills", "billing.read": "The club's billing", "billing.books": "The books", "billing.write": "Charge and refund", "billing.refund": "Refund over the limit",
-  "schedule.own": "Their own classes", "schedule.read": "See", "schedule.write": "Change", "bookings.write": "Book for members",
+  "schedule.own": "Their own classes", "schedule.away": "Say they are away", "schedule.read": "See", "schedule.write": "Change", "bookings.write": "Book for members",
   "desk.use": "Check members in", "access.manage": "Doors, entry and what is sold",
   "documents.read": "See signed documents", "documents.write": "Collect signatures", "health.read": "Health and private files", "messages.send": "Send messages",
   "content.read": "See drafts", "content.write": "Write", "content.publish": "Approve and publish",

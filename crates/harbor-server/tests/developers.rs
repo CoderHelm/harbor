@@ -977,6 +977,9 @@ async fn staff_say_who_is_an_adult_when_there_is_no_birth_date(pool: PgPool) {
     }
     assert_eq!(reads.send("PUT", &path, Some(json!({ "adult": true, "how": "x" }))).await.status, 403);
     assert_eq!(writes.send("PUT", &format!("/v1/people/{}/adult", Uuid::now_v7()), Some(json!({ "adult": true, "how": "x" }))).await.status, 404);
+    // How they know is somebody's word.
+    let key = with_key(&w.app, &["people.write"]).await;
+    assert_eq!(key.send("PUT", &path, Some(json!({ "adult": true, "how": "x" }))).await.status, 403);
 
     let said = say(json!(true), "Saw an identity card").await;
     assert_eq!((said.status.as_u16(), said.body), (200, json!({ "person_id": gus, "birth_date": null, "adult_said": true })));

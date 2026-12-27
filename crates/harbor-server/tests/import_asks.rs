@@ -631,13 +631,14 @@ async fn rights_that_come_with_an_email_ask_about_both(pool: PgPool) {
 async fn ending_the_rights_first_hides_no_email(pool: PgPool) {
     let w = World::new(pool).await;
     let (key, staff) = (key(&w).await, w.staff().await);
+    let me = browser(&w, &staff);
     let tie = |ends: &str| format!("{TIE}R1,P3,P2,guardian,view,,{ends}\n");
     for by_file in [true, false] {
         let (id, _) = bring(&w, &key, &[("people", THREE), ("relationships", &tie(""))]).await;
         assert_eq!(settle(&staff, &id, &waiting(&key, &id).await, true).await.body["settled"], 1);
         if by_file {
             let id = check(&w, &key, &[("relationships", &tie("2000-01-01"))]).await;
-            load(&w, &key, &id, true).await;
+            load(&w, &me, &id, true).await;
         } else {
             let (id, version): (Uuid, i32) = sqlx::query_as("SELECT id, version FROM people.relationship").fetch_one(&w.app.pool).await.unwrap();
             let one = Client { app: w.app.clone(), headers: key.headers.clone() }.with("if-match", &format!("\"{version}\""));
@@ -647,7 +648,7 @@ async fn ending_the_rights_first_hides_no_email(pool: PgPool) {
         assert_eq!(over, 0, "a key may end them: {by_file}");
         let files = MAIL.to_string() + CALS;
         let id = check(&w, &key, &[("people", THREE), ("contacts", &files), ("relationships", &tie("2099-01-01"))]).await;
-        load(&w, &key, &id, true).await;
+        load(&w, &me, &id, true).await;
         let says = UNSURE.replacen("Ben Moss.", "Ben Moss, until 2099-01-01.", 1);
         assert_eq!(waiting(&key, &id).await.iter().map(|a| a.1.as_str()).collect::<Vec<_>>(), vec![says.as_str()], "{by_file}");
         assert_eq!(sees(&w, "cal@example.com").await, Vec::<String>::new());
@@ -1588,7 +1589,7 @@ async fn an_email_that_a_key_put_on_somebody_else_is_not_decided_by_the_old_file
         ("contacts.csv".into(), format!("id,person_id,kind,value,is_primary\n{contact},{cal},email,mal@example.com,true\n").into_bytes()),
     ]);
     let id = check_folder(&w, &key, &moved).await;
-    load(&w, &key, &id, true).await;
+    load(&w, &ivy, &id, true).await;
     assert_eq!((emails(&w, "Cal").await, emails(&w, "Mal").await), (vec!["mal@example.com".to_string()], vec![]));
     // The same files again, and one that says something else about the row, which stays as it is here.
     for label in ["", "home"] {

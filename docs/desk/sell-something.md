@@ -16,6 +16,14 @@ The sale is paid, the item is off the count, and there is a receipt with a numbe
 4. Choose how it is paid. For cash, write what you were given, and Harbor works out the change.
 5. Press **Take** with the sum again.
 
+If the connection fails or the page closes right after you pressed **Take**, the desk says that Harbor has not said yet whether the sale was made. It asks again until it knows, also after you open the front desk again in the same window. Do not sell it again. You can go on with the next person meanwhile. Then the desk shows the receipt and the change, or why the sale was not made. The same sale is never made twice.
+
+Cash, a check or a wire was handed over already, so a sale that never reached Harbor is written down then. A sale on account is only asked about. If it never arrived, nobody is charged, and **Put it back in the basket** starts it again.
+
+A return works the same way, so do not give the money back a second time while the desk is still asking. When somebody else signs in meanwhile, they are told when the sale was, and to look in **Sales** before doing it again.
+
+Members may pay less for some items. Open the member, and the basket shows their price with the usual one under it, also for what was scanned before. The price goes by the person the sale is for, not by who pays, so a child in a family membership has the member's price when a parent pays.
+
 Harbor adds the tax and takes the item from the stock. Point at **Tax** to see the rate of each item. For a member you can also press **On account**, if this club allows it. The sum stays on the balance until it is paid. When somebody else pays for the member, the button names them.
 
 The basket belongs to the person who stands there. Before you go on to somebody else, Harbor asks whether to leave the sale. When somebody else scans meanwhile, their visit counts, and the sale stays open.
@@ -41,6 +49,14 @@ The money goes back the way it was paid, unless you choose **Refund another way*
 Whoever may manage doors, entry and what is sold presses **Add an item** under **Stock** and writes its name, price and barcode. Everybody at the desk can change the count, enter a delivery and move items to another club.
 
 With several clubs in sight, **Stock** opens on what runs low, and what is missing most stands first. With one club it lists everything by name.
+
+## Say what members pay
+
+1. Open the item under **Stock** and press **Edit**.
+2. Under **What members pay**, press **A price for every member** or **A price for one membership**.
+3. Write the price. It has to be lower than the usual one. Press **Save changes**.
+
+Each club has its own prices. Whoever has several memberships pays the lowest price. Members pay the usual price while their membership is frozen, and after it has ended. A membership of another club counts where it also opens the door.
 
 ## Say how this club can be paid
 

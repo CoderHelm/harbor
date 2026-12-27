@@ -19,7 +19,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::emails::TheirEmails;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::{emails, family, imports, people};
 
 /// The files that can bring something of the kind.
@@ -852,10 +852,11 @@ pub struct AsksDone {
 /// signed in within the last ten minutes does this, at a club that knows everybody it is about.
 #[utoipa::path(post, path = "/v1/imports/{id}/waiting", operation_id = "settleImportWaiting", tag = "Moving data", params(("id" = Uuid, Path)), request_body = AsksSettled,
     responses((status = 200, body = AsksDone), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AsksSettled>) -> Result<Answer> {
+pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AsksSettled>) -> Result<Answer> {
     caller.need("imports.run")?;
     let mine = caller.clubs("people.write")?;
     caller.proved_person()?;
+    let Json(body) = body?;
     if body.ids.is_empty() || body.ids.len() as i64 > PAGE {
         return Err(Error::invalid("ids", format!("Choose between 1 and {PAGE}.")));
     }

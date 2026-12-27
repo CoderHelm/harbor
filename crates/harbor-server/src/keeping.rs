@@ -18,7 +18,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, and, audit, begin_change, event};
 use crate::db::{fixed, lock_key, today};
 use crate::documents::{self, club_of, of_person, paper_of};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::export::Export;
 use crate::merge::pointing_at;
 use crate::people;
@@ -62,11 +62,13 @@ pub struct RightProof {
     pub how: String,
 }
 
-/// Write down how staff know that somebody may sign for a child.
+/// Write down how staff know that somebody may sign for a child. Only a person can do this.
 #[utoipa::path(put, path = "/v1/relationships/{id}/proof", operation_id = "noteRightProof", tag = "Documents", params(("id" = Uuid, Path)), request_body = RightProof,
     responses((status = 200, body = RightProof), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn prove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RightProof>) -> Result<Answer> {
+pub async fn prove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<RightProof>) -> Result<Answer> {
     caller.need_any(&["documents.write"])?;
+    caller.person()?;
+    let Json(body) = body?;
     let how = words("how", &body.how, "Say in a few words how you know.")?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/relationships/{id}/proof"));
     let tx = &mut change.tx;
@@ -105,8 +107,9 @@ pub struct TakeBack {
 /// Stop a signed paper from counting. The paper stays as it was signed, with who took it back and why.
 #[utoipa::path(post, path = "/v1/documents/{id}/take-back", operation_id = "takeBackDocument", tag = "Documents", params(("id" = Uuid, Path)), request_body = TakeBack,
     responses((status = 204), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TakeBack>) -> Result<Answer> {
+pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<TakeBack>) -> Result<Answer> {
     caller.need_any(&["documents.write"])?;
+    let Json(body) = body?;
     let why = words("why", &body.why, "Say why it no longer counts.")?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/documents/{id}/take-back"));
     let tx = &mut change.tx;
@@ -220,6 +223,19 @@ async fn write_before(tx: &mut PgConnection, caller: &Caller, club: Option<Uuid>
         return wrong("The dates do not fit: it was signed in the past, and it is good until a later day.");
     }
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(lock_key(&format!("paper before {person}"))).execute(&mut *tx).await?;
+    if caller.person().is_err() {
+        // What somebody signed here, also when it was taken back since, stands as they left it.
+        let here: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM documents.document WHERE person_id = $1 AND template_id = $2 AND signed_name IS NOT NULL AND signed_through <> 'before')",
+        )
+        .bind(person)
+        .bind(p.template_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if here {
+            return wrong("They signed this in Harbor. A key cannot write another one down.");
+        }
+    }
     let id = Uuid::now_v7();
     let written = sqlx::query(
         "WITH noon AS (SELECT coalesce((SELECT platform.moment($12::date + time '12:00', zone_moments, zone_offsets) FROM platform.club WHERE id = $3), ($12::date + time '12:00') AT TIME ZONE 'UTC') AS at)
@@ -259,10 +275,13 @@ async fn write_before(tx: &mut PgConnection, caller: &Caller, club: Option<Uuid>
 }
 
 /// Write down papers that were signed in the system before. They count from the day they were signed, are marked as
-/// signed there, and hold no text, since Harbor never saw it.
+/// signed there, and hold no text, since Harbor never saw it. Each says who or which key brought it in. A key writes
+/// none down for a text the person signed in Harbor.
 #[utoipa::path(post, path = "/v1/documents/signed-before", operation_id = "recordSignedBefore", tag = "Documents", request_body = PapersBefore,
     responses((status = 200, body = PapersBeforeResult), (status = 422, body = Problem)))]
-pub async fn before(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<PapersBefore>) -> Result<Answer> {
+pub async fn before(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<PapersBefore>) -> Result<Answer> {
+    caller.need_any(&["documents.write"])?;
+    let Json(body) = body?;
     need_for(&caller, "documents.write", body.club_id)?;
     if body.papers.is_empty() || body.papers.len() > 500 {
         return Err(Error::invalid("papers", "Send between 1 and 500 papers at once."));
@@ -307,11 +326,13 @@ pub async fn rules(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Ke
 }
 
 /// Change how long one kind is kept. Send back the version you read. A file that is stored already stays locked as
-/// long as it was promised then, also when you choose fewer years.
+/// long as it was promised then, also when you choose fewer years. Only a person can do this.
 #[utoipa::path(put, path = "/v1/document-keeping", operation_id = "changeKeepRule", tag = "Documents", request_body = KeepRule,
     responses((status = 200, body = KeepRule), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<KeepRule>) -> Result<Answer> {
+pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<KeepRule>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    caller.proved_person()?;
+    let Json(body) = body?;
     if !(1..=100).contains(&body.years) {
         return Err(Error::invalid("years", "Choose between 1 and 100 years."));
     }
@@ -364,8 +385,9 @@ pub struct NewPaperHold {
 /// Keep everything about a person until you say otherwise, such as for a legal case.
 #[utoipa::path(post, path = "/v1/people/{id}/hold", operation_id = "placeHold", tag = "Documents", params(("id" = Uuid, Path)), request_body = NewPaperHold,
     responses((status = 201, body = PaperHold), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn place_hold(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewPaperHold>) -> Result<Answer> {
+pub async fn place_hold(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewPaperHold>) -> Result<Answer> {
     let clubs = caller.clubs("settings.manage")?;
+    let Json(body) = body?;
     let why = words("why", &body.why, "Say why it is kept.")?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/hold"));
     let tx = &mut change.tx;
@@ -538,9 +560,10 @@ async fn forgetting(db: &mut PgConnection, person: Uuid) -> Result<Forgetting> {
 /// were at, so it takes someone who works for all of them.
 #[utoipa::path(post, path = "/v1/people/{id}/papers/forget", operation_id = "askToForgetPapers", tag = "Documents", params(("id" = Uuid, Path)), request_body = AskToForget,
     responses((status = 202, body = Forgetting), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn forget(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AskToForget>) -> Result<Answer> {
+pub async fn forget(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AskToForget>) -> Result<Answer> {
     caller.need("documents.write")?;
     caller.need("settings.manage")?;
+    let Json(body) = body?;
     let why = words("why", &body.why, "Say who asked for it, and when.")?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/papers/forget"));
     let tx = &mut change.tx;
@@ -570,9 +593,7 @@ pub async fn forget(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("documents.write")?;
     caller.need("settings.manage")?;
-    let Caller::Staff { id: staff, .. } = &caller else {
-        return Err(Error::conflict("A program can ask for this. A member of staff who is signed in has to agree."));
-    };
+    let staff = caller.person()?;
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/people/{id}/papers/forget/agree"));
     let tx = &mut change.tx;
     let asked: Option<(bool,)> = sqlx::query_as("SELECT approved_at IS NOT NULL FROM documents.forget_request WHERE person_id = $1 FOR UPDATE")
@@ -583,7 +604,7 @@ pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         return Err(Error::conflict("Somebody agreed to this already."));
     }
     let request = forget_request(tx, id).await?.ok_or_else(|| Error::not_found("request"))?;
-    if request.others_may_agree && request.asked_by_id == Some(*staff) {
+    if request.others_may_agree && request.asked_by_id == Some(staff) {
         return Err(Error::conflict("You asked for this yourself. Somebody else has to agree."));
     }
     let actor = caller.actor();

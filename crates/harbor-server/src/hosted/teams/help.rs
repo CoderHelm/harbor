@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{self, Caller, hash, secret};
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::signin;
 
 pub(crate) const NAME: &str = "Harbor support";
@@ -61,10 +61,11 @@ pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<HostedH
 /// Let support in for some hours. It can read and change nothing.
 #[utoipa::path(post, path = "/v1/help", operation_id = "allowHelp", tag = "Administration", request_body = HostedHelpFor,
     responses((status = 200, body = HostedHelp), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn let_in(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<HostedHelpFor>) -> Result<Answer> {
+pub async fn let_in(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<HostedHelpFor>) -> Result<Answer> {
     caller.need("settings.manage")?;
     caller.person()?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let team = here(&app)?;
     if !(1..=72).contains(&body.hours) {
         return Err(Error::invalid("hours", "Choose from 1 to 72 hours."));

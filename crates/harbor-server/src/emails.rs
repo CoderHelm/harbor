@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::family;
 use crate::lists::{Ask, Asked, Field, Holds, List, ListMarks, ListPlace};
 use crate::people::{self, Profile};
@@ -129,9 +129,10 @@ pub(crate) async fn shown(db: &mut PgConnection, person: Uuid, emails: &[String]
 /// signed in within the last ten minutes does this, and only one who looks after members at every club that knows this one or anybody they hold rights over.
 #[utoipa::path(put, path = "/v1/people/{id}/email", operation_id = "changeEmail", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = EmailFields,
     responses((status = 200, body = Profile), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EmailFields>) -> Result<Answer> {
+pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<EmailFields>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let how = explained(&body.how)?;
     let email = body.email.as_deref().map(str::trim).filter(|e| !e.is_empty());
@@ -458,10 +459,11 @@ pub struct EmailsDone {
 /// looks after members at every club that knows them or anybody they hold rights over.
 #[utoipa::path(post, path = "/v1/emails-to-confirm", operation_id = "confirmEmails", tag = "People", request_body = EmailsConfirmed,
     responses((status = 200, body = EmailsDone), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn confirm(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<EmailsConfirmed>) -> Result<Answer> {
+pub async fn confirm(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<EmailsConfirmed>) -> Result<Answer> {
     // The answer names emails, as the list does.
     let mine = in_both(caller.clubs("people.write")?, caller.clubs("people.read")?);
     caller.proved_person()?;
+    let Json(body) = body?;
     let how = explained(&body.how)?;
     if body.people.is_empty() || body.people.len() > PAGE {
         return Err(Error::invalid("people", format!("Choose between 1 and {PAGE}.")));

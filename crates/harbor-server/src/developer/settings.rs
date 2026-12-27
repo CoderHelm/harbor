@@ -16,7 +16,7 @@ use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{self, Answer, Begin, Secret, audit, event, expected_version};
 use crate::emails;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// How members sign in here.
 #[derive(Serialize, FromRow, ToSchema)]
@@ -68,10 +68,11 @@ pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<MemberS
 /// Save whether members can sign in, Harbor's own address, and the ways members may sign in. From a browser it has to be the address the browser is on. Passkeys work only at the host they were made for, so another host ends them.
 #[utoipa::path(put, path = "/v1/member-sign-in", operation_id = "changeMemberSignIn", tag = "Developers", params(("If-Match" = String, Header)), request_body = MemberSignInFields,
     responses((status = 200, body = MemberSignInSettings), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<MemberSignInFields>) -> Result<Answer> {
+pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<MemberSignInFields>) -> Result<Answer> {
     caller.need("settings.manage")?;
     caller.person()?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let bad = |why: &str| Error::invalid("address", why.to_string());
     let url = Url::parse(body.address.trim()).map_err(|_| bad("Write it like https://harbor.example.com."))?;
@@ -173,16 +174,11 @@ pub async fn app_proof(State(app): State<App>, caller: Caller, Path(id): Path<Uu
 /// Say who runs an app and whether its tokens have to be tied to a key. Asking for a key signs out everybody whose tokens have none, and another company signs out everybody.
 #[utoipa::path(put, path = "/v1/apps/{id}/proof", operation_id = "changeAppProof", tag = "Developers", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AppProofFields,
     responses((status = 200, body = AppProof), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save_app_proof(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<AppProofFields>,
-) -> Result<Answer> {
+pub async fn save_app_proof(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AppProofFields>) -> Result<Answer> {
     caller.need("settings.manage")?;
     caller.person()?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let run_by = body.run_by.as_deref().map(str::trim).filter(|r| !r.is_empty());
     if run_by.is_some_and(|r| r.chars().count() > 100) {
@@ -240,11 +236,12 @@ pub async fn save_app_proof(
 /// Make a secret for an app that has a server. It is shown once. The one before works for another day, unless `stop_old` is true.
 #[utoipa::path(post, path = "/v1/apps/{id}/secret", operation_id = "makeAppSecret", tag = "Developers", params(("id" = Uuid, Path)), request_body = SecretAsk,
     responses((status = 201, body = AppSecret), (status = 404, body = Problem)))]
-pub async fn make_secret(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SecretAsk>) -> Result<Answer> {
+pub async fn make_secret(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SecretAsk>) -> Result<Answer> {
     caller.need("settings.manage")?;
     caller.person()?;
     caller.just_proved()?;
     // Made twice, the second would end the one that is in use.
+    let Json(body) = body?;
     let mut c = match change::begin(&app, &caller, &headers, &(id, &body), "makeAppSecret").await? {
         Begin::New(c) => c,
         Begin::Repeat(a) => return Ok(a),
@@ -331,11 +328,12 @@ pub struct EmailSettled {
 /// put the right one in first, or say with `theirs` that it is right.
 #[utoipa::path(post, path = "/v1/email-changes/{id}/settle", operation_id = "settleEmailChange", tag = "People", params(("id" = Uuid, Path)), request_body = EmailSettled,
     responses((status = 204), (status = 404, body = Problem), (status = 409, description = "They still have the email somebody objected to", body = Problem), (status = 422, body = Problem)))]
-pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EmailSettled>) -> Result<Answer> {
+pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<EmailSettled>) -> Result<Answer> {
     caller.need("audit.read")?;
     caller.need("people.write")?;
     caller.person()?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let how = body.how.trim();
     if how.is_empty() || how.chars().count() > 200 {
         return Err(Error::invalid("how", "Say how you know, in up to 200 characters."));

@@ -16,33 +16,30 @@ use uuid::Uuid;
 use super::failures;
 use super::invoices::{Payer, hold, put, reason, use_credit};
 use super::ledger::{self, OWING, PAYER, Post, post};
-use super::payments::{Began, NOT_SAVED, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send, send_saved};
+use super::payments::{self, Began, NOT_SAVED, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send, send_saved};
+use super::refusals::REFUSED;
 use super::settings::{self, Club};
 use super::{harbor, stops};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
-async fn overdue(db: &mut PgConnection, account: Uuid, before: NaiveDate) -> Result<i64> {
+pub(super) async fn overdue(db: &mut PgConnection, account: Uuid, before: NaiveDate) -> Result<i64> {
     Ok(sqlx::query_scalar("SELECT billing.overdue($1, $2)").bind(account).bind(before).fetch_one(db).await?)
 }
 
 /// The days a club waits after a bill was due, when it has not said otherwise. The same as in its settings.
 const GRACE: i32 = 3;
 
-/// A bill that was due before this day is late for the club. The steps for a debt and the desk both go by it.
-fn late_before(today: NaiveDate, grace_days: i32) -> NaiveDate {
-    today - Days::new(grace_days.max(0) as u64)
-}
-
 /// What a payer should have paid by yesterday and has not.
 #[derive(FromRow)]
 pub struct Overdue {
     pub account_id: Uuid,
     pub minor: i64,
-    /// The part of it for which the days of grace are over too.
+    /// The part of it for which the days of grace are over too. Nothing while it is not the payer who has to do something: the
+    /// provider refuses the club, or a person has to look at a refusal first.
     pub late_minor: i64,
     /// The day the oldest of it was due. None for a balance that came over without a bill.
     pub since: Option<NaiveDate>,
@@ -57,7 +54,7 @@ pub async fn overdue_of(db: &mut PgConnection, club: Uuid, accounts: &[Uuid], to
     }
     let grace: Option<i32> = sqlx::query_scalar("SELECT grace_days FROM billing.club_settings WHERE club_id = $1").bind(club).fetch_optional(&mut *db).await?;
     Ok(sqlx::query_as(
-        "SELECT a.id AS account_id, v.minor, greatest(0, billing.overdue(a.id, $3) - w.minor) AS late_minor, (SELECT min(x.due_on) FROM (
+        "SELECT a.id AS account_id, v.minor, CASE WHEN billing.is_refused(a.id) OR billing.is_unclear(a.id) THEN 0 ELSE greatest(0, billing.overdue(a.id, billing.late_since(a.id, $2, $3)) - w.minor) END AS late_minor, (SELECT min(x.due_on) FROM (
              SELECT coalesce(t.due_on, i.due_on) AS due_on FROM billing.invoice_standing i LEFT JOIN billing.installment_plan p ON p.invoice_id = i.id
              LEFT JOIN LATERAL (SELECT n.due_on FROM (SELECT due_on, sum(amount_minor) OVER (ORDER BY position) AS through FROM billing.installment WHERE plan_id = p.id) n
                WHERE n.through > p.total_minor - i.open_minor ORDER BY n.through LIMIT 1) t ON true
@@ -71,7 +68,7 @@ pub async fn overdue_of(db: &mut PgConnection, club: Uuid, accounts: &[Uuid], to
     )
     .bind(accounts)
     .bind(today)
-    .bind(late_before(today, grace.unwrap_or(GRACE)))
+    .bind(grace.unwrap_or(GRACE).max(0))
     .fetch_all(db)
     .await?)
 }
@@ -94,13 +91,14 @@ pub async fn look(tx: &mut PgConnection, club: &Club, account: Uuid) -> Result<(
     }
     // A payment that was turned down is a debt at once. Anything else gets the days of grace.
     let (last, collect): (Option<String>, String) = sqlx::query_as(
-        "SELECT (SELECT state FROM billing.payment WHERE account_id = a.id AND cause <> 'history' ORDER BY id DESC LIMIT 1), collect FROM billing.account a WHERE id = $1",
+        "SELECT (SELECT p.state FROM billing.payment p WHERE p.account_id = a.id AND p.cause <> 'history' AND NOT EXISTS (SELECT 1 FROM billing.untried WHERE payment_id = p.id) ORDER BY p.id DESC LIMIT 1), collect FROM billing.account a WHERE id = $1",
     )
     .bind(account)
     .fetch_one(&mut *tx)
     .await?;
     let turned_down = collect == "charge" && matches!(last.as_deref(), Some("declined" | "missed"));
-    let grace = late_before(club.today, club.settings.grace_days);
+    let grace: NaiveDate =
+        sqlx::query_scalar("SELECT billing.late_since($1, $2, $3)").bind(account).bind(club.today).bind(club.settings.grace_days).fetch_one(&mut *tx).await?;
     if turned_down || overdue(tx, account, grace).await? > 0 {
         open(tx, club, account).await?;
     }
@@ -109,7 +107,8 @@ pub async fn look(tx: &mut PgConnection, club: &Club, account: Uuid) -> Result<(
 
 /// Opens a debt now, unless there is one.
 pub async fn open(tx: &mut PgConnection, club: &Club, account: Uuid) -> Result<()> {
-    if !may_charge(tx, account).await? {
+    let unclear: bool = sqlx::query_scalar("SELECT billing.is_unclear($1)").bind(account).fetch_one(&mut *tx).await?;
+    if unclear || !may_charge(tx, account).await? {
         return Ok(());
     }
     let id = Uuid::now_v7();
@@ -150,29 +149,32 @@ async fn close(tx: &mut PgConnection, account: Uuid, case: Uuid, state: &str) ->
 pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     let c = settings::to_bill(&mut *app.pool.acquire().await?, club).await?;
     let mut went = super::runs::held_back(app, &c).await;
-    let grace = late_before(c.today, c.settings.grace_days);
-    // Not while a run is still working on them.
+    // Not while a run is still working on them, or the provider refuses the club.
     let late: Vec<Uuid> = sqlx::query_scalar(
         "SELECT a.id FROM billing.account a WHERE a.club_id = $1 AND platform.may_charge(a.club_id, a.person_id) AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id AND state = 'open')
            AND (EXISTS (SELECT 1 FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable' GROUP BY account_id HAVING sum(amount_minor) > 0))
            AND NOT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = a.id AND state IN ('sent', 'unknown', 'pending'))
            AND NOT EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE i.account_id = a.id AND r.state IN ('running', 'paused') AND i.state IN ('new', 'invoiced', 'charging'))
-           AND billing.overdue(a.id, $2) > 0 ORDER BY a.id",
+           AND NOT billing.is_refused(a.id) AND NOT billing.is_unclear(a.id) AND billing.overdue(a.id, billing.late_since(a.id, $2, $3)) > 0 ORDER BY a.id",
     )
     .bind(club)
-    .bind(grace)
+    .bind(c.today)
+    .bind(c.settings.grace_days)
     .fetch_all(&app.pool)
     .await?;
     for account in late {
         let mut tx = app.pool.begin().await?;
         let payer = hold(&mut tx, account).await?;
-        use_credit(&mut tx, &c, &payer, &harbor()).await?;
+        let used = use_credit(&mut tx, &c, &payer, &harbor()).await?;
         look(&mut tx, &c, account).await?;
+        if used > 0 && !payments::may_settle(app, &mut tx, account).await? {
+            continue;
+        }
         tx.commit().await?;
     }
     let cases: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT d.id, d.account_id FROM billing.debt_case d JOIN billing.account a ON a.id = d.account_id
-         WHERE d.club_id = $1 AND d.state = 'open' AND platform.may_charge(a.club_id, a.person_id) ORDER BY d.id",
+         WHERE d.club_id = $1 AND d.state = 'open' AND platform.may_charge(a.club_id, a.person_id) AND NOT billing.is_refused(a.id) ORDER BY d.id",
     )
     .bind(club)
     .fetch_all(&app.pool)
@@ -189,8 +191,11 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
 async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     let payer = hold(&mut tx, account).await?;
-    use_credit(&mut tx, club, &payer, &harbor()).await?;
+    let used = use_credit(&mut tx, club, &payer, &harbor()).await?;
     look(&mut tx, club, account).await?;
+    if used > 0 && !payments::may_settle(app, &mut tx, account).await? {
+        return Ok(());
+    }
     let row: Option<(NaiveDate, Option<NaiveDate>)> =
         sqlx::query_as("SELECT opened_on, promised_on FROM billing.debt_case WHERE id = $1 AND state = 'open' FOR UPDATE")
             .bind(case)
@@ -254,7 +259,7 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
                             ask = Some(*asked);
                         }
                         // Nothing was tried, so this step and all that follow it stay due.
-                        Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE | NOT_SAVED) => break,
+                        Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE | NOT_SAVED | REFUSED) => break,
                         // Due again once somebody has looked, or there is a way to pay. The other steps go on.
                         Began::No(_) => continue,
                     }
@@ -318,7 +323,9 @@ pub async fn installments(app: &App, club: Uuid) -> Result<()> {
         let mut tx = app.pool.begin().await?;
         let payer = hold(&mut tx, account).await?;
         let actor = harbor();
-        use_credit(&mut tx, &c, &payer, &actor).await?;
+        if use_credit(&mut tx, &c, &payer, &actor).await? > 0 && !payments::may_settle(app, &mut tx, account).await? {
+            continue;
+        }
         let amount: i64 = sqlx::query_scalar("SELECT billing.late($1, $2)").bind(invoice).bind(tomorrow).fetch_one(&mut *tx).await?;
         let want = Want { amount, invoice: Some(invoice), run_item: None, cause: "installment", method: None, actor: &actor };
         let began = if amount > 0 && payer.collect == "charge" { begin_charge(&mut tx, &payer, want).await? } else { Began::No("") };
@@ -438,7 +445,8 @@ fn rows() -> String {
         "SELECT d.id, a.club_id, c.name AS club, a.id AS account_id, a.person_id, a.company_id, {PAYER} AS payer, o.open_minor, v.due_minor, a.currency::text AS currency,
            a.collect = 'invoice' AS by_invoice, d.opened_on, t.today - d.opened_on AS days, d.promised_on, d.promised_minor, d.promise_note, coalesce(d.promises_broken, 0) AS promises_broken,
            a.blocked_since, m.label AS method, coalesce(m.expires_on < t.today, false) AS method_expired, l.state AS last_state, l.text AS last_text, l.created_at AS last_at, v.in_flight,
-           (SELECT count(*) FROM billing.payment WHERE account_id = a.id AND created_at >= d.created_at - interval '1 minute' AND how IN ('card', 'bank')) AS tries,
+           (SELECT count(*) FROM billing.payment p WHERE p.account_id = a.id AND p.created_at >= d.created_at - interval '1 minute' AND p.how IN ('card', 'bank')
+             AND NOT EXISTS (SELECT 1 FROM billing.untried WHERE payment_id = p.id)) AS tries,
            d.id IS NOT NULL AND billing.needs_person(d, y.why) AS needs_person, coalesce(w.not_tried IN ('none', 'elsewhere', 'another', 'rest', 'bank_limit'), false) AS ask_for_card,
            w.not_tried, w.cause, coalesce(m.kind, 'card') AS kind, CASE WHEN w.allowed THEN 'retry' ELSE n.action END AS next_action, h.waits,
            CASE WHEN d.id IS NOT NULL THEN greatest(d.promised_on + 1, CASE WHEN w.allowed THEN t.today ELSE d.opened_on + n.after_days END) WHEN h.waits = 'not_due' THEN f.due_on
@@ -637,13 +645,21 @@ pub struct NewPromise {
 /// Write down that they promised to pay. No step is taken until that day has passed.
 #[utoipa::path(post, path = "/v1/billing/debts/{id}/promise", operation_id = "promiseToPay", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewPromise,
     responses((status = 200, body = DebtNow), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn promise(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewPromise>) -> Result<Answer> {
+pub async fn promise(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewPromise>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/debts/{id}/promise"));
     let tx = &mut change.tx;
     let (payer, club) = held(tx, &caller, id, "billing.write", "debt").await?;
     if body.on.is_some_and(|on| on < club.today || on > club.today + Days::new(90)) {
         return Err(Error::invalid("on", "Choose a day from today and no more than 90 days away."));
+    }
+    // Harbor tries the card again once the day has passed, so a sooner day takes the money sooner.
+    if caller.is_key() && payer.collect == "charge" {
+        let promised: Option<NaiveDate> = sqlx::query_scalar("SELECT promised_on FROM billing.debt_case WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
+        if promised.is_some_and(|p| body.on.is_none_or(|on| on < p)) {
+            return Err(Error::forbidden("This account is charged automatically. A person has to make this promise sooner or take it back."));
+        }
     }
     let due = overdue(tx, payer.id, club.today + Days::new(1)).await?;
     let amount = within(body.amount_minor, due, &payer.currency)?;
@@ -673,10 +689,11 @@ pub async fn promise(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     change.finish(&app, answer).await
 }
 
-/// Charge what is due now, on the usual way to pay.
+/// Charge what is due now, on the usual way to pay. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/debts/{id}/charge", operation_id = "chargeDebt", tag = "Billing", params(("id" = Uuid, Path)),
     responses((status = 200, body = DebtNow), (status = 409, body = Problem)))]
 pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
     let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/billing/debts/{id}/charge"));
     let tx = &mut change.tx;
@@ -711,8 +728,9 @@ pub struct NewWriteOff {
 /// Ask to give up on a debt. Somebody else has to approve it.
 #[utoipa::path(post, path = "/v1/billing/debts/{id}/write-off", operation_id = "askToWriteOff", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewWriteOff,
     responses((status = 200, body = DebtNow), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn write_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewWriteOff>) -> Result<Answer> {
+pub async fn write_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewWriteOff>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/debts/{id}/write-off"));
     let tx = &mut change.tx;
@@ -749,9 +767,10 @@ pub struct DebtDecision {
 /// Approve or refuse a write off that somebody else asked for. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/write-offs/{id}", operation_id = "decideWriteOff", tag = "Billing", params(("id" = Uuid, Path)), request_body = DebtDecision,
     responses((status = 200, body = DebtNow), (status = 403, body = Problem), (status = 409, body = Problem)))]
-pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<DebtDecision>) -> Result<Answer> {
+pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<DebtDecision>) -> Result<Answer> {
     caller.need_any(&["billing.refund"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/write-offs/{id}"));
     let tx = &mut change.tx;
     let case: Option<Uuid> = sqlx::query_scalar("SELECT case_id FROM billing.write_off WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;

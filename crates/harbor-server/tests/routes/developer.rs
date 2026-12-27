@@ -30,7 +30,7 @@ pub fn routes() -> Vec<Route> {
         ("aboutMemberSignIn", Nothing, none()),
         ("listMemberSignIns", May("people.read", Its), none()),
         ("endMemberSignIns", May("people.write", Its), none()),
-        ("sayAdult", May("people.write", Its), json!({ "adult": false, "how": "x" })),
+        ("sayAdult", person(May("people.write", Its)), json!({ "adult": false, "how": "x" })),
         ("authorizeMember", Nothing, none()),
         ("makeMemberTokens", Nothing, none()),
         ("signMemberOut", Nothing, none()),
