@@ -4,6 +4,7 @@ import api, { ask } from "../../api";
 import { date, local } from "../../format";
 import { Button, DateField, Dialog, Empty, Failed, Loading, Problem, Tick, toast } from "../../ui";
 import { addDays, addMonths } from "../../ui/dates";
+import { ByTheRules, WhoMay } from "../memberships/ask";
 import { Unfreeze } from "../memberships/changes";
 import { type Held, seen, useChoices, useHeld, useSettled, useUndo } from "../memberships/data";
 import { WhatChanges } from "../memberships/effect";
@@ -64,7 +65,7 @@ function Form({ held, person, onClose, onDone }: FormOf) {
         {kind.paper && <Tick label={`${kind.paper}: I have seen it`} checked={shown} onChange={(ev) => setSeen(ev.target.checked)} />}
         <div aria-busy={wish !== null && !e && !failed}>{e ? <WhatChanges effect={e} /> : wish && !failed && <Loading rows={3} />}{failed && <p role="alert"><Problem>{local((failed as Error).message)}</Problem></p>}</div>
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.busy} disabled={!ready || Boolean(e?.needs_waiver)}>{until ? `Freeze to ${date(until)}` : "Freeze"}</Button></footer>
-        {e?.needs_waiver && !(kind.paper && !shown) && <p className="hint">The rules do not allow this. A manager can do it on the page of the member.</p>}
+        {e?.needs_waiver && !(kind.paper && !shown) && <WhoMay held={held} />}
       </form>
     </Dialog>
   );
@@ -73,6 +74,6 @@ function Form({ held, person, onClose, onDone }: FormOf) {
 /** Ends the freeze of whoever stands at the desk. */
 export function EndFreeze({ person, onClose }: { person: { id: string; first_name: string }; onClose: () => void }) {
   const held = useHeld(person.id), frozen = held.data?.find((m) => m.state === "frozen" && !m.void);
-  if (frozen) return <Unfreeze held={frozen} onClose={onClose} />;
+  if (frozen) return <ByTheRules><Unfreeze held={frozen} onClose={onClose} /></ByTheRules>;
   return <Dialog title={`End the freeze of ${person.first_name}`} onClose={onClose}>{held.error ? <Failed error={held.error} again={() => held.refetch()} /> : !held.data ? <Loading rows={3} /> : <p>Nothing is frozen any more.</p>}</Dialog>;
 }
