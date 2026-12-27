@@ -159,12 +159,18 @@ fn declined(error: &Value, provider_ref: Option<String>) -> Outcome {
 }
 
 /// How a page stands, by the session with its payment in it.
+///
+/// Stripe says that "No further processing will occur" on an expired session (docs.stripe.com/api/checkout/sessions/object),
+/// that its payment is only made once somebody confirms (docs.stripe.com/changelog/2022-08-01/deferred-paymentintent-checkout-session),
+/// and that a canceled one takes no more tries (docs.stripe.com/payments/paymentintents/lifecycle).
 fn page_now(session: &Value) -> Answer {
-    match (text(session, "/status").as_deref(), session.get("payment_intent").filter(|v| v.is_object()).map(intent)) {
+    let payment = session.get("payment_intent");
+    let none_named = payment.is_some_and(|p| p.is_null() || text(p, "/status").as_deref() == Some("canceled"));
+    match (text(session, "/status").as_deref(), payment.filter(|v| v.is_object()).map(intent)) {
         (_, Some(Answer::Charge(paid @ Outcome::Paid { .. }))) => Answer::Charge(paid),
         (_, Some(Answer::Charge(Outcome::Pending { .. }))) => Answer::PageNow(PageNow::Paying),
         (Some("open"), _) => Answer::PageNow(PageNow::Open),
-        (Some("expired"), _) => Answer::PageNow(PageNow::Closed),
+        (Some("expired"), _) => Answer::PageNow(if none_named { PageNow::Ended } else { PageNow::Closed }),
         // A bank account can still wait for its owner to confirm it, and be charged then.
         (Some("complete"), Some(Answer::Charge(Outcome::Declined { code, .. }))) if code == "authentication_required" => Answer::PageNow(PageNow::Paying),
         // The page is over, and the bank turned the payment down afterwards.
@@ -777,7 +783,11 @@ mod tests {
         let intent = |status: &str| json!({ "id": "pi_1", "status": status });
         assert_eq!(now("open", Value::Null), Some(PageNow::Open));
         assert_eq!(now("open", intent("requires_payment_method")), Some(PageNow::Open));
-        assert_eq!(now("expired", Value::Null), Some(PageNow::Closed));
+        assert_eq!(now("expired", Value::Null), Some(PageNow::Ended));
+        assert_eq!(now("expired", intent("canceled")), Some(PageNow::Ended));
+        assert_eq!(now("expired", intent("requires_action")), Some(PageNow::Closed), "they can still confirm it");
+        assert_eq!(now("expired", intent("requires_payment_method")), Some(PageNow::Closed));
+        assert_eq!(now("expired", json!("pi_1")), Some(PageNow::Closed), "it does not say how the payment stands");
         assert_eq!(now("expired", intent("processing")), Some(PageNow::Paying));
         assert_eq!(now("complete", intent("processing")), Some(PageNow::Paying));
         assert_eq!(now("complete", intent("requires_action")), Some(PageNow::Paying));

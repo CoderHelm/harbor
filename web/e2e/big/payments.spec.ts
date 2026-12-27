@@ -27,7 +27,7 @@ test("payments stand in one line each, the newest first, under the five views", 
   await expect(page.getByRole("navigation", { name: "Views" }).getByRole("link")).toHaveText(["All", "Paid", "Declined", "Without an answer", "To look at"]);
   expect(await problems(page)).toEqual([]);
 
-  for (const [view, status, says] of [["Paid", "paid", /Paid/], ["Declined", "declined", /Declined/], ["Without an answer", "open", /Being charged|On its way|No answer yet/], ["To look at", "look", /Taken back|Card reader lost it/]] as const) {
+  for (const [view, status, says] of [["Paid", "paid", /Paid/], ["Declined", "declined", /Declined/], ["Without an answer", "open", /Being charged|On its way|No answer yet/], ["To look at", "look", /Taken back|Card reader lost it|Paid twice/]] as const) {
     await page.getByRole("link", { name: view, exact: true }).click();
     await expect.poll(() => asked.at(-1)!.getAll("where")).toEqual([`status:any:${status}`]);
     for (const n of [1, 5]) await expect(row(page, n)).toContainText(says);
@@ -71,6 +71,20 @@ test("a row opens beside the table, and the arrows walk on", async ({ page }) =>
   await expect(page.locator("[role=grid]")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(panel(page)).toHaveCount(0);
+});
+
+test("money that came twice says so, and is given back or kept as credit", async ({ page }) => {
+  await world(page);
+  await page.goto("/payments?view=look");
+  await shown(page);
+  const twice = page.locator(".row").filter({ hasText: "Paid twice" }).first();
+  await expect(twice.locator('[data-col="status"]')).toHaveText("Paid");
+  await twice.locator(".lead a").click();
+  await expect(panel(page).getByRole("button", { name: "Give it back" })).toBeVisible();
+  await expect(panel(page).getByRole("button", { name: "Looked at" })).toHaveCount(0);
+  await panel(page).getByRole("button", { name: "Keep it as credit" }).click();
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Keep as credit" })).toBeDisabled();
+  expect(await problems(page)).toEqual([]);
 });
 
 test("a link opens a payment that is not among the first, and a refund is asked for once", async ({ page }) => {
