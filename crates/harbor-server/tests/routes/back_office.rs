@@ -22,6 +22,8 @@ pub fn routes() -> Vec<Route> {
         ("pageClubs", AnyRole, none()),
         ("markClubs", AnyRole, none()),
         ("findClub", AnyRole, none()),
+        ("readClub", May("settings.manage", Named), none()),
+        ("changeClub", person(May("settings.manage", Named)), none()),
         ("addClub", May("settings.manage", Every), json!({ "name": "X", "time_zone": "Europe/Amsterdam", "currency": "EUR", "country": "NL" })),
         ("listRegions", AnyRole, none()),
         ("findRegions", AnyRole, none()),
