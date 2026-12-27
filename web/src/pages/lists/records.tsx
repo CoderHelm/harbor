@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { Navigate, useParams, useSearchParams } from "react-router";
-import { ago, count, date, every, local, money } from "../../format";
+import { ago, count, date, dayOrTime, every, local, money } from "../../format";
 import { useScope } from "../../scope";
 import { useMay } from "../../session";
 import { Button, type Col, Empty, Failed, type FilterField, LinkButton, ListPage, Loading, Menu, Page, Panel, type View } from "../../ui";
@@ -24,8 +24,8 @@ const cost: Col<Its> = { key: "price", name: "Price", width: 165, right: true, s
 const changing: Col<Its> = { key: "changes_on", name: "Next price", width: 220, sort: "changes_on", cell: next };
 const said: Col<Its> = { key: "summary", name: "In short", width: 230, cell: (r) => r.summary.map(local).join(", ") };
 const ends: Col<Its>[] = [
-  { key: "state", name: "Status", width: 230, sort: "state", cell: status },
-  { key: "changed_at", name: "Last change", width: 130, sort: "changed_at", cell: (r) => ago(r.changed_at) },
+  { key: "state", name: "Status", width: 230, sort: "state", cell: (r) => <span className={r.state === "gone" || (r.state === "live" && !r.draft) ? "quiet" : "stands"}>{status(r)}</span> },
+  { key: "changed_at", name: "Last change", width: 130, sort: "changed_at", cell: (r) => dayOrTime(r.changed_at) },
   { key: "changed_by", name: "Changed by", width: 150, off: true, cell: (r) => r.changed_by },
 ];
 
