@@ -159,10 +159,11 @@ async fn what_may_have_arrived_is_not_sent_again(pool: PgPool) {
     // As on AWS: this side cannot call out, so it leaves a file for the function that can.
     p.app.work = Work::Queue;
     go(&p).await;
-    let id: Uuid = p.one("SELECT id FROM messages.message").await;
+    // Owners hear of the new way to send too, so this is about the one to Ada.
+    let id: Uuid = p.one("SELECT id FROM messages.message WHERE kind = 'welcome'").await;
     let parcel: Value = serde_json::from_slice(&p.app.files.get(&format!("outgoing/{id}-1.json")).await.unwrap().unwrap()).unwrap();
     assert_eq!((&parcel["way"]["email"]["to"], &parcel["way"]["email"]["from"]), (&json!("ada@example.com"), &json!("Tidewater <desk@example.com>")));
-    let state = async || p.one::<String>("SELECT state FROM messages.message").await;
+    let state = async || p.one::<String>("SELECT state FROM messages.message WHERE kind = 'welcome'").await;
     assert_eq!(state().await, "sending");
     // No word comes back: nobody knows, so it is not sent again.
     sqlx::query("UPDATE messages.message SET sending_since = now() - interval '20 minutes'").execute(&p.app.pool).await.unwrap();

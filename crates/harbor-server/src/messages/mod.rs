@@ -15,7 +15,7 @@ use crate::access::Club;
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, begin_change, event, expected_version};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::outside::check_url;
 use crate::people;
 use crate::schedule::time;
@@ -80,11 +80,13 @@ pub struct MadeAdapter {
     pub secret: Option<Secret>,
 }
 
-/// Add a way out for messages.
+/// Add a way out for messages. Only a person can do this.
 #[utoipa::path(post, path = "/v1/message-adapters", operation_id = "addMessageAdapter", tag = "Messages", request_body = NewAdapter,
     responses((status = 201, body = MadeAdapter), (status = 422, body = Problem)))]
-pub async fn add_adapter(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewAdapter>) -> Result<Answer> {
+pub async fn add_adapter(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewAdapter>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    caller.proved_person()?;
+    let Json(body) = body?;
     if body.name.trim().is_empty() {
         return Err(Error::invalid("name", "Give it a name."));
     }
@@ -178,17 +180,13 @@ pub struct AdapterChange {
     pub switched_on: bool,
 }
 
-/// Switch a way out on or off. What waits for one that is off goes out when it is on again.
+/// Switch a way out on or off. What waits for one that is off goes out when it is on again. Only a person can do this.
 #[utoipa::path(put, path = "/v1/message-adapters/{id}", operation_id = "changeMessageAdapter", tag = "Messages", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AdapterChange,
     responses((status = 200, body = Adapter), (status = 412, body = Problem)))]
-pub async fn change_adapter(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<AdapterChange>,
-) -> Result<Answer> {
+pub async fn change_adapter(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AdapterChange>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    caller.proved_person()?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/message-adapters/{id} {expected}"));
     let tx = &mut change.tx;
@@ -230,11 +228,10 @@ pub struct LinkApproval {
 /// can, and never for a program of your own: it would read every link.
 #[utoipa::path(put, path = "/v1/message-adapters/{id}/links", operation_id = "approveMessageLinks", tag = "Messages", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = LinkApproval,
     responses((status = 200, body = Adapter), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn approve_links(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<LinkApproval>) -> Result<Answer> {
+pub async fn approve_links(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<LinkApproval>) -> Result<Answer> {
     caller.need("settings.manage")?;
-    let Caller::Staff { .. } = &caller else {
-        return Err(Error::forbidden("Only someone who is signed in can do this. A key cannot."));
-    };
+    caller.proved_person()?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/message-adapters/{id}/links {expected}"));
     let tx = &mut change.tx;
@@ -365,8 +362,9 @@ pub struct NewConsent {
 /// Write down a yes or a no. The ones before stay in the record.
 #[utoipa::path(post, path = "/v1/people/{id}/consents", operation_id = "addConsent", tag = "Messages", params(("id" = Uuid, Path)), request_body = NewConsent,
     responses((status = 201, body = NewConsent), (status = 422, body = Problem)))]
-pub async fn add_consent(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewConsent>) -> Result<Answer> {
+pub async fn add_consent(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewConsent>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     if !["email", "sms"].contains(&body.channel.as_str()) || !["service", "news"].contains(&body.purpose.as_str()) {
         return Err(Error::invalid("channel", "Use email or sms, and service or news."));
     }
