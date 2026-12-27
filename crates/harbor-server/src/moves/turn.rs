@@ -196,6 +196,45 @@ async fn closed_gates(db: &mut PgConnection, about: &MoveRow) -> Result<()> {
     if shut.is_empty() { Ok(()) } else { Err(Error::conflict(format!("This club cannot switch yet. {}", shut.join(" ")))) }
 }
 
+/// Refuses a switch as long as something is open that would leave somebody charged by both systems or by none. Asked when it
+/// is pressed and again when it happens, because hours can lie in between.
+async fn may_switch(db: &mut PgConnection, about: &MoveRow, what: &str, people: &[Uuid]) -> Result<()> {
+    // Named first, because it is what somebody has to do now.
+    left_open(db, about, what, people).await?;
+    match what {
+        "club" => {
+            Box::pin(closed_gates(db, about)).await?;
+            payers::settled(db, about, None).await
+        }
+        "people" => {
+            payers::settled(db, about, Some(people)).await?;
+            all_can_pay(db, about, people).await
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Everyone who pays for these people comes along, and Harbor can charge each of them.
+async fn all_can_pay(db: &mut PgConnection, about: &MoveRow, people: &[Uuid]) -> Result<()> {
+    let club = about.club()?;
+    if let Some(o) = joins::pays_from_outside(db, club, people).await? {
+        let name = o.name;
+        return Err(Error::conflict(if o.company {
+            format!("{name} pays for these people too, and a company moves only with the whole club. Leave them out, or move them with the club.")
+        } else {
+            format!("{name} pays for these people too. Bring {name} along.")
+        }));
+    }
+    let all = joins::payers(db, club, about.id).await?;
+    let short: Vec<String> = all.into_iter().filter(|p| p.person_id.is_some_and(|id| people.contains(&id)) && !p.ready()).map(|p| p.name).collect();
+    if short.is_empty() {
+        return Ok(());
+    }
+    let shown = short.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+    let more = if short.len() > 3 { format!(" and {} more", short.len() - 3) } else { String::new() };
+    Err(Error::conflict(format!("Harbor cannot charge everyone yet: {shown}{more}. Match their payment methods, or give a reason.")))
+}
+
 /// Switch, or rehearse it. Read the move again until this is `switched`.
 #[utoipa::path(post, path = "/v1/moves/{id}/turns", operation_id = "switchToHarbor", tag = "Moving data", params(("id" = Uuid, Path)), request_body = NewTurn, responses((status = 202, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewTurn>) -> Result<Answer> {
@@ -226,12 +265,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             match live {
                 Some(true) => return Err(Error::conflict("A rehearsal is still open. Go back with it first.")),
                 Some(false) => return Err(Error::conflict("This club is switching already.")),
-                None if !body.rehearsal => {
-                    // Named first, because it is what somebody has to do now.
-                    left_open(tx, &about, "club", &[]).await?;
-                    Box::pin(closed_gates(tx, &about)).await?;
-                    payers::settled(tx, &about, None).await?;
-                }
+                None if !body.rehearsal => may_switch(tx, &about, "club", &[]).await?,
                 None => {}
             }
             about.name.clone()
@@ -255,27 +289,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
                 return Err(Error::conflict(format!("{name} is run by Harbor already.{way_out}")));
             }
             if !body.rehearsal {
-                left_open(tx, &about, "people", &ids).await?;
-                payers::settled(tx, &about, Some(&ids)).await?;
-            }
-            if let Some(o) = joins::pays_from_outside(tx, club, &ids).await?.filter(|_| !body.rehearsal) {
-                let name = o.name;
-                return Err(Error::conflict(if o.company {
-                    format!("{name} pays for these people too, and a company moves only with the whole club. Leave them out, or move them with the club.")
-                } else {
-                    format!("{name} pays for these people too. Bring {name} along.")
-                }));
-            }
-            let short: Vec<String> = joins::payers(tx, club, id)
-                .await?
-                .into_iter()
-                .filter(|p| p.person_id.is_some_and(|id| ids.contains(&id)) && !p.ready())
-                .map(|p| p.name)
-                .collect();
-            if !body.rehearsal && !short.is_empty() {
-                let shown = short.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
-                let more = if short.len() > 3 { format!(" and {} more", short.len() - 3) } else { String::new() };
-                return Err(Error::conflict(format!("Harbor cannot charge everyone yet: {shown}{more}. Match their payment methods, or give a reason.")));
+                may_switch(tx, &about, "people", &ids).await?;
             }
             match ids.len() {
                 1 => people[0].name.clone(),
@@ -292,7 +306,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
                 return Err(Error::conflict(format!("{} is run by Harbor already.", k.name)));
             }
             if !body.rehearsal {
-                left_open(tx, &about, "classes", &[]).await?;
+                may_switch(tx, &about, "classes", &[]).await?;
             }
             chosen.iter().map(|k| k.name.as_str()).collect::<Vec<_>>().join(", ")
         }
@@ -388,7 +402,11 @@ pub async fn run(app: &App, id: Uuid) -> Result<()> {
             // Something it depends on changed since it was asked for.
             let mut tx = app.pool.begin().await?;
             alone(&mut tx, false).await?;
-            if !stop_now(&mut tx, id, &p.detail).await? {
+            if stop_now(&mut tx, id, &p.detail).await? {
+                let of: Uuid = sqlx::query_scalar("SELECT move_id FROM platform.move_turn WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
+                let harbor = json!({ "kind": "system", "name": "Harbor" });
+                noted(&mut tx, &harbor, "move.switch_stopped", of, None, None, Some(json!({ "turn": id }))).await?;
+            } else {
                 sqlx::query("UPDATE platform.move_turn SET failure = $2 WHERE id = $1 AND state = 'returning'")
                     .bind(id)
                     .bind(&p.detail)
@@ -428,13 +446,9 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
             no_load(&mut tx, &source).await?;
             lock_schedule(&mut tx, club).await?;
             changing_hands(&mut tx).await?;
-            if work.what == "club" && !work.rehearsal {
-                Box::pin(closed_gates(&mut tx, &about)).await?;
-                left_open(&mut tx, &about, "club", &[]).await?;
-            }
-            if work.what != "classes" && !work.rehearsal {
-                let people = if let Scope::People(_, people) = &scope { Some(people.as_slice()) } else { None };
-                payers::settled(&mut tx, &about, people).await?;
+            if !work.rehearsal {
+                let people: &[Uuid] = if let Scope::People(_, people) = &scope { people } else { &[] };
+                may_switch(&mut tx, &about, &work.what, people).await?;
             }
             let key = format!("moves/{}/{id}.json", work.move_id);
             let now = Box::pin(handback::snapshot(&mut tx, &scope, &source, None)).await?;

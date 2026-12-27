@@ -40,6 +40,7 @@ You can load a few people only to look at them. They stay with your current syst
 | What happens | What to do |
 | --- | --- |
 | A company pays a part for a member you chose. | Leave that member out. A company moves only with the whole club. |
+| Harbor cannot charge everyone yet: Fay Lund. | Match the way to pay of each one named, or add a reason. If the switch had begun, Harbor stopped it and your current system goes on. Settle it, and switch these people again. |
 | There are 12 payers on the list now, not 11. | A payer was added. Open the list again, and go through what is new. |
 | The list says that something goes on there. | The payer has something at another club. Your current system must go on billing that part. |
 | You want to undo the move of these people. | [Go back](going-back.md) with these people only. |

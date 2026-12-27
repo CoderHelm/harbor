@@ -70,7 +70,7 @@ On the first evening, decide together whether to stay or to go back. Going back 
 | One balance did not come in. | Import it again corrected, or open the last import and [decide about it](04-trial.md#a-balance-that-did-not-come-in). Skipping a check does not pass this over. |
 | Harbor and the files do not agree. | Stop, and find out why. You can switch tomorrow. |
 | 3 things about their payments are still to be looked at. | Press **See them**, and [settle each](payments.md#proving-it). |
-| It stands still. | Harbor begins it again by itself, twice, within ten minutes each, or within an hour on a server that many teams share. Until it is done your current system goes on. If Harbor gives up, the start page and the switch say why. Press **Go on**. |
+| It stands still. | Harbor begins it again by itself, twice, within ten minutes each, or within an hour on a server that many teams share. Until it is done your current system goes on. Harbor asks everything again that it asked when you pressed **Switch**, and stops if something is open by then. If Harbor gives up, the start page and the switch say why. Press **Go on**. |
 | There are 212 payers on the list now, not 210. | A payer was added. Open the list again, and go through what is new. |
 | This list is from Monday, before billing stopped there. | The last export is older than your **Confirm billing has stopped**. Make a new one, and send it. |
 
