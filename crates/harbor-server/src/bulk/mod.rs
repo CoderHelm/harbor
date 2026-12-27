@@ -175,9 +175,9 @@ async fn look_at(db: &mut PgConnection, caller: &Caller, action: &Action, choice
     responses((status = 200, description = "A look, with `dry_run`", body = BulkLook), (status = 202, body = BulkStart), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Path(name): Path<String>, body: Sent<BulkAsk>) -> Result<Response> {
     let me = caller.person()?;
-    let Json(body) = body?;
     let action = action(&name)?;
     action.allow(&caller)?;
+    let Json(body) = body?;
     if body.dry_run {
         Ok(Json(look(&app, &caller, me, action, &body).await?).into_response())
     } else {

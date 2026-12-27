@@ -139,6 +139,7 @@ async fn understand(db: &mut PgConnection, caller: &Caller, body: &ListExportAsk
     responses((status = 200, description = "A look, with `dry_run`", body = ListExportStart), (status = 202, body = ListExportStart), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<ListExportAsk>) -> Result<Response> {
     let me = caller.person()?;
+    caller.need_any(&["export.read"])?;
     let Json(body) = body?;
     if body.format.as_deref().is_some_and(|f| f != "csv") {
         return Err(Error::invalid("format", "A list is written as csv."));

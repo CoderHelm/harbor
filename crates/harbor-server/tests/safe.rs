@@ -545,8 +545,9 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
     assert_eq!(p.staff.get(&file).await.status, 200);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.opened'").await, 1);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.refused'").await, 1);
-    // A key holds both permissions now, and what is about one person is still only for a person.
-    assert_eq!(p.post(&export, json!({})).await.status, 403);
+    // What is about one person is only for a person, also when a key holds both permissions.
+    let key = common::with_key(&p.app, &["health.read", "export.read"]).await;
+    assert_eq!(key.send("POST", &export, Some(json!({}))).await.status, 403);
     let boss = Browser::staff(&p.app, "boss@example.com", &[("Administrator", None)]).await;
     let proved = async |minutes: i32| {
         sqlx::query("UPDATE platform.staff_session SET proved_at = now() - make_interval(mins => $1)").bind(minutes).execute(db).await.unwrap();
@@ -561,7 +562,7 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
     p.app.run(Job::Export(copy), None).await.unwrap();
     for what in ["file", "link"] {
         let path = format!("/v1/exports/{copy}/{what}");
-        assert_eq!(p.staff.get(&path).await.status, 403, "{what} with a key");
+        assert_eq!(key.get(&path).await.status, 403, "{what} with a key");
         proved(11).await;
         assert_eq!(boss.get(&path).await.body["type"], "prove_again", "{what}");
         proved(0).await;
