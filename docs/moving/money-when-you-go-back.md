@@ -14,7 +14,7 @@ Set up your old system to bill again, from the right day for every member. Do th
 > [!WARNING]
 > Set the paid through dates before you turn the old billing on. Otherwise members pay twice.
 
-1. Under **What Harbor billed**, press **Download**. Each line has the membership, whom it covers, who paid, the days and the amount.
+1. Under **What Harbor billed**, press **Download**. Each line has the membership, whom it covers, who the bill went to, the days, the amount and what became of the bill: how much of it was paid and how much was written off.
 2. In your old system, set the paid through date of each membership on the list. Go by the member and not by who paid: if a company paid for April, the member must not be billed for April again.
 3. Put back the payers you took off its billing.
 4. If a payer is still open under **Parts of bills still open**, bill that part there. Then press **Settle** and **Let it go** in Harbor, and say so.

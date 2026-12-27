@@ -494,6 +494,38 @@ test("the overview says what is overdue at each club, and each row opens that cl
   }
 });
 
+test("a sum that takes long comes after the rows, and is never shown as nothing", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  let answer = "sums", go = () => {};
+  const until = new Promise<void>((ok) => { go = ok; });
+  await page.route((u) => u.searchParams.get("only") === "sums", async (r) => { await until; return answer === "none" ? r.fulfill({ json: { rows: [], next: null, prev: null, total: null, sums_later: false } }) : answer === "failed" ? r.fulfill({ status: 500, json: {} }) : r.fallback(); });
+  await page.goto("/invoices?view=paid");
+  const foot = page.locator(".table-foot");
+  await expect(row(page, 1)).toContainText("TW-");
+  await expect(foot).toContainText(/^[\d,]+ invoices, total:Adding up$/);
+  const tall = (await foot.boundingBox())!.height;
+  go();
+  await expect(foot).toContainText(/total:\$[\d,.]+£/);
+  expect((await foot.boundingBox())!.height).toBe(tall);
+  await expect(foot.locator("[aria-live]")).toHaveText(/^\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
+  await page.setViewportSize({ width: 1024, height: 800 });
+  expect((await foot.boundingBox())!.height).toBe(tall);
+  answer = "failed";
+  await page.goto("/invoices?view=paid");
+  await expect(foot).toContainText(/total:Not added up\. Try again$/, { timeout: 60_000 });
+  expect((await foot.boundingBox())!.height).toBe(tall);
+  answer = "none";
+  await foot.getByRole("button", { name: "Try again" }).click();
+  await expect(foot).toContainText(/total:Too many to add up\. Filter the list for a sum\.$/);
+  expect((await foot.boundingBox())!.height).toBe(tall);
+  // Beside an open person there is even less room.
+  await page.goto("/owed");
+  await expect(foot).toContainText(/owe:\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
+  await row(page, 1).locator(".lead a").click();
+  await expect(panel(page)).toBeVisible();
+  expect((await foot.boundingBox())!.height).toBe(tall);
+});
+
 test("an overdue invoice says for how long, and the foot what is not paid", async ({ page }) => {
   await world(page, { role: "administrator" });
   await page.goto("/invoices?view=overdue");
@@ -506,6 +538,9 @@ test("an overdue invoice says for how long, and the foot what is not paid", asyn
   await expect(foot).toContainText(/^[\d,]+ invoices, not paid:\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
   await page.goto("/invoices?view=paid");
   await expect(foot).toContainText(/^[\d,]+ invoices, total:\$/);
+  await page.goto("/invoices?view=written_off");
+  await expect(row(page, 1)).toContainText("Written off");
+  await expect(page.locator('.row [data-col="status"]', { hasText: "Written off, $29.00 paid" }).first()).toBeVisible();
   await page.goto("/invoices");
   await expect(foot).toContainText(/^200,000 invoices, not paid:\$/);
   await expect(page.locator(".how-many")).toHaveText("200,000 invoices");
@@ -573,12 +608,12 @@ test("a key takes its rights from the same table, and a long list of clubs is se
   await world(page, { role: "administrator" });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/settings/keys/new");
-  await expect(page.getByRole("heading", { name: "Can do 1 of 24" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Can do 1 of 25" })).toBeVisible();
   const members = page.getByRole("group", { name: "Members", exact: true });
   await expect(members.getByText("Sensitive. Edit members")).toBeVisible();
   await expect(page.getByRole("group", { name: "Memberships", exact: true }).getByRole("checkbox")).toHaveCount(1);
   await members.getByRole("checkbox", { name: "Edit" }).check();
-  await expect(page.getByRole("heading", { name: "Can do 2 of 24" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Can do 2 of 25" })).toBeVisible();
   await expect(page.locator("main input[type=checkbox]")).toHaveCount(25);
   const clubs = page.getByRole("button", { name: "At these clubs" });
   await clubs.click();
