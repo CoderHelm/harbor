@@ -252,7 +252,7 @@ function Clubs({ clubs, old, error, again, numbers, by, onBy, odd, open, onOpen,
   return (
     <>
       <div className="tool-row" role="search" aria-label="Clubs">
-        <span className="search-in"><Icon name="search" size={16} /><input type="search" aria-label="Search clubs" placeholder={regionOf.size ? "Club or region" : "Search clubs"} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} /></span>
+        <span className="search-in"><Icon name="search" size={16} /><input type="search" aria-label="Search clubs" placeholder={regionOf.size ? "Club or region" : "Name of a club"} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} /></span>
         <fieldset className="switch"><legend className="hidden">Compare with</legend>{(["week", "year"] as const).map((v) => <button type="button" key={v} aria-pressed={by === v} onClick={() => onBy(v)}>{against[v]}</button>)}</fieldset>
         <button type="button" className="toggle" aria-pressed={sort === LARGEST} onClick={() => setParams((p) => { p.delete("sort"); return p; }, { replace: true })}>Largest change first</button>
         <span className="how-many" role="status">{clubs ? `${count(rows.length)} ${rows.length === 1 ? "club" : "clubs"}` : "\u00a0"}</span>{updated && <span className="how-many wide-only">Updated {clock(updated)}</span>}<Slow waits={!clubs && !error} />
