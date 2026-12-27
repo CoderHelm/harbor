@@ -21,7 +21,8 @@ function Short({ of: k, rights, at, off }: { of: Key; rights: { name: string; se
   const words = [...rights].sort((a, b) => Number(b.sensitive) - Number(a.sensitive)).map((r) => rightOfKey(r.name)), more = all ? 0 : words.length - 2;
   return (
     <>
-      <span className="own-line">{(more > 1 ? words.slice(0, 2) : words).join(", ")}{more > 1 && <> <TextButton aria-label={`and ${more} more permissions of ${k.name}`} onClick={() => setAll(true)}>and {more} more</TextButton></>}</span>
+      {(more > 1 ? words.slice(0, 2) : words).map((w) => <span key={w} className="own-line">{w}</span>)}
+      {more > 1 && <span className="own-line"><TextButton aria-label={`and ${more} more permissions of ${k.name}`} onClick={() => setAll(true)}>and {more} more</TextButton></span>}
       <span className="own-line">{at}{!off && `. ${k.expires_at ? `Expires ${when(k.expires_at).replace(/^Today/, "today")}` : "No end date"}`}</span>
     </>
   );
