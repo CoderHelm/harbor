@@ -20,7 +20,7 @@ use billing_help::{EVERYTHING, THE_PAYMENT, World, club, paid, payer_first, worl
 use common::{Client, with_key, with_person};
 use harbor::app::App;
 use harbor::billing::provider::{About, Outcome};
-use harbor::billing::{debts, ledger, pay_links, runs};
+use harbor::billing::{debts, ledger, pay_links, runs, stops};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -1301,6 +1301,29 @@ async fn an_open_page_is_closed_when_kept_credit_pays_the_bill(pool: PgPool) {
         assert_eq!((w.owes(0).await, w.credit(0).await), ((amount - PRICE).max(0), (PRICE - amount).max(0)), "{name}");
         is_closed_after(&w, &secret, page, name, says).await;
     }
+}
+
+/// The mark comes off, the bills are paid and Activity says so, or nothing of it has happened.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn keeping_credit_killed_at_any_step_is_done_whole_or_not_at_all(pool: PgPool) {
+    let (w, payment) = came_twice(&app(pool), "killed").await;
+    bill(&w, LOCKER).await;
+    bill(&w, 4_000).await;
+    let path = format!("/v1/payments/{payment}/keep-credit");
+    let lines = "SELECT count(*) FROM platform.audit_log WHERE action IN ('payment.kept_as_credit', 'credit.used') AND after ->> 'club_id' = $1::text";
+    for n in 1.. {
+        let done = stops::run(n, w.ask("POST", &path, json!({ "reason": "They said so" }))).await;
+        if let Some(done) = done {
+            assert_eq!((done.status, w.owes(0).await, w.credit(0).await), (StatusCode::OK, 0, PRICE - LOCKER - 4_000));
+            assert_eq!(w.number(lines).await, 3);
+            assert!(n > 2, "it was killed at only {} places", n - 1);
+            break;
+        }
+        assert_eq!((w.owes(0).await, w.credit(0).await, w.number(lines).await), (LOCKER + 4_000, PRICE, 0), "stop {n}");
+        assert_eq!(w.get(&format!("/v1/payments/{payment}")).await["twice_minor"], PRICE, "stop {n}");
+        w.sound().await;
+    }
+    w.sound().await;
 }
 
 /// What the provider took above another payment waits for a decision of its own.
