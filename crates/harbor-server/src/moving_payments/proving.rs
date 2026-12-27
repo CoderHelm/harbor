@@ -24,7 +24,7 @@ use crate::billing::provider::{Answer as Said, Look, What};
 use crate::billing::settings;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// How many payers one question asks about.
 const AT_A_TIME: i64 = 50;
@@ -274,10 +274,11 @@ pub struct ProvingAction {
 /// Look every stored card and bank account of a club up at its provider. Nothing is charged.
 #[utoipa::path(post, path = "/v1/clubs/{id}/proving", operation_id = "changeProving", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = ProvingAction,
     responses((status = 202, body = Proving), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ProvingAction>) -> Result<Answer> {
+pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ProvingAction>) -> Result<Answer> {
     for permission in caller.bills_a_club() {
         caller.need_at(permission, id)?;
     }
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/proving"));
     let tx = &mut change.tx;
     let club = settings::club(tx, id).await?;
@@ -481,11 +482,12 @@ pub struct Fixed {
 /// Take the provider's own reference in place of a number that was only the old system's.
 #[utoipa::path(post, path = "/v1/clubs/{id}/proving/fix", operation_id = "fixStoredMethods", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = Fixes,
     responses((status = 200, body = Fixed), (status = 422, body = Problem)))]
-pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Fixes>) -> Result<Answer> {
+pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Fixes>) -> Result<Answer> {
     for permission in caller.bills_a_club() {
         caller.need_at(permission, id)?;
     }
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/proving/fix"));
     let tx = &mut change.tx;
     let next_run: Option<NaiveDate> = sqlx::query_scalar("SELECT next_run FROM billing.proof_run WHERE club_id = $1 ORDER BY created_at DESC LIMIT 1")

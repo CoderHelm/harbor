@@ -194,6 +194,8 @@ async fn outside_aws_there_is_nothing_to_look_at_from_outside(pool: PgPool) {
     assert_eq!(ada.send("PUT", "/v1/setup/steps/address", Some(json!({ "later": true }))).await.status, StatusCode::NOT_FOUND);
     let key = with_key(&app, harbor::auth::PERMISSIONS).await;
     assert_eq!(key.get("/v1/setup").await.status, StatusCode::FORBIDDEN);
+    // Whoever may not do it hears that, and nothing about how the request is written.
+    assert_eq!(key.send("PUT", "/v1/setup/steps/club", Some(json!({ "later": "soon" }))).await.status, StatusCode::FORBIDDEN);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

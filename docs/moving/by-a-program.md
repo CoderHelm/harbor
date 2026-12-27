@@ -14,7 +14,7 @@ Let a program of yours send each new export to Harbor, which loads what changed.
 ## 1. Create a key
 
 1. Open **Settings**, **API keys**, and make a key that is used for nothing else.
-2. Tick only **Move data in**. With it the key can send files and read what became of them. It cannot switch a club or decide who charges.
+2. Tick only **Move data in**. With it the key can send files and read what became of them. It cannot switch a club or decide who charges, and it cannot load what changes what somebody pays at a club that Harbor charges.
 3. Choose every club. One export can hold rows of any of them, so a key for one club is refused.
 4. Choose a last day, at most one year away. Before that day make a new key, put it into your program and turn the old one off.
 
@@ -97,9 +97,9 @@ A key never decides anything about money, and it cannot answer a question of Har
 
 | What the answer says | What waits | Who goes on |
 | --- | --- | --- |
-| `state` is `ready`, and `held_why` has a text | The whole delivery. It looks unusual | A person opens it under **Files**, and loads it or leaves it |
+| `state` is `ready`, and `held_why` has a text | The whole delivery. It looks unusual, or it changes what somebody pays at a club that Harbor charges | A person opens it under **Files**, and loads it or leaves it |
 | `state` is `mapping` | The whole delivery. A column or a word is new | A person opens the import and answers the question |
-| `state` is `done`, and `refused` is not 0 | Only those rows. Everything else is in | A person opens the import and reads why. At a club Harbor charges, that is also where to answer for new memberships that cost something |
+| `state` is `done`, and `refused` is not 0 | Only those rows. Everything else is in | A person opens the import and reads why. At a club Harbor charges, that is also where to answer for memberships that are new or cost something else |
 
 An answer about a membership counts from the next delivery on.
 

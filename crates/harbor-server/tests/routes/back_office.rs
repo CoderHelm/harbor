@@ -79,7 +79,7 @@ pub fn routes() -> Vec<Route> {
         ("leaveSetupStep", person(May("settings.manage", Every)), json!({ "later": true })),
         ("readSignInSettings", May("settings.manage", Every), none()),
         ("saveSignInSettings", person(May("settings.manage", Every)), json!({ "idle_minutes": 30, "session_hours": 12 })),
-        ("readSignInRule", May("settings.manage", Every), none()),
+        ("readSignInRule", person(May("settings.manage", Every)), none()),
         ("saveSignInRule", person(May("settings.manage", Every)), json!({ "directory_only": false })),
         ("readEmergencyNotices", person(May("settings.manage", Every)), json!({ "id": NOBODY })),
         ("inviteToDirectory", person(May("staff.manage", Every)), json!({ "staff": [NOBODY] })),
@@ -110,6 +110,7 @@ pub fn routes() -> Vec<Route> {
         ("changeRole", person(May("staff.manage", Every)), role()),
         ("removeRole", person(May("staff.manage", Every)), none()),
         ("listKeys", May("settings.manage", Every), none()),
+        ("listKeyPermissions", May("settings.manage", Every), none()),
         ("makeKey", person(May("settings.manage", Every)), role()),
         ("revokeKey", person(May("settings.manage", Every)), none()),
     ]

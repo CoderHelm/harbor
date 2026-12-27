@@ -21,7 +21,7 @@ It writes into a new or empty folder, so it never overwrites anything.
 
 ## Export with the API
 
-A key with the permission `export.read` can do the same. Start an export, read it until its `state` is `done`, then fetch the file.
+A key with the permission `export.read` can do the same. It needs a last day, at most one year away. Start an export, read it until its `state` is `done`, then fetch the file.
 
 ```sh
 curl -X POST -H "X-Api-Key: $HARBOR_KEY" https://harbor.example.com/v1/exports

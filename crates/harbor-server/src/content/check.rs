@@ -15,7 +15,7 @@ use super::{Kinds, OpenClub, Status, Stored, by_code, drafts, kind_of, open_club
 use crate::app::App;
 use crate::auth::Caller;
 use crate::catalog::{self, Shelf, Version};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// Something found by the check, on the record to open to put it right.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -44,8 +44,9 @@ pub struct Checked {
     pub starts_on: NaiveDate,
 }
 
-/// The first day a version published now would count: the one asked for, or today.
-pub(super) async fn first_day(db: &mut PgConnection, set: &[Stored], asked: Option<NaiveDate>) -> Result<NaiveDate> {
+/// The first day a version published now would count: the one asked for, or today. What it points at may count from
+/// today at a club further east, where the day is one ahead. Then it starts with that, at midnight at its own clubs.
+pub(super) async fn first_day(db: &mut PgConnection, kinds: &Kinds, set: &[Stored], asked: Option<NaiveDate>) -> Result<NaiveDate> {
     // One that is for every club makes the whole set start by the earliest clock.
     let clubs: Vec<Uuid> = if set.iter().any(|d| d.clubs().is_empty()) { Vec::new() } else { set.iter().flat_map(Stored::clubs).collect() };
     let now = today(db, &clubs).await?;
@@ -53,7 +54,23 @@ pub(super) async fn first_day(db: &mut PgConnection, set: &[Stored], asked: Opti
         Some(d) if d < now => Err(Error::invalid("starts_on", "This day is over. Choose today or a later one.")),
         Some(d) if d > now + chrono::Months::new(60) => Err(Error::invalid("starts_on", "This is more than five years away.")),
         Some(d) => Ok(d),
-        None => Ok(now),
+        None => {
+            let mut needed = Vec::new();
+            for d in set.iter().filter(|d| !d.retires) {
+                needed.extend(
+                    content::links(kind_of(kinds, &d.kind)?, &d.body).into_iter().map(|(_, _, id)| id).filter(|id| !set.iter().any(|d| d.item_id == *id)),
+                );
+            }
+            let begins: Option<NaiveDate> = sqlx::query_scalar(
+                "SELECT max(first) FROM (SELECT min(coalesce(starts_on, '-infinity')) AS first FROM catalog.standing_version WHERE item_id = ANY($1) GROUP BY item_id) f
+                 WHERE first > $2 AND first <= (SELECT max(platform.local(now(), zone_moments, zone_offsets)::date) FROM platform.club)",
+            )
+            .bind(&needed)
+            .bind(now)
+            .fetch_one(db)
+            .await?;
+            Ok(begins.unwrap_or(now))
+        }
     }
 }
 
@@ -138,9 +155,16 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
                         Err(e) => return Err(e),
                         Ok(_) => sqlx::query_scalar("SELECT title FROM catalog.draft WHERE item_id = $1").bind(id).fetch_optional(&mut *db).await?,
                     };
-                    let message = match what {
-                        Some(t) => format!("{t} is not published yet. Publish it first, or put both in one release."),
-                        None => "This points at something that is not there on that day.".into(),
+                    let begins: Option<NaiveDate> =
+                        sqlx::query_scalar("SELECT min(starts_on) FROM catalog.standing_version WHERE item_id = $1 AND starts_on > $2 AND NOT retires")
+                            .bind(id)
+                            .bind(on)
+                            .fetch_one(&mut *db)
+                            .await?;
+                    let message = match (begins, what) {
+                        (Some(day), _) => format!("What this points at counts from {day}. Choose that day or a later one."),
+                        (None, Some(t)) => format!("{t} is not published yet. Publish it first, or put both in one release."),
+                        (None, None) => "This points at something that is not there on that day.".into(),
                     };
                     say("not_published", Some(&field), message);
                 }
@@ -282,8 +306,9 @@ pub struct Going {
 /// What publishing this draft would run into. Changes nothing.
 #[utoipa::path(post, path = "/v1/content/{id}/check", operation_id = "checkContent", tag = "Content", params(("id" = Uuid, Path)), request_body = Going,
     responses((status = 200, body = Checked), (status = 404, body = Problem)))]
-pub async fn check_item(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<Going>) -> Result<Json<Checked>> {
+pub async fn check_item(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<Going>) -> Result<Json<Checked>> {
     drafts(&caller)?;
+    let Json(body) = body?;
     let mut db = app.pool.acquire().await?;
     seen(&mut db, &caller, id).await?;
     let draft = stored(&mut db, id, false).await?.ok_or_else(|| Error::not_found("draft"))?;
@@ -292,7 +317,7 @@ pub async fn check_item(State(app): State<App>, caller: Caller, Path(id): Path<U
 
 pub(super) async fn checked(db: &mut PgConnection, caller: &Caller, set: &[Stored], asked: Option<NaiveDate>) -> Result<Checked> {
     let kinds = by_code(db).await?;
-    let starts_on = first_day(db, set, asked).await?;
+    let starts_on = first_day(db, &kinds, set, asked).await?;
     let found = look(db, caller, &kinds, set, starts_on).await?;
     Ok(Checked { ready: !set.is_empty() && !found.iter().any(|f| f.stops), memberships: held(db, caller, set).await?, found, starts_on })
 }
