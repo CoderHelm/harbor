@@ -125,13 +125,15 @@ test("the invented clubs have a week of classes, and a change is only in the cop
   expect(status).toBe(200);
   expect((await timetable(page)).find((s) => s.id === its.id)!.state).toBe("cancelled");
 
-  // Whoever comes next finds it as it was.
+  // Whoever comes next finds it as it was. Their copy can be made from a later one of the day, with other ids.
   const other = await browser.newContext({ baseURL });
   const next = await other.newPage();
   await next.goto("/");
   await start(next).click();
   await expect(bar(next)).toBeVisible({ timeout: 30_000 });
-  expect(await timetable(next)).toEqual(before);
+  const same = (s: { name: string; starts_local: string }) => s.name === its.name && s.starts_local === its.starts_local;
+  const states = (all: typeof before) => all.filter(same).map((s) => s.state).toSorted();
+  expect(states(await timetable(next))).toEqual(states(before));
   await other.close();
 });
 

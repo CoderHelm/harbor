@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, expected_version};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::list_kinds::{Kind, kind};
 
 /// One person has at most this many of one list.
@@ -164,8 +164,9 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<ListVi
 /// Save what a list is asked for as a view.
 #[utoipa::path(post, path = "/v1/views", operation_id = "addView", tag = "Lists", request_body = NewListView,
     responses((status = 201, body = ListView), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewListView>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewListView>) -> Result<Answer> {
     let me = caller.person()?;
+    let Json(body) = body?;
     let kind = kind(&body.list)?;
     let query = to_keep(kind, &caller, &body.query)?;
     let name = named(&body.name)?;
@@ -216,7 +217,9 @@ async fn theirs(tx: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<Row>
 /// Rename a view, change what it asks for, or share it.
 #[utoipa::path(patch, path = "/v1/views/{id}", operation_id = "changeView", tag = "Lists", params(("id" = Uuid, Path)), request_body = ListViewChange,
     responses((status = 200, body = ListView), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn change(State(app): State<App>, caller: Caller, headers: HeaderMap, Path(id): Path<Uuid>, Json(body): Json<ListViewChange>) -> Result<Answer> {
+pub async fn change(State(app): State<App>, caller: Caller, headers: HeaderMap, Path(id): Path<Uuid>, body: Sent<ListViewChange>) -> Result<Answer> {
+    caller.person()?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PATCH /v1/views/{id}"));
     let tx = &mut *change.tx;

@@ -20,7 +20,7 @@ use crate::app::{App, Job};
 use crate::auth::{Caller, overlap};
 use crate::change::{Answer, audit, begin_change};
 use crate::db;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::list_kinds::{Column, Holds, Kind, covers, kind};
 use crate::lists::{self, Ask, Asked, ListTotal};
 use crate::long_jobs::{Held, went_wrong};
@@ -137,8 +137,9 @@ async fn understand(db: &mut PgConnection, caller: &Caller, body: &ListExportAsk
 /// A list of people is only written for somebody who signed in within the last ten minutes.
 #[utoipa::path(post, path = "/v1/list-exports", operation_id = "exportList", tag = "Lists", request_body = ListExportAsk,
     responses((status = 200, description = "A look, with `dry_run`", body = ListExportStart), (status = 202, body = ListExportStart), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<ListExportAsk>) -> Result<Response> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<ListExportAsk>) -> Result<Response> {
     let me = caller.person()?;
+    let Json(body) = body?;
     if body.format.as_deref().is_some_and(|f| f != "csv") {
         return Err(Error::invalid("format", "A list is written as csv."));
     }

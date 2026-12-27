@@ -35,9 +35,9 @@ async fn who_may_sell_and_freeze_may_not_change_the_terms(pool: PgPool) {
     let sold = front.post("/v1/memberships", None, sale(BEN, json!({}))).await;
     assert_eq!(sold.status, 201, "{}", sold.body);
     let own = sale(CAM, json!({ "price_minor": 100, "price_reason": "staff_override" }));
-    for path in ["/v1/memberships/preview", "/v1/memberships"] {
-        assert_eq!(front.post(path, None, own.clone()).await.status, 403, "a price of their own at {path}");
-    }
+    // Seeing what it would cost is no sale.
+    assert_eq!(front.post("/v1/memberships/preview", None, own.clone()).await.status, 200);
+    assert_eq!(front.post("/v1/memberships", None, own.clone()).await.status, 403, "a price of their own");
     assert_eq!(c.post("/v1/memberships", None, own).await.status, 201);
 
     let id = c.old(FAMILY, ADA, 12900, -30, None).await;

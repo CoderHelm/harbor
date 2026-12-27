@@ -28,7 +28,7 @@ export function Paper({ doc: d, busy, onDownload, onHealth, onClose }: { doc: Do
   const rows: [string, React.ReactNode][] = [["Date", moment(d.created_at)]];
   if (d.signed_name) rows.push(["Signed by", d.signed_name], ["Name on file", otherName(d)], ["How", cameBy(d)], ["Good until", d.good_until ? date(d.good_until) : "Does not expire"]);
   if (d.proven_by) rows.push(["Code sent to", d.proven_by]);
-  if (d.recorded_by) rows.push(["Brought in by", d.recorded_by]);
+  if (d.recorded_by) rows.push(["Brought in by", d.recorded_through === "key" ? `The API key ${d.recorded_by}` : d.recorded_by]);
   if (d.taken_back_at) rows.push(["Not valid since", `${date(dayOf(d.taken_back_at))}. ${d.taken_back_why}`]);
   if (d.file_sha256) rows.push(["Fingerprint", <code key="print" className="print">{d.file_sha256}</code>]);
   if (taking) return (

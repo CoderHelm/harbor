@@ -139,6 +139,8 @@ export const staff = byName(Array.from({ length: 6000 }, (_, n): Row & { name: s
     ways: status === "invited" ? [] : [{ provider_id: null, name: "Email and password", email: `${name.replaceAll(" ", ".").toLowerCase()}@tidewater.example.com` }],
   };
 }));
+/** What no key can be given. */
+const forPeople = ["memberships.sell", "memberships.write", "memberships.except", "billing.refund", "schedule.own", "schedule.away"];
 const every_ = [...everything, "memberships.except", "billing.books", "schedule.own", "reports.read", "health.read", "content.publish", "imports.run", "settings.manage", "webhooks.manage"];
 const roleOf = (id: string, name: string, about: string, permissions: string[], groups = 0) => ({ id, name, about, permissions, everything: id === "role-admin", offered: [], offered_away: [], people: id === "role-admin" ? 6 : staff.filter((s) => (s.role_id as string[]).includes(id)).length, groups, version: 1 });
 export const roleRows = [
@@ -506,6 +508,7 @@ export function answer(method: string, address: string, body: string | null, rol
   if (/^membership-changes\/change-\d+\/undo$/.test(path)) return ok(method === "GET" ? { currency: "USD", outlook: { moments: [], commitment_ends_on: null, ends_on: null, next_payment: { on: "2027-01-01", amount_minor: 12_900, parts: [] } } } : {});
   if (path.startsWith("find/")) return found(path.slice(5), q, seen, may);
   if (path === "roles") return ok({ roles: roleRows, permissions: every_ });
+  if (path === "keys/permissions") return ok(every_.filter((p) => !forPeople.includes(p)).map((name) => ({ name, sensitive: !name.endsWith(".read"), needs_last_day: !name.endsWith(".read") })));
   const one_ = path.match(/^staff\/(staff-\d+)$/) && staff.find((s) => s.id === path.slice(6));
   if (one_ && method === "GET") return ok(employee(one_));
   if (path === "schedule/setup") return ok(setup);
