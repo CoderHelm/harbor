@@ -84,9 +84,10 @@ async fn going_against_the_terms_is_for_a_person_who_may(pool: PgPool) {
     assert!(refused.body["detail"].as_str().unwrap().contains("exceptions"), "{}", refused.body);
 
     // No key is given it, and one that has it in the database is refused all the same.
-    let clubs = json!({ "name": "Robot", "permissions": ["memberships.except"] });
     let ada = Browser::staff(&c.app, "grace@example.com", &[("Administrator", None)]).await;
-    assert_eq!(ada.post("/v1/keys", clubs).await.status, 422);
+    for never in harbor::auth::NEVER_FOR_A_KEY {
+        assert_eq!(ada.post("/v1/keys", json!({ "name": "Robot", "permissions": [never] })).await.status, 422, "{never}");
+    }
     let robot = Club { app: c.app.clone(), pool: c.pool.clone(), desk: with_key(&c.app, &["memberships.read", "memberships.write"]).await };
     sqlx::query("UPDATE platform.api_key SET permissions = permissions || '{memberships.except}'").execute(&c.pool).await.unwrap();
     assert_eq!(robot.change(&id, anyway.clone()).await.status, 403);

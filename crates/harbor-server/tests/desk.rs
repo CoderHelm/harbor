@@ -964,6 +964,73 @@ async fn a_repeated_sale_is_one_sale(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn asking_how_a_sale_ended_makes_none(pool: PgPool) {
+    let p = place(pool).await.signed_in().await;
+    let other = p.signed_in().await;
+    let water = item(&p, "Water", 200, 50).await;
+    let by = |who: &Place, key: &str| {
+        let mut c = Client::new(&p.app);
+        c.headers.clone_from(&who.staff.headers);
+        c.with("idempotency-key", key)
+    };
+    let me = id(&p.staff.get("/v1/session").await.body);
+    let sale = json!({ "club_id": p.club, "person_id": p.ada, "lines": [{ "item_id": water, "quantity": 1, "unit_minor": 200 }], "payments": [{ "method": "on_account", "amount_minor": 216, "payer_id": p.ada }] });
+    let asked = json!({ "club_id": p.club, "sent_by": me });
+    let sell = async |key: &str| by(&p, key).send("POST", "/v1/desk/sales", Some(sale.clone())).await;
+    let ask = async |key: &str| by(&p, key).send("POST", "/v1/desk/sales/ended", Some(asked.clone())).await;
+
+    let made = sell("one").await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    for _ in 0..2 {
+        let end = ask("one").await;
+        assert_eq!((end.status.as_u16(), &end.body["sale"]["id"]), (200, &made.body["id"]), "{}", end.body);
+    }
+    // One that never came is not made by asking, and not when it comes after that.
+    assert_eq!(ask("two").await.body, json!({ "sale": null }));
+    let late = sell("two").await;
+    assert_eq!((late.status.as_u16(), &late.body["type"]), (422, &json!("key_reused")));
+    assert_eq!(ask("two").await.body, json!({ "sale": null }));
+    assert_eq!((p.one::<i64>("SELECT count(*) FROM desk.sale").await, on(&p, "receivable").await), (1, 216));
+
+    // Nobody else hears of it, and their question uses nothing up.
+    assert_eq!(by(&other, "one").send("POST", "/v1/desk/sales/ended", Some(asked.clone())).await.status, 409);
+    let elsewhere = json!({ "club_id": p.other_club, "sent_by": me });
+    assert_eq!(by(&p, "one").send("POST", "/v1/desk/sales/ended", Some(elsewhere)).await.status, 404);
+    assert_eq!(ask("one").await.body["sale"]["id"], made.body["id"]);
+
+    // Sent and asked about at the same moment, both hear the same.
+    let mut sold = 1;
+    for round in 0..12 {
+        let key = format!("race {round}");
+        let (path, body) = if round % 2 == 0 {
+            (["/v1/desk/sales", "/v1/desk/sales/ended"], [&sale, &asked])
+        } else {
+            (["/v1/desk/sales/ended", "/v1/desk/sales"], [&asked, &sale])
+        };
+        let both = futures(
+            (0..2)
+                .map(|n| {
+                    let (key, path, body) = (key.clone(), path[n], body[n].clone());
+                    let c = by(&p, &key);
+                    async move { c.send("POST", path, Some(body)).await }
+                })
+                .collect(),
+        )
+        .await;
+        let (sent, end) = if round % 2 == 0 { (&both[0], &both[1]) } else { (&both[1], &both[0]) };
+        assert_eq!(end.status, 200, "{}", end.body);
+        if sent.status == 201 {
+            assert_eq!(end.body["sale"]["id"], sent.body["id"]);
+            sold += 1;
+        } else {
+            assert_eq!((sent.status.as_u16(), &end.body["sale"]), (422, &Value::Null), "{}", sent.body);
+        }
+    }
+    assert_eq!((p.one::<i64>("SELECT count(*) FROM desk.sale").await, on(&p, "receivable").await), (sold, sold * 216));
+    balanced(&p).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_count_is_always_the_sum_of_its_movements(pool: PgPool) {
     let p = place(pool).await;
     let towel = item(&p, "Towel", 900, 20).await;

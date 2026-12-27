@@ -808,6 +808,7 @@ fn sale_routes() -> OpenApiRouter<App> {
         .routes(routes!(sales::sell, sales::list))
         .routes(routes!(sale_find::page))
         .routes(routes!(sale_find::marks))
+        .routes(routes!(sales::ended))
         .routes(routes!(sales::take_back))
         .routes(routes!(sales::take_payment))
         .routes(routes!(sales::read))
