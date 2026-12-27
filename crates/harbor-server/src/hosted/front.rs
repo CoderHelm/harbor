@@ -93,12 +93,12 @@ pub(super) fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
 }
 
 /// Who comes in, what they may do, how messages leave, how long papers are kept and which release
-/// runs can be looked at and never changed.
+/// runs can be looked at and never changed. So can the steps of setting Harbor up.
 /// The database of each copy refuses it as well.
 fn is_off(method: &Method, path: &str) -> bool {
     let area = path.strip_prefix("/v1/").and_then(|p| p.split('/').next()).unwrap_or_default();
     !method.is_safe()
-        && (matches!(area, "staff" | "roles" | "regions" | "keys" | "sign-in" | "help" | "updates")
+        && (matches!(area, "staff" | "roles" | "regions" | "keys" | "sign-in" | "help" | "updates" | "setup")
             || matches!(area, "message-adapters" | "message-setup" | "message-rules" | "document-keeping" | "document-rules")
             || area == "people" && (path.contains("/hold") || path.contains("/papers/forget"))
             // Signing out stays, and so does ending one of your own sessions.

@@ -16,6 +16,10 @@ The site is served by Amazon CloudFront. To send you a page it has to see your a
 
 The search in the docs runs in your browser. What you type stays there.
 
+## The install page
+
+[Install](/install/) has no analytics at all, because the button there holds what you typed. It asks Amazon S3 for the number of the newest release, so S3 sees your network address. What you type stays in your browser until you press **Launch stack**, which hands it to your own AWS account.
+
 ## Harbor itself
 
 This is about the website only. The software has no analytics and sends nothing to us. An install on AWS asks GitHub once an hour whether there is a new release, and that is all. [Security and privacy](/docs/security/) says how it treats the people in it.
