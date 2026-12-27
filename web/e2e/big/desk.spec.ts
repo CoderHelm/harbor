@@ -156,7 +156,7 @@ test("one club's stock is all it sells, by name, and the desk does not change wh
 const someone = (n: number) => person(4_000 + n * 911), at = (minutes: number) => new Date(Date.parse(`${NOW}T22:52:00Z`) - minutes * 60_000).toISOString();
 const shelf = [["Water", 250], ["Recovery shake", 850], ["Towel", 300], ["Oat bar", 375], ["Racket grip", 700], ["Padlock", 1200], ["Swim cap", 900], ["Chalk", 1100]] as const;
 /** The desk of one club, with so many in line for the same reason. */
-async function desk(page: Page, waiting: number, reasons = ["ended"], credit = 0, role: "front-desk" | "administrator" = "front-desk") {
+async function desk(page: Page, waiting: number, reasons = ["ended"], credit = 0, role: "front-desk" | "administrator" = "front-desk", gifts = false) {
   await world(page, { role, at: "club-0-3" });
   const entry = (n: number, more = {}) => ({ id: `e${n}`, happened_at: at(3 + n * 2), person_id: someone(n).id, name: someone(n).name, photo: null, point: "Front desk", let_in: true, how: "card", reason: "ok", words: "One Club", overruled: false, note: null, offline: false, undone: false, time_zone: club.time_zone, ...more });
   const no = { let_in: false, reason: "owes", words: "Overdue: 89.00 USD." }, classes = ["Ride 45", "Mat Pilates", "Row 45", "Lane Coaching", "Barre", "Slow Yoga"];
@@ -164,7 +164,7 @@ async function desk(page: Page, waiting: number, reasons = ["ended"], credit = 0
     "desk/floor": { waiting: Array.from({ length: waiting }, (_, n) => ({ person_id: someone(20 + n).id, name: someone(20 + n).name, photo: null, reason: reasons[n % reasons.length], words: "", since: at(1 + n), taken_by: null, mine: false, born_in: null })), came_in: Array.from({ length: 12 }, (_, n) => ({ entry_id: `e${n}`, person_id: someone(n).id, name: someone(n).name, photo: null, happened_at: at(3 + n * 2), how: "card", note: null, class: null, class_starts_local: null, times: 1, fresh: false })), in_today: 1204, card_lengths: [] },
     "access/points": [{ id: "point-1", club_id: club.id, name: "Front desk", kind: "desk", state: "ok" }],
     "desk/guests": [],
-    "desk/pay-methods": [["cash", "Cash"], ["on_account", "On account"], ...(credit ? [["credit", "Account credit"]] : [])].map(([code, name]) => ({ code, name, switched_on: true, asks: null })),
+    "desk/pay-methods": [["cash", "Cash"], ["on_account", "On account"], ...(credit ? [["credit", "Account credit"]] : []), ...(gifts ? [["gift_card", "Gift card", "Code on the card"]] : [])].map(([code, name, asks]) => ({ code, name, switched_on: true, asks: asks ?? null })),
     stock: shelf.map(([name, price], n) => ({ id: `item-${n}`, club_id: club.id, name, category: null, barcodes: [], price_minor: price, currency: club.currency, tax_rate: 0, tax_included: false, counted: false, on_hand: 0, sold_lately: 20 - n, rates: [], retired: false, version: 1 })),
     schedule: { now_local: `${NOW}T17:52`, sessions: classes.map((name, n) => ({ id: `s${n}`, name, state: "published", starts_local: `${NOW}T${18 + Math.floor(n / 2)}:${n % 2 ? "30" : "00"}`, starts_at: at(-10), ends_at: at(-55), minutes: 45, capacity: 24, taken: 14 + n * 2, waiting: 0, waitlist_size: 5, staff: [{ name: "Ola Fenn" }], space: "Studio 2" })) },
   };
@@ -251,6 +251,50 @@ test("credit pays as far as it goes, and the rest is paid another way", async ({
   await expect(take).toContainText("Only 4.00 USD of this credit can be spent now");
   expect(sent!.payments.map((p) => [p.method, p.amount_minor])).toEqual([["credit", 600], ["cash", 250]]);
   expect([sent!.payments[0]!.payer_id, sent!.payments[1]!.payer_id]).toEqual([someone(0).id, undefined]);
+});
+
+test("a gift card pays as far as it goes, and its code is not kept", async ({ page }) => {
+  await desk(page, 3, ["ended"], 0, "front-desk", true);
+  let left = 600, sent: { payments: { method: string; amount_minor: number; code?: string; reference?: string }[] } | undefined;
+  await page.route("**/v1/desk/gift-cards/look", (route) => {
+    const { code } = route.request().postDataJSON() as { code: string };
+    return code === "K3MPW7RTAB2C7QKX" ? route.fulfill({ json: { ends_with: "7QKX", left_minor: left, currency: "USD" } })
+      : route.fulfill({ status: 422, contentType: "application/problem+json", json: { type: "invalid", status: 422, field: "code", detail: "No gift card has this code." } });
+  });
+  await page.route("**/v1/desk/sales", (route) => { sent = route.request().postDataJSON(); return route.abort(); });
+  await page.route("**/v1/desk/sales/ended", (route) => route.abort());
+  await page.getByRole("region", { name: "Came in" }).getByRole("button").first().click();
+  await page.getByRole("complementary", { name: "Sell" }).getByRole("button", { name: /^Recovery shake/ }).click();
+  await page.getByRole("region", { name: "Basket" }).getByRole("button", { name: "Take $8.50" }).click();
+  const take = page.getByRole("dialog"), number = take.getByLabel("Code on the card");
+  await take.getByRole("radio", { name: "Gift card" }).check();
+  await expect(take.getByRole("button", { name: "Take $8.50" })).toBeDisabled();
+  await number.fill("K3MP W7RT AB2C 7QKY");
+  await expect(take).toContainText("No gift card has this code.");
+  await expect(take.getByRole("button", { name: "Take $8.50" })).toBeDisabled();
+  await number.fill("k3mp w7rt ab2c 7qkx");
+  await expect(take).toContainText("The card ending in 7QKX has $6.00.");
+  // Only what moves the money at once is blue.
+  await expect(take.getByRole("button", { name: "Add $6.00" })).toHaveClass(/main/);
+  await everywhere(page, "desk-gift-card");
+  expect(await problems(page)).toEqual([]);
+  await take.getByRole("button", { name: "Add $6.00" }).click();
+  await expect(take.getByRole("region", { name: "Paid so far" })).toContainText("Gift card, 7QKX");
+  // The same card has nothing more to give.
+  await take.getByRole("radio", { name: "Gift card" }).check();
+  await number.fill("K3MPW7RTAB2C7QKX");
+  await expect(take).toContainText("Everything on the card ending in 7QKX is in this payment already.");
+  await expect(take.getByRole("button", { name: /^(Add|Take) / })).toBeDisabled();
+  await everywhere(page, "desk-gift-card-parts");
+  await take.getByRole("radio", { name: "Cash" }).check();
+  left = 0;
+  await expect(take.getByRole("button", { name: "Take $2.50" })).toHaveClass(/blue/);
+  await take.getByRole("button", { name: "Take $2.50" }).click();
+  await expect.poll(() => sent?.payments.map((p) => [p.method, p.amount_minor, p.code ?? null, p.reference ?? null])).toEqual([["gift_card", 600, "K3MPW7RTAB2C7QKX", null], ["cash", 250, null, null]]);
+  // The answer was lost. The sale is asked about, and the code of the card is not kept for that.
+  const kept = await page.evaluate(() => sessionStorage.getItem("harbor-desk-sent"));
+  expect(kept).toContain("gift_card");
+  expect(kept).not.toMatch(/K3MP/i);
 });
 
 test("a file is added at the desk, and whoever may change a membership does it there", async ({ page }) => {

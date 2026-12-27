@@ -776,7 +776,7 @@ async fn a_sale_posts_to_the_ledger_and_comes_back_once(pool: PgPool) {
     assert_eq!(p.scan("BC-Balls").await["item"]["on_hand"], 10, "a refused sale leaves nothing behind");
     let offered = p.staff.get(&format!("/v1/desk/pay-methods?club_id={}", p.club)).await.body;
     let offered: Vec<&str> = offered.as_array().unwrap().iter().map(|m| m["code"].as_str().unwrap()).collect();
-    assert_eq!(offered, ["cash", "on_account", "credit", "check", "wire"], "only what a desk can take");
+    assert_eq!(offered, ["cash", "on_account", "credit", "gift_card", "check", "wire"], "only what a desk can take");
     let choice = json!({ "club_id": p.club, "methods": ["cash", "card_terminal"] });
     assert_eq!(p.staff.send("PUT", "/v1/desk/pay-methods", Some(choice)).await.status, 422);
     let sold = p

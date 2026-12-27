@@ -24,7 +24,8 @@ export const idOf = (s: Sent) => s.key["idempotency-key"];
 
 function keep(next: Sent[]) {
   kept = next;
-  sessionStorage.setItem(NAME, JSON.stringify(kept.filter((s) => !s.sale)));
+  // The code of a gift card is as good as money. A sale paid with one is only asked about, so it is not needed again.
+  sessionStorage.setItem(NAME, JSON.stringify(kept.filter((s) => !s.sale), (name, value: unknown) => (name === "code" ? undefined : value)));
   for (const heard of listeners) heard();
 }
 

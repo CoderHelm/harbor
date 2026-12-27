@@ -19,7 +19,7 @@ export function Return({ sale, club, onClose, onBack, onDone }: { sale: Schemas[
   const [broken, setBroken] = useState<Record<string, boolean>>({});
   const [reason, setReason] = useState("");
   const [other, setOther] = useState(false);
-  const its = useWay(club.id, sale.payments.filter((p) => p.payer_id).map((p) => ({ person_id: p.payer_id!, name: p.payer ?? "" })));
+  const its = useWay(club.id, sale.payments.filter((p) => p.payer_id).map((p) => ({ person_id: p.payer_id!, name: p.payer ?? "" })), { back: true });
   // The part of a line that is left takes what rounding left over, so nothing is given back twice.
   const worth = (l: Schemas["SaleLine"]) => {
     const n = back[l.id] ?? 0, part = (of: number) => Math.floor((of * (l.returned + n)) / l.quantity) - Math.floor((of * l.returned) / l.quantity);
@@ -30,7 +30,7 @@ export function Return({ sale, club, onClose, onBack, onDone }: { sale: Schemas[
   let still = total;
   const same = sale.payments.map((p) => { const part = Math.min(still, p.left_minor); still -= part; return { p, part }; }).filter((x) => x.part > 0);
   const elsewhere = other || still > 0;
-  const payments = !total ? [] : elsewhere ? its.payment(total) ?? [] : same.map(({ p, part }) => ({ method: p.method, amount_minor: part, reference: p.reference ?? undefined, payer_id: p.payer_id ?? undefined }));
+  const payments = !total ? [] : elsewhere ? its.payment(total) ?? [] : same.map(({ p, part }) => ({ method: p.method, amount_minor: part, payer_id: p.payer_id ?? undefined, ...(p.gift_card_id ? { gift_card_id: p.gift_card_id } : { reference: p.reference ?? undefined }) }));
   const give = useChange(async (_: null, key) => sendReturn({ key, by, club: club.id, total, change: 0, of: sale.id, receipt: sale.number, back: { point_id: (await client.ensureQueryData(pointsOf(club.id)).catch(() => undefined))?.find((p) => p.kind === "desk")?.id, reason: reason.trim(), lines: Object.entries(back).filter(([, n]) => n > 0).map(([line_id, quantity]) => ({ line_id, quantity, to_shelf: !broken[line_id] })), payments } }), {
     fresh: ["sales", "list", "stock", "drawers", "person"], done: (made) => { if (made) toast(`${money(total, currency)} given back.`); onDone?.(); onClose(); },
   });
@@ -46,10 +46,10 @@ export function Return({ sale, club, onClose, onBack, onDone }: { sale: Schemas[
         </ul>
         {!sale.lines.some((l) => l.returned < l.quantity) && <p>Everything on this receipt has come back already.</p>}
         <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={give.wrong("reason")} />
-        {total > 0 && !elsewhere && <section className="effect"><h3>Given back the way it was paid</h3><ul className="lines">{same.map(({ p, part }, n) => <li key={n}><span><strong>{p.name}</strong>{(p.reference || p.payer) && <small>{[p.reference, p.payer].filter(Boolean).join(", ")}</small>}</span>{money(part, currency)}</li>)}</ul><TextButton onClick={() => setOther(true)}>Refund another way</TextButton></section>}
+        {total > 0 && !elsewhere && <section className="effect"><h3>Given back the way it was paid</h3><ul className="lines">{same.map(({ p, part }, n) => <li key={n}><span><strong>{p.name}</strong>{(p.reference || p.payer) && <small>{[p.gift_card_id ? `Card ending in ${p.reference}` : p.reference, p.payer].filter(Boolean).join(", ")}</small>}</span>{money(part, currency)}</li>)}</ul><TextButton onClick={() => setOther(true)}>Refund another way</TextButton></section>}
         {total > 0 && elsewhere && <><WayFields its={its} club={club} due={total} back wrong={give.wrong} /><p className="hint">Only someone who may refund can give it back another way than it was paid.{!still && <> <TextButton onClick={() => setOther(false)}>The way it was paid</TextButton></>}</p></>}
         {give.error && !give.wrong("reason") && !give.wrong("reference") && <Failed error={give.error} />}
-        <footer>{onBack ? <Button onClick={onBack}>Another receipt</Button> : <Button onClick={onClose}>Cancel</Button>}<Button type="submit" kind="main" disabled={!total} busy={give.busy}>Give back {money(total, currency)}</Button></footer>
+        <footer>{onBack ? <Button onClick={onBack}>Another receipt</Button> : <Button onClick={onClose}>Cancel</Button>}<Button type="submit" kind="blue" disabled={!total} busy={give.busy}>Give back {money(total, currency)}</Button></footer>
       </form>
     </Dialog>
   );
