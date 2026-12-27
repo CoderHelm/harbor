@@ -1130,6 +1130,15 @@ async fn a_copy_from_before_a_person_started_the_run_does_not_bill_the_month_aga
     due(&copy, Duration::minutes(1)).await;
     stands_still(&copy, PRICE * 2).await;
     nobody_billed(&copy).await;
+    // The restore is said. That the month passed meanwhile is said a day later, when nobody has let it go on.
+    let said = "SELECT count(*) FROM billing.by_itself WHERE club_id = $1 AND said_late IS NOT NULL";
+    assert_eq!(copy.number(said).await, 0);
+    sql(&copy, "UPDATE billing.by_itself SET paused_at = now() - interval '23 hours'").await;
+    work(&copy).await;
+    assert_eq!(copy.number(said).await, 0);
+    sql(&copy, "UPDATE billing.by_itself SET paused_at = now() - interval '25 hours'").await;
+    work(&copy).await;
+    assert_eq!(copy.number(said).await, 1);
     gone(copy).await;
 }
 
