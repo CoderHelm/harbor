@@ -244,6 +244,9 @@ export const REFERENCE = [
       ["previewBillingRun", "Preview a billing run", "Works out a month without billing anyone. A preview that was not started is replaced by the new one."],
       ["changeBillingRun", "Start or stop a billing run", "Approves, starts, pauses, resumes or drops a run. It needs the version you read, so that no run is started unseen."],
       ["listBillingRunItems", "List the payers in a run", "Lists the payers in a run."],
+      ["listUnbilledMonths", "List months nobody was billed for", "Lists the months of a club that no bill has, the oldest first, with what each comes to."],
+      ["billUnbilledMonth", "Bill a month that was left out", "Bills one of these months, once. It makes an invoice for each payer and charges nobody. Only a person can."],
+      ["letUnbilledMonthGo", "Do not bill a month", "Decides that nobody is billed for one of these months, with a reason. It cannot be taken back. Only a person can."],
       ["checkBillingRun", "Check a billing run", "Checks a run against every membership of the month: each was billed, had a reason not to be, or is listed."],
       ["listComparisons", "List comparisons", "Lists the comparisons made with a run, newest first."],
       ["compareBillingRun", "Compare a run with a file", "Compares a run with the file of another system."],
@@ -265,6 +268,8 @@ export const REFERENCE = [
   { name: "Payments and debts", resources: [
     { slug: "payments", name: "Payments", object: "Payment", about: "Money that came in, and what was given back.", routes: [
       ["findPayments", "List payments", "Lists payments, newest first."],
+      ["pagePayments", "List payments by page", "Returns one page of the payments, newest first, with the filters you ask for."],
+      ["markPayments", "Get places in the list of payments", "Returns places spread over the list, for moving through it quickly."],
       ["readPayment", "Get a payment", "Returns one payment, with what it paid for and what was refunded."],
       ["takePayment", "Create a payment", "Takes a payment. A key records what was paid by cash, check or wire. Charging a payment method on file takes a person, and the answer says how that went. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`. The same amount within ten minutes is refused with the field `again` until you send `again` as true. When you name an invoice, an earlier payment for another invoice does not count."],
       ["refundPayment", "Refund a payment", "Refunds a payment or a part of it, the way it was paid."],

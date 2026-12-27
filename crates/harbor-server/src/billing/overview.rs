@@ -7,6 +7,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -98,13 +99,14 @@ pub struct ClubBilling {
 }
 
 /// What waits at each club, a row for each. `{clubs}` is the ids of those that are asked for, or null for all of them, and
-/// `{found}` how many payers an older run left out, by club, from [`older`].
+/// `{found}` who was not billed at each, from [`found`].
 /// Everything here comes from a short list, so that it takes no longer when a club has years behind it.
 fn waiting() -> String {
     let late = payments::late();
     format!(
         "SELECT c.id AS club_id, coalesce(o.n, 0) AS needs_person, coalesce(w.n, 0) AS write_offs, a.n + coalesce(r.n, 0) AS unanswered, l.n + coalesce(k.n, 0) AS look,
-           coalesce(f.n, 0) AS decide, coalesce(f.soon, 0) AS answer_soon, coalesce(g.n, 0) AS waits_long, coalesce(x.n, 0) + e.n AS unmatched, b.n AS late, h.n AS to_deposit, h.kept AS to_deposit_minor, coalesce(z.left_over, 0) + coalesce(({{found}}::jsonb ->> c.id::text)::bigint, 0) AS left_over
+           coalesce(f.n, 0) AS decide, coalesce(f.soon, 0) AS answer_soon, coalesce(g.n, 0) AS waits_long, coalesce(x.n, 0) + e.n AS unmatched, b.n AS late, h.n AS to_deposit, h.kept AS to_deposit_minor, coalesce(z.left_over, 0) + coalesce(({{found}}::jsonb -> c.id::text ->> 'older')::bigint, 0) AS left_over,
+           coalesce(({{found}}::jsonb -> c.id::text ->> 'months')::bigint, 0) AS not_billed
          FROM platform.club c CROSS JOIN LATERAL (SELECT platform.local(now(), c.zone_moments, c.zone_offsets)::date AS today) day
          LEFT JOIN (SELECT d.club_id, count(*) AS n FROM billing.debt_case d JOIN billing.owing a ON a.account_id = d.account_id WHERE d.state = 'open' AND a.needs_person GROUP BY d.club_id) o ON o.club_id = c.id
          LEFT JOIN (SELECT d.club_id, count(*) AS n FROM billing.write_off w JOIN billing.debt_case d ON d.id = w.case_id WHERE w.state = 'asked' GROUP BY d.club_id) w ON w.club_id = c.id
@@ -129,9 +131,10 @@ fn waiting() -> String {
     )
 }
 
-/// How many payers only an older run left out, for each club that has some.
-fn older(open: &HashMap<Uuid, StillOpen>) -> serde_json::Value {
-    open.iter().filter(|(_, o)| o.older > 0).map(|(club, o)| (club.to_string(), o.older.into())).collect::<serde_json::Map<_, _>>().into()
+/// How many payers only an older run left out, and how many months nobody was billed for, for each club that has some.
+fn found(open: &HashMap<Uuid, StillOpen>) -> serde_json::Value {
+    let of = |o: &StillOpen| json!({ "older": o.older, "months": o.runs.iter().map(|l| l.payers).sum::<i64>() });
+    open.iter().map(|(club, o)| (club.to_string(), of(o))).collect::<serde_json::Map<_, _>>().into()
 }
 
 /// What the club has not set up yet.
@@ -221,6 +224,7 @@ static CLUBS: LazyLock<List> = LazyLock::new(|| {
     let fields = vec![
         Field::new("name", Holds::Text).sort(&["lower(r.name)"]),
         Field::new("waits", Holds::Number).is(WAITS).empty(kept(format!("{WAITS} = 0"))).sort(sort(WAITS.into())),
+        Field::new("not_billed", Holds::Number).is("w.not_billed").empty("w.not_billed = 0").sort(&["w.not_billed"]),
         Field::new("to_match", Holds::Number).is("w.unmatched + w.late").empty("w.unmatched + w.late = 0").sort(&["(w.unmatched + w.late)"]),
         Field::new("to_deposit", Holds::Number).is("w.to_deposit").empty("w.to_deposit = 0").sort(&["w.to_deposit"]),
         Field::new("last_payout", Holds::Day)
@@ -250,7 +254,7 @@ async fn asked(app: &App, ask: &Ask, mine: Option<Vec<Uuid>>) -> Result<(Asked, 
     let mut db = app.pool.acquire().await?;
     let asked = CLUBS.read(&mut db, ask, mine).await?;
     let open = tries::still_open(&mut db, asked.clubs().map(Vec::as_slice)).await?;
-    Ok((asked.with(older(&open)), open))
+    Ok((asked.with(found(&open)), open))
 }
 
 /// The billing of many clubs, a page at a time. Those where something waits for somebody come first.
@@ -267,7 +271,7 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
          FROM platform.club r JOIN ({}) w ON w.club_id = r.id",
         waiting().replace("{clubs}", "$1").replace("{found}", "$2")
     );
-    let mut every: Vec<ClubBillingRow> = sqlx::query_as(fixed(sql)).bind(asked.clubs().cloned()).bind(older(&open)).fetch_all(&app.pool).await?;
+    let mut every: Vec<ClubBillingRow> = sqlx::query_as(fixed(sql)).bind(asked.clubs().cloned()).bind(found(&open)).fetch_all(&app.pool).await?;
     let all = place.total.is_some().then(|| ClubsTogether {
         clubs: every.len() as i64,
         to_match: every.iter().map(|c| c.unmatched + c.late).sum(),

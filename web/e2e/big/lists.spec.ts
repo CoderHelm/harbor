@@ -103,6 +103,29 @@ test("a server that cannot do things to many shows no button for it", async ({ p
   expect(asked).toEqual([]);
 });
 
+test("what is done right after typing stays when the search comes", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  /** Types and presses in the same moment, sooner than the search is asked for. */
+  const typeAndPress = (field: string, text: string, press: string) => page.evaluate(async ([field, text, press]) => {
+    const input = document.querySelector<HTMLInputElement>(field!)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise(requestAnimationFrame);
+    document.querySelector<HTMLElement>(press!)!.click();
+  }, [field, text, press]);
+  await page.goto("/settings/staff");
+  await expect(row(page, 1).locator(".lead a")).toBeVisible();
+  await typeAndPress(".tool-row input[type=search]", "mo", '[aria-rowindex="2"] .lead a');
+  await expect(page).toHaveURL(/search=mo/);
+  await expect(page).toHaveURL(/open=/);
+  await expect(panel(page)).toBeVisible();
+  await page.goto("/");
+  await expect(page.getByRole("grid", { name: "Clubs" }).locator(".row").first()).toBeVisible();
+  await typeAndPress("#clubs-search", "a", '.list-part [role=columnheader][data-col="owing"] button');
+  await expect(page).toHaveURL(/search=a/);
+  await expect(page).toHaveURL(/sort=-?owing/);
+});
+
 test("one of 6,000 staff is found by name, and who waits for a role is one view", async ({ page }) => {
   await world(page, { role: "administrator" });
   await page.goto("/settings/staff");
