@@ -278,7 +278,7 @@ function Payers({ run: r }: { run: Run }) {
   const chosen = query.about ? `Asked about: ${r.prices.find((p) => p.about_id === query.about)?.name ?? "a high price"}` : query.change ? (change[query.change]?.(q.data?.count ?? 0) ?? query.change) : query.odd ? odd[query.odd] : query.how ? how[query.how] : query.line ?? (query.state ? itemWord[query.state] : undefined);
   const started = r.state !== "ready" && r.kind === "bill";
   // A link from another page comes to this list, once what stands above it is there.
-  const here = useRef<HTMLDivElement>(null), { hash, key } = useLocation(), ready = Boolean(q.data) && !useIsFetching({ queryKey: ["billing", "check", r.id] });
+  const here = useRef<HTMLDivElement>(null), { hash, key } = useLocation(), above = useIsFetching({ queryKey: ["billing", "check", r.id] }), ready = Boolean(q.data) && !above;
   const came = useRef("");
   useEffect(() => { if (ready && hash === "#payers" && came.current !== key) { came.current = key; here.current?.scrollIntoView({ block: "start" }); } }, [ready, hash, key]);
   return (
