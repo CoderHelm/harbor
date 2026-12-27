@@ -132,6 +132,22 @@ test("the balances stand beside the day, only for whoever sees the billing", asy
   await expect(views).toHaveCount(0);
 });
 
+test("who may not see billing gets no balances, also not by the address", async ({ page }) => {
+  // Everything a page reads about money at a club comes from one of these.
+  const money: string[] = []; page.on("request", (r) => { const at = new URL(r.url()).pathname; if (/^\/v1\/(clubs\/page|billing\/|run-by)/.test(at)) money.push(at); });
+  await open(page, { role: "analyst", path: "/?view=balances" });
+  await expect(tile(page, "Joined")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Balances" })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Balances" })).toHaveCount(0);
+  await expect(page.getByRole("main").getByText(/overdue|people who owe|people owe|payment method|memberships a month|\$/i)).toHaveCount(0);
+  await page.goto("/?view=balances&club=club-0-6");
+  await expect(tile(page, "Joined")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Balances" })).toHaveCount(0);
+  expect(money).toEqual([]);
+  await open(page, { role: "front-desk", path: "/?view=balances" });
+  await expect(page).toHaveURL(/\/desk$/);
+});
+
 test("the front desk opens on the desk, and neither the overview nor a report is there", async ({ page }) => {
   await open(page, { role: "front-desk" });
   await expect(page).toHaveURL(/\/desk$/);
