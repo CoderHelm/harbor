@@ -20,8 +20,8 @@ use crate::error::{Error, Problem, Result, Sent};
 
 /// Publishes these drafts as one. The caller holds them, and has checked nothing yet.
 pub(super) async fn go(tx: &mut PgConnection, caller: &Caller, set: &[Stored], asked: Option<NaiveDate>, release: Option<Uuid>) -> Result<NaiveDate> {
-    let on = first_day(tx, set, asked).await?;
     let kinds = by_code(tx).await?;
+    let on = first_day(tx, &kinds, set, asked).await?;
     pass(&look(tx, caller, &kinds, set, on).await?)?;
     let actor = caller.actor();
     for d in set {

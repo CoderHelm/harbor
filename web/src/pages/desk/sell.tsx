@@ -3,11 +3,12 @@ import { useState } from "react";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { count, money } from "../../format";
 import { useMay, useSession } from "../../session";
-import { Button, Dialog, Failed, IconButton, LinkButton, Loading, TextButton } from "../../ui";
+import { Button, Failed, IconButton, LinkButton, Loading, TextButton } from "../../ui";
 import { type Here, useChange } from "./common";
 import { LastSales } from "./last-sales";
-import { useWay, WayFields } from "./pay";
+import { useWay } from "./pay";
 import { priceFor } from "./rates";
+import { TakeDialog } from "./take";
 import { seen, sendSale } from "./unanswered";
 
 type Item = Schemas["Shelf"];
@@ -31,7 +32,7 @@ export function Sell({ club, atDesk, card, lines, onChange, onClose, onDrawer, o
   const [text, setText] = useState(""), sets = useMay("access.manage");
   const [asking, setAsking] = useState(false);
   const [sold, setSold] = useState<{ sale: Schemas["Sale"]; change: number }>();
-  const payers = card?.payers ?? [], its = useWay(club.id, payers, false), all = useWay(club.id, payers), by = useSession().data?.id ?? "";
+  const payers = card?.payers ?? [], all = useWay(club.id, payers), by = useSession().data?.id ?? "";
   // A basket that was begun before anybody stood there gets their prices as soon as they do.
   const priceOf = (item: Item) => priceFor(item, card), taxed = (l: Line) => taxOf(l, priceOf(l.item));
   const net = lines.reduce((sum, l) => sum + priceOf(l.item) * l.quantity, 0), tax = lines.reduce((sum, l) => sum + taxed(l), 0), total = net + tax;
@@ -39,7 +40,6 @@ export function Sell({ club, atDesk, card, lines, onChange, onClose, onDrawer, o
     fresh: FRESH,
     done: (sale, { change }) => {
       if (sale) setSold({ sale, change });
-      its.setWay({ method: "", reference: "", payer: "", given: null });
       setAsking(false);
       onChange([]);
       onSold();
@@ -94,14 +94,7 @@ export function Sell({ club, atDesk, card, lines, onChange, onClose, onDrawer, o
       <LastSales clubs={[club]} quiet={lines.length > 0} onShow={onShow} onBack={(sent) => onChange(sent.body.lines.flatMap((l) => { const item = every.find((i) => i.id === l.item_id); return item ? [{ item, quantity: l.quantity }] : []; }))} />
       {sold && !lines.length && <p className="desk-sold" role="status"><strong>{sold.change > 0 ? `Change ${money(sold.change, club.currency)}` : `Sold for ${money(sold.sale.total_minor, club.currency)}`}</strong><small>Receipt {sold.sale.number}</small></p>}
       {asking && (
-        <Dialog title={`Take ${money(total, club.currency)}`} onClose={() => { setAsking(false); sell.clear(); }}>
-          <form noValidate onSubmit={(e) => e.preventDefault()}>
-            <WayFields its={its} club={club} due={total} wrong={sell.wrong} />
-            {sell.error && !sell.wrong("reference") && <Failed error={sell.error} />}
-            {noDrawer && <TextButton onClick={onDrawer}>Open the drawer</TextButton>}
-            <footer><Button onClick={() => { setAsking(false); sell.clear(); }}>Cancel</Button><Button kind="main" disabled={!its.method} busy={sell.busy} onClick={() => sell.go({ payments: its.payment(total) ?? [], change: its.method?.code === "cash" && its.way.given ? Math.max(0, its.way.given - total) : 0 })}>Take {money(total, club.currency)}</Button></footer>
-          </form>
-        </Dialog>
+        <TakeDialog club={club} total={total} payers={payers} sell={sell} noDrawer={noDrawer} onDrawer={onDrawer} onTake={(payments, change) => sell.go({ payments, change })} onClose={() => { setAsking(false); sell.clear(); }} />
       )}
     </aside>
   );
