@@ -217,6 +217,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "chargeAgain",
             "checkBillingRun",
             "listBillingRunItems",
+            "readBillingRunFirst",
             "compareBillingRun",
             "listComparisons",
             "listPayingCompanies",

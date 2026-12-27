@@ -699,6 +699,7 @@ fn billing_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::runs::list, billing::runs::create))
         .routes(routes!(billing::runs::read, billing::runs::act))
         .routes(routes!(billing::runs::items))
+        .routes(routes!(billing::runs::first))
         .routes(routes!(billing::check::read))
         .routes(routes!(billing::missed::list))
         .routes(routes!(billing::missed::bill))

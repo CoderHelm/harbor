@@ -185,7 +185,7 @@ A payer's invoice, its ledger lines and how far the membership is billed are sav
 
 The limit, the reasons for the difference and the comparison with last month all go by what is billed. A month in which credit pays a lot does not look like a fall.
 
-**A few first.** Start with a number of payers, or with chosen ones. They are billed and charged, and then the run pauses so that you can look at the result before anybody else is billed.
+**A few first.** Start with a number of payers, or with chosen ones. They are billed and charged, and then the run pauses so that you can look at the result before anybody else is billed. Payers who share a bill stay together, so a few more than the number asked for can be billed. Before it starts, `GET /v1/billing/runs/{id}/first` says how many they are, what their bills come to and what is charged.
 
 **The check at the end.** Harbor goes through every membership that runs in the month and puts each in one of three lists: billed, excused for a named reason (frozen, free, paid ahead, billed before by another system), or to look at (not billed, still charged by the other system, not paid, no answer from the provider, paid too much, or billed days that a person has to decide on). It counts the days from the memberships and not from what the run worked out. Members whose freeze has nothing that ends it are named as well, because nobody pays until somebody looks. So are the corrections the next run will make, credit that is left for somebody who has no more bills, changes to days that another system billed, and fees for late cancels and no shows that are on no bill or are to be given back. The run keeps how many are left to look at. `GET /v1/billing/runs/{id}/check`.
 

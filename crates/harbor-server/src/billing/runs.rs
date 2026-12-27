@@ -2208,6 +2208,63 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     Ok(Json(ItemPage { items, count, total_minor, charged_minor }))
 }
 
+/// The groups of the payers a run begins with: about `$2` of them, and those with the accounts `$3`. Whoever shares a bill stays together.
+fn few_of(items: &str) -> String {
+    format!(
+        "SELECT group_no FROM (SELECT group_no, bool_or(account_id = ANY($3)) AS chosen, sum(count(*) FILTER (WHERE total_minor > 0)) OVER (ORDER BY group_no) - count(*) FILTER (WHERE total_minor > 0) AS before,
+           bool_or(total_minor > 0) AS bills FROM {items} GROUP BY group_no) g WHERE chosen OR (bills AND before < $2)"
+    )
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct FewFind {
+    /// About how many payers to bill first, as in `first` of `changeBillingRun`. At least 1.
+    pub payers: Option<i64>,
+}
+
+/// The payers a run would begin with.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct FirstFew {
+    /// How many are billed. It is more than was asked for when some of them share a bill with others.
+    pub payers: i64,
+    /// What their bills come to, with tax.
+    pub total_minor: i64,
+    /// What cards and bank accounts are charged of it after credit. Empty as in the run.
+    pub charged_minor: Option<i64>,
+}
+
+/// How many payers are billed when a run begins with a few, and what they come to. It bills nobody.
+#[utoipa::path(get, path = "/v1/billing/runs/{id}/first", operation_id = "readBillingRunFirst", tag = "Billing", params(("id" = Uuid, Path), FewFind),
+    responses((status = 200, body = FirstFew), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn first(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<FewFind>) -> Result<Json<FirstFew>> {
+    caller.need_any(&["billing.read"])?;
+    let run: Option<(Uuid, String, String)> =
+        sqlx::query_as("SELECT club_id, kind, state FROM billing.run WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
+    let (club, kind, state) = run.ok_or_else(|| Error::not_found("billing run"))?;
+    caller.need_of("billing.read", club, "billing run")?;
+    let about = q.payers.filter(|n| *n > 0).ok_or_else(|| Error::invalid("payers", "At least one."))?;
+    if (kind.as_str(), state.as_str()) != ("bill", "ready") {
+        return Err(Error::conflict("Only a run that has not started can begin with a few."));
+    }
+    // The same payers as at the start: whoever waits is set aside before.
+    let few = few_of(&format!(
+        "(SELECT i.* FROM billing.run r {WAIT} JOIN billing.run_item i ON i.run_id = r.id WHERE r.id = $1 AND i.state = 'new' AND NOT {}) i",
+        *APART
+    ));
+    let found = sqlx::query_as(fixed(format!(
+        "SELECT count(*) FILTER (WHERE total_minor > 0) AS payers, coalesce(sum(total_minor), 0)::bigint AS total_minor,
+           (CASE WHEN count(credit_used_minor) > 0 THEN coalesce(sum(total_minor - credit_used_minor) FILTER (WHERE how IN ('card', 'bank')), 0) END)::bigint AS charged_minor
+         FROM billing.run_item WHERE run_id = $1 AND state = 'new' AND group_no IN ({few})"
+    )))
+    .bind(id)
+    .bind(about)
+    .bind(Vec::<Uuid>::new())
+    .fetch_one(&app.pool)
+    .await?;
+    Ok(Json(found))
+}
+
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct RunAction {
     /// `approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`. Only a person can approve, start or resume.
@@ -2298,11 +2355,10 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         return Err(Error::conflict("Everybody in this run waits for an answer about their amount. Answer first, and then start it."));
     }
     if few {
-        let marked = sqlx::query(
-            "UPDATE billing.run_item SET first = true WHERE run_id = $1 AND group_no IN (
-               SELECT group_no FROM (SELECT group_no, bool_or(account_id = ANY($3)) AS chosen, sum(count(*) FILTER (WHERE total_minor > 0)) OVER (ORDER BY group_no) - count(*) FILTER (WHERE total_minor > 0) AS before,
-                 bool_or(total_minor > 0) AS bills FROM billing.run_item WHERE run_id = $1 AND state = 'new' GROUP BY group_no) g WHERE chosen OR (bills AND before < $2))",
-        )
+        let marked = sqlx::query(fixed(format!(
+            "UPDATE billing.run_item SET first = true WHERE run_id = $1 AND group_no IN ({})",
+            few_of("billing.run_item WHERE run_id = $1 AND state = 'new'")
+        )))
         .bind(id)
         .bind(body.first.unwrap_or(0))
         .bind(&body.first_accounts)

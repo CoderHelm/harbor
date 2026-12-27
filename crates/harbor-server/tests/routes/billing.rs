@@ -26,6 +26,7 @@ pub fn routes() -> Vec<Route> {
         ("answerBillingRunPrice", person(Bills(Its)), json!({ "about_id": NOBODY, "price_minor": 1, "is_right": true })),
         ("checkBillingRun", May("billing.read", Its), none()),
         ("listBillingRunItems", May("billing.read", Its), none()),
+        ("readBillingRunFirst", May("billing.read", Its), none()),
         ("listUnbilledMonths", May("billing.read", Named), club()),
         ("billUnbilledMonth", person(Bills(Its)), json!({ "amount_minor": 1 })),
         ("letUnbilledMonthGo", person(Bills(Its)), json!({ "amount_minor": 1, "reason": "x" })),

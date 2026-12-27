@@ -246,6 +246,7 @@ export const REFERENCE = [
       ["confirmBillingRunItem", "Confirm a high amount", "Says that an amount far above the usual one is right, so that Harbor bills it. Only a person can say so."],
       ["answerBillingRunPrice", "Answer for a new price", "Says whether a price of a plan or an extra that is far above what it cost before is right. One answer holds for everybody who pays it. Only a person can give it."],
       ["listBillingRunItems", "List the payers in a run", "Lists the payers in a run."],
+      ["readBillingRunFirst", "See who a run begins with", "Returns how many payers are billed when a run begins with a few, and what they come to. It bills nobody."],
       ["listUnbilledMonths", "List months nobody was billed for", "Lists the months of a club that no bill has, the oldest first, with what each comes to."],
       ["billUnbilledMonth", "Bill a month that was left out", "Bills one of these months, once. It makes an invoice for each payer and charges nobody. Only a person can."],
       ["letUnbilledMonthGo", "Do not bill a month", "Decides that nobody is billed for one of these months, with a reason. It cannot be taken back. Only a person can."],

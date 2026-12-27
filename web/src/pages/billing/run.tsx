@@ -175,13 +175,24 @@ function Actions({ run: r, named, plan: p, known }: { run: Run; named: string; p
 
 function Few({ run: r, busy, error, onYes, onClose }: { run: Run; busy: boolean; error: unknown; onYes: (first: number) => void; onClose: () => void }) {
   const [first, setFirst] = useState("5");
-  const n = Number(first);
+  const n = Number(first), [asked, setAsked] = useState(n);
+  // While somebody types nothing is asked.
+  useEffect(() => { const t = setTimeout(() => setAsked(n), 180); return () => clearTimeout(t); }, [n]);
+  const q = useQuery({
+    queryKey: ["billing", "first", r.id, r.version, asked], enabled: asked > 0, placeholderData: keepPreviousData,
+    queryFn: () => ask(api.GET("/v1/billing/runs/{id}/first", { params: { path: { id: r.id }, query: { payers: asked } } })),
+  });
+  // What is on the button is what happens, so it waits for the number that was typed last.
+  const few = asked === n && !q.isPlaceholderData ? q.data : undefined, c = r.currency;
   return (
     <Dialog title="Bill a few first" onClose={onClose}>
-      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!busy && n > 0) onYes(n); }}>
-        <Field label="How many payers" name="first" inputMode="numeric" value={first} onChange={(e) => setFirst(e.target.value.replace(/\D/g, ""))} error={wrong(error, "first") ?? (first && !n ? "At least one." : undefined)} hint={`Of ${count(r.payers)}. Billing then pauses, so you can look at the result.`} />
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!busy && few?.payers) onYes(n); }}>
+        <Field label="How many payers" name="first" inputMode="numeric" value={first} onChange={(e) => setFirst(e.target.value.replace(/\D/g, "").slice(0, 7))} error={wrong(error, "first") ?? (first && !n ? "At least one." : undefined)} hint={`Of ${count(r.payers)}. Billing then pauses, so you can look at the result.`} />
+        {n > 0 && q.data && <Facts rows={[["Payers", few ? count(few.payers) : "…"], ["Billed", few ? money(few.total_minor, c) : "…"], ["Charged to cards and bank accounts", few ? typeof few.charged_minor === "number" && money(few.charged_minor, c) : "…"]]} />}
+        {few && few.payers > n && <p>{few.payers - n === 1 ? "One more is" : `${count(few.payers - n)} more are`} billed with them, because payers who share a bill stay together.</p>}
+        {q.error && <Failed error={q.error} again={() => q.refetch()} />}
         <Wrong error={error} fields={["first"]} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={busy}>Bill {n > 0 ? many(n, "payer") : "them"}</Button></footer>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={busy} disabled={!few?.payers}>{few?.payers ? `Bill ${many(few.payers, "payer")}` : "Bill them"}</Button></footer>
       </form>
     </Dialog>
   );

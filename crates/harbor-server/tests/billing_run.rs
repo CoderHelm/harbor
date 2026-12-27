@@ -10,6 +10,7 @@ use common::{app, with_key, with_person};
 use harbor::billing::{debts, payments, runs, stops};
 use serde_json::json;
 use sqlx::PgPool;
+use uuid::Uuid;
 
 /// Everyone the run could meet: fine, declined, lost on the way there, lost on the way back, short, nothing on file.
 const EVERYONE: &[&str] = &["good", "declined", "lost", "timeout", "wrong", ""];
@@ -595,6 +596,41 @@ async fn a_small_group_goes_first_and_the_rest_waits(pool: PgPool) {
     let done = w.get(&path).await;
     assert_eq!((w.provider_took().await, done["state"].as_str(), done["left_over"].as_i64()), (PRICE * 6, Some("done"), Some(0)));
     w.sound().await;
+}
+
+/// What is said before a run begins with a few is what it then bills, also for payers who share a bill, credit and whoever waits.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_small_group_is_as_large_as_was_said(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app.clone(), &["good"; 6]).await;
+    // The first four share their bills, two by two.
+    for (n, with) in [(0, 1), (2, 3)] {
+        sqlx::query("INSERT INTO billing.split (id, membership_id, account_id, share_ppm, starts_on) VALUES ($1, $2, $3, 500000, '2020-01-01')")
+            .bind(Uuid::now_v7())
+            .bind(membership(&w, n).await)
+            .bind(w.accounts[with])
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+    let run = w.looked(false).await;
+    let path = format!("/v1/billing/runs/{run}");
+    // The last one waits for an answer.
+    sqlx::query("UPDATE billing.run_item SET odd = '{large}' WHERE run_id = $1 AND account_id = $2")
+        .bind(run)
+        .bind(w.accounts[5])
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let all = w.get(&format!("{path}/first?payers=100")).await;
+    assert_eq!((&all["payers"], &all["total_minor"]), (&json!(5), &json!(PRICE * 5)), "without whoever waits: {all}");
+    let few = w.get(&format!("{path}/first?payers=1")).await;
+    let r = send(&w.desk, "POST", &path, json!({ "action": "start", "first": 1 }), r_version(&w, &path).await).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
+    assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, few["payers"].as_i64().unwrap());
+    assert_eq!((&json!(w.provider_took().await), &few["charged_minor"]), (&few["total_minor"], &few["total_minor"]), "{few}");
+    assert_eq!(w.desk.get(&format!("{path}/first?payers=1")).await.status, StatusCode::CONFLICT, "it has begun");
 }
 
 /// Somebody who joins in the middle of a month is told days, tax and a sum, and the bill has the same three.

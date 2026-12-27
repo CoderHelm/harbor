@@ -169,7 +169,7 @@ await rec("readMatching", { path: "/v1/billing/matching?club_id={club}" });
 await rec("readJournal", { path: `/v1/billing/journal?club_id={club}&from=${day(-30)}&to=${day(-1)}` }); await rec("downloadJournal", { path: `/v1/billing/journal.csv?club_id={club}&from=${day(-30)}&to=${day(-1)}` });
 await rec("sellGiftCard", { body: { account_id: "{account}", amount_minor: 5000, how: "cash", note: "A birthday" } });
 const runs = await rec("listBillingRuns", { path: "/v1/billing/runs?club_id={club}" }), old = (Array.isArray(runs) ? runs : runs.runs ?? [])[0]; id.run = old?.id;
-await rec("readBillingRun", { path: "/v1/billing/runs/{run}" }); await rec("listBillingRunItems", { path: "/v1/billing/runs/{run}/items?limit=2" }); await rec("checkBillingRun", { path: "/v1/billing/runs/{run}/check" });
+await rec("readBillingRun", { path: "/v1/billing/runs/{run}" }); await rec("listBillingRunItems", { path: "/v1/billing/runs/{run}/items?limit=2" }); await rec("readBillingRunFirst", { path: "/v1/billing/runs/{run}/first?payers=5" }); await rec("checkBillingRun", { path: "/v1/billing/runs/{run}/check" });
 await rec("previewBillingRun", { body: { club_id: "{club}", month: day(35).slice(0, 8) + "01", compare: true } });
 
 // Moving data, staff and the install.
