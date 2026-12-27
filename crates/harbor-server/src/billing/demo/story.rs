@@ -8,14 +8,14 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::past::{self, Day, Past};
-use super::{BY_NAME, a_run, company, decide, line, staff};
+use super::{BY_NAME, a_run, bills_itself, company, decide, line, omar, staff, starts_by_itself, switched_on};
 use crate::app::App;
 use crate::billing::invoices::{Line, New, hold, issue};
 use crate::billing::owed::month_of;
 use crate::billing::payments::{self, Began, ByHand, Want, begin_charge, by_hand, give_back};
 use crate::billing::provider::{About, Notice, Outcome, Payout, PayoutLine};
 use crate::billing::settings::{self, Club};
-use crate::billing::{debts, ledger, matching, runs};
+use crate::billing::{debts, harbor, ledger, matching, runs};
 use crate::db::fixed;
 use crate::error::Result;
 
@@ -76,6 +76,13 @@ pub async fn tell(app: &App) -> Result<()> {
     for (club, zone) in &zones {
         sqlx::query("UPDATE platform.club SET time_zone = $2 WHERE id = $1 AND time_zone <> $2").bind(club).bind(zone).execute(&app.pool).await?;
     }
+    // The hour of the next run is one of the club's own clock.
+    for club in &billed {
+        let next: Uuid = sqlx::query_scalar("SELECT id FROM billing.run WHERE club_id = $1 AND state = 'ready'").bind(club.id).fetch_one(&app.pool).await?;
+        starts_by_itself(app, club.id, next).await?;
+    }
+    // Each copy of the demo has this database, and files of its own.
+    sqlx::query("UPDATE billing.on_record SET kept = false").execute(&app.pool).await?;
     kept_lists(app).await?;
     past::sound(&app.pool).await
 }
@@ -177,26 +184,38 @@ impl Billed<'_> {
     async fn bill(&self, day: Day) -> Result<()> {
         let (app, club) = (self.app, self.id);
         let run = a_run(app, club, day.on).await?;
-        if day.is_first() {
-            sqlx::query(fixed(format!(
-                "UPDATE billing.run_item SET first = true WHERE id IN (SELECT i.id FROM billing.run_item i JOIN billing.account a ON a.id = i.account_id
-                   WHERE i.run_id = $1 AND i.state = 'new' ORDER BY {BY_NAME}, i.total_minor LIMIT 5)"
-            )))
-            .bind(run)
-            .execute(&app.pool)
-            .await?;
+        if !day.is_first() {
+            // From the second month on nobody starts it.
+            bills_itself(app, run).await?;
+            let mut started = harbor();
+            started["decided_by"] = omar();
+            sqlx::query("UPDATE billing.run SET state = 'running', started_by = $2, started_at = now(), version = version + 1 WHERE id = $1")
+                .bind(run)
+                .bind(started)
+                .execute(&app.pool)
+                .await?;
+            runs::bill(app, run, None).await?;
+            return Ok(());
         }
+        sqlx::query(fixed(format!(
+            "UPDATE billing.run_item SET first = true WHERE id IN (SELECT i.id FROM billing.run_item i JOIN billing.account a ON a.id = i.account_id
+                   WHERE i.run_id = $1 AND i.state = 'new' ORDER BY {BY_NAME}, i.total_minor LIMIT 5)"
+        )))
+        .bind(run)
+        .execute(&app.pool)
+        .await?;
         // The very first run bills a few people, and then the others.
-        for first in [true, false].into_iter().filter(|first| day.is_first() || !first) {
+        for first in [true, false] {
             sqlx::query("UPDATE billing.run SET state = 'running', first_only = $3, approved_by = $4, started_by = $2, started_at = coalesce(started_at, now()), version = version + 1 WHERE id = $1")
                 .bind(run)
                 .bind(staff())
                 .bind(first)
-                .bind(json!({ "kind": "staff", "name": "Omar Haddad" }))
+                .bind(omar())
                 .execute(&app.pool)
                 .await?;
             runs::bill(app, run, None).await?;
         }
+        switched_on(app, club, day.on + Months::new(1)).await?;
         Ok(())
     }
 
