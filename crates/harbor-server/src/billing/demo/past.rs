@@ -74,6 +74,7 @@ pub const MOVES: &[(&str, &str)] = &[
     ("billing.method_setup", "created_at updated_at"),
     ("billing.missed_days", "found_at settled_at"),
     ("billing.not_banked", "since taken_on"),
+    ("billing.open_invoice", "due_on issued_on"),
     ("billing.opening_balance", "as_of created_at updated_at"),
     ("billing.owing", "sure_until"),
     ("billing.pages_stopped", "until"),

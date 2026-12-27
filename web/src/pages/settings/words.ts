@@ -42,6 +42,8 @@ export function done(e: Entry): string | undefined {
     case "group_rule.lost_clubs": return `Moved clubs, so a group in ${name} has a role at fewer of them`;
     case "staff.gained_clubs": return `Moved clubs, so ${name} has a role at more of them`;
     case "staff.lost_clubs": return `Moved clubs, so ${name} has a role at fewer of them`;
+    case "club.added": return `Added the club ${after.name}`;
+    case "club.changed": return `Changed ${after.name}`;
     case "region.added": return `Added the region ${name}`;
     case "region.changed": return `Changed the region ${name}`;
     case "region.removed": return `Deleted the region ${name}`;
@@ -86,6 +88,10 @@ export function detail(e: Entry): string[] {
     const [was, now] = [(before.clubs ?? []) as string[], (after.clubs ?? []) as string[]];
     const [more, less] = [now.filter((c) => !was.includes(c)), was.filter((c) => !now.includes(c))];
     return [...(more.length ? [`Now in it: ${more.join(", ")}`] : []), ...(less.length ? [`No longer in it: ${less.join(", ")}`] : [])];
+  }
+  if (e.action === "club.changed") {
+    const says = (v: unknown) => (typeof v === "string" && v ? v.replaceAll("\n", ", ") : "none");
+    return [before.name !== after.name && `Name: ${says(before.name)}, now ${says(after.name)}`, before.address !== after.address && `Address: ${says(before.address)}, now ${says(after.address)}`].filter((l): l is string => Boolean(l));
   }
   if (e.action === "role.changed") {
     const [was, now] = [(before.permissions ?? []) as string[], (after.permissions ?? []) as string[]];

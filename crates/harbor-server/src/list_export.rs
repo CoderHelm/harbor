@@ -98,7 +98,7 @@ async fn understand(db: &mut PgConnection, caller: &Caller, body: &ListExportAsk
         sort: some(&body.sort),
         ..Ask::default()
     };
-    let asked = kind.list(caller, at.as_deref().or(both.as_deref())).read(&mut *db, &ask, both).await?;
+    let asked = kind.list(caller, at.as_deref().or(both.as_deref()), &ask).read(&mut *db, &ask, both).await?;
     let clubs = asked.clubs().map(Vec::as_slice);
     if let Some(wrong) = body.columns.iter().find(|c| !kind.columns.iter().any(|k| k.key == *c)) {
         let mut all: Vec<&str> = kind.columns.iter().map(|c| c.key).collect();
