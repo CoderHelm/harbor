@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router";
 import { read } from "../api";
-import { count } from "../format";
+import { count, rough } from "../format";
 import { useKept } from "../kept";
 import { type List, type Question, useList } from "../lists";
 import { useByRegion, useScope } from "../scope";
@@ -18,11 +18,11 @@ import { Page, ViewLine } from "./page";
 import { Panel } from "./panel";
 import { type Action, Menu, Pop } from "./pop";
 import { Slow, State } from "./states";
+import { useTyped } from "./typed";
 import { type Col, ColumnsButton, howMany, nobody, type Selected, Table, useLayout } from "./table";
 import { toast } from "./toast";
 
 /** What is only estimated is said in three digits. */
-const round = (n: number) => { const by = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 2); return Math.round(n / by) * by; };
 export type View = { id: string; name: string; where?: string[]; sort?: string; search?: string; /** How many wait, only where that is work. */ waits?: number; /** The columns in the order this view needs them, while nobody has put them in another. */ order?: string[]; /** Columns that say nothing here. */ without?: string[]; /** Found behind the button for more views. */ later?: boolean };
 type Saved = { id: string; name: string; shared: boolean; mine: boolean; query: string };
 /** What is to be done to the chosen rows. It opens a dialog with the count, the list and what will happen. */
@@ -33,10 +33,11 @@ type Its<T> = {
   /** The name of the list on the server. */ list: string;
   title: string; /** One and many, such as member and members. */ noun: [string, string];
   first: { name: string; width: number; cell: (row: T) => string; sort?: string; also?: (row: T) => string | null | undefined };
-  columns: Col<T>[]; fields: FilterField[]; views: View[]; sort: string; to: (row: T) => string;
+  columns: Col<T>[]; fields: FilterField[]; views: View[]; /** How many views stand in the line, where it is not four. */ tabs?: number; sort: string; to: (row: T) => string;
   /** What the search field looks in. */ hint: string; actions?: ReactNode;
   bulk?: Bulk<T>[]; more?: { name: string; do: () => void }[];
   /** What the panel shows of the open row. */ panel?: (row: T, close: () => void) => ReactNode;
+  /** The same for one that a link opens and that is not among the rows that were read. */ elsewhere?: (id: string, close: () => void) => ReactNode;
   /** What can be done to one row, behind a button at its end. The panel offers it as well, for whoever uses the keys or a phone. */ menu?: (row: T) => Action[];
   empty: { title: string; children?: ReactNode; action?: ReactNode };
   /** Conditions that always hold. */ always?: string[];
@@ -50,7 +51,7 @@ type Its<T> = {
  * A page that is a list: views, one row of tools, the table and the panel beside it.
  * All of what is asked stands in the address, so back works and a link shows somebody else the same.
  */
-export function ListPage<T extends { id: string }>({ list: name, title, noun, first, columns, fields, views, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, menu, empty, always, besides, ahead, jump, adds }: Its<T>) {
+export function ListPage<T extends { id: string }>({ list: name, title, noun, first, columns, fields, views, tabs, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, elsewhere, menu, empty, always, besides, ahead, jump, adds }: Its<T>) {
   const [params, setParams] = useSearchParams(), { pathname } = useLocation();
   const scope = useScope(), layout = useLayout(name, columns);
   useByRegion();
@@ -73,9 +74,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
     if (now.sort !== usual) p.set("sort", now.sort); else p.delete("sort");
     return p;
   }, { replace: true });
-  const [typed, setTyped] = useState(search);
-  useEffect(() => setTyped(search), [view.id, search]);
-  useEffect(() => { if (typed.trim() === search) return; const t = setTimeout(() => set({ search: typed.trim() }), 180); return () => clearTimeout(t); }, [typed]);
+  const [typed, setTyped] = useTyped(search, (text) => set({ search: text }), view.id);
 
   // Amounts are only compared in one currency, which the filter names.
   const inOne = fields.flatMap((f) => (f.kind === "money" && where.some((w) => w.startsWith(`${f.key}:`) && !w.startsWith(`${f.key}:empty:`)) ? [`currency:any:${f.currency}`] : [])).slice(0, 1);
@@ -115,12 +114,12 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   ];
   return (
     <Page title={title} fill actions={actions} views={all.length > 1 && (
-        <ViewLine views={[...(ahead ?? []).map((b) => ({ key: b.to, on: false, ...b })), ...all.map((v) => ({ key: v.id, name: v.name, to: v === views[0] ? pathname : `${pathname}?view=${v.id}`, on: v === view, waits: v.waits, later: v.later, note: v.note })), ...(besides ?? []).map((b) => ({ key: b.to, on: false, ...b }))]} />
+        <ViewLine most={tabs} views={[...(ahead ?? []).map((b) => ({ key: b.to, on: false, ...b })), ...all.map((v) => ({ key: v.id, name: v.name, to: v === views[0] ? pathname : `${pathname}?view=${v.id}`, on: v === view, waits: v.waits, later: v.later, note: v.note })), ...(besides ?? []).map((b) => ({ key: b.to, on: false, ...b }))]} />
       )}>
       <div className="tool-row" role={n ? "region" : "search"} aria-label={n ? "Chosen rows" : title}>
         {n > 0 ? (
           <>
-            <b role="status">{"all" in selected && list.total?.exact === false ? `About ${count(round(n))}` : count(n)} chosen</b>
+            <b role="status">{"all" in selected && list.total?.exact === false ? `About ${count(rough(n))}` : count(n)} chosen</b>
             {some && n < total && <button type="button" className="link" onClick={() => setSelected({ all: true, except: new Set() })}>Choose all {list.total?.exact === false ? "that match" : count(total)}</button>}
             <span className="bulk">{bulk?.map((a) => <Button key={a.name} onClick={() => a.run({ selected, count: n, question, rows: list.loaded().filter((r) => ("all" in selected ? !selected.except.has(r.id) : selected.ids.has(r.id))) })}>{a.name}</Button>)}</span>
             <button type="button" className="link" onClick={() => setSelected(nobody)}>Choose none</button>
@@ -129,7 +128,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
           <>
             <span className="search-in"><Icon name="search" size={16} /><input ref={field} type="search" aria-label={`Search ${noun[1]}`} placeholder={hint} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); box.current?.querySelector<HTMLElement>("[role=grid]")?.focus(); } }} /></span>
             {fields.length > 0 && <Conditions fields={fields} value={said} onChange={(w) => { const keys = w.map((x) => x.split(":")[0]); set({ where: [...where.filter((x) => meant.includes(x) && !keys.includes(x.split(":")[0])), ...w] }); }}>{canSave && <button type="button" className="link" onClick={() => setSaving(true)}>Save as a view</button>}</Conditions>}
-            <span className="how-many" role="status">{list.total ? `${list.total.exact ? count(total) : `About ${count(round(total))}`} ${total === 1 ? noun[0] : noun[1]}` : "\u00a0"}</span><Slow waits={!list.ready && !list.error} />
+            <span className="how-many" role="status">{list.total ? `${list.total.exact ? count(total) : `About ${count(rough(total))}`} ${total === 1 ? noun[0] : noun[1]}` : "\u00a0"}</span><Slow waits={!list.ready && !list.error} />
             {Boolean(list.error) && list.ready && <span role="alert"><span className="problem">Not renewed.</span> <button type="button" className="link" onClick={list.again}>Try again</button></span>}
             <span className="right-tools">
               {jump && <Jump list={list} sort={sort} columns={columns} first={first} box={box} />}
@@ -144,7 +143,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
           : list.ready && !total ? (asked ? <State title={`No ${noun[0]} fits`} action={<Button onClick={() => { setTyped(""); set({ where: [], search: "" }); }}>Clear search and filters</Button>}>{scope.kind === "all" ? undefined : `Only ${scope.name} is searched.`}</State> : <State {...empty} />)
           : <Table label={title} list={list} first={first} columns={shown} layout={layout.layout} onLayout={layout.set} sort={sort === usual ? usual.split(",")[0] : sort} onSort={(s) => setParams((p) => { if (s === usual) p.delete("sort"); else p.set("sort", s); return p; }, { replace: true })} selected={bulk ? selected : undefined} onSelected={bulk ? setSelected : undefined} acts={bulk?.flatMap((a) => (a.key ? [{ name: a.name, key: a.key, run: (r: T) => a.run({ selected: { ids: new Set([r.id]) }, count: 1, question, rows: [r] }) }] : []))} menu={menu} current={beside?.id} foot={(n) => `${n} ${total === 1 ? noun[0] : noun[1]}${adds?.(where, total) ?? ""}`} onOpen={panel ? show : undefined} to={to} />}
       </div>
-      {beside && panel && <Guard turn={beside.id} broken={(again) => <Panel title={PART_NOT_SHOWN} onClose={() => show()}><PartBroken again={again} /></Panel>}><Beside draw={() => panel(beside, () => show())} /></Guard>}
+      {openId && panel && (beside ?? elsewhere) && <Guard turn={openId} broken={(again) => <Panel title={PART_NOT_SHOWN} onClose={() => show()}><PartBroken again={again} /></Panel>}><Beside draw={() => (beside ? panel(beside, () => show()) : elsewhere?.(openId, () => show()))} /></Guard>}
       {saving && <SaveView list={name} query={query(search, where, sort)} onClose={() => setSaving(false)} onSaved={(id) => setParams(new URLSearchParams({ view: id }))} />}
     </Page>
   );

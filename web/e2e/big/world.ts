@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { also } from "./also";
+import { reports } from "./reports";
 
 /** An invented organization at full size: 250 clubs in 12 regions, a million members, 6,000 staff. Everything is worked out from its number, so it is the same each time and nothing is stored. */
 export const PEOPLE = 1_000_000;
@@ -57,11 +58,12 @@ export function person(i: number) {
 }
 export type Person = ReturnType<typeof person>;
 
-const everything = "people.read,people.write,memberships.read,memberships.write,memberships.sell,accounts.read,billing.read,billing.write,billing.refund,schedule.read,schedule.write,bookings.write,desk.use,access.manage,documents.read,documents.write,messages.send,content.read,content.write,staff.manage,export.read,audit.read".split(",");
+const everything = "people.read,people.write,memberships.read,memberships.write,memberships.sell,accounts.read,billing.read,billing.write,billing.refund,schedule.read,schedule.write,bookings.write,desk.use,access.manage,documents.read,documents.write,messages.send,content.read,content.write,staff.manage,export.read,reports.read,audit.read".split(",");
 export const roles = {
   "regional-manager": { name: "Nora Whitfield", permissions: everything, at: regionRows.slice(0, 3).flatMap((r) => r.clubs) as string[] | null },
   "front-desk": { name: "Jo Ek", permissions: "people.read,people.write,memberships.read,memberships.sell,accounts.read,schedule.read,bookings.write,desk.use,documents.read,documents.write".split(","), at: ["club-0-3"] as string[] | null },
   finance: { name: "Ada Rowe", permissions: "people.read,memberships.read,accounts.read,billing.read,billing.write,billing.refund,content.read,export.read".split(","), at: null as string[] | null },
+  analyst: { name: "Iris Cole", permissions: "people.read,memberships.read,schedule.read,reports.read".split(","), at: null as string[] | null },
   administrator: { name: "Grace Lin", permissions: [...everything, "health.read", "content.publish", "imports.run", "settings.manage", "webhooks.manage"], at: null as string[] | null },
 };
 export type Role = keyof typeof roles;
@@ -200,14 +202,14 @@ const companies = byName(Array.from({ length: 3000 }, (_, n): Row & { name: stri
 
 /** What is planned for memberships: one kind, one member and one day each. */
 const planned: [string, string, string, string][] = [
-  ["cancel", "Cancel", "Asked for on 2026-12-11.", "Moving away"], ["freeze", "Freeze", "Medical freeze until 2027-03-31, no fee.", "Knee operation"], ["change_plan", "Change plan", "To Peak at 129.00 USD a month, list price.", "Asked for more classes"], ["price", "Price", "118.00 USD. Yearly review.", "Yearly review"],
-  ["unfreeze", "End of freeze", "Active again.", "Back from a trip"], ["transfer_club", "Move club", "From Tidewater Foundry to Tidewater Lakeside at 109.00 USD.", "New job in town"], ["add_person", "Add a person", "Iris Moran is covered.", "New in the household"], ["buy_out", "Buy out", "Leaves early for 240.00 USD.", "Moving abroad"],
-  ["free_days", "Free days", "Nothing to pay until 2027-01-31.", "Pool was closed"], ["end_addon", "End an extra", "Towel service ends.", "Not used"],
+  ["cancel", "Leaving", "Asked for on 2026-12-11.", "Moving away"], ["freeze", "Freeze", "Medical freeze until 2027-03-31, no fee.", "Knee operation"], ["change_plan", "Plan change", "To Peak at 129.00 USD a month, list price.", "Asked for more classes"], ["price", "Price change", "118.00 USD until 2027-12-31. Loyalty.", "Wanted to leave"],
+  ["unfreeze", "End of freeze", "Active again.", "Back from a trip"], ["transfer_club", "Club move", "From {club} to {other} at 109.00 USD.", "New job in town"], ["add_person", "Person joins", "Iris Moran is covered.", "New in the household"], ["buy_out", "Leaving early", "Leaves early for 240.00 USD.", "Moving abroad"],
+  ["free_days", "Free days", "Nothing to pay until 2027-01-31.", "Pool was closed"], ["end_addon", "Extra ends", "Towel service ends.", "Not used"],
 ];
 const desks = ["Jo Ek", "Petra Moss", "Sami Falk", "Noel Hassan"];
 const changes = Array.from({ length: 41_260 }, (_, n): Row => {
-  const p = person(h(n, 131) % PEOPLE), [kind, title, text, reason] = of(planned, h(n, 132)), never = n % 97 === 5;
-  return { id: `change-${n}`, membership_id: `m-${n}`, version: 4, kind, title, text, reason, on: day(-Math.floor(n / 230)), by: n % 5 ? of(desks, h(n, 133)) : "Harbor", at: `${day(1 + (h(n, 134) % 60))}T15:00:00Z`, state: never ? "passed_over" : "scheduled", why_not: never ? "The membership ends before that day." : null, undone_by: null, can_undo: kind !== "price", waived: false, plan: p.plan, person_id: p.id, person: p.name, name: p.name, club: p.club, club_id: p.club_id };
+  const p = person(h(n, 131) % PEOPLE), [kind, title, text, reason] = of(planned, h(n, 132)), never = n % 97 === 5, other = String(clubs.find((c, i) => i >= h(n, 135) % 60 && c.name.replace("Tidewater ", "") !== p.club)!.name).replace("Tidewater ", "");
+  return { id: `change-${n}`, membership_id: `m-${n}`, version: 4, kind, title, text: text.replace("{club}", String(p.club)).replace("{other}", other), reason, on: day(-5 - Math.floor(Math.sqrt(n) * 0.9)), by: n % 5 ? of(desks, h(n, 133)) : "Harbor", at: `${day(1 + (h(n, 134) % 60))}T15:00:00Z`, state: never ? "passed_over" : "scheduled", why_not: never ? "The membership ends before that day." : null, undone_by: null, can_undo: kind !== "price", waived: false, plan: p.plan, person_id: p.id, person: p.name, name: p.name, club: p.club, club_id: p.club_id };
 });
 
 /** New prices for everyone on a plan, the newest first. */
@@ -223,7 +225,7 @@ const billing = clubs.map((c, n): Row => {
   const payers = 700 + (h(n, 111) % 4200), state = n % 41 === 6 ? "running" : n % 53 === 9 ? "failed" : n % 29 === 4 ? "ready" : "done";
   return {
     id: c.id, club_id: c.id, name: c.name, currency: c.currency, waits: needs_person + decide + unmatched + late + held, needs_person, write_offs: 0, unanswered: 0, look: 0, decide, answer_soon: 0, waits_long: 0, unmatched, late, to_match: unmatched + late, to_deposit: n % 3 ? 0 : 1 + (n % 5),
-    to_deposit_minor: n % 3 ? 0 : 4200 + (h(n, 112) % 90_000), last_payout_on: day(h(n, 113) % 6), last_payout: day(h(n, 113) % 6), missing: n % 83 === 11 ? ["provider", "address"] : n % 47 === 8 ? ["address"] : [], left_out: held ? [{ run_id: `run-${n}`, month: "2026-12-01", payers: held }] : [],
+    to_deposit_minor: n % 3 ? 0 : 4200 + (h(n, 112) % 90_000), last_payout_on: day(h(n, 113) % 6), last_payout: day(h(n, 113) % 6), missing: n % 83 === 11 ? ["provider", "address"] : n % 47 === 8 ? ["address"] : [], not_billed: held, left_out: held ? [{ run_id: `run-${n}`, month: "2026-12-01", payers: held }] : [],
     run: { id: `run-${n}`, club_id: c.id, club: c.name, kind: "bill", period_start: "2026-12-01", period_end: "2026-12-31", state, failure: null, currency: c.currency, total_minor: payers * (7400 + (h(n, 114) % 2600)), payers, left_over: held, finished_at: null },
   };
 });
@@ -235,10 +237,29 @@ function invoice(i: number): Row {
   const issued_on = newer ? (owes && due ? day(Number(p.late_days)) : day(h(i, 92) % 9)) : day(31 + (h(i, 92) % 30));
   return {
     id: `inv-${i}`, number: `TW-${String(84_200 - (i % 60_000)).padStart(5, "0")}`, club_id: p.club_id, club: p.club, account_id: `acc-${i}`, person_id: p.id, company_id: null, payer: p.name, issued_on, due_on: owes && !due ? day(-9) : issued_on,
-    total_minor: total, open_minor: owes ? total : 0, currency: p.currency, late_days: owes && due ? Number(p.late_days) : 0, status: credit ? "credit_note" : owes ? (due ? "overdue" : "open") : i % 307 === 5 ? "credited" : "paid",
+    total_minor: total, open_minor: owes ? total : 0, currency: p.currency, paid_minor: credit || owes || i % 307 === 5 || i % 97 === 8 ? 0 : i % 97 === 9 ? 2900 : total, late_days: owes && due ? Number(p.late_days) : 0,
+    status: credit ? "credit_note" : owes ? (due ? "overdue" : "open") : i % 307 === 5 ? "credited" : [8, 9].includes(i % 97) ? "written_off" : "paid",
   };
 }
 
+/** Payments, the newest first. Most went through. Only a reader loses a card, and only a card or a bank takes money back. */
+const PAYMENTS = 120_000;
+const lostIt = "The card reader does not know this payment. It may never have begun, or the reader was reset or exchanged since.";
+function payment(i: number): Row {
+  const p = person((i * 60_013) % PEOPLE), now = Date.parse(`${NOW}T22:40:00Z`), minor = 3900 + (h(i, 102) % 160) * 100, n = h(i, 103) % 10;
+  const how = n < 7 ? "card" : n < 9 ? "bank" : of(["cash", "check", "wire"], h(i, 105)), card = how === "card", bank = how === "bank", electronic = card || bank;
+  const state = !electronic ? "paid" : i < 40 && i % 13 === 5 ? "sent" : bank && i < 4000 && i % 9 === 4 ? "pending" : card && i % 400 === 9 ? "unknown" : h(i, 101) % 1000 < 48 ? "declined" : "paid", paid = state === "paid";
+  const back = paid && i % 83 === 7 ? minor : paid && i % 131 === 9 ? 1500 : 0, returned = paid && !back && electronic && i % 640 === 21, asks = paid && !back && !returned && card && i % 900 === 31, twice = paid && !back && !returned && !asks && card && i % 640 === 53;
+  const standing = back ? (back === minor ? "refunded" : "partly_refunded") : returned ? "taken_back" : asks ? "disputed" : state, why = card ? of([["Not enough money", "The bank said there is not enough money."], ["Card expired", "The card has expired."], ["The bank said no", "The bank did not accept it."]], h(i, 110)) : ["Not enough money", "There is not enough money in the account."];
+  const look = state === "unknown" ? lostIt : returned ? "This payment was taken back." : twice ? "Paid twice: this is still on the account. Give it back, or keep it as credit." : null, at = now - i * 97_000 - (h(i, 109) % 60) * 1000;
+  return {
+    id: `pay-${i}`, club_id: p.club_id, account_id: `acc-${i}`, person_id: p.id, payer: p.name, how, label: card ? `${of(["Visa", "Mastercard", "Amex"], h(i, 104))} ${1000 + (h(i, 106) % 9000)}` : bank ? `Bank account ${1000 + (h(i, 106) % 9000)}` : null,
+    amount_minor: minor, taken_minor: paid ? minor : null, refunded_minor: back, currency: p.currency, state, standing, cause: state === "unknown" || !electronic ? "staff" : "run", decline_text: state === "declined" ? why[1] : null,
+    in_short: state === "declined" ? why[0] : state === "unknown" ? "Card reader lost it" : returned ? of(card ? ["Payer did not recognize it", "Reported as fraud", "Payer had cancelled"] : ["Account closed", "Not enough money", "By the bank"], h(i, 111)) : asks ? "The bank asks for it back" : twice ? "Paid twice" : null, look, twice_minor: twice ? minor : null, to_do: null,
+    reference: how === "check" ? String(1200 + (h(i, 107) % 8000)) : null, provider: electronic ? "stripe" : null, provider_ref: electronic && state !== "unknown" ? `pi_${(h(i, 108) * 7919 + i).toString(36).toUpperCase()}` : null, created_at: new Date(at).toISOString(), version: 1,
+    status: [({ paid: "paid", refunded: "refunded", partly_refunded: "refunded", taken_back: "taken_back", disputed: "taken_back", declined: "declined" } as Record<string, string>)[standing] ?? "open", ...(look ? ["look"] : [])], on: new Date(at).toISOString().slice(0, 10),
+  };
+}
 /** Three days at every door and desk, newest first. */
 const ENTRIES = 180_000, SALES = 90_000;
 const clock = (i: number, every: number) => new Date(Date.parse(`${NOW}T22:50:00Z`) - i * every * 1000).toISOString();
@@ -268,6 +289,7 @@ const lists: Record<string, { n: number; row: (i: number) => Row; sorted?: strin
   people: { n: PEOPLE, row: person, sorted: "name", words: (r) => `${r.name} ${r.number} ${r.phone} ${r.email} ${r.club}` },
   unpaid: { n: PEOPLE, row: person, sorted: "name", words: (r) => `${r.name} ${r.number} ${r.club}`, sums: ["owes_minor"] },
   invoices: { n: INVOICES, row: invoice, words: (r) => `${r.payer} ${r.number}`, sums: ["open_minor", "total_minor"] },
+  payments: { n: PAYMENTS, row: payment, words: (r) => `${r.payer} ${r.label} ${r.reference} ${r.provider_ref} ${(Number(r.amount_minor) / 100).toFixed(2)} ${r.on}` },
   companies: { n: companies.length, row: (i) => companies[i]!, words: (r) => `${r.name} ${r.contact_name} ${r.contact_email}` },
   "membership-changes": { n: changes.length, row: (i) => changes[i]!, words: (r) => `${r.name} ${r.person_id}` },
   "price-increases": { n: increases.length, row: (i) => increases[i]!, words: (r) => `${r.name} ${r.club} ${r.reason}` },
@@ -322,6 +344,7 @@ function fits(name: string, q: URLSearchParams, may: Set<string> | null): Int32A
     const amount = { monthly: "monthly_minor", overdue: "overdue_minor", owes: "owes_minor", open: "open_minor", price: "amount_minor", billed: "billed_minor", lowest: "lowest_minor", highest: "highest_minor", amount: "amount_minor" }[f];
     // The rows of one currency stand together.
     if (amount && amount in list.row(0)) { const value = (i: number) => { const r = list.row(i); if (r.billed_by && r[amount] == null) return (down ? -1 : 1) * 1e15; return (r[amount] || f === "overdue" ? (usual.length - usual.indexOf(String(r.currency))) * 1e12 : 0) + Number(r[amount] ?? 0); }; out.sort((a, b) => (value(a) - value(b)) * (down ? -1 : 1)); continue; }
+    if (name === "payments") { if (!down) out.reverse(); continue; }
     if (f === list.sorted) { out.sort((a, b) => (down ? b - a : a - b)); continue; }
     const keys = new Map(out.map((i) => [i, list.row(i)[field] as string | number | null]));
     out.sort((a, b) => { const x = keys.get(a) ?? "", y = keys.get(b) ?? ""; return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * (down ? -1 : 1); });
@@ -348,8 +371,11 @@ function page(name: string, part: string, q: URLSearchParams, may: Set<string> |
   const begins = starts ? all.findIndex((i) => valueOf(list.row(i)).localeCompare(starts, undefined, { sensitivity: "base", numeric: true }) * down >= 0) : 0;
   const after = q.get("after"), before = q.get("before"), end = before ? Number(before.slice(1)) : undefined, top = !after && !before;
   const from = end !== undefined ? Math.max(0, end - limit) : after ? Number(after.slice(1)) : Math.max(0, begins), to = Math.min(all.length, end ?? from + limit);
-  const sums = top && list.sums && all.length ? Object.fromEntries(list.sums.filter((s) => name !== "invoices" || (s === "total_minor") === q.getAll("where").includes("status:any:paid")).map((s) => { const by_ = new Map<string, number>(); for (const i of all) { const r = list.row(i), c = String(r.currency); by_.set(c, (by_.get(c) ?? 0) + Number(r[s])); } return [s, [...by_].sort((a, b) => usual.indexOf(a[0]) - usual.indexOf(b[0])).map(([currency, amount_minor]) => ({ currency, amount_minor }))]; })) : null;
-  return ok({ rows: Array.from(all.slice(from, to), list.row), next: to < all.length ? `c${to}` : null, prev: from > 0 ? `c${from}` : null, total: top ? { count: all.length, exact } : null, sums });
+  const sums = top && list.sums && all.length ? Object.fromEntries(list.sums.filter((s) => name !== "invoices" || (s === "total_minor") === q.getAll("where").includes("status:any:paid")).filter(() => name !== "invoices" || !q.getAll("where").includes("status:any:written_off")).map((s) => { const by_ = new Map<string, number>(); for (const i of all) { const r = list.row(i), c = String(r.currency); by_.set(c, (by_.get(c) ?? 0) + Number(r[s])); } return [s, [...by_].sort((a, b) => usual.indexOf(a[0]) - usual.indexOf(b[0])).map(([currency, amount_minor]) => ({ currency, amount_minor }))]; })) : null;
+  // Over many clubs the money is added up after the rows are there.
+  const later = name === "invoices" && all.length > 100_000 && !!sums?.total_minor;
+  if (q.get("only") === "sums") return ok({ rows: [], next: null, prev: null, total: { count: all.length, exact: true }, sums, sums_later: false });
+  return ok({ rows: Array.from(all.slice(from, to), list.row), next: to < all.length ? `c${to}` : null, prev: from > 0 ? `c${from}` : null, total: top ? { count: all.length, exact } : null, sums: later ? undefined : sums, sums_later: Boolean(later) || (!!sums && !exact) });
 }
 
 /** What somebody who owes is collected for, as the pages of billing ask for it. */
@@ -465,6 +491,7 @@ export function answer(method: string, address: string, body: string | null, rol
   const seen = clubs.filter((c) => !may || may.has(c.id)), sent = () => JSON.parse(body ?? "{}") as Record<string, unknown>, desk = role === "front-desk";
   if (path === "session") return ok({ id: `staff-${role}`, kind: "staff", name: who.name, email: `${who.name.split(" ")[0]!.toLowerCase()}@example.com`, expires_at: null, idle_minutes: null, proved_until: null, team: null, way: null, has: ["bulk", "views"], setup: { left: 0, finished: true }, permissions: Object.fromEntries(who.permissions.map((p) => [p, who.at])) });
   if (path === "clubs") return ok(seen.map(({ region: _, ...c }) => c));
+  if (method === "GET" && path.startsWith("clubs/") && seen.some((c) => c.id === path.slice(6))) { const { region: _, ...c } = seen.find((x) => x.id === path.slice(6))!; return ok({ ...c, state: "open", country: regions[Number(c.id.split("-")[1])]![1], address: "1 Quay Street\nHarbour Point", version: 3 }); }
   if (path === "regions") return ok(regionRows.map((r) => ({ ...r, clubs: r.clubs.filter((c) => !may || may.has(c)) })).filter((r) => r.clubs.length));
   if (path === "overview") {
     const known = [...standing().values()], at = regionRows.find((r) => `region:${r.id}` === q.get("scope"))?.clubs, here = (c: { id: string }) => seen.some((s) => s.id === c.id) && (!at || at.includes(c.id)), its = known.filter((c) => here(c) && (!q.get("club_id") || c.id === q.get("club_id"))), sum = (f: string) => its.reduce((n, c) => n + Number(c[f]), 0), all = known.filter(here), bills = who.permissions.includes("billing.read");
@@ -474,6 +501,7 @@ export function answer(method: string, address: string, body: string | null, rol
       attention: attention.map(([code, filter], n) => ({ code, filter, count: its.reduce((sum_, c) => sum_ + c.waits[n]!, 0) })).filter((a, n) => a.count > 0 && (bills || n > 1)),
     });
   }
+  if (path === "reports" || path.startsWith("reports/")) return ok(reports(path, q, seen, NOW));
   if (path === "audit-log") return ok({ entries: [], next: null });
   if (path === "views") return ok(method === "POST" ? { id: "v-new", mine: true, ...sent() } : []);
   if (path === "jobs") return ok(desk ? [] : [{ id: "j1", name: "Reminder to 1,204 members", state: "running", done: 412, total: 1204, failed: 0 }, { id: "j2", name: "Members, Northeast", state: "done", done: 118_204, total: 118_204, failed: 0, file: "/v1/jobs/j2/file" }]);
@@ -485,9 +513,13 @@ export function answer(method: string, address: string, body: string | null, rol
   if (sold) return ok(atClubs(sold).filter((c) => !may || may.has(c.club_id)));
   const [, name = "", part] = path.match(/^([a-z/-]+)\/(page|marks)$/) ?? [];
   if (part && lists[name]) return page(name, part, q, may);
+  const [, paid_] = path.match(/^payments\/pay-(\d+)$/) ?? [];
+  if (paid_) { const p = payment(Number(paid_)); return !may || may.has(p.club_id as string) ? ok({ ...p, status: undefined, on: undefined, paid: ["paid", "partly_refunded"].includes(String(p.standing)) ? [{ invoice_id: "inv-1", number: "TW-84199", amount_minor: p.taken_minor }] : [], refunds: [], disputes: [], to_credit_minor: 0, in_bank_on: null }) : { status: 404, body: { error: { code: "not_found", message: "There is no such payment." } } }; }
+  if (path === "billing/failures") return ok([]);
   if (path === "billing/debts") return debts(q, may);
   if (path === "billing/accounts") return ok([account(Number(q.get("person_id")!.slice(1)))]);
   if (path.startsWith("billing/accounts/acc-")) return ok(account(Number(path.slice(21))));
+  if (path === "billing/nobody-charges") return ok([]);
   if (path === "run-by") return ok(q.get("person_id") ? [] : seen.filter((c, n) => (n % 9 === 4 || n < 2) && (!q.get("club_id") || q.get("club_id") === c.id)).map((c, n) => ({ club_id: c.id, area: "payments", name: "Payments", runner: n % 5 < 2 ? "there" : "here", activity_id: null, since: `${day(6 + n * 4)}T09:00:00Z`, data_from: null, late: false, waits_to_charge: n % 5 === 2, move_id: null })));
   const [, who_, what_] = path.match(/^people\/p(\d+)(?:\/(\w+))?$/) ?? [];
   if (who_ && method === "GET") {

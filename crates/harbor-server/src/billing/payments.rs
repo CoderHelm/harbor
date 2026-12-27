@@ -13,7 +13,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
-use harbor_core::paying::{Next, cause};
+use harbor_core::paying::{Cause, Next, cause};
 use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1500,15 +1500,20 @@ pub(super) fn twice() -> String {
     )
 }
 
+/// What such a note is about, for a sentence and in a few words.
+fn why_over(look: &str) -> (&'static str, &'static str) {
+    if look.contains(CAME_BACK) {
+        ("Not given back", "A refund came back")
+    } else if LEFT_OVER.iter().any(|mark| *mark != TOOK_MORE && look.contains(mark)) || look.contains(CAME_TWICE) {
+        ("Paid twice", "Paid twice")
+    } else {
+        ("More was taken than was asked for", "Too much was taken")
+    }
+}
+
 /// Says how much of it is left.
 fn still_there(look: &str, minor: i64, currency: &str) -> String {
-    let what = if look.contains(CAME_BACK) {
-        "Not given back"
-    } else if LEFT_OVER.iter().any(|mark| *mark != TOOK_MORE && look.contains(mark)) || look.contains(CAME_TWICE) {
-        "Paid twice"
-    } else {
-        "More was taken than was asked for"
-    };
+    let (what, _) = why_over(look);
     format!("{what}: {} {currency} is still on this account. Give it back, or keep it as credit.", harbor_core::money::format(minor, currency))
 }
 
@@ -2953,12 +2958,18 @@ pub struct PaymentRow {
     pub currency: String,
     /// `sent`, `unknown`, `pending`, `paid`, `declined` or `missed`.
     pub state: String,
+    /// What is true of it now. For one that was paid `paid`, `partly_refunded`, `refunded`, `disputed`, `taken_back`, or `not_collected`
+    /// while the provider may still collect it. For any other the same as `state`.
+    pub standing: String,
     /// `run`, `retry`, `staff`, `installment`, `deposit`, `desk`, or `history` for one an old system took.
     pub cause: String,
     pub decline_text: Option<String>,
     pub reference: Option<String>,
     /// What happened that a person should look at. Without `billing.write` at its club, whether they may pay another way now.
     pub look: Option<String>,
+    /// The same in a few words, or why it was declined or came back.
+    #[sqlx(skip)]
+    pub in_short: Option<String>,
     /// What came twice, was never asked for or came back from a refund, and is still account credit, neither given back nor used. Until somebody gives it back or keeps it as credit with a reason, the payment stays among those to look at. Only with `billing.write` at its club.
     pub twice_minor: Option<i64>,
     /// What a person has to do about a payment nobody knows the end of. Only with `billing.write` at its club.
@@ -2992,10 +3003,41 @@ pub struct PaymentRow {
     /// Somebody let go of it, and nobody knows how it ended.
     #[serde(skip)]
     pub let_go: bool,
+    /// The provider turned the club down, or everybody alike, and never looked at it.
+    #[serde(skip)]
+    pub untried: bool,
     #[serde(skip)]
     pub disputed: bool,
     #[serde(skip)]
     pub taken_back: bool,
+    /// What the bank or the provider gave as the reason when the money went back.
+    #[serde(skip)]
+    pub back_code: Option<String>,
+}
+
+/// Why the money went back, in a few words. The codes are Stripe's words, Visa's numbers and the ones of returned bank payments.
+pub(super) fn why_back(how: &str, code: &str) -> Option<&'static str> {
+    Some(match code {
+        "cancelled" => "Cancelled at the provider",
+        "unrecognized" => "Payer did not recognize it",
+        "fraudulent" | "10.1" | "10.2" | "10.3" | "10.4" | "10.5" => "Reported as fraud",
+        "duplicate" | "12.6.1" => "Payer says charged twice",
+        "product_not_received" | "13.1" => "Payer got nothing for it",
+        "product_unacceptable" | "13.3" => "Payer was not satisfied",
+        "subscription_canceled" | "13.2" | "13.7" => "Payer had cancelled",
+        "credit_not_processed" | "13.6" => "A refund did not arrive",
+        "customer_initiated" => "Payer asked for it back",
+        "incorrect_account_details" => "Wrong account number",
+        "account_closed" | "R02" => "Account closed",
+        _ if how != "bank" => return None,
+        _ => match cause(how, code) {
+            Cause::NoMoney => "Not enough money",
+            Cause::Closed => "Account cannot be used",
+            Cause::WrongDetails => "Wrong account number",
+            Cause::NoPermission => "Payer did not agree",
+            _ => return None,
+        },
+    })
 }
 
 impl PaymentRow {
@@ -3037,8 +3079,56 @@ impl PaymentRow {
         ))
     }
 
+    /// What it says on the day it is read, whole and in a few words.
+    pub(super) fn told_at(self, now: DateTime<Utc>) -> Self {
+        let mut told = self.told(now);
+        told.in_short = told.few_words().map(Into::into);
+        told
+    }
+
+    fn few_words(&self) -> Option<&'static str> {
+        let back = self.back_code.iter().flat_map(|codes| codes.split_whitespace()).find_map(|code| why_back(&self.how, code));
+        let says = |what: &str| self.look.as_deref().is_some_and(|l| l.contains(what));
+        Some(match self.state.as_str() {
+            _ if self.let_go => "Somebody let go of it",
+            _ if self.missing_since.is_some() => "The money is missing",
+            _ if self.collects_until.is_some() => "Not collected yet",
+            "missed" if self.untried => "Provider refused the club",
+            "missed" => "Never sent",
+            "declined" => match self.decline_code.as_deref().map_or(Cause::Unknown, |code| cause(&self.how, code)) {
+                Cause::Provider => "Provider problem",
+                Cause::BankAway => "Bank not reached",
+                Cause::NoMoney => "Not enough money",
+                Cause::BankSaidNo => "The bank said no",
+                Cause::TooOften => "Tried too often",
+                Cause::NeedsPayer => "Payer has to confirm",
+                Cause::Unknown => "No reason given",
+                Cause::SuspectedFraud => "Suspected fraud",
+                Cause::Expired if self.how == "card" => "Card expired",
+                Cause::Expired => "Expired",
+                Cause::WrongDetails => "Wrong number",
+                Cause::Closed => "Closed, lost or stolen",
+                Cause::Disputed => "Disputed earlier",
+                Cause::NoPermission => "Payer did not agree",
+            },
+            "unknown" if self.provider_ref.is_some() => "Another amount was taken",
+            "paid" if self.disputed && self.refunded_minor > 0 => "Refunded and disputed",
+            "paid" if self.disputed => back.unwrap_or("The bank asks for it back"),
+            "paid" if self.taken_back && self.refunded_minor > 0 => "Refunded and taken back",
+            "paid" if self.taken_back => back.unwrap_or("By the bank"),
+            _ if self.look.is_none() => return None,
+            "paid" if self.twice_minor.is_some() => why_over(self.look.as_deref().unwrap_or_default()).1,
+            "paid" if says(SURPLUS) => "Less was owed",
+            "paid" if self.taken_minor != Some(self.amount_minor) => "Another amount was taken",
+            "paid" => "To look at",
+            _ if says(READER_LOST_IT) => "Card reader lost it",
+            _ if self.late => "No answer for too long",
+            _ => "To look at",
+        })
+    }
+
     /// Says what goes for a payment that was not collected on the day it is read.
-    fn told_at(mut self, now: DateTime<Utc>) -> Self {
+    fn told(mut self, now: DateTime<Utc>) -> Self {
         if let Some(since) = self.missing_since {
             let day = since.with_timezone(&Zone::of_club(&self.time_zone)).format("%-d %B %Y");
             self.look = Some(format!(
@@ -3075,8 +3165,20 @@ impl PaymentRow {
     }
 }
 
-fn rows() -> String {
-    let late = late();
+/// What is true of payment `p` now. The word a list shows and the one it is filtered by are both read from this.
+pub(super) fn standing(p: &str) -> String {
+    let dispute = |which: &str| format!("EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = {p}.id AND {which})");
+    format!(
+        "CASE WHEN {p}.state <> 'paid' THEN {p}.state WHEN {} THEN 'not_collected' WHEN {} THEN 'disputed' WHEN {} THEN 'taken_back'
+           ELSE coalesce((SELECT CASE WHEN sum(f.amount_minor) >= {p}.taken_minor THEN 'refunded' ELSE 'partly_refunded' END FROM billing.refund f WHERE f.payment_id = {p}.id AND f.state <> 'failed' HAVING count(*) > 0), 'paid') END",
+        dispute("d.state = 'open' AND d.provider_ref LIKE 'capture:%'"),
+        dispute("d.state = 'open'"),
+        dispute("d.state = 'lost' AND d.counted_minor > 0")
+    )
+}
+
+pub(super) fn rows() -> String {
+    let (late, standing) = (late(), standing("p"));
     let asked = |what: &str| {
         format!("CASE WHEN p.state IN ('sent', 'unknown') THEN (SELECT {what} FROM billing.provider_ask k WHERE k.subject_id = p.id ORDER BY k.id LIMIT 1) END")
     };
@@ -3085,14 +3187,42 @@ fn rows() -> String {
     format!(
         "SELECT p.id, p.club_id, p.account_id, a.person_id, {PAYER} AS payer, p.how, m.label, p.amount_minor, p.taken_minor,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state <> 'failed') AS refunded_minor,
-           p.currency::text AS currency, p.state, p.cause, p.decline_text, p.reference, p.look, {twice} AS twice_minor, p.found_ref, {COLLECTS_UNTIL} AS collects_until, {MISSING_SINCE} AS missing_since, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
+           p.currency::text AS currency, p.state, {standing} AS standing, p.cause, p.decline_text, p.reference, p.look, {twice} AS twice_minor, p.found_ref, {COLLECTS_UNTIL} AS collects_until, {MISSING_SINCE} AS missing_since, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
            (SELECT time_zone FROM platform.club WHERE id = p.club_id) AS time_zone, {late} AS late, p.terminal_id, {asked_at} AS asked_at, {asked_with} AS asked_with, p.decline_code,
            EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id AND f.code = 'let_go') AND p.state <> 'paid' AS let_go,
+           p.state = 'missed' AND EXISTS (SELECT 1 FROM billing.untried k WHERE k.payment_id = p.id) AS untried,
            EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open') AS disputed,
-           EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'lost' AND d.counted_minor > 0) AS taken_back
+           EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'lost' AND d.counted_minor > 0) AS taken_back,
+           coalesce((SELECT 'cancelled' FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'lost' AND d.provider_ref LIKE 'cancelled:%' LIMIT 1),
+             (SELECT f.code FROM billing.payment_failure f WHERE f.payment_id = p.id AND f.kind IN ('dispute', 'returned'))) AS back_code
          FROM billing.payment p JOIN billing.account a ON a.id = p.account_id LEFT JOIN billing.payment_method m ON m.id = p.method_id"
     )
 }
+
+/// The payments a person has to look at, at the clubs for which `at` holds.
+pub(super) fn to_look_at(at: &str) -> String {
+    let late = late();
+    let on_its_way = ON_ITS_WAY_AT_MOST.num_hours();
+    let no_answer = asks_for(Some("adyen"), false).min(NO_ANSWER).num_hours();
+    // The age stands beside `late` once more because only then the index on it is used.
+    format!(
+        "SELECT p.id FROM billing.payment p WHERE p.look IS NOT NULL AND {at}
+         UNION SELECT p.id FROM billing.payment p WHERE p.state = 'pending' AND p.created_at < now() - interval '{on_its_way} hours' AND {late} AND {at}
+         UNION SELECT p.id FROM billing.payment p WHERE p.state IN ('sent', 'unknown') AND p.created_at < now() - interval '{no_answer} hours' AND {late} AND {at}
+         UNION SELECT p.id FROM billing.dispute x JOIN billing.payment p ON p.id = x.payment_id WHERE x.state = 'open' AND x.provider_ref LIKE 'capture:%' AND {COLLECTS_UNTIL} <= now() AND {at}"
+    )
+}
+
+/// Picks the page before anything is joined to it. With one payer or a search the page is only known afterwards, so then it picks all of them.
+fn needs_a_look() -> String {
+    let these = to_look_at("($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) AND ($7::uuid IS NULL OR p.id < $7)");
+    format!("WHERE p.id IN ({these} ORDER BY id DESC LIMIT CASE WHEN $3::uuid IS NULL AND $6::text IS NULL THEN $8 END)")
+}
+
+/// The newest of each club and then of all of them. Asked for several clubs in one go, the database walks past the payments of
+/// every other club until it has a page.
+const NEWEST_OF_CLUBS: &str = "WHERE p.id IN (SELECT n.id FROM unnest($1::uuid[]) c (id) CROSS JOIN LATERAL (SELECT i.id FROM billing.payment i
+    WHERE i.club_id = c.id AND ($4::text[] IS NULL OR i.state = ANY($4)) AND ($7::uuid IS NULL OR i.id < $7) ORDER BY i.id DESC LIMIT $8) n ORDER BY n.id DESC LIMIT $8)";
 
 #[derive(Serialize, ToSchema)]
 pub struct PaymentPage {
@@ -3117,17 +3247,27 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Paymen
         Some(_) => return Err(Error::invalid("state", "That is not something payments can be filtered by.")),
     };
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
+    let look = q.state.as_deref() == Some("look");
+    let of_clubs = clubs.is_some() && q.club_id.is_none() && q.account_id.is_none() && search.is_none();
+    let these = if look {
+        needs_a_look()
+    } else if of_clubs {
+        NEWEST_OF_CLUBS.into()
+    } else {
+        String::new()
+    };
     let sql = format!(
-        "SELECT * FROM ({}) x WHERE ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR club_id = $2) AND ($3::uuid IS NULL OR account_id = $3) AND ($4::text[] IS NULL OR state = ANY($4))
+        "SELECT * FROM ({} {}) x WHERE ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR club_id = $2) AND ($3::uuid IS NULL OR account_id = $3) AND ($4::text[] IS NULL OR state = ANY($4))
          AND (NOT $5 OR look IS NOT NULL OR late OR collects_until <= now()) AND ($6::text IS NULL OR lower(payer) LIKE $6 OR lower(reference) LIKE $6) AND ($7::uuid IS NULL OR id < $7) ORDER BY id DESC LIMIT $8",
-        rows()
+        rows(),
+        these
     );
     let mut payments: Vec<PaymentRow> = sqlx::query_as(fixed(sql))
         .bind(&clubs)
         .bind(q.club_id)
         .bind(q.account_id)
         .bind(&states)
-        .bind(q.state.as_deref() == Some("look"))
+        .bind(look)
         .bind(&search)
         .bind(q.after)
         .bind(limit + 1)
@@ -3352,17 +3492,22 @@ pub(crate) async fn as_seen(tx: &mut PgConnection, payer: &Payer, m: &Meant) -> 
     Ok(())
 }
 
-/// What a bill still has open. Refuses one that has been paid.
+/// What a bill still has open. Refuses one that has nothing open, and says how that came.
 async fn still_open(tx: &mut PgConnection, payer: &Payer, bill: Uuid) -> Result<i64> {
-    let open: Option<i64> = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1 AND account_id = $2")
+    let found: Option<(i64, bool, bool)> = sqlx::query_as(
+        "SELECT s.open_minor, i.written_off_minor > 0, EXISTS (SELECT 1 FROM billing.settlement t WHERE t.invoice_id = i.id AND t.kind IN ('payment', 'balance', 'gift_card'))
+         FROM billing.invoice_standing s JOIN billing.invoice i ON i.id = s.id WHERE s.id = $1 AND s.account_id = $2",
+    )
         .bind(bill)
         .bind(payer.id)
         .fetch_optional(tx)
         .await?;
-    match open {
+    match found {
         None => Err(Error::invalid("invoice_id", "This invoice belongs to somebody else.")),
-        Some(open) if open <= 0 => Err(Error::conflict("This bill has been paid already. Nothing was taken.")),
-        Some(open) => Ok(open),
+        Some((open, ..)) if open > 0 => Ok(open),
+        Some((_, true, _)) => Err(Error::conflict("Nothing was taken. This bill was written off, so nothing is open on it. Take the money for their account.")),
+        Some((_, _, true)) => Err(Error::conflict("This bill has been paid already. Nothing was taken.")),
+        Some(_) => Err(Error::conflict("Nothing was taken. All of this bill was taken off, so nothing is open on it.")),
     }
 }
 

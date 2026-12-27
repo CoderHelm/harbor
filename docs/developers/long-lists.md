@@ -23,6 +23,7 @@ A list with `/page` in its address takes the same questions, whatever is in it.
 | Planned changes of memberships | `/v1/membership-changes/page` |
 | Price increases | `/v1/price-increases/page` |
 | Invoices and credit notes | `/v1/invoices/page` |
+| Payments | `/v1/payments/page` |
 | Billing of each club | `/v1/billing/clubs/page` |
 
 | Parameter | What it does | Example |
@@ -223,11 +224,23 @@ One row for each club that is not closed.
 | --- | --- |
 | **`issued_on`** | `from`, `to` |
 | **`due_on`** | `from`, `to`: when the next open part has to be paid |
-| `status` | `any`, `none`: `open`, `overdue`, `paid`, `credited`, `credit_note` |
+| `status` | `any`, `none`: `open`, `overdue`, `paid`, `written_off`, `credited`, `credit_note` |
 | `club_id` | `any`, `none` |
 | `run_id` | `any`, `none`, `empty`: the billing run that made it |
 | **`open`** | `over`, `under`, `empty`: what is still to be paid |
 | `total` | `over`, `under` |
+
+### Payments
+
+`search` finds a sum, a day, the last four digits of a card, the number of an invoice or of a payout, a reference, and the name of a member or a company. Send several words to narrow it down: `search=moss 129.00`.
+
+| Field | Operators |
+| --- | --- |
+| **`on`** | `from`, `to`: the day it was made, on the clock of its club |
+| `status` | `any`, `none`: `paid` for what is still paid, `refunded` in whole or in part, `taken_back` by the bank or disputed, `declined`, `open` for ones without an answer, `look` for ones a person should look at |
+| `club_id` | `any`, `none` |
+| `how` | `any`, `none`: `card`, `bank`, `cash`, `check`, `wire` |
+| `amount` | `over`, `under`: what was taken, or what was asked for where nothing was taken |
 
 ### Billing of each club
 
@@ -237,6 +250,7 @@ Without `sort`, the clubs where something waits for somebody come first.
 | --- | --- |
 | **`name`** | Only to sort by |
 | **`waits`** | `over`, `under`, `empty`: everything that waits for somebody, also payers a billing run left out and who still owe something for those days |
+| **`not_billed`** | `over`, `under`, `empty`: months nobody was billed for, one for each payer |
 | **`to_match`** | `over`, `under`, `empty`: payout lines and deposits that do not match, and payments that no payout has named in time |
 | **`to_deposit`** | `over`, `under`, `empty`: cash, checks and wires that are in no deposit |
 | **`last_payout`** | `from`, `to`, `empty` |
@@ -250,7 +264,7 @@ The answer has `next` for the rows below and `prev` for those above. Send `next`
 
 The first page also has `total`. Up to 10,000 rows it is always counted. For more it can be an estimate, and then `exact` is `false`.
 
-The first page of who owes and of the invoices has `sums` as well: an amount for each currency, over every row the question finds. For invoices that is what is still to be paid, and with `where=status:any:paid` their total. To add up a few rows, ask for them by id: `where=id:any:` with the ids.
+The first page of who owes and of the invoices has `sums` as well: an amount for each currency, over every row the question finds. For invoices that is what is still to be paid, and with `where=status:any:paid` their total. When adding up or counting takes longer than the page, the page comes without the sums or with an estimated count, and `sums_later` is `true`. Then ask the same question with `only=sums`: the answer has the sums and the exact count, and no rows. Over very many rows even that can take too long, and then `sums` is missing or `total` is null. To add up a few rows, ask for them by id: `where=id:any:` with the ids.
 
 To draw a scroll bar, ask the same question at the address that ends in `/marks`. It gives about a hundred places, spread evenly over the list. Each has an `after` that opens the list there. For a closer look at one part, send the `after` of one place as `after` and that of the next as `until`.
 

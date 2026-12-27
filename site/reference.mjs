@@ -244,6 +244,9 @@ export const REFERENCE = [
       ["previewBillingRun", "Preview a billing run", "Works out a month without billing anyone. A preview that was not started is replaced by the new one."],
       ["changeBillingRun", "Start or stop a billing run", "Approves, starts, pauses, resumes or drops a run. It needs the version you read, so that no run is started unseen."],
       ["listBillingRunItems", "List the payers in a run", "Lists the payers in a run."],
+      ["listUnbilledMonths", "List months nobody was billed for", "Lists the months of a club that no bill has, the oldest first, with what each comes to."],
+      ["billUnbilledMonth", "Bill a month that was left out", "Bills one of these months, once. It makes an invoice for each payer and charges nobody. Only a person can."],
+      ["letUnbilledMonthGo", "Do not bill a month", "Decides that nobody is billed for one of these months, with a reason. It cannot be taken back. Only a person can."],
       ["checkBillingRun", "Check a billing run", "Checks a run against every membership of the month: each was billed, had a reason not to be, or is listed."],
       ["listComparisons", "List comparisons", "Lists the comparisons made with a run, newest first."],
       ["compareBillingRun", "Compare a run with a file", "Compares a run with the file of another system."],
@@ -265,6 +268,8 @@ export const REFERENCE = [
   { name: "Payments and debts", resources: [
     { slug: "payments", name: "Payments", object: "Payment", about: "Money that came in, and what was given back.", routes: [
       ["findPayments", "List payments", "Lists payments, newest first."],
+      ["pagePayments", "List payments by page", "Returns one page of the payments, newest first, with the filters you ask for."],
+      ["markPayments", "Get places in the list of payments", "Returns places spread over the list, for moving through it quickly."],
       ["readPayment", "Get a payment", "Returns one payment, with what it paid for and what was refunded."],
       ["takePayment", "Create a payment", "Takes a payment. A key records what was paid by cash, check or wire. Charging a payment method on file takes a person, and the answer says how that went. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`. The same amount within ten minutes is refused with the field `again` until you send `again` as true. When you name an invoice, an earlier payment for another invoice does not count."],
       ["refundPayment", "Refund a payment", "Refunds a payment or a part of it, the way it was paid."],
@@ -537,6 +542,8 @@ export const REFERENCE = [
   { name: "Clubs and activity", resources: [
     { slug: "clubs", name: "Clubs", object: "Club", about: "The clubs of an install.", routes: [
       ["listClubs", "List clubs", "Lists the clubs."],
+      ["readClub", "Read a club", "Returns one club with the address on its invoices."],
+      ["changeClub", "Change a club", "Changes the name or the address of a club. Only a person can do this. The country, the time zone and the currency stay as they were."],
       ["pageClubs", "List clubs by page", "Returns one page of the clubs with how each of them stands, with the filters and the order you ask for."],
       ["markClubs", "Get places in the list of clubs", "Returns about a hundred places spread over the list of clubs, to jump to."],
       ["findClub", "Find a club to choose", "Returns the few clubs that match what was typed, for a field where one is chosen."],
@@ -863,7 +870,7 @@ export const SAMPLES = {
 
   // Clubs, classes and rooms
   club: "Tidewater Harbour", home_club: "Tidewater Harbour", clubs: "Tidewater Harbour", company: "Saltmarsh Boats", currency: "USD", country: "US", time_zone: "America/New_York",
-  "NewClub.name": "Tidewater Harbour", "Region.name": "Northeast", "NewRegion.name": "Northeast", "RegionTerms.name": "Northeast", region: "Northeast", club_count: 14, whole: true, "RoleReach.name": "Lena Marsh", "RoleReach.role": "Club manager", "RoleReach.off": false, "RegionTerms.seen": "5d0c1f6a93be42e87a10c3fd", "RegionEffect.seen": "5d0c1f6a93be42e87a10c3fd", "ClubSet.name": "Clubs with a pool", "ClubSetTerms.name": "Clubs with a pool", "MoveChoice.name": "Tidewater Harbour", "Move.name": "Tidewater Harbour",
+  "NewClub.name": "Tidewater Harbour", "ClubCard.name": "Tidewater Harbour", "ClubCard.address": "1 Harbour Street\nNew York, NY 10004", "ClubChange.name": "Tidewater Harbour", "ClubChange.address": "1 Harbour Street\nNew York, NY 10004", "Region.name": "Northeast", "NewRegion.name": "Northeast", "RegionTerms.name": "Northeast", region: "Northeast", club_count: 14, whole: true, "RoleReach.name": "Lena Marsh", "RoleReach.role": "Club manager", "RoleReach.off": false, "RegionTerms.seen": "5d0c1f6a93be42e87a10c3fd", "RegionEffect.seen": "5d0c1f6a93be42e87a10c3fd", "ClubSet.name": "Clubs with a pool", "ClubSetTerms.name": "Clubs with a pool", "MoveChoice.name": "Tidewater Harbour", "Move.name": "Tidewater Harbour",
   activity: "Mat Pilates", space: "Studio 1", "ActivityForm.name": "Mat Pilates", "ActivityForm.kind": "class", "GroupForm.name": "Pilates", "SpaceForm.name": "Studio 1", "SpaceForm.kind": "studio", "BookingFee.what": "Mat Pilates",
   "SpotPlace.label": "A1", col_no: 1, row_no: 1, weekday: 1, "Hours.from": "09:00", "Hours.to": "17:00", minutes: 45, capacity: 12, turnover_minutes: 15, waitlist_size: 5, planned_sessions: 8,
   "MarkedAway.name": "Rafael Moss", "MarkedAway.uncovered": 2, "Timetable.uncovered": 2, "AwayPreview.name": "Rafael Moss", "AwayPreview.elsewhere": 1, ends_local: "2030-01-19T00:00", "Uncovered.name": "Mat Pilates", "Uncovered.kind": "class", "Uncovered.more": 4, "Uncovered.people": 11, "UncoveredClasses.total": 2,

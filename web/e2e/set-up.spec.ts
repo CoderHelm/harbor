@@ -118,9 +118,14 @@ test("the first club has a time zone, a currency and hours", async () => {
   await ada.getByLabel("Name").fill("Tidewater North");
   await ada.getByLabel("Country").selectOption("NL");
   await expect(ada.getByLabel("Currency")).toHaveValue("EUR");
+  // Somebody on a slow line is back at the steps before the club is saved. They stay there, and the step finds the club.
+  await ada.route("**/v1/clubs", async (route) => { if (route.request().method() === "POST") await new Promise((done) => setTimeout(done, 1000)); await route.continue(); });
   await ada.getByRole("button", { name: "Add club" }).click();
   await ada.getByRole("link", { name: "Back to the steps" }).click();
+  await expect(inside()).toContainText("There is no club yet.");
   await expect(inside()).toContainText("No opening hours yet: Tidewater North.");
+  await ada.unroute("**/v1/clubs");
+  await expect(ada).toHaveURL(/\/set-up\/club$/);
   await expect(ada.getByRole("link", { name: "Write opening hours" })).toHaveAttribute("href", "/settings/club-hours");
   const [club] = await ask<{ id: string }[]>(ada, "GET", "/v1/clubs");
   await hours("Tidewater North", club!.id);
@@ -139,7 +144,7 @@ test("a plan is written, approved by somebody else and gets a price", async () =
   await opens("Plans and prices", "written and not published yet");
 
   await ben.goto("/changes");
-  await ben.getByRole("link", { name: /^Review / }).first().click();
+  await ben.locator(".row", { hasText: "One Club" }).locator(".lead a").click();
   await ben.getByRole("button", { name: "Approve" }).click();
   await expect(ben.getByRole("button", { name: "Publish" })).toBeVisible();
 
@@ -152,6 +157,7 @@ test("a plan is written, approved by somebody else and gets a price", async () =
   await opens("Your data");
   await expect(row("Plans and prices")).toContainText("Done");
   await ada.getByRole("button", { name: "Leave for later" }).click();
+  await expect(row("Your data")).toContainText("For later");
 });
 
 test("the demo provider is connected, and a membership is sold and paid", async () => {
@@ -226,7 +232,7 @@ test("the front desk gets a place, ways to pay, a waiver and messages", async ()
 
 test("when the rest is left for later the first page is about the club, and the guide stays in Settings", async () => {
   await ada.goto("/");
-  await expect(ada.getByRole("heading", { name: "Clubs" })).toBeVisible();
+  await expect(ada.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
   await expect(ada.getByRole("link", { name: /steps? left/ })).toHaveCount(0);
   await expect(ada.getByText("Set up Harbor")).toHaveCount(0);
   await ada.goto("/set-up");
@@ -271,7 +277,7 @@ test("an install on AWS shows what to copy, says more when it takes long, and lo
   now = { ...at(step("address", "done", "Harbor answers at harbor.example.com."), new Date().toISOString()), next: null as never };
   await expect(inside()).toContainText("Harbor answers at harbor.example.com.", { timeout: 20_000 });
   await expect(inside()).toContainText(/Checked (just now|\d)/);
-  await ada.unrouteAll();
+  await ada.unrouteAll({ behavior: "wait" });
 });
 
 test("when every step is done the page says so and leaves the menu", async () => {
@@ -286,7 +292,7 @@ test("when every step is done the page says so and leaves the menu", async () =>
   await expect(pages).toBeVisible();
   await expect(ada.getByRole("link", { name: "Set up Harbor" })).toHaveCount(0);
   await expect(ada.getByRole("link", { name: /steps? left/ })).toHaveCount(0);
-  await ada.unrouteAll();
+  await ada.unrouteAll({ behavior: "wait" });
 });
 
 test("a second club needs a price of its own", async () => {

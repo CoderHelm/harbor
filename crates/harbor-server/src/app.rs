@@ -32,9 +32,9 @@ use crate::{
     access, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, seal, signing, stock, stock_find, texts, webhooks,
 };
 use crate::{
-    adults, billing, blocks, change, club_find, club_sets, companies, company_find, content, events, export, family, imports, keys, mapping, memberships,
-    merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, setup, staff, staff_find, updates,
-    watch, web,
+    adults, billing, blocks, change, club_find, club_page, club_sets, companies, company_find, content, events, export, family, imports, keys, mapping,
+    memberships, merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, setup, staff,
+    staff_find, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -486,6 +486,7 @@ fn staff_routes() -> OpenApiRouter<App> {
 fn people_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(plans::clubs, plans::add_club))
+        .routes(routes!(club_page::read, club_page::update))
         .routes(routes!(plans::plans))
         .routes(routes!(people::find, people::create))
         .routes(routes!(people::read, people::update))
@@ -661,6 +662,9 @@ fn billing_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::runs::read, billing::runs::act))
         .routes(routes!(billing::runs::items))
         .routes(routes!(billing::check::read))
+        .routes(routes!(billing::missed::list))
+        .routes(routes!(billing::missed::bill))
+        .routes(routes!(billing::missed::let_go))
         .routes(routes!(billing::compare::list, billing::compare::create).layer(DefaultBodyLimit::max(billing::compare::MAX_BYTES)))
         .routes(routes!(billing::failures::list))
         .routes(routes!(billing::failures::unplaced))
@@ -676,6 +680,8 @@ fn billing_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::invoices::find, billing::invoices::create))
         .routes(routes!(billing::invoice_find::page))
         .routes(routes!(billing::invoice_find::marks))
+        .routes(routes!(billing::payment_find::page))
+        .routes(routes!(billing::payment_find::marks))
         .routes(routes!(billing::invoices::read))
         .routes(routes!(billing::invoices::credit))
         .routes(routes!(billing::invoices::installments))
