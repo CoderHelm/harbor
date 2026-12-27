@@ -36,9 +36,9 @@ export function MessageEditor({ kind }: { kind: string }) {
   return (
     <Page title={d.kind.name} about={d.kind.own && d.kind.event ? eventWords(d.kind.event) : d.kind.when} actions={<Actions kind={d.kind} scope={scope} />}>
       <div className="whose">
-        <Choose label="Text for" value={club} onChange={(e) => pick("club", e.target.value)}><option value="">Every club</option>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>
+        <Choose label="Text for" value={club} onChange={(e) => pick("club", e.target.value)}><option value="">All clubs</option>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>
         <Language value={language} onChange={(l) => pick("language", l)} />
-        <p>{{ club: "This club's own text", all: club ? "The text for every club" : "Your own text", harbor: "Harbor's standard text" }[d.from]}</p>
+        <p>{{ club: "This club's own text", all: club ? "The text for all clubs" : "Your own text", harbor: "Harbor's standard text" }[d.from]}</p>
       </div>
       <How kind={d.kind} />
       <Write key={`${club} ${language}`} data={d} scope={scope} />
@@ -178,7 +178,7 @@ function Write({ data: d, scope }: { data: Loaded; scope: Scope }) {
       {other.map((w) => <p key={w.says}><Problem>{w.says}</Problem></p>)}
       <Versions data={d} scope={scope} />
       {save.error && !["subject", "preview", "sms"].some(save.wrong) && <Failed error={save.error} />}
-      {changed && !writes && <Finish actions={<Button onClick={() => setText(start)}>Undo changes</Button>}>This text is for every club. Choose your club above to write its own.</Finish>}
+      {changed && !writes && <Finish actions={<Button onClick={() => setText(start)}>Undo changes</Button>}>This text is for all clubs. Choose your club above to write its own.</Finish>}
       {writes && (changed || d.draft) && (
         <Finish actions={<>{changed && <Button onClick={() => setText(start)}>Undo changes</Button>}{changed ? <Button kind="main" busy={save.busy} onClick={() => save.go(null)}>Save draft</Button> : <Button kind="main" disabled={wrongs.length > 0} onClick={() => setPublishing(true)}>Publish</Button>}</>}>
           {changed ? "You have changes that are not saved." : wrongs.length ? "Fix the marked fields to publish it." : "This draft is not published yet."}
@@ -211,7 +211,7 @@ function Versions({ data: d, scope }: { data: Loaded; scope: Scope }) {
   const writes = useWrites(scope);
   const back = useChange((number: number | null, key) => ask(api.POST("/v1/message-kinds/{kind}/back", { params: { path: { kind: d.kind.kind } }, headers: key, body: { ...scope, number: number ?? undefined } })), { fresh: ["message-text", "message-kinds", "message-preview"], done: () => { setAsking(undefined); toast("Published. It is sent from now on."); } });
   const stop = useChange((number: number, key) => ask(api.POST("/v1/message-kinds/{kind}/call-off", { params: { path: { kind: d.kind.kind } }, headers: key, body: { ...scope, number } })), { fresh: ["message-text", "message-kinds"], done: () => { setOff(undefined); toast("Cancelled."); } });
-  const now = d.versions.find((v) => v.state === "live"), own = Boolean(now && !now.back), behind = scope.club_id ? "the text for every club" : "Harbor's standard text";
+  const now = d.versions.find((v) => v.state === "live"), own = Boolean(now && !now.back), behind = scope.club_id ? "the text for all clubs" : "Harbor's standard text";
   if (!d.versions.length) return null;
   return (
     <Section title="Versions" aside={writes && own && !(d.kind.own && !scope.club_id) && <TextButton onClick={() => setAsking(null)}>Go back to {behind}</TextButton>}>

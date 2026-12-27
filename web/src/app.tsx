@@ -21,7 +21,7 @@ import { SignIn } from "./pages/sign-in";
 import { TeamBar } from "./pages/team";
 import { keepSession, type Session, useSession } from "./session";
 import { renew } from "./release";
-import { Empty, Failed, Guard, LinkButton, Loading, Logo, Offline, Page, PageBroken, speaking } from "./ui";
+import { Empty, Failed, Guard, LinkButton, Loading, Logo, Offline, Page, PageBroken, speaking, UnderTitle } from "./ui";
 
 /** A view is a part of its page, so going to one is no change of page. */
 const pageOf = (pathname: string) => pathname.split("/").slice(0, 3).join("/");
@@ -101,8 +101,7 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />
         <Guard turn={key} broken={() => <PageBroken />}>
-          {here?.area === "Billing" && <WhoCharges />}
-          <WithClubs>
+          <UnderTitle value={here?.area === "Billing" && <WhoCharges />}><WithClubs>
             <Routes>
               {places.flatMap((p) => [
                 <Route key={p.to} path={p.to} element={p.to === "/" && first && first !== "/" ? <Navigate to={first} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,
@@ -112,7 +111,7 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
               <Route path="/settings" element={<Navigate to={areas.find((a) => a.name === "Settings")?.pages[0]?.to ?? "/account"} replace />} />
               <Route path="*" element={<Page title="Not found"><Empty title="There is nothing at this address" action={<LinkButton to="/">Go to the overview</LinkButton>} /></Page>} />
             </Routes>
-          </WithClubs>
+          </WithClubs></UnderTitle>
         </Guard>
       </main>
     </Frame>

@@ -125,7 +125,7 @@ test("a plan says what it will cost, from when and who has to approve it", async
 
 test("a change waits for a second person, and goes out once it is approved", async () => {
   await page.goto("/changes");
-  await page.locator("tbody tr", { hasText: "days" }).or(page.locator("tbody tr", { hasText: "injury" })).first().getByRole("link", { name: /^Review / }).click();
+  await page.locator(".row", { hasText: /days|injury/ }).first().locator(".lead a").click();
   await expect(page.locator(".changes")).toContainText("Longest freeze");
   await page.getByRole("button", { name: "Approve" }).click();
   await page.getByRole("button", { name: "Publish" }).click();
@@ -220,7 +220,7 @@ test("a release whose answer was lost is started once", async () => {
     return route.fulfill({ status: 504, body: "" });
   });
   await page.goto("/changes/releases");
-  await page.getByRole("button", { name: "New release" }).first().click();
+  await page.getByRole("button", { name: "Add a release" }).first().click();
   const dialog = page.getByRole("dialog"), start = dialog.getByRole("button", { name: "Start a release" });
   await dialog.getByLabel("Name").fill(name);
   await start.click();
