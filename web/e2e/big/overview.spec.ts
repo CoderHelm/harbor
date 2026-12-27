@@ -126,9 +126,9 @@ test("the balances stand beside the day, only for whoever sees the billing", asy
   await expect(table).toHaveCount(0);
   await views.getByRole("link", { name: "Yesterday" }).click();
   await expect(tile(page, "Joined")).toBeVisible();
-  // Finance sees no reports, so there is nothing to choose between.
+  // Finance sees no reports, so there is nothing to choose between. The club that was opened is still the one shown.
   await open(page, { role: "finance" });
-  await expect(table.getByRole("columnheader", { name: /^Overdue/ })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Balances" }).locator("li")).toHaveCount(6);
   await expect(views).toHaveCount(0);
 });
 

@@ -156,7 +156,7 @@ function ScopeSwitch() {
   const now = only ? `club:${only.id}` : scope.kind === "all" || whole ? "all" : `${scope.kind}:${scope.id}`;
   // Here the bar names a club that nobody chose, because the page cannot show all of them.
   const single = only && scope.kind !== "club" ? "One club at a time" : undefined;
-  const words = <span className="scope-name">{name || "\u00a0"}{/* The name of the button says it too, in a sentence. */}{single && <small aria-hidden="true">{single}</small>}</span>;
+  const words = <span className="scope-name">{name || "\u00a0"}{single && <>{" "}<small>{single}</small></>}</span>;
   if (clubs.length < 2) return <span className="scope">{words}</span>;
   return (
     <PickerButton
