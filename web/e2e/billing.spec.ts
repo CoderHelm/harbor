@@ -3,7 +3,7 @@ import { own } from "./own";
 import { problems } from "./readable";
 import { test } from "./sign-in";
 
-type Run = { id: string; club_id: string; state: string };
+type Run = { id: string; club_id: string; club: string; state: string };
 type Debt = { id: string; payer: string; person_id: string | null; account_id: string; due_minor: number; in_flight: boolean };
 const get = async <T>(page: Page, path: string) => {
   const answer = await page.request.get(path);
@@ -376,7 +376,19 @@ test("the next month is billed by itself, and nobody has to press anything", asy
   await expect(page.getByRole("heading", { name: "Nothing is billed by itself" })).toBeVisible();
   await page.getByRole("button", { name: "Go on" }).click();
   await expect(next).toBeVisible();
-  await next.getByRole("link", { name: "Run now" }).click();
+  await expect(next.getByRole("button")).toHaveText(["Pause", "More"]);
+  await expect(next.getByRole("link", { name: "Run now" })).toHaveCount(0);
+
+  // The page of the run says it as well, and has no button to start it.
+  await next.getByRole("link").first().click();
+  await expect(page.getByText(/^[A-Z][a-z]+ \d{4} at Tidewater Harbour\. Billed automatically on [A-Z][a-z]+ \d+, 6:00.AM\.$/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "More", exact: true })).toBeVisible();
+  for (const name of ["Run now", "Start billing", "Switch it on"]) await expect(page.getByRole("button", { name })).toHaveCount(0);
+  await sound(page, "a run that is billed by itself");
+  await page.goBack();
+
+  await next.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Run now" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("button", { name: /^Bill / })).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -390,6 +402,41 @@ test("the next month is billed by itself, and nobody has to press anything", asy
   await expect(dialog.getByText(/^On the 5th at 6:00/)).toBeVisible();
   await page.screenshot({ path: "shots/billing-by-itself-choice.png" });
   await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
+test("a run says what it waits for when Harbor does not start it by itself", async ({ page }) => {
+  await chooseClub(page);
+  const run = (await runs(page)).find((r) => r.state === "ready" && r.club === "Tidewater Harbour")!;
+  let change: Record<string, unknown> = {};
+  await page.route("**/billing/by-itself", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), ...change } });
+  });
+  await page.route(`**/v1/billing/runs/${run.id}`, async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), by_itself: false, due_at: null } });
+  });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  change = { bills: null, decided_by: null };
+  await page.goto(`/billing/${run.id}`);
+  await expect(button("Switch it on")).toBeVisible();
+  await expect(button("Start billing")).toHaveCount(0);
+  await button("More").click();
+  await expect(page.getByRole("menuitem", { name: "Start billing" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  change = { bills: false };
+  await page.reload();
+  await expect(button("Start billing")).toBeVisible();
+  await expect(button("Switch it on")).toBeVisible();
+  change = { paused_at: "2030-01-02T10:00:00Z", paused_by: "Petra Holm", paused_why: null };
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Nothing is billed by itself" })).toBeVisible();
+  await expect(button("Go on")).toBeVisible();
+  await expect(button("Start billing")).toHaveCount(0);
+  await expect(page.getByText(/Billed automatically/)).toHaveCount(0);
+  change = { not_yet: "first_run" };
+  await page.reload();
+  await expect(button("Start billing")).toBeVisible();
 });
 
 test("whoever may only look sees who can do the rest", async ({ page }) => {

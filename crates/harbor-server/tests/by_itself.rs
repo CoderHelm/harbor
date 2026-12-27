@@ -456,8 +456,8 @@ fn ended_with_nothing(run: &Value) {
     );
 }
 
-/// The first run after a move waits for a person, who bills a small group first and then the others.
-async fn a_person_makes_the_first_run(w: &World, month: NaiveDate, all: i64) {
+/// The first run after a move waits for a person, who bills a small group first and then the others. Says what it came to.
+async fn a_person_makes_the_first_run(w: &World, month: NaiveDate) -> i64 {
     for _ in 0..3 {
         work(w).await;
     }
@@ -471,6 +471,7 @@ async fn a_person_makes_the_first_run(w: &World, month: NaiveDate, all: i64) {
 
     let run = w.looked_at(month, false).await;
     let path = format!("/v1/billing/runs/{run}");
+    let all = w.get(&path).await["total_minor"].as_i64().unwrap();
     let ask = async |by: &Client, body: Value| send(by, "POST", &path, body, w.get(&path).await["version"].as_i64()).await.status;
     assert_eq!(ask(&w.desk, json!({ "action": "start", "first": 1 })).await, StatusCode::CONFLICT, "somebody else has to approve it");
     let boss = with_person(&w.app, EVERYTHING).await;
@@ -487,6 +488,7 @@ async fn a_person_makes_the_first_run(w: &World, month: NaiveDate, all: i64) {
     }
     assert_eq!((w.provider_took().await, &about(w).await["not_yet"]), (all, &Value::Null));
     w.sound().await;
+    all
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -505,7 +507,7 @@ async fn a_month_the_system_before_has_billed_ends_by_itself_and_the_next_run_is
 
     let next = month().0 + Months::new(1);
     due_for(&w, next, Duration::minutes(1)).await;
-    a_person_makes_the_first_run(&w, next, PRICE * 2).await;
+    assert_eq!(a_person_makes_the_first_run(&w, next).await, PRICE * 2);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -518,7 +520,9 @@ async fn an_amount_that_comes_up_before_the_hour_of_the_first_run_leaves_it_to_a
     quiet(&w).await;
     extra(&w, 0, month().0, "Locker", PRICE / 2).await;
     due(&w, Duration::minutes(1)).await;
-    a_person_makes_the_first_run(&w, month().0, PRICE / 2).await;
+    // Harbor bills it from the day on which the club came over.
+    let all = a_person_makes_the_first_run(&w, month().0).await;
+    assert!(all > 0 && all <= PRICE / 2, "{all}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
