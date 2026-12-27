@@ -6,6 +6,8 @@ pub const WHO: &[(&[&str], &[&str])] = &[
         &[],
         &[
             "addClub",
+            "readClub",
+            "changeClub",
             "addRegion",
             "lookAtRegionChange",
             "changeRegion",

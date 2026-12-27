@@ -29,7 +29,7 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Screen | Purpose | |
 | --- | --- | --- |
 | Sign in | The ways that are on, a one time link on your own machine, a lock screen | built |
-| Overview | Who needs attention, how the clubs stand, what changed last | built |
+| Overview | How a day went at every club, who needs attention, and what is owed at each club | built |
 | Members | Find anyone by name, email, phone or card number | built |
 | Member | One page for the person: memberships and what can be done to them, household, balance, contacts, notes, blocks, history with what is planned | built |
 | Member, Payments | What the person owes and why, how they pay, every bill and payment, and taking money at the desk | built |
@@ -72,13 +72,16 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Billing, Invoices | Every bill and credit note, on a page that prints | built |
 | Billing, Payments | Every payment and refund | built |
 | Billing, Payouts | What the provider paid out and what was brought to the bank, against the payments in it | built |
+| Reports, Memberships | Who joined and left over several weeks, by plan and by club, and how long memberships last | built |
+| Reports, Attendance | Who came to the classes, split by class, room, hour, weekday, club or coach | built |
+| Reports, Coaches' hours | Hours held and pay, by coach and by club | built |
 | Settings, Billing setup | Numbering, tax, accounts, the payment provider, the steps when somebody owes, bills to companies, and the export | built |
 | Settings, Tax and account codes | Which income account and tax category a sale belongs to | built |
 | Settings, Staff and Roles | Who may come in, what each role can do, and a check of what one person can do and why | built |
 | Settings, Sign in | Company directories, two step, how long a sign-in lasts | built |
 | Settings, API keys | Keys for other programs | built |
 | Your account | Your role, how you sign in, and where you are signed in | built |
-| Settings, the rest | Clubs | |
+| Settings, Clubs | The clubs, and the name and address of each | built |
 
 ## Changing a membership
 
