@@ -5070,7 +5070,7 @@ async fn a_switch_of_some_that_was_cut_off_asks_again_whether_all_can_pay(pool: 
         settle_who_pays(&boss, &north).await;
         let at = asks_for(&boss, path.clone(), Some(body)).await["id"].as_str().unwrap().to_string();
         match says {
-            "Harbor cannot charge everyone yet: Fay Lund." => card_of_fay(&pool, "ended_at = now()").await,
+            "Harbor cannot charge everyone yet: Fay Lund." => card_of_fay(&pool, "ended_at = now(), is_default = false").await,
             _ => {
                 share_with(&boss, &pool, Some(foods)).await;
                 settle_who_pays(&boss, &north).await;
@@ -5086,7 +5086,7 @@ async fn a_switch_of_some_that_was_cut_off_asks_again_whether_all_can_pay(pool: 
         assert_eq!((left, off.status.as_u16()), (0, 409), "{}", off.body);
     };
     stops("Harbor cannot charge everyone yet: Fay Lund.").await;
-    card_of_fay(&pool, "ended_at = NULL").await;
+    card_of_fay(&pool, "ended_at = NULL, is_default = true").await;
     stops("Tidewater Foods pays for these people too").await;
     let said: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'move.switch_stopped' AND actor ->> 'kind' = 'system'")
         .fetch_one(&pool)
