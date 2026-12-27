@@ -37,6 +37,18 @@ async function works(name: string) {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 }
+/** A column that stays in sight while the page moves under it does not slide below the bar on top. */
+async function stays(column: string) {
+  await page.evaluate(() => window.scrollTo(0, 240));
+  const at = await page.locator(column).first().evaluate((c) => {
+    const its = c.getBoundingClientRect(), room = c.parentElement!.getBoundingClientRect();
+    return { top: its.top, bar: document.querySelector(".topbar")!.getBoundingClientRect().bottom, moved: window.scrollY, ends: room.bottom - its.bottom < 2 };
+  });
+  // Where what stands beside it is no longer than itself, it goes with the page.
+  expect(at.ends || at.top >= at.bar, `${column} ${JSON.stringify(at)}`).toBe(true);
+  await page.screenshot({ path: `shots/demo-stays${column.replaceAll(/[^a-z]+/g, "-")}-1440.png` });
+  await page.evaluate(() => window.scrollTo(0, 0));
+}
 /** The server's answer to somebody who wants to come in. */
 const answers = (status: number, state: string, next_at: string | null = null) =>
   page.route(/\/v1\/demo(\?|$)/, (r) => (r.request().method() === "POST" ? r.fulfill({ status, json: { state, next_at } }) : r.continue()));
@@ -195,6 +207,7 @@ test("what the invented clubs sell and say is there with its pictures", async ()
   await expect(page.getByRole("complementary", { name: "Preview" })).toBeVisible();
   await pictures();
   await works("plan");
+  await stays(".editor > aside");
 });
 
 test("a club that has not moved yet says so, and refuses a change with the reason", async () => {
@@ -248,6 +261,7 @@ test("the invented export is moved in, from its own headings to its members", as
   }
   await expect(page.getByRole("button", { name: "Check every row" })).toBeEnabled();
   await works("matching");
+  await stays(".match > aside");
   await page.getByRole("button", { name: "Check every row" }).click();
   // The person with an impossible birth date is named by number, and everybody else can be loaded.
   await expect(page.getByText("birth_date is not a date like", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
@@ -331,6 +345,52 @@ test("the front desk opens with people in line, and a sample card is scanned lik
   await page.keyboard.press("Escape");
   await page.goto("/members?as=administrator");
   await expect(page.getByRole("button", { name: "Viewing as Administrator. Change" })).toBeVisible();
+});
+
+const screens = [[1440, 900], [1024, 768], [390, 844]] as const;
+
+test("what fills the window ends where the window ends, below the bar of the demo", async () => {
+  await page.goto("/?as=front-desk");
+  await expect(page).toHaveURL("/desk");
+  const heard = page.waitForResponse((r) => r.url().endsWith("/v1/desk/scan"));
+  await page.getByRole("button", { name: "Scan a sample card" }).click();
+  await heard;
+  const next = page.getByRole("button", { name: "Next in line" });
+  for (const [width, height] of screens) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(next, `${width}`).toBeInViewport({ ratio: 1 });
+    // Whole, and with nothing lying over it.
+    expect(await next.evaluate((b) => { const r = b.getBoundingClientRect(); return [r.top + 3, r.bottom - 3].every((y) => b.contains(document.elementFromPoint(r.left + r.width / 2, y))); }), `${width}`).toBe(true);
+    if (width > 820) expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight), `the desk at ${width}`).toBe(0);
+    await page.screenshot({ path: `shots/demo-desk-next-${width}.png` });
+  }
+  // On a phone the shelf covers the desk, and not the bar with the way to another role.
+  await page.getByRole("button", { name: "Sell", exact: true }).click();
+  const top = await bar().evaluate((b) => b.getBoundingClientRect().bottom);
+  expect(await page.getByRole("complementary", { name: "Sell" }).evaluate((s) => s.getBoundingClientRect().top)).toBeGreaterThanOrEqual(top);
+  await page.screenshot({ path: "shots/demo-desk-sell-390.png" });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/schedule?as=administrator");
+  await expect(page.getByRole("button", { name: "Viewing as Administrator. Change" })).toBeVisible();
+  for (const to of ["/schedule", "/members", "/payments"]) {
+    await page.goto(to);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.locator(".loading")).toHaveCount(0);
+    for (const [width, height] of screens) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight), `${to} at ${width}`).toBe(0);
+      await page.screenshot({ path: `shots/demo-fills${to.replace("/", "-")}-${width}.png` });
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const [name, to, column] of [["join", "/members/join", ".quote"], ["message", "/messages/texts/welcome", ".mail-look"]] as const) {
+    await page.goto(to);
+    await expect(page.locator(column)).toBeVisible();
+    await works(name);
+    await stays(column);
+  }
 });
 
 test("every entry of the menu opens a page, whoever looks", async () => {

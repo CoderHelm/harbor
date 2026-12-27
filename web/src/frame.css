@@ -36,7 +36,7 @@
 .panel > header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 12px 12px 12px 20px; border-bottom: 1px solid var(--hair); } .panel > header h2 { font-size: 1rem; line-height: 1.5rem; } .panel > header p { overflow: hidden; color: var(--mute); font-size: .8125rem; text-overflow: ellipsis; white-space: nowrap; } .panel > header > div:last-child { display: flex; } .panel .icon-button { width: 32px; height: 32px; }
 .panel-body { flex: 1; min-height: 0; padding: 0 20px 24px; overflow-y: auto; } .panel > footer { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--hair); } .panel > footer .button { min-height: 32px; } .panel > footer > :last-child:not(:first-child) { margin-left: auto; }
 
-.blank { min-height: 100dvh; } html:not([data-in]) .first { display: none; } html[data-in="folded"] .blank { --nav-w: 56px; }
+.blank { min-height: calc(100dvh - var(--above)); } html:not([data-in]) .first { display: none; } html[data-in="folded"] .blank { --nav-w: 56px; }
 @media (max-width: 1100px) { #beside { position: fixed; z-index: 6; inset: var(--under) 0 0 auto; } .panel { position: static; } }
 @media (max-width: 820px) {
   :root { --bar-h: 52px; }
