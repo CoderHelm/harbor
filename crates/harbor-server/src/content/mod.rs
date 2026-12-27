@@ -7,12 +7,12 @@
 mod check;
 pub mod demo;
 mod draft;
-mod find;
+pub(crate) mod find;
 mod history;
 mod image;
 mod photos;
 mod preview;
-mod prices;
+pub(crate) mod prices;
 mod publish;
 mod published;
 mod read;

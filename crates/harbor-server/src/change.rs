@@ -37,6 +37,8 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("POST", "/v1/billing/gift-cards"),
     ("POST", "/v1/billing/payout-lines/{id}/settle"),
     ("POST", "/v1/billing/runs/{id}"),
+    ("POST", "/v1/billing/runs/{id}/items/{item}/confirm"),
+    ("POST", "/v1/billing/runs/{id}/prices"),
     ("POST", "/v1/billing/splits"),
     ("POST", "/v1/billing/splits/{id}"),
     ("POST", "/v1/billing/splits/{id}/end"),
@@ -47,6 +49,8 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("POST", "/v1/bookings/{id}/waive-fee"),
     ("PATCH", "/v1/clubs/{id}/billing"),
     ("POST", "/v1/clubs/{id}/billing"),
+    ("PUT", "/v1/clubs/{id}/billing/by-itself"),
+    ("POST", "/v1/clubs/{id}/billing/by-itself"),
     ("POST", "/v1/clubs/{id}/billing/works-again"),
     ("PUT", "/v1/companies/{id}/billing"),
     ("PATCH", "/v1/company-agreements/{id}"),
@@ -229,6 +233,7 @@ pub enum Begin {
 /// Begins a change. With an `Idempotency-Key`, a repeat of the same request gets
 /// the first answer without its secrets, and waits for it if it is still being made.
 pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
+    caller.may_change()?;
     begin_for(app, caller.id().to_string(), headers, request, route).await
 }
 

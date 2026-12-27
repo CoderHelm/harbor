@@ -18,6 +18,7 @@ use super::handback::{self, Scope, Snapshot};
 use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, hold, joins, no_load, one, shares, steps};
 use crate::app::{App, Job};
 use crate::auth::Caller;
+use crate::billing::by_itself::{self, DecideByItself};
 use crate::billing::{debts, invoices, payments, settings};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::not_long;
@@ -660,6 +661,10 @@ pub async fn payers(State(app): State<App>, caller: Caller, Path((id, at)): Path
 pub struct Confirm {
     /// How many payers are on the list you worked through. Harbor refuses when its list has another number.
     pub payers: i64,
+    /// Whether Harbor bills the club by itself from its second run on. The first one is started by a person. Left out, nothing is
+    /// decided. It counts when the whole club moved, and takes `settings.manage`.
+    #[serde(default)]
+    pub bills_by_itself: Option<bool>,
 }
 
 /// Confirm that the previous system bills none of these payers any more. Only then may Harbor charge them.
@@ -670,6 +675,9 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
     }
     caller.proved_person()?;
     let Json(body) = body?;
+    if body.bills_by_itself.is_some() {
+        caller.need("settings.manage")?;
+    }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/confirm"));
     let tx = &mut change.tx;
     not_long(tx).await?;
@@ -715,6 +723,10 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
                 .await?;
         } else {
             sqlx::query("UPDATE platform.person_here SET charge_from = now() WHERE turn_id = $1 AND ended_at IS NULL").bind(at).execute(&mut **tx).await?;
+        }
+        if let Some(bills) = body.bills_by_itself.filter(|_| now.what == "club") {
+            let choice = DecideByItself { bills: Some(bills), day: None, hour: None, limit_percent: None };
+            by_itself::decide(tx, about.club()?, &choice, &caller.actor()).await?;
         }
         audit(tx, &caller.actor(), "move.off_billing_confirmed", ("move", id), None, None, Some(json!({ "turn": at, "payers": listed }))).await?;
         event(tx, &caller.actor(), "move.off_billing_confirmed", ("move", id), 1, json!({ "turn": at, "club_id": about.club_id })).await?;
@@ -1126,6 +1138,7 @@ pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at))
 /// The changed rows in the import format, for a system that can load it.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/changes.zip", operation_id = "changesBackFile", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "application/zip", body = Vec<u8>)))]
 pub async fn changes_file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.may_take_all()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "export.read", id).await?;
     turn(&mut db, id, at).await?;

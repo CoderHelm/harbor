@@ -48,7 +48,7 @@ A key has the permissions you give it, at the clubs you give it. A club that joi
 | `messages.send` | Write and send messages |
 | `webhooks.manage` | Choose the addresses that hear events |
 | `imports.run` | Move data in. What changes what somebody pays at a club that Harbor charges is loaded by a person |
-| `export.read` | Take a copy of everything |
+| `export.read` | Take a copy of everything. A person with it exports lists, and needs `settings.manage` as well for the copy |
 | `audit.read` | See activity |
 | `reports.read` | See reports about whole clubs. Each also asks for the permission of what it counts, and a list of members for `people.read`. The hours of coaches need this or `schedule.write` |
 | `staff.manage` | See staff and roles |
@@ -63,9 +63,9 @@ A key stands for a program, never for a person. So it cannot do what a member or
 - **Taking money.** Charging a card or bank account on file, charging a debt, a card reader, paying with a gift card, installments, and which payment method is charged. Marking a payment as reviewed.
 - **Giving money back.** Refunds, credit, credit notes, gift cards as a present, waiving a fee, and keeping money that came twice as credit.
 - **What somebody owes.** Billing a booking fee, merging two people, companies with their agreements and lists, tax and the other billing settings, and who shares a bill.
-- **The club itself.** Its name and address, staff, roles, regions, keys, how staff sign in, the emergency administrator, the steps of setting Harbor up, updates, billing runs, write offs, the payment provider, how messages leave, and how long papers are kept.
+- **The club itself.** Its name and address, staff, roles, regions, keys, how staff sign in, the emergency administrator, the steps of setting Harbor up, updates, billing runs, switching on monthly billing by itself, confirming an amount or a price far above the usual, write offs, the payment provider, how messages leave, and how long papers are kept.
 
-A key can preview a sale or a change, and record a payment that was taken elsewhere. A machine at a door reads codes with [a key of its own](../spec/04-api-and-events.md#permissions), not with an API key.
+A key can preview a sale or a change, record a payment that was taken elsewhere, and pause the monthly billing. A machine at a door reads codes with [a key of its own](../spec/04-api-and-events.md#permissions), not with an API key.
 
 Where it depends on the account, the answer is `403` too, and says why:
 
@@ -74,6 +74,8 @@ Where it depends on the account, the answer is `403` too, and says why:
 - **A promise to pay.** On an account that is charged automatically, a key can give more time and not less.
 - **Cash beside another payment.** While a card or bank payment has no final answer, a key records no cash, check or wire for the account. The answer is `409`, also with `even_if_open`, and `open_reason` is refused with `403`.
 - **A way to pay.** A key can start storing a card. For a bank account, send the payer a link, so that they agree to it themselves.
+
+A key never exports what Harbor holds about one person. `POST /v1/people/{id}/export` and the file it makes are for a person who signed in within the last ten minutes, with `export.read` and `health.read` at every club. A key gets `403`.
 
 What `memberships.sell`, `memberships.write`, `memberships.except` and `billing.refund` are for takes a person, so no key can be given them. Neither can `schedule.own` and `schedule.away`, with which a coach sees their own classes and says when they are away. With `schedule.write` a key can write down that a coach is away and settle the classes, but it never reads why.
 

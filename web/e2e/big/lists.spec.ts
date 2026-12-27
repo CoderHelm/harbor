@@ -336,6 +336,19 @@ test("a product, its price and its clubs are columns, and each kind is a view", 
   expect(await page.getByRole("status").filter({ hasText: /prices$/ }).textContent()).not.toBe(usual);
 });
 
+test("an empty list has one button for the first of it", async ({ page }) => {
+  await world(page);
+  await page.goto("/discounts");
+  const add = page.getByRole("button", { name: "New discount", exact: true });
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await expect(add).toHaveCount(1);
+  await page.route((url) => url.pathname === "/v1/content/page", (route) => route.fulfill({ json: { rows: [], next: null, total: { count: 0, exact: true } } }));
+  await page.reload();
+  await expect(page.locator(".state").getByRole("heading", { name: "No discounts yet" })).toBeVisible();
+  await expect(page.locator(".state").getByRole("button", { name: "New discount" })).toBeVisible();
+  await expect(add).toHaveCount(1);
+});
+
 test("one holiday is set for several clubs at once", async ({ page }) => {
   await world(page);
   const sent: Record<string, unknown>[] = [];
@@ -644,12 +657,12 @@ test("a key takes its rights from the same table, and a long list of clubs is se
   await world(page, { role: "administrator" });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/settings/keys/new");
-  await expect(page.getByRole("heading", { name: "Can do 1 of 24" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Can do 1 of 25" })).toBeVisible();
   const members = page.getByRole("group", { name: "Members", exact: true });
   await expect(members.getByText("Sensitive. Edit members")).toBeVisible();
   await expect(page.getByRole("group", { name: "Memberships", exact: true }).getByRole("checkbox")).toHaveCount(1);
   await members.getByRole("checkbox", { name: "Edit" }).check();
-  await expect(page.getByRole("heading", { name: "Can do 2 of 24" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Can do 2 of 25" })).toBeVisible();
   await expect(page.locator("main input[type=checkbox]")).toHaveCount(25);
   const clubs = page.getByRole("button", { name: "At these clubs" });
   await clubs.click();

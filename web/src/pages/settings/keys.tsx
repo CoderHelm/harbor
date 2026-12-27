@@ -33,6 +33,7 @@ export function Keys() {
         { name: "Permissions", cell: (k) => (rights.data ?? []).filter((r) => k.permissions.includes(r.name)).map((r) => <span key={r.name} className="own-line">{rightOfKey(r.name)}{r.sensitive && <small>Sensitive</small>}</span>) },
         { name: "Clubs", cell: (k) => clubNames(k.clubs, clubs.data ?? []) },
         { name: "Last used", cell: (k) => <span title={k.last_used_at ? moment(k.last_used_at) : undefined}>{when(k.last_used_at)}</span> },
+        ...(rows.some((k) => k.permissions.includes("export.read")) ? [{ name: "Copy of everything", cell: (k: Key) => k.permissions.includes("export.read") && <span title={k.last_copy_at ? moment(k.last_copy_at) : undefined}>{k.last_copy_at ? `Taken ${when(k.last_copy_at)}` : "Never taken"}</span> }] : []),
         { name: off ? "Ended" : "Expires", phone: off, cell: (k) => (k.revoked_at ? `Turned off ${when(k.revoked_at)}` : when(k.expires_at, "No end date")) },
         ...(off ? [] : [{ name: "Turn off", quiet: true, right: true, phone: true, cell: (k: Key) => <TextButton aria-label={`Turn off ${k.name}`} onClick={() => { revoke.reset(); setEnding(k); }}>Turn off</TextButton> }]),
       ]}

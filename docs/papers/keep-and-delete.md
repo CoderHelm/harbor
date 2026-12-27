@@ -32,4 +32,6 @@ Signed papers and files past their time are deleted then and cannot be restored.
 
 ## Give somebody all their data
 
-Under **Their data** press **Prepare**. You get one zip with everything Harbor holds about the person and their signed papers.
+Under **Their data** press **Prepare**, then **Download**. You get one zip with everything Harbor holds about the person and their signed papers.
+
+You need **Export lists** and **Health and private files**, each at every club. Harbor asks you to sign in once more when your last sign in is over ten minutes ago. Each download is in the activity list.

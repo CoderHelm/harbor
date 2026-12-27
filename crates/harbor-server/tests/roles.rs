@@ -186,8 +186,8 @@ const OPEN: [&str; 10] = [
 /// A key may do part of these, and which part stands in the request. A key may pause a run, and only a person starts one.
 const READ_FOR_A_KEY: [&str; 1] = ["changeBillingRun"];
 
-/// Freezing takes another permission than the other changes, and which one it is stands in the request.
-const READ_FOR_THE_KIND: [&str; 1] = ["changeMembership"];
+/// Freezing takes another permission than the other changes, and a view the one of its list. Which one it is stands in the request.
+const READ_FOR_THE_KIND: [&str; 2] = ["changeMembership", "addView"];
 
 /// Whoever may not do something does not learn what it asks for.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -262,7 +262,7 @@ async fn a_refusal_comes_before_the_request_is_read(pool: PgPool) {
 
 /// What a key can still do with money, and why it may: a person decides after it, the payer acts on the provider's own page,
 /// or it writes down what already happened. Everything else that takes money or changes what somebody owes is for a person.
-const MONEY_FOR_A_KEY: [&str; 24] = [
+const MONEY_FOR_A_KEY: [&str; 25] = [
     // It works something out. A person starts it.
     "previewBillingRun",
     "compareBillingRun",
@@ -292,6 +292,8 @@ const MONEY_FOR_A_KEY: [&str; 24] = [
     "cancelPayment",
     "promiseToPay",
     "askToWriteOff",
+    // It stops the runs that start by themselves. Only a person lets them go on, as tests/by_itself.rs shows.
+    "pauseBillingByItself",
 ];
 
 #[test]

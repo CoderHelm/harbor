@@ -21,6 +21,7 @@ use super::owed::{self, For, Owed, month_of};
 use super::payments::{NOT_OURS, PAID_THERE, PART_NOT_OURS, may_charge, paid_there};
 use super::runs::{Ways, books, dues, payers};
 use super::settings::{self, Club};
+use super::slips::{self, RaisedPrice};
 use super::{stops, tries};
 use crate::app::App;
 use crate::auth::Caller;
@@ -105,6 +106,11 @@ pub struct UnbilledMonth {
     pub run_id: Option<Uuid>,
     /// Why it cannot be billed right now. Empty when it can.
     pub cannot_bill: Option<String>,
+    /// The prices in it that are far above what they were, while nobody has said that they are right. Billing the month by hand answers
+    /// for this one bill only.
+    pub raised: Vec<RaisedPrice>,
+    /// The whole bill of the payer was far above what others pay, and nobody has said that it is right.
+    pub large: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -138,8 +144,11 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
     let ids: Vec<Uuid> = all.iter().flat_map(|m| m.owed.first()).map(|o| o.1.account_id).collect();
     let rows: Vec<Payer> = sqlx::query_as(fixed(sql)).bind(ids).fetch_all(&mut *db).await?;
     let payers: HashMap<Uuid, Payer> = rows.into_iter().map(|p| (p.id, p)).collect();
+    let asked: Vec<(Uuid, NaiveDate)> = all.iter().map(|m| (m.membership_id, m.month)).collect();
+    let mut waits = slips::waits(&mut db, club.id, &asked).await?;
     let mut months = Vec::with_capacity(all.len());
     for m in all {
+        let (raised, large) = waits.remove(&(m.membership_id, m.month)).unwrap_or_default();
         let amount_minor = m.amount();
         let (from, to) = (m.owed.iter().map(|o| o.1.from).min().unwrap_or(m.month), m.owed.iter().map(|o| o.1.to).max().unwrap_or(m.month));
         let Some((_, first)) = m.owed.into_iter().next() else { continue };
@@ -159,6 +168,8 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
             currency: club.currency.clone(),
             run_id: m.run_id,
             cannot_bill: payer.and_then(|p| if !p.ours { Some(NOT_OURS) } else { p.paid_there.then_some(PAID_THERE) }).map(Into::into),
+            raised,
+            large,
         });
     }
     Ok(Json(UnbilledMonths { count, months }))
@@ -273,6 +284,25 @@ async fn settle(tx: &mut PgConnection, m: &Month, how: &str, why: Option<&str>, 
     .bind(m.club_id)
     .bind(m.membership_id)
     .bind(m.month)
+    .execute(&mut *tx)
+    .await?;
+    // A run that set them aside has nothing left to ask or to bill, once all their memberships are settled.
+    sqlx::query("SELECT id FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state = 'done' AND period_start = $2 ORDER BY id FOR UPDATE")
+        .bind(m.club_id)
+        .bind(m.month)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE billing.run_item i SET state = 'gone', note = $4, updated_at = now() FROM billing.run r
+         WHERE r.id = i.run_id AND r.club_id = $1 AND r.kind = 'bill' AND r.state = 'done' AND r.period_start = $3 AND i.state = 'held' AND $2 = ANY(i.memberships)
+           AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(i.lines) l WHERE l ->> 'booking_id' IS NOT NULL)
+           AND NOT EXISTS (SELECT 1 FROM unnest(i.memberships) m(id) WHERE NOT EXISTS (SELECT 1 FROM billing.missed_days d
+             WHERE d.membership_id = m.id AND d.addon_id IS NULL AND d.change_id IS NULL AND d.settled_at IS NOT NULL AND daterange(d.first_day, d.last_day, '[]') && daterange(r.period_start, r.period_end, '[]')))",
+    )
+    .bind(m.club_id)
+    .bind(m.membership_id)
+    .bind(m.month)
+    .bind(if how == "billed" { "Somebody billed this month by hand." } else { "Somebody decided not to bill this month." })
     .execute(tx)
     .await?;
     Ok(())
