@@ -23,7 +23,7 @@ use super::payments::{may_charge, paid_there};
 use super::refusals;
 use super::runs::{self, NewItem, NewMonth, NewPayers, Planned};
 use super::settings::{self, Club};
-use super::slips::{NOTE, SLIPS};
+use super::slips::{NOTE, SHARES, SLIPS};
 use super::{harbor, on_record};
 use crate::app::{App, Job};
 use crate::auth::Caller;
@@ -847,8 +847,10 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
     }
     // Nobody has looked at what is far above the usual, so those payers wait, and the others are billed.
     if !run.approved {
-        let sql = format!("UPDATE billing.run_item SET state = 'held', note = $2, updated_at = now() WHERE run_id = $1 AND {ASIDE}");
-        sqlx::query(crate::db::fixed(sql)).bind(run.id).bind(NOTE).execute(&mut *tx).await?;
+        let sql = format!(
+            "UPDATE billing.run_item SET state = 'held', note = CASE WHEN odd && {SLIPS} THEN $2 ELSE $3 END, updated_at = now() WHERE run_id = $1 AND {ASIDE}"
+        );
+        sqlx::query(crate::db::fixed(sql)).bind(run.id).bind(NOTE).bind(SHARES).execute(&mut *tx).await?;
     }
     let mut actor = harbor();
     actor["decided_by"] = plan.decided_by.clone();

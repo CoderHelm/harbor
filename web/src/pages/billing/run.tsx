@@ -1,5 +1,5 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { keepPreviousData, useIsFetching, useQuery } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { choose, useOnly, useZone } from "../../club";
@@ -127,6 +127,7 @@ function Actions({ run: r, named }: { run: Run; named: string }) {
         <Sure title={`Bill ${named}?`} button={`Bill ${money(r.total_minor, r.currency)}`} blue busy={act.isPending} error={act.error} onYes={() => act.mutate({ action: "start" })} onClose={() => setAsking(undefined)}>
           <p>{many(r.payers, "payer")} will be billed now.</p>
           <Facts rows={r.by_how.map((x) => [how[x.key] ?? x.key, `${money(x.amount_minor, r.currency)} from ${count(x.count)}`])} />
+          {r.by_itself && r.odd.filter((x) => ["raised", "large"].includes(x.key)).map((x) => <p key={x.key}><Problem>{odd[x.key]}: {many(x.count, "payer")}, billed as well.</Problem></p>)}
           <p className="quiet">You can pause it. Whoever was charged by then stays charged.</p>
         </Sure>
       )}
@@ -276,8 +277,12 @@ function Payers({ run: r }: { run: Run }) {
   const items = q.data?.items ?? [], one = items.find((i) => i.id === open);
   const chosen = query.about ? `Asked about: ${r.prices.find((p) => p.about_id === query.about)?.name ?? "a high price"}` : query.change ? (change[query.change]?.(q.data?.count ?? 0) ?? query.change) : query.odd ? odd[query.odd] : query.how ? how[query.how] : query.line ?? (query.state ? itemWord[query.state] : undefined);
   const started = r.state !== "ready" && r.kind === "bill";
+  // A link from another page comes to this list, once what stands above it is there.
+  const here = useRef<HTMLDivElement>(null), { hash, key } = useLocation(), ready = Boolean(q.data) && !useIsFetching({ queryKey: ["billing", "check", r.id] });
+  const came = useRef("");
+  useEffect(() => { if (ready && hash === "#payers" && came.current !== key) { came.current = key; here.current?.scrollIntoView({ block: "start" }); } }, [ready, hash, key]);
   return (
-    <div id="payers">
+    <div id="payers" ref={here}>
       <Section title={chosen ?? "Everyone"} aside={chosen && <Link to="." replace preventScrollReset>Show everyone</Link>}>
         <Search label="Find a payer" hint="Find a payer" value={search} onChange={setSearch} results={q.data && items.length > 0 && <span role="status">{many(q.data.count, "payer")}, {money(q.data.total_minor, r.currency)}</span>}>
           {started && <select aria-label="Status" value={query.state ?? ""} onChange={(e) => setParams(e.target.value ? { state: e.target.value } : {}, { replace: true, preventScrollReset: true })}><option value="">Any status</option>{r.by_state.map((s) => <option key={s.key} value={s.key}>{itemWord[s.key] ?? s.key}</option>)}</select>}
@@ -313,7 +318,7 @@ function Confirm({ item: i, run: r }: { item: Item; run: Run }) {
       <h3>Is this amount right?</h3>
       <Facts rows={[["This month with tax", money(i.total_minor, i.currency)], ["Last month before tax", money(i.previous_minor, i.currency)]]} />
       {i.raised.map((p) => <Facts key={p.own_id} rows={[[p.kind === "corrected" ? `Billed later for days before, ${p.name}` : p.name, money(p.price_minor, i.currency)], ["Price before", p.was_minor !== null && p.was_minor !== undefined && money(p.was_minor, i.currency)], ["Usual price", p.usual_minor !== null && p.usual_minor !== undefined && money(p.usual_minor, i.currency)], ["Changed by", p.changed_by && `${p.changed_by}${p.changed_at && zone ? `, ${momentIn(p.changed_at, zone)}` : ""}`]]} />)}
-      {can("billing.write") && <p><Button kind="main" busy={yes.isPending} onClick={() => { if (!yes.isPending) yes.mutate(); }}>Confirm {money(i.total_minor, i.currency)}</Button></p>}
+      {can("billing.write") && <p className="confirm"><Button kind="main" busy={yes.isPending} onClick={() => { if (!yes.isPending) yes.mutate(); }}>Confirm {money(i.total_minor, i.currency)}</Button></p>}
       <p className="quiet">If it is wrong, change the price on the membership.</p>
       <Wrong error={yes.error} />
       <WhoCan to="confirm it" needs={["billing.write"]} club={r.club_id} />

@@ -6,7 +6,7 @@
 .top + .quiet { margin: -12px 0 28px; }
 .half { max-width: 640px; }
 @media (min-width: 1101px) { .halves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 64px; } }
- .part { margin-top: 28px; }
+ .part { margin-top: 28px; } .part + .sum { margin-top: 28px; } .part .confirm { margin: 20px 0 12px; }
 .run-progress { margin-bottom: 44px; } .run-progress p { margin-top: 10px; color: var(--mute); }
 .paper { max-width: 800px; padding: 56px; border: 1px solid var(--line); background: #fff; color: #18181b; color-scheme: light; }
 .paper > header { display: flex; justify-content: space-between; gap: 32px; margin-bottom: 44px; } .paper h1 { font-size: 1.75rem; line-height: 2.125rem; } .paper address { white-space: pre-line; } .paper .sum { max-width: 320px; margin: 20px 0 0 auto; } .paper .to { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-bottom: 36px; } .paper .end { margin-top: 44px; white-space: pre-line; }

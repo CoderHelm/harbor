@@ -1035,6 +1035,32 @@ async fn a_price_with_a_zero_too_many_waits_for_a_person_and_the_others_are_bill
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn who_shares_a_membership_with_somebody_set_aside_is_told_that_and_not_that_their_own_amount_is_high(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good", "good"]).await;
+    let payer: Uuid =
+        sqlx::query_scalar("SELECT person_id FROM memberships.membership WHERE id = $1").bind(membership(&w, 0).await).fetch_one(&w.pool).await.unwrap();
+    let split = json!({ "membership_id": membership(&w, 1).await, "person_id": payer, "amount_minor": 4_300, "starts_on": "2020-01-01" });
+    w.done("POST", "/v1/billing/splits", split).await;
+    on_and_due(&w).await;
+    new_price(&w, PRICE * 10).await;
+    work(&w).await;
+    let run = all(&w).await[0].clone();
+    assert_eq!((run["state"].as_str(), w.provider_took().await), (Some("done"), PRICE * 2), "{run}");
+    let held = w.get(&format!("/v1/billing/runs/{}/items?state=held", run["id"].as_str().unwrap())).await;
+    let mut said: Vec<(i64, i64, bool)> = held["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            let own = i["note"].as_str().unwrap().starts_with("This is far more than usual");
+            (i["total_minor"].as_i64().unwrap(), i["odd"].as_array().unwrap().iter().filter(|o| *o == "raised").count() as i64, own)
+        })
+        .collect();
+    said.sort();
+    assert_eq!(said, [(PRICE - 4_300, 0, false), (PRICE * 10 + 4_300, 1, true)], "{held}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_new_member_far_above_the_plan_waits_whether_they_pay_by_the_month_or_the_year(pool: PgPool) {
     let app = app(pool);
     for cadence in ["monthly", "yearly"] {
