@@ -37,11 +37,11 @@ export function Documents() {
 }
 
 function Unsigned() {
-  const { id: club } = useClub();
+  const club = useOneClub().club?.id;
   const people = useQuery({ queryKey: ["unsigned", club], enabled: Boolean(club), queryFn: () => ask(api.GET("/v1/documents/unsigned", { params: { query: { club_id: club! } } })) });
   const [sent, setSent] = useState<Record<string, string>>({});
   const writes = useMay("documents.write");
-  const send = useChange((id: string, key) => ask(api.POST("/v1/people/{id}/sign-links", { params: { path: { id } }, headers: key, body: { at_desk: false, send: true, address: window.location.origin, club_id: club || undefined } })), { fresh: ["messages"], done: (link, id) => setSent((s) => ({ ...s, [id]: link.signer })) });
+  const send = useChange((id: string, key) => ask(api.POST("/v1/people/{id}/sign-links", { params: { path: { id } }, headers: key, body: { at_desk: false, send: true, address: window.location.origin, club_id: club } })), { fresh: ["messages"], done: (link, id) => setSent((s) => ({ ...s, [id]: link.signer })) });
   if (!club) return <ChooseClub>Unsigned papers are shown for one club at a time.</ChooseClub>;
   if (people.error) return <Failed error={people.error} again={() => people.refetch()} />;
   if (!people.data) return <Loading />;

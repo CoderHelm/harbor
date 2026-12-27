@@ -19,7 +19,7 @@ use crate::access::Club;
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::memberships;
 
 const KIND: &str = "price_will_change";
@@ -278,11 +278,11 @@ pub struct PricesAnswer {
 /// once where that day has passed. Only a person who is signed in can say it.
 #[utoipa::path(post, path = "/v1/message-rules/waiting-prices", operation_id = "answerWaitingPrices", tag = "Messages", request_body = PricesAnswer,
     responses((status = 200, body = PricesAnswer), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn answer(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<PricesAnswer>) -> Result<Answer> {
+pub async fn answer(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<PricesAnswer>) -> Result<Answer> {
+    caller.need_any(&["messages.send"])?;
+    caller.person()?;
+    let Json(mut body) = body?;
     caller.need_at("messages.send", body.club_id)?;
-    let Caller::Staff { .. } = &caller else {
-        return Err(Error::forbidden("Only someone who is signed in can do this. A key cannot."));
-    };
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/message-rules/waiting-prices");
     let tx = &mut change.tx;
     Club::read(tx, body.club_id).await?;

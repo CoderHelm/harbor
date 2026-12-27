@@ -5,6 +5,7 @@ import api, { ask, Failure, type Schemas } from "../../api";
 import { placeOf } from "../../areas";
 import { useClub } from "../../club";
 import { ago, date, local, many } from "../../format";
+import { useGoAfter } from "../../kept";
 import { useSession } from "../../session";
 import { type Action, Button, Empty, Failed, LinkButton, List, Loading, Menu, Now, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
 import { type Change, clubNames, currencyOf, draftWord, inside, type Item, type Kind, listed, type Money, pageOf, price, useAddress, useKinds, useTop, type Version, words } from "./data";
@@ -49,7 +50,7 @@ function stands(item: Item, kind: Kind) {
 }
 
 function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType<typeof useDraft>; view: string }) {
-  const go = useNavigate(), client = useQueryClient(), address = useAddress(), phone = useSmall();
+  const go = useNavigate(), goAfter = useGoAfter(), client = useQueryClient(), address = useAddress(), phone = useSmall();
   const { hash } = useLocation();
   const { clubs } = useClub();
   const [open, setOpen] = useState<Open>();
@@ -136,7 +137,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
         </Now>
       )}
       <Views label={item.title} items={tabs} />
-      {view === "history" ? <History item={item} kind={kind} onBack={(next) => { fresh(next); void go(base); }} onChange={fresh} />
+      {view === "history" ? <History item={item} kind={kind} onBack={(next) => { fresh(next); goAfter(base); }} onChange={fresh} />
         : view === "changes" ? !draft ? <Empty title="Nothing waits to be published" action={<LinkButton to={base}>Open {item.title || "it"}</LinkButton>}>There is no draft, so everything is as members see it.</Empty> : <Changes changes={draft.changes} back={item.may.write ? (c) => { const old = (item.live ?? item.later[0])?.values as { [f: string]: unknown } | undefined; d.set(c.field, old?.[c.field]); toast(`${c.label} is as it was.`); } : undefined} />
         : view === "preview" ? preview
         : view ? <Empty title="There is nothing at this address" />
@@ -159,7 +160,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
       {open === "publish" && draft && <Publish item={item} onClose={close} onDone={(next) => { fresh(next); toast(next.later.length ? `Set for ${date(next.later.at(-1)!.starts_on ?? "")}.` : draft.retires ? "Not offered any more." : "Published."); }} />}
       {open === "release" && draft && <IntoRelease item={item} onClose={close} onDone={fresh} />}
       {open === "retire" && <Sure title={`Stop offering ${item.title}`} button="Go on" onClose={close} run={async () => { await d.save({ retires: true }); }}>This starts a draft. Nothing changes for members until it is {kind.needs_review ? "approved and " : ""}published.{item.held_by > 0 && ` ${many(item.held_by, "membership")} on it ${item.held_by === 1 ? "goes" : "go"} on.`}</Sure>}
-      {open === "drop" && draft && <Sure title="Throw the draft away" button="Throw it away" onClose={close} run={async () => { const left = await act.drop(item.id, draft.version); fresh(); toast("Draft thrown away."); if (!left.published) void go(`${pageOf(kind)}/${kind.code}`, { replace: true }); }}>{item.live || item.later.length ? "What is published stays as it is." : "This was never published, so nothing of it stays."}</Sure>}
+      {open === "drop" && draft && <Sure title="Throw the draft away" button="Throw it away" onClose={close} run={async () => { const left = await act.drop(item.id, draft.version); fresh(); toast("Draft thrown away."); if (!left.published) goAfter(`${pageOf(kind)}/${kind.code}`, { replace: true }); }}>{item.live || item.later.length ? "What is published stays as it is." : "This was never published, so nothing of it stays."}</Sure>}
       {typeof open === "object" && <Another what={open.add} item={item} clubs={open.clubs} onClose={close} onMade={() => { fresh(); toast(draft ? "Started. Both go out together." : "Started."); }} />}
     </Page>
   );

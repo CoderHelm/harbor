@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit, begin_change, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct ClubSet {
@@ -88,8 +88,9 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Clu
 /// Keep some clubs under one name.
 #[utoipa::path(post, path = "/v1/club-sets", operation_id = "addClubSet", tag = "Clubs", request_body = ClubSetTerms,
     responses((status = 201, body = ClubSet), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<ClubSetTerms>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<ClubSetTerms>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    let Json(body) = body?;
     let name = clean(&body)?;
     let mut c = begin_change!(app, caller, headers, body, "addClubSet");
     let id = Uuid::now_v7();
@@ -106,8 +107,9 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
 #[utoipa::path(put, path = "/v1/club-sets/{id}", operation_id = "changeClubSet", tag = "Clubs", request_body = ClubSetTerms,
     params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = ClubSet), (status = 404, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ClubSetTerms>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ClubSetTerms>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    let Json(body) = body?;
     let name = clean(&body)?;
     let expected = change::expected_version(&headers)?;
     let mut c = begin_change!(app, caller, headers, (id, &body, expected), "changeClubSet");

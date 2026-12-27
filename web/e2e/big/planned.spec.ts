@@ -23,6 +23,7 @@ test("scheduled changes stand in one line each, are filtered, and one is undone 
   await expect(page.locator(".row small")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Undo this change" })).toHaveCount(0);
 
+  await expect(page.getByRole("navigation", { name: "Views" }).getByRole("link")).toHaveText(["All", "Leaving", "Freezes", "Plan changes"]);
   await page.getByRole("link", { name: "Leaving" }).click();
   await expect(row(page, 1)).toContainText(/Leaving( early)?/);
   const one = page.locator(".row").first(), id = (await one.getAttribute("data-row"))!, before = asked.length;
@@ -47,6 +48,14 @@ test("scheduled changes stand in one line each, are filtered, and one is undone 
   await sure.getByRole("button", { name: "Undo this change" }).click();
   await expect(panel(page)).toHaveCount(0);
   expect(undone).toEqual([`${id} "4"`, `${id} "4"`]);
+
+  // The club a member leaves has a column of its own, and the panel says it whole.
+  await page.goto("/coming?own=1&where=kind:any:transfer_club");
+  await expect(row(page, 1).locator('[data-col="text"]')).toHaveText(/^To .+ at \$109\.00$/);
+  await expect(row(page, 1).locator('[data-col="kind"]')).toHaveText("Club move");
+  expect(await page.locator('.row [data-col="text"]').evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth).length)).toBe(0);
+  await row(page, 1).locator(".lead a").click();
+  await expect(panel(page)).toContainText(/From .+ to .+ at \$109\.00/);
 
   await page.goto("/coming?own=1&where=on:from:2027-01-10&where=on:to:2027-01-10&where=kind:any:freeze");
   await expect(row(page, 1)).toContainText("Freeze");
@@ -82,7 +91,7 @@ test("price changes stand in the same table, and one opens its page", async ({ p
   expect(await problems(page)).toEqual([]);
   await page.getByRole("link", { name: "In effect" }).click();
   await expect(row(page, 1)).toContainText("In effect");
-  await expect(page.getByRole("button", { name: "New price increase" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add a price increase" })).toBeVisible();
   await row(page, 1).locator(".lead a").click();
   await expect(page).toHaveURL(/\/price-increases\/rise-\d+$/);
 });
@@ -107,7 +116,7 @@ test("with 250 clubs a price is asked for once its club is known, in the currenc
   await world(page, { role: "administrator" });
   await page.route("**/v1/plans", (r) => r.fulfill({ json: Array.from({ length: 40 }, (_, n) => ({ id: `plan-${n}`, name: `Swim ${n + 10}`, people_covered: 1, billing_cadence: "monthly", usual_minor: null, currency: null })) }));
   await page.goto("/price-increases");
-  await page.getByRole("button", { name: "New price increase" }).click();
+  await page.getByRole("button", { name: "Add a price increase" }).click();
   const box = page.getByRole("dialog"), sum = box.getByLabel("New price", { exact: true });
   await expect(sum).toBeDisabled();
   await expect(box.getByText("Choose a plan or a club first.")).toBeVisible();
@@ -121,7 +130,7 @@ test("with 250 clubs a price is asked for once its club is known, in the currenc
 
   await page.route((url) => url.pathname === "/v1/content", (r) => r.fulfill({ json: { items: Array.from({ length: 40 }, (_, n) => ({ id: `rec-plan-${n}`, kind: "plan", title: `Swim ${n + 10}` })) } }));
   await page.goto("/prices");
-  await page.getByRole("button", { name: "New price", exact: true }).click();
+  await page.getByRole("button", { name: "Add a price", exact: true }).click();
   const price = box.getByLabel("Price", { exact: true });
   await expect(price).toBeDisabled();
   await expect(box.getByLabel("What it is the price of")).toHaveAttribute("aria-haspopup", "listbox");

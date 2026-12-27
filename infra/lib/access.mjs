@@ -45,7 +45,8 @@ export function access() {
     allow("ses:SendEmail", [arn("ses", "identity/*"), arn("ses", `configuration-set/${NAME}`)]),
     allow("events:PutEvents", arn("events", `event-bus/${NAME}`)),
     allow("rds-db:connect", [arn("rds-db", "dbuser:*/harbor_app"), arn("rds-db", "dbuser:*/harbor_owner")]),
-    allow("rds-data:ExecuteStatement", arn("rds", `cluster:${NAME}`)),
+    allow(["rds-data:ExecuteStatement", "rds:DescribeDBClusters"], arn("rds", `cluster:${NAME}`)),
+    allow("sns:ListSubscriptionsByTopic", arn("sns", `${NAME}-alerts`)),
     // The database's own password, which RDS makes and keeps. Only the helper's role is also given it.
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", "secret:rds!cluster-*")),
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", `secret:${NAME}-payments-*`)),
@@ -89,6 +90,8 @@ export function access() {
     allow(["cognito-idp:DescribeUserPoolDomain"], "*"),
     allow(["cloudfront:*"], iam("distribution/*").replace(":iam:", ":cloudfront:"), { Condition: tagged }),
     allow(["cloudfront:*"], iam(`function/${NAME}-*`).replace(":iam:", ":cloudfront:")),
+    // AWS lets nobody narrow this one. It makes a new function and touches no other.
+    allow("cloudfront:CreateFunction", "*"),
     // The certificate and records for the host name, and no other name in that zone.
     allow(["acm:RequestCertificate", "acm:AddTagsToCertificate"], arn("acm", "*"), { Condition: { StringEquals: { "aws:RequestTag/harbor:install": sub(NAME) } } }),
     allow(["acm:DescribeCertificate", "acm:DeleteCertificate", "acm:ListTagsForCertificate", "acm:RemoveTagsFromCertificate"], arn("acm", "certificate/*"), { Condition: tagged }),

@@ -101,6 +101,31 @@ test("the terms are said before somebody leaves early", async ({ page }) => {
   await expect(page.getByText(/^Leaving/).or(page.getByText(/: Leaving/)).first()).toBeVisible();
 });
 
+test("nobody goes against the terms at the front desk, and a manager can on the member's page", async ({ page }) => {
+  const person = await someone(page, "Reed");
+  await sell(page, person);
+  const club = await clubCalled(page, "Tidewater Harbour");
+  await page.evaluate((id) => localStorage.setItem("harbor-club", id), club);
+  await page.goto("/desk");
+  await page.getByRole("combobox", { name: "Scan a card or type a name" }).fill(person.last_name);
+  await page.getByRole("option", { name: person.last_name }).click();
+  await page.getByRole("article", { name: `Wren ${person.last_name}` }).getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "End the membership", exact: true }).click();
+  const box = page.getByRole("dialog"), anyway = box.getByLabel("Do it anyway, against the terms");
+  await box.getByRole("button", { name: "Today" }).click();
+  await box.getByLabel("Reason").selectOption("Moved away");
+  await expect(box.getByText("You can do it against the terms on the member's page.")).toBeVisible();
+  await expect(anyway).toHaveCount(0);
+  await expect(box.getByRole("button", { name: "End the membership" })).toBeDisabled();
+  await accessible(page);
+  await box.getByRole("link", { name: "the member's page" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: person.last_name })).toBeVisible();
+  await page.getByRole("button", { name: "End", exact: true }).click();
+  await box.getByRole("button", { name: "Today" }).click();
+  await expect(anyway).toBeVisible();
+  await page.evaluate(() => localStorage.removeItem("harbor-club"));
+});
+
 test("a household is started, somebody joins it and gets rights", async ({ page }) => {
   const parent = await someone(page, "Alder"), child = await someone(page, "Birch");
   await page.goto(`/members/${parent.id}/household`);
@@ -242,7 +267,7 @@ for (const what of ["Coming in", "Booking", "Buying"] as const) {
 test("a price increase is looked at, one member is left out, and it is planned", async ({ page }) => {
   test.setTimeout(150_000);
   await page.goto("/price-increases");
-  await page.getByRole("button", { name: "New price increase" }).click();
+  await page.getByRole("button", { name: "Add a price increase" }).click();
   const box = page.getByRole("dialog");
   const plan = box.getByLabel("Plan", { exact: true });
   if (await plan.evaluate((e) => e.tagName === "SELECT")) await plan.selectOption({ index: 1 });

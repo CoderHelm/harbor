@@ -14,7 +14,7 @@ export interface paths {
         /** Every desk computer, door and gate. Those switched off come last. */
         get: operations["listMachines"];
         put?: never;
-        /** Add a machine. The answer has a code that pairs it once, within 15 minutes. */
+        /** Add a machine. The answer has a code that pairs it once, within 15 minutes. Only a person can do this. */
         post: operations["addMachine"];
         delete?: never;
         options?: never;
@@ -31,7 +31,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A new code for a machine, for the first time or for a new computer in its place. The old computer keeps working until the new one is paired. */
+        /** A new code for a machine, for the first time or for a new computer in its place. The old computer keeps working until the new one is paired. Only a person can do this. */
         post: operations["makePairCode"];
         delete?: never;
         options?: never;
@@ -48,7 +48,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch a machine off for good. Its key stops working at once. */
+        /** Switch a machine off for good. Its key stops working at once. Only a person can do this. */
         post: operations["switchOffMachine"];
         delete?: never;
         options?: never;
@@ -81,7 +81,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Say where and when a plan opens the door. Replaces what was there. */
+        /** Say where and when a plan opens the door. Replaces what was there. Only a person can do this. */
         put: operations["changePlanAccess"];
         post?: never;
         delete?: never;
@@ -117,7 +117,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take a desk or a door out of use. Its machines must be off first. */
+        /** Take a desk or a door out of use. Its machines must be off first. Only a person can do this. */
         post: operations["closePoint"];
         delete?: never;
         options?: never;
@@ -134,7 +134,7 @@ export interface paths {
         };
         /** What a club chose about coming in. */
         get: operations["readEntryRules"];
-        /** Change what a club chose. Send back the version you read, or 0 when it never chose. */
+        /** Change what a club chose. Send back the version you read, or 0 when it never chose. Only a person can do this. */
         put: operations["changeEntryRules"];
         post?: never;
         delete?: never;
@@ -416,7 +416,7 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change how an account is collected. Needs `If-Match` with the version you read.
+         * Change how an account is collected. Needs `If-Match` with the version you read. Only a person can, because it says whether a card is charged.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         patch: operations["changeAccount"];
@@ -449,7 +449,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Give somebody account credit. It pays what they owe first, and then the next bills.
+         * Give somebody account credit. It pays what they owe first, and then the next bills. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["giveCredit"];
@@ -469,7 +469,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Pay with a gift card.
+         * Pay with a gift card. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["useGiftCard"];
@@ -612,7 +612,7 @@ export interface paths {
         put?: never;
         /**
          * Say what a credit was for, when Harbor cannot tell. Give the id of the credit, the credit note or the debt that was written off.
-         *     A credit for billed days counts when those days are corrected, so nobody gets the money twice.
+         *     A credit for billed days counts when those days are corrected, so nobody gets the money twice. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sayWhatCreditWasFor"];
@@ -649,7 +649,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Charge what is due now, on the usual way to pay.
+         * Charge what is due now, on the usual way to pay. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["chargeDebt"];
@@ -787,7 +787,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sell or give a gift card. Its code is shown once.
+         * Sell or give a gift card. Its code is shown once. Only a person can give one as a present.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sellGiftCard"];
@@ -874,7 +874,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen. */
+        /** Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen. Only a person can. */
         post: operations["changePaymentMethod"];
         delete?: never;
         options?: never;
@@ -1223,6 +1223,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/unbilled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The months nobody was billed for at a club, the oldest first. Each stays here until it is billed, costs nothing any more, or a
+         *     person decides not to bill it. Days that another system billed are never here.
+         */
+        get: operations["listUnbilledMonths"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/unbilled/{membership_id}/{month}/bill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bill a month that nobody was billed for, once. It makes an invoice for each payer and charges nobody. Only a person can.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["billUnbilledMonth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/unbilled/{membership_id}/{month}/let-go": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide that nobody is billed for a month. No run bills it afterwards, and it cannot be taken back. Only a person can, and more
+         *     than the club's limit needs `billing.refund`.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["letUnbilledMonthGo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/unseen": {
         parameters: {
             query?: never;
@@ -1355,7 +1416,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once.
+         * Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["billBookingFee"];
@@ -1426,7 +1487,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill.
+         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["waiveBookingFee"];
@@ -1558,6 +1619,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/clubs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One club, with its address. */
+        get: operations["readClub"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change the name or the address of a club. Its country, time zone and currency stay as they are, because its bills and its days are counted by them.
+         *     Only a person who signed in can do this. Needs `If-Match` with the version you read.
+         */
+        patch: operations["changeClub"];
+        trace?: never;
+    };
     "/v1/clubs/{id}/billing": {
         parameters: {
             query?: never;
@@ -1569,7 +1651,7 @@ export interface paths {
         get: operations["readBillingSettings"];
         put?: never;
         /**
-         * Add or replace one part of a club's billing settings. Only a person can change the payment provider and the debt steps.
+         * Add or replace one part of a club's billing settings. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["setBillingPart"];
@@ -1863,7 +1945,7 @@ export interface paths {
         /** List companies. */
         get: operations["listCompanies"];
         put?: never;
-        /** Add a company. */
+        /** Add a company. Only a person can. */
         post: operations["addCompany"];
         delete?: never;
         options?: never;
@@ -1919,7 +2001,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change a company's name or who to talk to there. */
+        /** Change a company's name or who to talk to there. Only a person can. */
         patch: operations["changeCompany"];
         trace?: never;
     };
@@ -1969,7 +2051,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Put people on a company's list. Those with an email Harbor knows are matched to their record. */
+        /** Put people on a company's list. Those with an email Harbor knows are matched to their record. Only a person can. */
         post: operations["addEmployees"];
         delete?: never;
         options?: never;
@@ -1993,7 +2075,7 @@ export interface paths {
         /**
          * Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:
          *     for another one, end this and add a new one. Memberships under it lose the company's part on the
-         *     day after a new, sooner last day. A later last day, or more memberships of family, takes a person who just signed in.
+         *     day after a new, sooner last day. A later last day, or more memberships of family, takes a sign in from the last ten minutes. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         patch: operations["changeAgreement"];
@@ -2010,7 +2092,7 @@ export interface paths {
         put?: never;
         /**
          * Take someone off a company's list. The company stops paying its part tomorrow, for them and for
-         *     family who only qualified through them.
+         *     family who only qualified through them. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["removeEmployee"];
@@ -2565,7 +2647,7 @@ export interface paths {
         /** The drawers: those open now, then the last ones counted. Without the right to read billing only those you opened. */
         get: operations["listDrawers"];
         put?: never;
-        /** Open the cash drawer at a desk. */
+        /** Open the cash drawer at a desk. Only a person can do this. */
         post: operations["openDrawer"];
         delete?: never;
         options?: never;
@@ -2584,7 +2666,7 @@ export interface paths {
         put?: never;
         /**
          * Count the drawer and close it. A difference is posted to the ledger with its note, and what it should be is said only after that.
-         *     Whoever opened it counts it, or somebody who may read the billing of the club.
+         *     Whoever opened it counts it, or somebody who may read the billing of the club. Only a person can do this.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["countDrawer"];
@@ -2604,7 +2686,7 @@ export interface paths {
         /** Who came in, newest first. */
         get: operations["listEntries"];
         put?: never;
-        /** Let someone in without a card, let someone in though Harbor says no, or turn someone away. */
+        /** Let someone in without a card, let someone in though Harbor says no, or turn someone away. Only a person can do this. */
         post: operations["recordEntry"];
         delete?: never;
         options?: never;
@@ -2655,7 +2737,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take back an entry written at the desk by mistake, within ten minutes. It stays in the log, marked, and counts no longer. */
+        /** Take back an entry written at the desk by mistake, within ten minutes. It stays in the log, marked, and counts no longer. Only a person can do this. */
         post: operations["undoEntry"];
         delete?: never;
         options?: never;
@@ -2707,7 +2789,7 @@ export interface paths {
         /** The guests expected at a club today, and those who came. */
         get: operations["listGuests"];
         put?: never;
-        /** Make a guest pass. */
+        /** Make a guest pass. One with a reason, beyond what a member has left, takes a person. */
         post: operations["addGuest"];
         delete?: never;
         options?: never;
@@ -2792,7 +2874,7 @@ export interface paths {
         };
         /** The ways to pay, and which of them a club takes. */
         get: operations["listPayMethods"];
-        /** Choose the ways to pay a club takes at its desks. */
+        /** Choose the ways to pay a club takes at its desks. Only a person can do this. */
         put: operations["choosePayMethods"];
         post?: never;
         delete?: never;
@@ -2811,7 +2893,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take money toward what someone owes. Never more than they owe.
+         * Take money toward what someone owes. Never more than they owe. Only a person can do this.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["takeDeskPayment"];
@@ -2886,10 +2968,30 @@ export interface paths {
         get: operations["listSales"];
         put?: never;
         /**
-         * Sell what is in the cart. Only a person can put it on an account.
+         * Sell what is in the cart. Only a person can do this.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sell"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/sales/ended": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * How a sale ended whose answer was lost, asked with its `Idempotency-Key`. Asking makes no sale and takes no money. Only a person can do this, and only the one who sent it.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["askAboutSale"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2976,7 +3078,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. */
+        /** Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. Only a person can do this. */
         post: operations["scan"];
         delete?: never;
         options?: never;
@@ -3047,7 +3149,7 @@ export interface paths {
         get: operations["listKeepRules"];
         /**
          * Change how long one kind is kept. Send back the version you read. A file that is stored already stays locked as
-         *     long as it was promised then, also when you choose fewer years.
+         *     long as it was promised then, also when you choose fewer years. Only a person can do this.
          */
         put: operations["changeKeepRule"];
         post?: never;
@@ -3259,7 +3361,8 @@ export interface paths {
         put?: never;
         /**
          * Write down papers that were signed in the system before. They count from the day they were signed, are marked as
-         *     signed there, and hold no text, since Harbor never saw it.
+         *     signed there, and hold no text, since Harbor never saw it. Each says who or which key brought it in. A key writes
+         *     none down for a text the person signed in Harbor.
          */
         post: operations["recordSignedBefore"];
         delete?: never;
@@ -3807,7 +3910,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Say that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again. */
+        /** Say that Harbor charges for new memberships, that one is the same as another under a new number, or that a change of one it charges is right. Then the files are checked again. */
         post: operations["settleArrivals"];
         delete?: never;
         options?: never;
@@ -3841,7 +3944,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Load what was checked. Read the import again until it is `done`. */
+        /** Load what was checked. Read the import again until it is `done`. A key cannot load what changes what somebody pays at a club that Harbor charges, and never sends `overwrite`. */
         post: operations["loadImport"];
         delete?: never;
         options?: never;
@@ -4173,7 +4276,7 @@ export interface paths {
         get: operations["findInvoices"];
         put?: never;
         /**
-         * Bill somebody for something that is not a membership.
+         * Bill somebody for something that is not a membership. A key can bill only an account that Harbor does not charge by itself.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["createInvoice"];
@@ -4244,7 +4347,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended.
+         * Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["creditInvoice"];
@@ -4264,7 +4367,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Let what is left on an invoice be paid in parts. Each part is charged on its day.
+         * Let what is left on an invoice be paid in parts. Each part is charged on its day. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["payInInstallments"];
@@ -4286,6 +4389,23 @@ export interface paths {
         put?: never;
         /** Make a key. It is in this answer and nowhere else. */
         post: operations["makeKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/keys/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a key can be given. What is missing here is only for people. */
+        get: operations["listKeyPermissions"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4792,7 +4912,7 @@ export interface paths {
         get: operations["previewUndo"];
         put?: never;
         /**
-         * Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can change who pays.
+         * Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["undoMembershipChange"];
@@ -4866,7 +4986,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sell a membership. A price other than the plan's own needs `memberships.write` as well. A key can name somebody else as the payer only when they pay for a membership of the holder already.
+         * Sell a membership. A price other than the plan's own needs `memberships.write` as well. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["joinMembership"];
@@ -4920,7 +5040,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`, which no key has. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
+         * Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`. Needs `If-Match` with the version its preview gave. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["changeMembership"];
@@ -4991,7 +5111,7 @@ export interface paths {
         /** The ways messages can go out. */
         get: operations["listMessageAdapters"];
         put?: never;
-        /** Add a way out for messages. */
+        /** Add a way out for messages. Only a person can do this. */
         post: operations["addMessageAdapter"];
         delete?: never;
         options?: never;
@@ -5007,7 +5127,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Switch a way out on or off. What waits for one that is off goes out when it is on again. */
+        /** Switch a way out on or off. What waits for one that is off goes out when it is on again. Only a person can do this. */
         put: operations["changeMessageAdapter"];
         post?: never;
         delete?: never;
@@ -5026,7 +5146,7 @@ export interface paths {
         /** What the domain of a sender said about SPF, DKIM and DMARC when it was last read. */
         get: operations["readSenderCheck"];
         put?: never;
-        /** Look the records up again. The answer is there some seconds later. */
+        /** Look the records up again. The answer is there some seconds later. Only a person can do this. */
         post: operations["checkSender"];
         delete?: never;
         options?: never;
@@ -5299,7 +5419,7 @@ export interface paths {
         };
         /** Where the buttons in messages lead, for every club. */
         get: operations["readMessageSetup"];
-        /** Change where the buttons in messages lead. Send back the version you read. */
+        /** Change where the buttons in messages lead. Send back the version you read. Only a person can do this. */
         put: operations["changeMessageSetup"];
         post?: never;
         delete?: never;
@@ -6320,11 +6440,45 @@ export interface paths {
         get: operations["findPayments"];
         put?: never;
         /**
-         * Take a payment. One on file is charged, and the answer says how that went. On a hosted
-         *     install the answer can take a few seconds: read the payment again while it is `sent`.
+         * Take a payment. One on file is charged, which only a person can do, and the answer says how that went. A key can write down
+         *     what was paid by cash, check or wire. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["takePayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Places spread over the list of payments, for moving through it quickly. */
+        get: operations["markPayments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page of the payments, the newest first. Search takes a sum, a day, the last four digits of a card, the number of an invoice or of a payout, a reference and a name. */
+        get: operations["pagePayments"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6402,6 +6556,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/{id}/keep-credit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays the next
+         *     bills from then on, and the payment is no longer
+         *     among those to look at. Only a person who signed in can do this.
+         */
+        post: operations["keepPaymentAsCredit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/{id}/let-go": {
         parameters: {
             query?: never;
@@ -6428,7 +6603,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Clears the mark on a payment that somebody has looked at. */
+        /**
+         * Clears the mark on a payment that somebody has looked at. Not while money that came twice is neither given back nor used:
+         *     that is given back, or kept as credit with a reason. Only a person can.
+         */
         post: operations["markPaymentLookedAt"];
         delete?: never;
         options?: never;
@@ -6463,7 +6641,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Give back a payment or part of it, the way it was paid.
+         * Give back a payment or part of it, the way it was paid. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["refundPayment"];
@@ -6585,7 +6763,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Say whether somebody without a birth date is an adult. A birth date written down later counts for more. */
+        /** Say whether somebody without a birth date is an adult. A birth date written down later counts for more. Only a person can do this. */
         put: operations["sayAdult"];
         post?: never;
         delete?: never;
@@ -6655,7 +6833,7 @@ export interface paths {
         /** The cards a person carries, newest first. */
         get: operations["listCards"];
         put?: never;
-        /** Give a person a card. */
+        /** Give a person a card. Only a person can do this. */
         post: operations["addCard"];
         delete?: never;
         options?: never;
@@ -6672,7 +6850,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch a card off, so it opens nothing. */
+        /** Switch a card off, so it opens nothing. Only a person can do this. */
         post: operations["endCard"];
         delete?: never;
         options?: never;
@@ -6722,7 +6900,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The code a member shows at the door. It changes every short while, so ask again before it ends. */
+        /** The code a member shows at the door. It changes every short while, so ask again before it ends. Only a person can do this. */
         get: operations["readEntryCode"];
         put?: never;
         post?: never;
@@ -6848,7 +7026,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make two records one. Everything of the other record moves to this one, and its id goes on working.
+         * Make two records one. Everything of the other record moves to this one, also what it owes, and its id goes on working. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["mergePeople"];
@@ -7064,7 +7242,7 @@ export interface paths {
         /** List price increases. */
         get: operations["listPriceIncreases"];
         put?: never;
-        /** Count and look at a new price for everyone on a plan. Nothing changes until it is committed. */
+        /** Count and look at a new price for everyone on a plan. Nothing changes until it is committed. Only a person can. */
         post: operations["draftPriceIncrease"];
         delete?: never;
         options?: never;
@@ -7133,7 +7311,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Schedule a drafted increase for everyone in it.
+         * Schedule a drafted increase for everyone in it. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["commitPriceIncrease"];
@@ -7153,7 +7331,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Drop a drafted increase. Nothing changes for anyone.
+         * Drop a drafted increase. Nothing changes for anyone. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["dropPriceIncrease"];
@@ -7174,7 +7352,7 @@ export interface paths {
         get: operations["listPriceIncreaseMembers"];
         put?: never;
         /**
-         * Leave one member out of a drafted increase, or put them back.
+         * Leave one member out of a drafted increase, or put them back. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["leaveOutOfPriceIncrease"];
@@ -7586,7 +7764,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Write down how staff know that somebody may sign for a child. */
+        /** Write down how staff know that somebody may sign for a child. Only a person can do this. */
         put: operations["noteRightProof"];
         post?: never;
         delete?: never;
@@ -7810,7 +7988,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Say whether a role needs the company directory. Someone who came in another way keeps their other roles. */
+        /** Say whether a role needs the company directory. Someone who came in another way keeps their other roles. Only a person can. */
         put: operations["changeRoleDirectory"];
         post?: never;
         delete?: never;
@@ -8290,6 +8468,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every step of setting Harbor up, and how each one stands now. Only a person can do this. */
+        get: operations["readSetupSteps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/setup/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Look at the address, the alarms and the backups again. AWS is asked once a minute at most, whoever asks. The answer comes under a later `checked_at`. Only a person can do this. */
+        post: operations["checkSetupSteps"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/setup/steps/{step}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Leave a step for later, or take it up again. Only a person can do this. */
+        put: operations["leaveSetupStep"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sign": {
         parameters: {
             query?: never;
@@ -8317,7 +8546,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark what happened with the emergency account as read, up to this one. Other administrators still see it. */
+        /** Mark what happened with the emergency account as read, up to this one. Other administrators still see it. Only a person can. */
         post: operations["readEmergencyNotices"];
         delete?: never;
         options?: never;
@@ -8404,7 +8633,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once. */
+        /** Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once. Only a person can. */
         post: operations["inviteToDirectory"];
         delete?: never;
         options?: never;
@@ -8453,9 +8682,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Who has to sign in with the company directory, and who can still come in when it does not work. */
+        /** Who has to sign in with the company directory, and who can still come in when it does not work. Only a person can read it. */
         get: operations["readSignInRule"];
-        /** Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago. */
+        /** Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago. Only a person can. */
         put: operations["saveSignInRule"];
         post?: never;
         delete?: never;
@@ -8698,7 +8927,7 @@ export interface paths {
         /** What a club sells and how many it has. */
         get: operations["listStock"];
         put?: never;
-        /** Add an item to a club's shelf. */
+        /** Add an item to a club's shelf. Only a person can do this. */
         post: operations["addItem"];
         delete?: never;
         options?: never;
@@ -8748,7 +8977,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Change an item and its price at a club. Send `If-Match` with the version you read. */
+        /** Change an item and its price at a club. Send `If-Match` with the version you read. Only a person can do this. */
         put: operations["changeItem"];
         post?: never;
         delete?: never;
@@ -8784,7 +9013,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop selling an item everywhere. Its history stays. */
+        /** Stop selling an item everywhere. Its history stays. Only a person can do this. */
         post: operations["retireItem"];
         delete?: never;
         options?: never;
@@ -8802,7 +9031,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Take an exception back, so that it stops the switch again. */
+        /** Take an exception back, so that it stops the switch again. Only a person can. */
         delete: operations["withdrawSwitchException"];
         options?: never;
         head?: never;
@@ -8890,7 +9119,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later.
+         * Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["payAtTerminal"];
@@ -9426,7 +9655,7 @@ export interface components {
             id: string;
             name: string;
         };
-        /** @description A new membership at a club that Harbor charges. */
+        /** @description A membership that waits at a club that Harbor charges: a new one, or one whose price or terms the files change. */
         Arrival: {
             /**
              * Format: int64
@@ -9440,7 +9669,15 @@ export interface components {
             billed_through?: string | null;
             /** @description `monthly`, `yearly` or `once`. */
             cadence: string;
+            /** @description What is no longer as it was when somebody answered. An answer holds only for what it was given for. */
+            changed?: components["schemas"]["ArrivalChange"][];
             currency: string;
+            /** @description What the files change of one that Harbor charges already, as it is in Harbor and as the files have it. Empty for a new one. */
+            differs?: components["schemas"]["ArrivalChange"][];
+            /** Format: date */
+            ends_on?: string | null;
+            /** @description Prices for a time, or from a day on, that come with it. */
+            later_prices?: components["schemas"]["LaterPrice"][];
             /**
              * Format: uuid
              * @description The other one, when it is in Harbor already.
@@ -9448,6 +9685,7 @@ export interface components {
             membership_id?: string | null;
             /** @description Its number in the files. */
             number: string;
+            numbers?: components["schemas"]["ArrivalNumbers"];
             /**
              * @description The number of one that covers the same person on the same plan and the same days, which may be this one.
              *     Its id in Harbor when it has no number there.
@@ -9455,20 +9693,46 @@ export interface components {
             other?: string | null;
             /** Format: date */
             other_starts_on?: string | null;
+            /** @description Who pays. */
+            payer?: string;
             person: string;
             plan: string;
             /** Format: date */
             starts_on: string;
+            was?: components["schemas"]["ArrivalPrice"] | null;
+        };
+        ArrivalChange: {
+            before: string;
+            now: string;
+            /** @description `price`, `cadence`, `later_prices`, `plan`, `payer`, `people`, `club`, `starts_on`, `ends_on` or `billed_through`. */
+            what: string;
         };
         ArrivalChoice: {
             number: string;
             /** @description The other number, when one was named. */
             other?: string | null;
-            /** @description False when Harbor may charge for it. True when both are one membership. The old number then takes the new one, and the later last billed day stays. */
+            /** @description False when Harbor may charge for it, or for a change when Harbor may charge what the files say. True when both are one membership. The old number then takes the new one, and the later last billed day stays. */
             same: boolean;
         };
         ArrivalChoices: {
             choices: components["schemas"]["ArrivalChoice"][];
+            /** @description The `files_sum` of the import you looked at. When it is sent, answers for other files are refused. */
+            files_sum?: string | null;
+        };
+        /** @description Whom and what it is about, by the numbers of the files. */
+        ArrivalNumbers: {
+            club: string;
+            payer: string;
+            /** @description Everybody it covers. */
+            people: string[];
+            plan: string;
+        };
+        ArrivalPrice: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description `monthly`, `yearly` or `once`. */
+            cadence: string;
+            currency: string;
         };
         Arrived: {
             /** @description False while the directory has not answered. Send the same request again. */
@@ -9633,7 +9897,7 @@ export interface components {
             ends_at: string;
             /** Format: uuid */
             id: string;
-            /** @description Shown to the instructor and to those who may change the schedule. Empty for everybody else. */
+            /** @description Shown to the instructor and to those who may change the schedule. Empty for everybody else, and for a key. */
             reason?: string | null;
             /** Format: date-time */
             starts_at: string;
@@ -9707,6 +9971,15 @@ export interface components {
             /** @description Yes, the other system has not charged this fee and will not. */
             not_charged_elsewhere: boolean;
         };
+        BillMonth: {
+            /**
+             * Format: int64
+             * @description What `listUnbilledMonths` said it comes to. Another amount is refused, so nobody is billed something else than was seen.
+             */
+            amount_minor: number;
+            /** @description Bill the fee on joining and not the days, as `listUnbilledMonths` said. */
+            joining_fee?: boolean;
+        };
         BillOpenPart: {
             /** @description Yes, the previous system has not billed this part and will not. */
             not_billed_elsewhere: boolean;
@@ -9753,6 +10026,11 @@ export interface components {
              * @description Their part, with tax.
              */
             amount_minor: number;
+            /**
+             * Format: int64
+             * @description The whole bill these days are on, which can hold more than them. Nothing where nobody had anything to pay.
+             */
+            bill_minor?: number | null;
             currency: string;
             /** Format: date */
             from: string;
@@ -9762,12 +10040,29 @@ export interface components {
             membership_old_id?: string | null;
             /** @description The number of the payer in the current system. */
             old_id?: string | null;
+            /**
+             * Format: int64
+             * @description What was paid on that bill, also with credit or a gift card.
+             */
+            paid_minor: number;
             payer: string;
             plan: string;
-            /** @description `paid`, `open`, or `on its way` for a bank payment that is not settled. */
+            /**
+             * @description `paid`, `open`, `on its way` for a bank payment that is not settled, `written off` when nothing is left to pay and a part
+             *     was given up, or `credited` when all of it was taken back.
+             */
             state: string;
             /** Format: date */
             to: string;
+            /**
+             * Format: int64
+             * @description What was written off of it. Nobody paid that.
+             */
+            written_off_minor: number;
+        };
+        BilledMonth: {
+            /** @description One for each payer. */
+            invoices: components["schemas"]["Invoice"][];
         };
         BillingAccount: {
             /** Format: date */
@@ -10014,7 +10309,7 @@ export interface components {
             times: number;
         };
         CancelBooking: {
-            /** @description Why staff let a late cancel go without its cost. */
+            /** @description Why staff let a late cancel go without its cost. Only a person can. */
             waive?: string | null;
         };
         CancelEnrolment: {
@@ -10501,6 +10796,29 @@ export interface components {
             /** Format: int64 */
             write_offs: number;
         };
+        ClubCard: {
+            /** @description The address on its invoices. */
+            address?: string | null;
+            /** @description Fixed since the club was added, as the two after it. */
+            country: string;
+            currency: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description `planned`, `open` or `closed`. */
+            state: string;
+            time_zone: string;
+            /**
+             * Format: int32
+             * @description Changes with the club and with its billing settings, which hold the address.
+             */
+            version: number;
+        };
+        /** @description Only the fields you send are changed. Send an empty address to clear it. */
+        ClubChange: {
+            address?: string | null;
+            name?: string | null;
+        };
         /** @description What one club does differently. An empty value is the same as everywhere. */
         ClubDifference: {
             /** Format: int32 */
@@ -10586,6 +10904,12 @@ export interface components {
              * @description Memberships. Null for whoever does not see the members of the club.
              */
             active?: number | null;
+            /**
+             * @description `harbor`, `some_members` where Harbor bills some of them and the other system the rest, `other_system` while a move is
+             *     planned, or `nobody_said`. With the last two, what is billed each month is null, and so is what is owed unless something is
+             *     still open in Harbor. Null, as the four after it, for whoever does not see the billing of the club.
+             */
+            billed_by?: string | null;
             country: string;
             currency: string;
             /** Format: int64 */
@@ -10610,7 +10934,7 @@ export interface components {
             overdue_minor?: number | null;
             /**
              * Format: int64
-             * @description People who owe the club something. Null, as the three after it, for whoever does not see its billing.
+             * @description People who owe the club something.
              */
             owing?: number | null;
             /** @description `planned`, `open` or `closed`. */
@@ -10643,7 +10967,7 @@ export interface components {
             id: string;
             /**
              * Format: int64
-             * @description What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Empty for whoever does not see the billing of the club.
+             * @description What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Only of the members Harbor bills, and null where it bills none, or for whoever does not see the billing of the club.
              */
             monthly_minor?: number | null;
             name: string;
@@ -11419,6 +11743,8 @@ export interface components {
              * @description Loaded before and not in this file. Nothing is done about them.
              */
             missing: number;
+            /** @description Clubs Harbor charges where these rows change what somebody pays. A program cannot load them. */
+            needs_person?: string[];
             /** Format: int64 */
             refused: number;
             /**
@@ -11430,7 +11756,10 @@ export interface components {
             same: number;
             /** Format: int64 */
             updated: number;
-            /** @description New memberships that Harbor would charge for. They stay out until a person says so. */
+            /**
+             * @description New memberships that Harbor would charge for, and changes of those it charges already. They wait until a person says yes.
+             *     One can stand in more than one file, and one answer counts for all of them.
+             */
             waiting?: components["schemas"]["Arrival"][];
         };
         Cover: {
@@ -11706,8 +12035,6 @@ export interface components {
             id: string;
             /** @description `cash`, `check` or `wire`. */
             kind: string;
-            /** @description What whoever matched this has to know now. Only in the answer to matching it. */
-            note?: string | null;
             /** Format: int64 */
             payments: number;
             /** Format: date */
@@ -11926,8 +12253,10 @@ export interface components {
             link_by?: string | null;
             /** @description Where the code went that they typed in, when the club asks for one. */
             proven_by?: string | null;
-            /** @description Who wrote a paper from before down. */
+            /** @description Who wrote a paper from before down, or the name of the key that brought it in. */
             recorded_by?: string | null;
+            /** @description `staff` or `key`. */
+            recorded_through?: string | null;
             /** @description Where Harbor sent it. */
             sent_to?: string | null;
             /** @description `self`, `guardian` or `payer`. */
@@ -11953,6 +12282,12 @@ export interface components {
             witnessed_by?: string | null;
         };
         Drawer: {
+            /** @description Whether its cash is in a deposit. Null when there was none to bring, and for whoever may not read the billing of the club. */
+            banked?: boolean | null;
+            /** @description What the deposit was written down with, such as the number of its slip. */
+            banked_as?: string | null;
+            /** Format: date */
+            banked_on?: string | null;
             /** Format: date-time */
             closed_at?: string | null;
             closed_by?: string | null;
@@ -12641,6 +12976,13 @@ export interface components {
              * @description Different people let in today.
              */
             in_today: number;
+            /**
+             * Format: int64
+             * @description How many machines of this club are paired and in use.
+             */
+            machines: number;
+            /** @description What of them does not work now, machines that are quiet first. */
+            not_working: components["schemas"]["NotWorking"][];
             /** @description The one who waits longest first. */
             waiting: components["schemas"]["InLine"][];
         };
@@ -13182,6 +13524,8 @@ export interface components {
             role: string;
         };
         Import: {
+            /** @description The person who loaded what a program sent. */
+            allowed_by?: string | null;
             /** @description Clubs of this source where Harbor charges nobody, because the system before still does until somebody switches. */
             charged_there: string[];
             chosen?: components["schemas"]["Chosen"] | null;
@@ -13189,9 +13533,11 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             failure?: string | null;
+            /** @description Stands for exactly these files, as they were checked. Send it with the load. */
+            files_sum?: string | null;
             /** Format: date-time */
             finished_at?: string | null;
-            /** @description Why this delivery waits for a person. Nothing of it was loaded. */
+            /** @description Why this waits for a person. Nothing of it was loaded. */
             held_why: string[];
             /** Format: uuid */
             id: string;
@@ -13200,6 +13546,8 @@ export interface components {
             /** @description The files were in another system's shape, so there is a mapping to look at. */
             mapped: boolean;
             name: string;
+            /** @description Clubs Harbor charges where this changes what somebody pays. Only a person can load it. */
+            needs_person: string[];
             overwrite: boolean;
             preview?: components["schemas"]["Counts"][] | null;
             reconcile?: components["schemas"]["Reconcile"] | null;
@@ -13207,6 +13555,8 @@ export interface components {
             rows_done: number;
             /** Format: int32 */
             rows_total: number;
+            /** @description An API key or a regular delivery sent it, and no person. */
+            sent_by_program: boolean;
             /** @description The old system, from harbor.json. */
             source?: string | null;
             started_by: string;
@@ -13510,10 +13860,18 @@ export interface components {
              * @description What is still to be paid.
              */
             open_minor: number;
+            /**
+             * Format: int64
+             * @description What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it.
+             */
+            paid_minor: number;
             payer?: string | null;
             /** Format: uuid */
             person_id?: string | null;
-            /** @description `paid`, `open`, `overdue`, `credited` or `credit_note`. */
+            /**
+             * @description `paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay
+             *     on it and at least a part of it was written off.
+             */
             state: string;
             /** Format: int64 */
             total_minor: number;
@@ -13641,6 +13999,10 @@ export interface components {
             export_code?: string | null;
             name: string;
         };
+        KeepCredit: {
+            /** @description Why it is not given back. */
+            reason: string;
+        };
         /** @description How long one kind of paper is kept. */
         KeepRule: {
             /** @description Deleted by itself when the time is up. Otherwise only for somebody who asked. */
@@ -13655,6 +14017,13 @@ export interface components {
              *     membership, and their 18th birthday.
              */
             years: number;
+        };
+        KeyPermission: {
+            name: string;
+            /** @description A key with it needs a last day, at most one year ahead. */
+            needs_last_day: boolean;
+            /** @description Give it only to a program that needs it. */
+            sensitive: boolean;
         };
         KindChoice: {
             /** Format: int32 */
@@ -13728,12 +14097,24 @@ export interface components {
         };
         /** @enum {string} */
         LastRunKind: "same" | "other_method" | "other_amount" | "only_there" | "only_here" | "twice_there";
+        LaterPrice: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: date */
+            starts_on: string;
+        };
         LeaveOut: {
             /** @description False puts them back in. */
             left_out: boolean;
             /** Format: uuid */
             membership_id: string;
             why?: string | null;
+        };
+        LeaveStep: {
+            /** @description True to leave it for later, false to take it up again. */
+            later: boolean;
         };
         LeaveWaiting: {
             /** Format: uuid */
@@ -13827,7 +14208,7 @@ export interface components {
             count: number;
             why: string;
         };
-        /** @description Payers a run left out because something went wrong at them each time, and who are not billed since. */
+        /** @description Payers who were not billed for a month and still owe something for it. */
         LeftOutOfRun: {
             /**
              * Format: date
@@ -13836,8 +14217,11 @@ export interface components {
             month: string;
             /** Format: int64 */
             payers: number;
-            /** Format: uuid */
-            run_id: string;
+            /**
+             * Format: uuid
+             * @description The run that left them out. Empty when later bills passed over the month, so that no run bills it any more.
+             */
+            run_id?: string | null;
         };
         LeftOver: {
             /** Format: uuid */
@@ -13887,6 +14271,17 @@ export interface components {
             /** @description The card reader was asked again just now and gave no answer, and they let go all the same. */
             no_answer?: boolean;
             /** @description What they found there. */
+            reason: string;
+        };
+        LetMonthGo: {
+            /**
+             * Format: int64
+             * @description What `listUnbilledMonths` said it comes to. Another amount is refused.
+             */
+            amount_minor: number;
+            /** @description Decide about the fee on joining and not the days, as `listUnbilledMonths` said. */
+            joining_fee?: boolean;
+            /** @description Why nobody is billed. It is kept in Activity with your name. */
             reason: string;
         };
         LetterRule: {
@@ -14023,6 +14418,8 @@ export interface components {
             sums?: {
                 [key: string]: components["schemas"]["Sum"][];
             } | null;
+            /** @description The sums or the exact count take longer than the page. Ask the same question with `only=sums` for both. */
+            sums_later: boolean;
             total?: components["schemas"]["ListTotal"] | null;
         };
         ListTotal: {
@@ -14148,11 +14545,19 @@ export interface components {
              * @description What is still to be paid.
              */
             open_minor: number;
+            /**
+             * Format: int64
+             * @description What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it.
+             */
+            paid_minor: number;
             /** @description Who it was made out to, as they were called that day. */
             payer?: string | null;
             /** Format: uuid */
             person_id?: string | null;
-            /** @description `paid`, `open`, `overdue`, `credited` or `credit_note`. */
+            /**
+             * @description `paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay
+             *     on it and at least a part of it was written off.
+             */
             status: string;
             /** Format: int64 */
             total_minor: number;
@@ -14173,6 +14578,9 @@ export interface components {
         };
         ListedItems: components["schemas"]["ListPlace"] & {
             rows: components["schemas"]["ListedItem"][];
+        };
+        ListedPayments: components["schemas"]["ListPlace"] & {
+            rows: components["schemas"]["PaymentRow"][];
         };
         ListedSale: {
             /**
@@ -14219,12 +14627,14 @@ export interface components {
         };
         LoadChoice: {
             chosen?: components["schemas"]["Chosen"] | null;
+            /** @description The `files_sum` of the import you looked at. Needed when a program sent the files and they change what members pay. */
+            files_sum?: string | null;
             /**
              * Format: uuid
              * @description The move for which this is the last import before the switch.
              */
             last_for?: string | null;
-            /** @description Replace records that were changed in Harbor since they were loaded. */
+            /** @description Replace records that were changed in Harbor since they were loaded. Never taken from a key. */
             overwrite?: boolean;
         };
         /** @description Something of the club they still have. */
@@ -15048,6 +15458,14 @@ export interface components {
             /** @description The payer as the file writes it. */
             written?: string | null;
         };
+        MonthLetGo: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** Format: uuid */
+            membership_id: string;
+            /** Format: date */
+            month: string;
+        };
         Move: components["schemas"]["MoveRow"] & {
             dates: components["schemas"]["Planned"][];
             gates: components["schemas"]["Gate"][];
@@ -15666,11 +16084,12 @@ export interface components {
             clubs?: string[] | null;
             /**
              * Format: date-time
-             * @description Left out for a key that does not expire.
+             * @description Left out for a key that does not expire. A key that can change something or see something sensitive needs it, at most one year ahead.
              */
             expires_at?: string | null;
             /** @description What it is for. */
             name: string;
+            /** @description Not `memberships.sell`, `memberships.write`, `memberships.except`, `billing.refund`, `schedule.own` or `schedule.away`, which are for people. */
             permissions: string[];
         };
         NewLetterRule: {
@@ -15830,7 +16249,7 @@ export interface components {
             again?: boolean;
             /** Format: int64 */
             amount_minor: number;
-            /** @description Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. */
+            /** @description Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`. */
             even_if_open?: boolean;
             /** @description `stored` for a way to pay on file, or `cash`, `check` or `wire`. */
             how: string;
@@ -15846,6 +16265,8 @@ export interface components {
             method_id?: string | null;
             /** @description Take more than they owe. The rest becomes account credit. */
             more_than_owed?: boolean;
+            /** @description Why cash, a check or a wire is taken although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. If that is paid too, they have paid twice and it has to be given back. Only for a person who has just signed in. */
+            open_reason?: string | null;
             /**
              * Format: int64
              * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken.
@@ -16199,6 +16620,20 @@ export interface components {
              * @description `nobody_said` when the memberships came from another system and no move is planned, or
              *     `not_confirmed` when Harbor took over and nobody confirmed that the other system stopped.
              */
+            why: string;
+        };
+        /** @description A machine, or a scanner or door that belongs to one, that does not work now. */
+        NotWorking: {
+            /**
+             * Format: date-time
+             * @description When the machine was last heard from.
+             */
+            last_seen_at?: string | null;
+            /** Format: uuid */
+            machine_id: string;
+            /** @description The machine, or what belongs to it. */
+            name: string;
+            /** @description `quiet` when nobody heard from the machine for five minutes, or `broken` when the machine says that this does not answer it. */
             why: string;
         };
         Note: {
@@ -17020,13 +17455,18 @@ export interface components {
             method: string;
             /**
              * Format: uuid
-             * @description Whose account is charged, for on account.
+             * @description Whose account is charged or whose credit is used.
              */
             payer_id?: string | null;
             reference?: string | null;
         };
         /** @description An account this person may charge to: their own, or that of someone who pays for them. */
         Payer: {
+            /**
+             * Format: int64
+             * @description Account credit they can spend at the desk. What is owed comes first, so it is not in it.
+             */
+            credit_minor: number;
             /**
              * Format: date
              * @description Set when the last payment asked of them was declined.
@@ -17166,6 +17606,8 @@ export interface components {
             how: string;
             /** Format: uuid */
             id: string;
+            /** @description The same in a few words, or why it was declined or came back. */
+            in_short?: string | null;
             label?: string | null;
             /** @description What happened that a person should look at. Without `billing.write` at its club, whether they may pay another way now. */
             look?: string | null;
@@ -17184,12 +17626,22 @@ export interface components {
             refunded_minor: number;
             /** Format: date-time */
             settled_at?: string | null;
+            /**
+             * @description What is true of it now. For one that was paid `paid`, `partly_refunded`, `refunded`, `disputed`, `taken_back`, or `not_collected`
+             *     while the provider may still collect it. For any other the same as `state`.
+             */
+            standing: string;
             /** @description `sent`, `unknown`, `pending`, `paid`, `declined` or `missed`. */
             state: string;
             /** Format: int64 */
             taken_minor?: number | null;
             /** @description What a person has to do about a payment nobody knows the end of. Only with `billing.write` at its club. */
             to_do?: string | null;
+            /**
+             * Format: int64
+             * @description What came twice, was never asked for or came back from a refund, and is still account credit, neither given back nor used. Until somebody gives it back or keeps it as credit with a reason, the payment stays among those to look at. Only with `billing.write` at its club.
+             */
+            twice_minor?: number | null;
             /** Format: int32 */
             version: number;
         };
@@ -19230,7 +19682,10 @@ export interface components {
             waits_to_charge: boolean;
         };
         RunCheck: {
-            /** @description Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later. */
+            /**
+             * @description Billed for the whole month: `paid`, `written_off` when nothing is left to pay and a part was given up, `on_its_way`, or `invoiced`
+             *     when it is paid later.
+             */
             billed: components["schemas"]["Tally"][];
             /** @description Fees for late cancels and no shows that were noted before the preview and are on no bill, and billed ones that are to be given back. */
             booking_fees: components["schemas"]["BookingFee"][];
@@ -19249,8 +19704,8 @@ export interface components {
             /** @description The names behind a freeze that nothing ends, also when a fee was billed for it. They are in one of the other lists too. */
             endless_freezes: components["schemas"]["LeftOver"][];
             /**
-             * @description Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`, or
-             *     `billed_before` by another system.
+             * @description Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`,
+             *     `billed_before` by another system, `by_hand` when somebody billed the month afterwards, or `let_go` when somebody decided not to.
              */
             excused: components["schemas"]["Tally"][];
             /** @description Somebody has to look at these. */
@@ -19405,6 +19860,18 @@ export interface components {
             lines: components["schemas"]["SaleLine"][];
             payments: components["schemas"]["SalePayment"][];
         };
+        SaleAsked: {
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: uuid
+             * @description Who sent the sale. Nobody else hears how it ended.
+             */
+            sent_by: string;
+        };
+        SaleEnded: {
+            sale?: components["schemas"]["Sale"] | null;
+        };
         SaleHead: {
             by?: string | null;
             club: string;
@@ -19479,7 +19946,7 @@ export interface components {
             payer?: string | null;
             /**
              * Format: uuid
-             * @description Whose account was charged.
+             * @description Whose account was charged, or whose credit was used.
              */
             payer_id?: string | null;
             reference?: string | null;
@@ -19688,6 +20155,7 @@ export interface components {
              * @description Until when the most serious actions need no new sign in.
              */
             proved_until?: string | null;
+            setup?: components["schemas"]["SetupLeft"] | null;
             /** @description The name of the team, on a server that holds many. */
             team?: string | null;
             /** @description Roles this person holds that count only after a sign in with the company directory. */
@@ -19949,6 +20417,60 @@ export interface components {
             label?: string | null;
             /** Format: uuid */
             source_id?: string | null;
+        };
+        Setup: {
+            /** @description Whether you can ask for another look at them. */
+            can_look: boolean;
+            /**
+             * Format: date-time
+             * @description When the address, the alarms and the backups were last looked at. Only an install on AWS does.
+             */
+            checked_at?: string | null;
+            /** @description The first step that is neither done nor left for later. */
+            next?: string | null;
+            steps: components["schemas"]["SetupStep"][];
+        };
+        SetupCopy: {
+            name: string;
+            value: string;
+        };
+        SetupLater: {
+            /** Format: date-time */
+            at: string;
+            by?: string | null;
+        };
+        /** @description How many steps are left that nobody put off, and whether every one is settled. */
+        SetupLeft: {
+            finished: boolean;
+            /** Format: int32 */
+            left: number;
+        };
+        SetupStep: {
+            /** @description Such as `address` or `club`. */
+            code: string;
+            /** @description What has to be put in somewhere else, letter by letter. */
+            copy: components["schemas"]["SetupCopy"][];
+            /** @description What was found. */
+            found: string;
+            /** @description Whether it has waited longer than it usually takes. */
+            late: boolean;
+            later?: components["schemas"]["SetupLater"] | null;
+            /** @description Whether you may do it yourself. */
+            may: boolean;
+            /** @description How to go on, or how to mend it. */
+            mend?: string | null;
+            /** @description Whether the first page still speaks of it. */
+            on_today: boolean;
+            /** @description What to do when it does not come. */
+            otherwise?: string | null;
+            /** @description The part of the step to go on with, where it has more than one. */
+            part?: string | null;
+            /** @description `done`, `todo`, `waiting` for somebody or something, `wrong`, `unknown`, or `not_yet` when this Harbor cannot do it yet. */
+            state: string;
+            /** @description How long it takes, where that is known. */
+            takes?: string | null;
+            /** @description Who can do it. */
+            who: string;
         };
         ShareChange: {
             /** Format: int64 */
@@ -21104,6 +21626,57 @@ export interface components {
             /** Format: date */
             to: string;
         };
+        /** @description A month of a membership that nobody was billed for. */
+        UnbilledMonth: {
+            /** Format: uuid */
+            account_id: string;
+            /**
+             * Format: int64
+             * @description What the days cost by what is known now, whoever pays it and without tax that is added.
+             */
+            amount_minor: number;
+            /** @description Why it cannot be billed right now. Empty when it can. */
+            cannot_bill?: string | null;
+            /** Format: uuid */
+            club_id: string;
+            currency: string;
+            /**
+             * Format: date
+             * @description The days nobody was billed for. A year is owed whole from its first day.
+             */
+            from: string;
+            /** @description Whether this is the fee on joining, which is decided apart from the days of its month. */
+            joining_fee: boolean;
+            /** Format: uuid */
+            membership_id: string;
+            /**
+             * Format: date
+             * @description The first day of the month.
+             */
+            month: string;
+            /** @description Whoever pays for the membership. */
+            payer?: string | null;
+            /** @description Whoever holds it. */
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            plan: string;
+            /**
+             * Format: uuid
+             * @description The run that left it out. Empty when later months were billed since, so that no run bills this one any more.
+             */
+            run_id?: string | null;
+            /** Format: date */
+            to: string;
+        };
+        UnbilledMonths: {
+            /**
+             * Format: int64
+             * @description How many there are. The oldest 500 are shown.
+             */
+            count: number;
+            months: components["schemas"]["UnbilledMonth"][];
+        };
         /** @description A class that needs somebody else. */
         Uncovered: {
             /** @description Who is away, or asked for somebody else to take it. */
@@ -21324,8 +21897,10 @@ export interface components {
              */
             amount_minor?: number | null;
             code: string;
-            /** @description Use it although a card or bank payment has no answer yet, so both may be taken. */
+            /** @description Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. */
             even_if_open?: boolean;
+            /** @description Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in. */
+            open_reason?: string | null;
         };
         Verdict: {
             /** @description What is wrong. Needed for `wrong`. */
@@ -23681,6 +24256,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -23751,6 +24328,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -25802,6 +26381,192 @@ export interface operations {
             };
         };
     };
+    listUnbilledMonths: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnbilledMonths"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    billUnbilledMonth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                membership_id: string;
+                /** @description A day of the month */
+                month: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillMonth"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BilledMonth"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    letUnbilledMonthGo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                membership_id: string;
+                /** @description A day of the month */
+                month: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LetMonthGo"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonthLetGo"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listUnseenCharges: {
         parameters: {
             query?: {
@@ -26502,6 +27267,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -26572,6 +27339,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -26949,6 +27718,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -27019,6 +27790,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -27046,6 +27819,128 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readClub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClubCard"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeClub: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClubChange"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClubCard"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -28308,6 +29203,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -28378,6 +29275,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -29374,6 +30273,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -29444,6 +30345,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -30995,6 +31898,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -31065,6 +31970,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -31935,6 +32842,66 @@ export interface operations {
             };
         };
     };
+    askAboutSale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaleAsked"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaleEnded"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     markSales: {
         parameters: {
             query: {
@@ -31960,6 +32927,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -32030,6 +32999,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -35261,6 +36232,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readMapping: {
@@ -35810,6 +36790,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -35880,6 +36862,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -36430,7 +37414,7 @@ export interface operations {
             query?: {
                 club_id?: string;
                 account_id?: string;
-                /** @description `open`, `overdue`, `paid` or `credit_notes`. */
+                /** @description `open`, `overdue`, `paid`, `written_off` or `credit_notes`. */
                 state?: string;
                 /** @description A number or part of a payer's name. */
                 search?: string;
@@ -36548,6 +37532,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -36618,6 +37604,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -36916,6 +37904,44 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listKeyPermissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyPermission"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -38633,6 +39659,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -38703,6 +39731,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -43990,6 +45020,150 @@ export interface operations {
             };
         };
     };
+    markPayments: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListMarks"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pagePayments: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListedPayments"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readPayment: {
         parameters: {
             query?: never;
@@ -44172,6 +45346,77 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    keepPaymentAsCredit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeepCredit"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -44661,6 +45906,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -44731,6 +45978,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -46671,6 +47920,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -46741,6 +47992,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -47101,6 +48354,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -47171,6 +48426,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -51119,6 +52376,142 @@ export interface operations {
             };
         };
     };
+    readSetupSteps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Setup"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    checkSetupSteps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    leaveSetupStep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                step: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveStep"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Setup"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     openSignLink: {
         parameters: {
             query?: never;
@@ -52358,6 +53751,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -52428,6 +53823,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -52803,6 +54200,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -52873,6 +54272,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -53473,6 +54874,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;
@@ -53543,6 +54946,8 @@ export interface operations {
                 starts?: string;
                 /** @description 50 when it is left out, and 200 at most. */
                 limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
             };
             header?: never;
             path?: never;

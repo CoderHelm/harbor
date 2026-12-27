@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
-import { useKept } from "../../kept";
+import { useGoAfter, useKept } from "../../kept";
 import { useClub, useToday } from "../../club";
 import { date, local, many } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Effect, Failed, Field, Loading, toast } from "../../ui";
@@ -14,7 +14,7 @@ const Trouble = ({ error }: { error: unknown }) => (error ? <p className="wrong"
 
 /** Asks for the few things a new record cannot be without, and opens it. The rest is written there. */
 export function New({ kind, start = {}, goesWith, onClose, onMade }: { kind: Kind; start?: Values; goesWith?: string; onClose: () => void; onMade?: (item: Item) => void }) {
-  const go = useNavigate(), address = useAddress(), client = useQueryClient();
+  const go = useGoAfter(), address = useAddress(), client = useQueryClient();
   const { clubs } = useClub();
   const [values, setValues] = useState<Values>({ ...Object.fromEntries(kind.fields.filter((f) => f.start != null).map((f) => [f.name, f.start])), ...start });
   const [tried, setTried] = useState(false);
@@ -123,7 +123,7 @@ export function Publish({ item, onClose, onDone }: { item: Item; onClose: () => 
         {check.error ? <Failed error={check.error} again={() => check.refetch()} /> : later && !on ? null : !c ? <Loading rows={1} label="Checking" /> : (
           <Effect title={c.ready ? "What changes" : "Put right first"}>
             {c.found.length > 0 && <Found found={c.found} here={item.id} onClose={onClose} />}
-            {c.ready && <p>{away ? "Nobody can buy or see it" : "It counts"} from {later ? date(c.starts_on) : "now"}.{c.memberships > 0 && ` ${keeps(c.memberships)}`}</p>}
+            {c.ready && <p>{away ? "Nobody can buy or see it" : "It counts"} from {later || c.starts_on > now ? date(c.starts_on) : "now"}.{c.memberships > 0 && ` ${keeps(c.memberships)}`}</p>}
             {c.counted.length > 0 && <ul>{c.counted.map((text) => <li key={text}>{text}</li>)}</ul>}
           </Effect>
         )}

@@ -10,7 +10,7 @@ also: rules policy terms fee days cooling off early leaving reasons commitment n
 What is published under **Products**, **Policies** is what Harbor does, from its day on. A freeze or a cancellation that somebody makes the next minute goes by it.
 
 1. Open **Products**, then **Policies**, and choose **Freezes**, **Changing plan**, **Leaving** or **Exceptions**.
-2. Open the rule, or press **New freeze rule**.
+2. Open the rule, or press **Add a freeze rule**.
 3. Fill in the form, and press **Save draft**.
 4. Press **Send for review**. Somebody else approves it.
 5. Press **Publish**, and choose the day it starts. It says first how many memberships the rule is for, how many keep what they signed, and how many freezes are longer than it allows.

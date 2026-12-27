@@ -19,10 +19,14 @@ use crate::access::{Club, Found, MaybeClub, facts, may_enter, read, rule, signin
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, begin_change, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// A machine that has not been heard from for this long is not connected.
 const QUIET_MINUTES: i64 = 5;
+
+fn heard(last: Option<DateTime<Utc>>) -> bool {
+    last.is_some_and(|t| Utc::now() - t < Duration::minutes(QUIET_MINUTES))
+}
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
 pub struct Machine {
@@ -55,16 +59,44 @@ const MACHINE: &str = "SELECT m.id, m.club_id, c.name AS club, m.point_id, p.nam
 
 impl Machine {
     fn with_state(mut self) -> Self {
-        let heard = self.last_seen_at.is_some_and(|t| Utc::now() - t < Duration::minutes(QUIET_MINUTES));
         self.state = match (self.switched_off_at, self.paired_at) {
             (Some(_), _) => "off",
             (_, None) => "waiting",
-            _ if heard => "connected",
+            _ if heard(self.last_seen_at) => "connected",
             _ => "quiet",
         }
         .into();
         self
     }
+}
+
+/// A machine, or a scanner or door that belongs to one, that does not work now.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct NotWorking {
+    pub machine_id: Uuid,
+    /// The machine, or what belongs to it.
+    pub name: String,
+    /// `quiet` when nobody heard from the machine for five minutes, or `broken` when the machine says that this does not answer it.
+    pub why: String,
+    /// When the machine was last heard from.
+    pub last_seen_at: Option<DateTime<Utc>>,
+}
+
+/// How many machines a club has in use, and what of them does not work. What belongs to a quiet machine is not told apart.
+pub async fn not_working(db: &mut PgConnection, club: Uuid) -> Result<(i64, Vec<NotWorking>)> {
+    let sql = format!("{MACHINE} WHERE m.club_id = $1 AND m.paired_at IS NOT NULL AND m.switched_off_at IS NULL ORDER BY m.last_seen_at, m.id");
+    let all: Vec<Machine> = sqlx::query_as(crate::db::fixed(sql)).bind(club).fetch_all(db).await?;
+    let (count, mut quiet, mut broken) = (all.len() as i64, vec![], vec![]);
+    for m in all {
+        let of = |name: String, why: &str| NotWorking { machine_id: m.id, name, why: why.into(), last_seen_at: m.last_seen_at };
+        if heard(m.last_seen_at) {
+            broken.extend(m.devices.into_iter().filter(|d| !d.working).map(|d| of(d.name, "broken")));
+        } else {
+            quiet.push(of(m.name, "quiet"));
+        }
+    }
+    quiet.append(&mut broken);
+    Ok((count, quiet))
 }
 
 async fn machine(db: &mut PgConnection, id: Uuid) -> Result<Machine> {
@@ -122,11 +154,13 @@ async fn new_code(tx: &mut PgConnection, id: Uuid) -> Result<PairCode> {
     Ok(PairCode { machine_id: id, code: Some(Secret(code)), expires_at })
 }
 
-/// Add a machine. The answer has a code that pairs it once, within 15 minutes.
+/// Add a machine. The answer has a code that pairs it once, within 15 minutes. Only a person can do this.
 #[utoipa::path(post, path = "/v1/access/machines", operation_id = "addMachine", tag = "Access", request_body = NewMachine,
     responses((status = 201, body = PairCode), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewMachine>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewMachine>) -> Result<Answer> {
     caller.need_any(&["access.manage"])?;
+    caller.person()?;
+    let Json(body) = body?;
     if body.name.trim().is_empty() {
         return Err(Error::invalid("name", "Give it a name staff will know."));
     }
@@ -155,11 +189,12 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &code)?).await
 }
 
-/// A new code for a machine, for the first time or for a new computer in its place. The old computer keeps working until the new one is paired.
+/// A new code for a machine, for the first time or for a new computer in its place. The old computer keeps working until the new one is paired. Only a person can do this.
 #[utoipa::path(post, path = "/v1/access/machines/{id}/code", operation_id = "makePairCode", tag = "Access", params(("id" = Uuid, Path)),
     responses((status = 201, body = PairCode), (status = 409, body = Problem)))]
 pub async fn code(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["access.manage"])?;
+    caller.person()?;
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/access/machines/{id}/code"));
     let tx = &mut change.tx;
     let had = machine(tx, id).await?;
@@ -180,11 +215,13 @@ pub struct SwitchOff {
     pub reason: String,
 }
 
-/// Switch a machine off for good. Its key stops working at once.
+/// Switch a machine off for good. Its key stops working at once. Only a person can do this.
 #[utoipa::path(post, path = "/v1/access/machines/{id}/switch-off", operation_id = "switchOffMachine", tag = "Access", params(("id" = Uuid, Path)), request_body = SwitchOff,
     responses((status = 200, body = Machine), (status = 409, body = Problem)))]
-pub async fn switch_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SwitchOff>) -> Result<Answer> {
+pub async fn switch_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SwitchOff>) -> Result<Answer> {
     caller.need_any(&["access.manage"])?;
+    caller.person()?;
+    let Json(body) = body?;
     let why = body.reason.trim();
     if why.is_empty() {
         return Err(Error::invalid("reason", "Give a reason, such as lost."));

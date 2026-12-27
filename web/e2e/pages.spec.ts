@@ -8,7 +8,7 @@ type Row = { id: string };
 type Get = (path: string) => Promise<unknown>;
 const record = (kind: string, page: string, view = "") => async (get: Get) => `${page}/${kind}/${((await get(`/v1/content?kind=${kind}&limit=1`)) as { items: Row[] }).items[0]!.id}${view}`;
 const places: Record<string, string | ((get: Get) => Promise<string>)> = {
-  today: "/", members: "/members", "move data": "/move", activity: "/activity", "activity with long addresses": "/activity", updates: "/updates", "a wrong address": "/nowhere",
+  today: "/", members: "/members", "move data": "/move", activity: "/activity", "activity with long addresses": "/activity", updates: "/updates", "setting up": "/set-up", "a step of setting up": "/set-up/payments", "a wrong address": "/nowhere",
   "a member who owes": async (get) => `/members/${((await get("/v1/people?standing=owes&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "a frozen member": async (get) => `/members/${((await get("/v1/people?standing=frozen&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "the history of a member": async (get) => `/members/${((await get("/v1/people?limit=1")) as { people: Row[] }).people[0]!.id}/history`,
@@ -36,7 +36,7 @@ test("the page fits when the clubs come late", async ({ page }) => {
 
 /** What opens on top of a page. */
 const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> = {
-  "a new discount": ["/discounts", (page) => page.getByRole("button", { name: "New discount" }).click()],
+  "a new discount": ["/discounts", (page) => page.getByRole("button", { name: "Add a discount" }).click()],
   "about an image": ["/images", async (page) => {
     await page.getByRole("button", { name: "A row of blue tennis courts with white benches" }).click();
     await expect(page.getByRole("complementary", { name: "Image" })).toBeVisible();

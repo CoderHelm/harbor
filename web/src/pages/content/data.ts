@@ -41,8 +41,11 @@ export const records = (...kinds: string[]): Find => ({
 /** The kinds with a page of their own. The others share the page of their section. */
 const own: Record<string, string> = { price: "/prices", offer: "/discounts", account_map: "/settings/tax-codes", message: "/kept", club_details: "/settings/club-hours" };
 const pages: Record<string, string> = { sell: "/plans", rules: "/rules", paperwork: "/kept" };
-/** New plan, and Add what it lets you do. */
-export const newOne = (kind: Kind) => (kind.code === "account_map" ? "New code" : `${kind.name.startsWith("What") ? "Add" : "New"} ${kind.name.toLowerCase()}`);
+/** Add a plan, Add an add-on, and Add what it lets you do. */
+export const newOne = (kind: Kind) => {
+  const name = kind.code === "account_map" ? "code" : kind.name.toLowerCase();
+  return `Add ${/^what|s$/.test(name) ? "" : /^[aeiou]/.test(name) ? "an " : "a "}${name}`;
+};
 /** The page a kind is listed on. A new kind finds its place by its section. */
 export const pageOf = (kind: Kind) => own[kind.code] ?? pages[kind.section] ?? "/plans";
 

@@ -408,7 +408,8 @@ async fn only_lists_read_the_kept_rows(pool: PgPool) {
         }
     }
     files.sort();
-    assert_eq!(files, ["club_find.rs", "debts.rs", "demo_large.sql", "invoice_find.rs", "ledger.rs", "overview.rs", "people.rs", "people_find.rs"]);
+    // past.rs only moves the days of a demo, in these rows as in all others.
+    assert_eq!(files, ["club_find.rs", "debts.rs", "demo_large.sql", "invoice_find.rs", "ledger.rs", "overview.rs", "past.rs", "people.rs", "people_find.rs"]);
     let debts = include_str!("../src/billing/debts.rs");
     let inside: Vec<&str> = debts
         .split("\nasync fn ")

@@ -18,11 +18,12 @@ use crate::access::{AtClub, Club, Found, at_desk, facts, may_enter, member_of, r
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::desk::{HOLD, why_not};
-use crate::billing::{debts, payments};
+use crate::billing::{debts, invoices, payments};
 use crate::change::{self, Answer, audit, begin_change, event};
 use crate::documents;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people::{self, age, like};
+use crate::sales;
 use crate::schedule::time;
 use crate::stock::{self, Shelf};
 
@@ -60,6 +61,9 @@ pub struct Payer {
     pub person_id: Uuid,
     pub name: String,
     pub owes_minor: i64,
+    /// Account credit they can spend at the desk. What is owed comes first, so it is not in it.
+    #[sqlx(default)]
+    pub credit_minor: i64,
     /// The part of it that should have been paid by yesterday. What is on its way or has a later day is not in it.
     #[sqlx(default)]
     pub overdue_minor: i64,
@@ -238,6 +242,15 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     for l in debts::overdue_of(&mut *db, club.id, &accounts, today).await? {
         if let Some(p) = payers.iter_mut().find(|p| p.account_id == Some(l.account_id)) {
             (p.overdue_minor, p.overdue_since) = (l.minor, l.since);
+        }
+    }
+    if sales::takes(&mut *db, club.id, "credit").await? {
+        for p in &mut payers {
+            if let Some(account) = p.account_id
+                && payments::may_charge(&mut *db, account).await?
+            {
+                p.credit_minor = invoices::credit_to_spend(&mut *db, account).await?;
+            }
         }
     }
     let held = payments::news_waits(&mut *db, &accounts).await?;
@@ -488,9 +501,12 @@ async fn point_at(db: &mut PgConnection, point: Option<Uuid>, club: Uuid) -> Res
     Ok(())
 }
 
-/// Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down.
+/// Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/scan", operation_id = "scan", tag = "Front desk", request_body = Scan, responses((status = 200, body = ScanAnswer)))]
-pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<Scan>) -> Result<Answer> {
+pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<Scan>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
+    caller.person()?;
+    let Json(body) = body?;
     caller.need_at("desk.use", body.club_id)?;
     let text = body.text.trim();
     if text.is_empty() || text.len() > 400 {
@@ -882,10 +898,13 @@ pub struct NewDeskEntry {
     pub note: Option<String>,
 }
 
-/// Let someone in without a card, let someone in though Harbor says no, or turn someone away.
+/// Let someone in without a card, let someone in though Harbor says no, or turn someone away. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/entries", operation_id = "recordEntry", tag = "Front desk", request_body = NewDeskEntry,
     responses((status = 201, body = EntryRow), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn record_entry(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewDeskEntry>) -> Result<Answer> {
+pub async fn record_entry(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewDeskEntry>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
+    caller.person()?;
+    let Json(body) = body?;
     caller.need_at("desk.use", body.club_id)?;
     let note = body.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/entries");
@@ -934,11 +953,12 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
 }
 
-/// Take back an entry written at the desk by mistake, within ten minutes. It stays in the log, marked, and counts no longer.
+/// Take back an entry written at the desk by mistake, within ten minutes. It stays in the log, marked, and counts no longer. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/entries/{id}/undo", operation_id = "undoEntry", tag = "Front desk", params(("id" = Uuid, Path)),
     responses((status = 200, body = EntryRow), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn undo_entry(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["desk.use"])?;
+    caller.person()?;
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/desk/entries/{id}/undo"));
     let tx = &mut change.tx;
     let row: Option<(Uuid, Option<Uuid>, Option<Uuid>, bool)> = sqlx::query_as(
@@ -1052,13 +1072,19 @@ pub struct NewGuest {
     pub extra_reason: Option<String>,
 }
 
-/// Make a guest pass.
+/// Make a guest pass. One with a reason, beyond what a member has left, takes a person.
 #[utoipa::path(post, path = "/v1/desk/guests", operation_id = "addGuest", tag = "Front desk", request_body = NewGuest,
     responses((status = 201, body = Guest), (status = 422, body = Problem)))]
-pub async fn add_guest(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewGuest>) -> Result<Answer> {
+pub async fn add_guest(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewGuest>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
+    let Json(body) = body?;
     caller.need_at("desk.use", body.club_id)?;
     let clean = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(String::from);
     let (name, extra) = (body.name.trim(), clean(&body.extra_reason));
+    if extra.is_some() {
+        // More than the member has left, or nobody who brings them.
+        caller.person()?;
+    }
     if name.is_empty() || name.chars().count() > 200 {
         return Err(Error::invalid("name", "Enter the guest's name."));
     }

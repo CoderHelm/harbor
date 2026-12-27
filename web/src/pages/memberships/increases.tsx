@@ -1,10 +1,11 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useDeferredValue, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { todayAt, useClub, useToday } from "../../club";
 import { count, date, every, many, money } from "../../format";
 import { everywhere, useMay, useSession } from "../../session";
+import { useGoAfter } from "../../kept";
 import { Button, Choose, DateField, Empty, Facts, Failed, Field, Finish, List, Loading, MoneyField, Page, PickerField, Search, Section, TextButton, Tick } from "../../ui";
 import { addMonths } from "../../ui/dates";
 import { among } from "../../lists";
@@ -25,7 +26,7 @@ function useStanding() {
 const Side = ({ by, children }: { by: boolean; children: ReactNode }) => (by ? <div className="two">{children}</div> : children);
 
 export function New({ onClose }: { onClose: () => void }) {
-  const go = useNavigate();
+  const go = useGoAfter();
   const { clubs, id } = useClub();
   const plans = usePlans();
   const [planId, setPlan] = useState("");
@@ -48,7 +49,7 @@ export function New({ onClose }: { onClose: () => void }) {
   const save = useSave((key) => ask(api.POST("/v1/price-increases", { headers: key, body: { plan_id: planId, club_id: club || null, effective_on: from!, how: kind, amount: amount!, own_prices: own, reason } })), (made) => go(`/price-increases/${made.id}`));
   const wrong = wrongIn(save);
   return (
-    <Ask title="New price increase" button="See who it is for" ready={planId !== "" && from !== null && amount !== null} save={save} onClose={onClose} fields={["club_id", "plan_id", "amount", "effective_on", "reason"]}>
+    <Ask title="Add a price increase" button="See who it is for" ready={planId !== "" && from !== null && amount !== null} save={save} onClose={onClose} fields={["club_id", "plan_id", "amount", "effective_on", "reason"]}>
       <Side by={plans.length <= 8 && clubs.length <= 8}>
         {plans.length > 8 ? <PickerField label="Plan" find={among("plans", plans.map((p) => ({ id: p.id, name: p.name, state: costs(p) })))} value={planId ? [planId] : []} onChange={([to]) => setPlan(to ?? "")} error={wrong("plan_id")} />
           : <Choose label="Plan" value={planId} onChange={(e) => setPlan(e.target.value)} error={wrong("plan_id")}><option value="">Choose</option>{plans.map((p) => <option key={p.id} value={p.id}>{[p.name, costs(p)].filter(Boolean).join(", ")}</option>)}</Choose>}
