@@ -936,7 +936,7 @@ struct Health {
 }
 
 pub fn router(app: App) -> Router {
-    router_with(app, Arc::new(parts::NotYet))
+    router_with(app, Arc::new(developer::shelf::Shown))
 }
 
 /// The same, with what answers for classes, prices and bills on a club's own site.
@@ -973,14 +973,12 @@ pub(crate) const NOBODYS: &str = "/v1/{*rest}";
 
 fn all_routes() -> Router<App> {
     let (routes, spec) = described();
-    let spec = developer::open::shown(spec);
-    developer::pages(routes)
+    developer::pages(routes, Arc::new(spec))
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
         .route("/v1/content/images/{id}/file", axum::routing::put(content::receive_image).layer(DefaultBodyLimit::max(content::MAX_IMAGE)))
         // Called by payment providers, who sign what they send.
         .route("/v1/payments/notices/{id}", axum::routing::post(billing::payments::notice).layer(DefaultBodyLimit::max(256 * 1024)))
-        .route("/v1/openapi.json", get(move || async move { ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], axum::Json(spec)) }))
         .route(NOBODYS, axum::routing::any(|| async { crate::error::Error::not_found("page") }))
         .fallback(web::page)
 }
