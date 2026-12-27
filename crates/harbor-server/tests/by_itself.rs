@@ -1037,8 +1037,7 @@ async fn a_price_with_a_zero_too_many_waits_for_a_person_and_the_others_are_bill
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn who_shares_a_membership_with_somebody_set_aside_is_told_that_and_not_that_their_own_amount_is_high(pool: PgPool) {
     let w = world(app(pool), &["good", "good", "good", "good"]).await;
-    let payer: Uuid =
-        sqlx::query_scalar("SELECT person_id FROM memberships.membership WHERE id = $1").bind(membership(&w, 0).await).fetch_one(&w.pool).await.unwrap();
+    let payer: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
     let split = json!({ "membership_id": membership(&w, 1).await, "person_id": payer, "amount_minor": 4_300, "starts_on": "2020-01-01" });
     w.done("POST", "/v1/billing/splits", split).await;
     on_and_due(&w).await;
