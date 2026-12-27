@@ -90,6 +90,8 @@ export function access() {
     allow(["cognito-idp:DescribeUserPoolDomain"], "*"),
     allow(["cloudfront:*"], iam("distribution/*").replace(":iam:", ":cloudfront:"), { Condition: tagged }),
     allow(["cloudfront:*"], iam(`function/${NAME}-*`).replace(":iam:", ":cloudfront:")),
+    // AWS lets nobody narrow this one. It makes a new function and touches no other.
+    allow("cloudfront:CreateFunction", "*"),
     // The certificate and records for the host name, and no other name in that zone.
     allow(["acm:RequestCertificate", "acm:AddTagsToCertificate"], arn("acm", "*"), { Condition: { StringEquals: { "aws:RequestTag/harbor:install": sub(NAME) } } }),
     allow(["acm:DescribeCertificate", "acm:DeleteCertificate", "acm:ListTagsForCertificate", "acm:RemoveTagsFromCertificate"], arn("acm", "certificate/*"), { Condition: tagged }),

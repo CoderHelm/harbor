@@ -65,7 +65,7 @@ An event has ids and says which fields changed. It has no name, email, address o
 | Coming in | `entry.let_in`, `entry.refused`, `entry.undone`, `guest.added`, `loan.given`, `loan.returned` |
 | Desk sales | `sale.made`, `sale.returned`, `drawer.opened`, `drawer.closed` |
 | Papers | `document.signed`, `document.taken_back`, `document.runs_out_soon`, `template.published`, `attachment.added` |
-| Clubs | `club.added`, `region.added`, `region.changed`, `region.removed` |
+| Clubs | `club.added`, `club.changed`, `region.added`, `region.changed`, `region.removed` |
 | Moving in | `import.finished` |
 
 If you keep your own copy of members, listen for `person.merged` too. [API and events](spec/04-api-and-events.md#events) says what is in `data` for each, and names the rarer ones.

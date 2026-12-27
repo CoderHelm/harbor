@@ -936,7 +936,7 @@ fn read_answer(q: &Question, value: &Value) -> Option<String> {
 /// Where the signature came from. The device is what the browser says of itself, and kept short.
 fn came_from(address: &Address, headers: &HeaderMap) -> Value {
     let device = headers.get("user-agent").and_then(|v| v.to_str().ok()).map(|v| v.chars().take(300).collect::<String>());
-    json!({ "address": Some(&address.0).filter(|a| *a != "unknown"), "device": device })
+    json!({ "address": address.known(), "device": device })
 }
 
 /// Until when the storage itself refuses to give a signed file up: as long as the kind is kept, from today.
