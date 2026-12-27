@@ -3,9 +3,10 @@ import { type ReactNode, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { useZone } from "../../club";
-import { count, date, dayIn, hour, many, momentIn, money, month } from "../../format";
-import { Button, Choose, Dialog, Facts, Failed, Field, LinkButton, Loading, Now, Problem, Section, TextButton, Tick, toast } from "../../ui";
-import { rightsOf, signed, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { count, date, dayIn, hour, many, momentIn, money, month, todayIn } from "../../format";
+import { type Action, Button, Choose, Dialog, Facts, Failed, Field, LinkButton, Loading, Now, Problem, Section, TextButton, Tick, toast } from "../../ui";
+import { addMonths } from "../../ui/dates";
+import { less, rightsOf, signed, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Plan = Schemas["BillingByItself"];
 type Club = Schemas["Club"];
@@ -77,14 +78,18 @@ export function LateMonths({ plan: p }: { plan: Plan }) {
   );
 }
 
-/** What comes next, on top of the billing runs. `more` stands beside its buttons. */
-export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club: Club; live: Live; waits: number; more: ReactNode }) {
-  const go = useNavigate(), can = useCan(club.id), [asking, setAsking] = useState(false);
-  const own = worked(p, live);
-  const run = useQuery({ queryKey: ["billing", "run", own?.id], enabled: Boolean(own), queryFn: () => ask(api.GET("/v1/billing/runs/{id}", { params: { path: { id: own!.id } } })) }).data;
-  const act = useDo((action: string, key) => sure(() => api.POST("/v1/clubs/{id}/billing/by-itself", { params: { path: { id: club.id } }, headers: key, body: { action } })), (now) => toast(now.paused_at ? "Paused. No run starts by itself." : "Harbor goes on by itself."));
-  const early = useDo((_: void, key) => ask(api.POST("/v1/billing/runs", { headers: key, body: { club_id: club.id, month: p.month, compare: false, needs_approval: false } })), (r) => go(`/billing/${r.id}`, { state: { start: true } }));
-  const decide = asking && <Decide plan={p} onClose={() => setAsking(false)} />;
+/** Whether Harbor bills this run by itself, and when. A month that a person works out sooner is worked out anew at its hour. */
+export const billsItself = (p: Plan | undefined, r: Schemas["BillingRun"]) => {
+  if (r.kind !== "bill" || r.state !== "ready" || r.stopped || r.cannot_charge || (r.needs_approval && !r.approved_by)) return undefined;
+  if (!p) return r.by_itself ? r.due_at ?? undefined : undefined;
+  if (!p.bills || p.paused_at || p.not_yet) return undefined;
+  return r.by_itself ? r.due_at ?? undefined : r.period_start === p.month ? p.next_at : undefined;
+};
+
+/** Harbor does not bill the club by itself, or not at the moment. It leads to what changes that. */
+export function NotByItself({ plan: p, club }: { plan: Plan; club: { id: string; time_zone: string } }) {
+  const can = useCan(club.id), [asking, setAsking] = useState(false);
+  const act = useDo((action: string, key) => sure(() => api.POST("/v1/clubs/{id}/billing/by-itself", { params: { path: { id: club.id } }, headers: key, body: { action } })), () => toast("Harbor goes on by itself."));
   if (p.not_yet === "other_system") return null;
   if (!p.bills) {
     const nobody = p.bills === null || p.bills === undefined;
@@ -94,22 +99,36 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
           <p>{nobody ? what(p.day, p.hour, p.month) : "A person works out each month and starts it."}</p>
           {!mayDecide(can) && can("billing.read") && <p className="quiet">To switch it on, ask somebody whose role has {rightsOf(needs.filter((n) => !can(n)))}.</p>}
         </Now>
-        {decide}
+        {asking && <Decide plan={p} onClose={() => setAsking(false)} />}
       </>
     );
   }
-  if (p.paused_at) return (
+  if (!p.paused_at) return null;
+  return (
     <Now problem title="Nothing is billed by itself" action={can("billing.write") && <Button kind="blue" busy={act.isPending} onClick={() => { if (!act.isPending) act.mutate("go_on"); }}>Go on</Button>}>
       <p>{p.paused_why ?? `${p.paused_by ?? "Somebody"} paused it on ${momentIn(p.paused_at, club.time_zone)}.`}</p>
       <Wrong error={act.error} />
       <WhoCan to="let it go on" needs={["billing.write"]} club={club.id} />
     </Now>
   );
+}
+
+/** What comes next, on top of the billing runs. `more` makes the menu beside its buttons, with what else can be done. */
+export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club: Club; live: Live; waits: number; more: (also: Action[]) => ReactNode }) {
+  const go = useNavigate(), can = useCan(club.id);
+  const own = worked(p, live);
+  const run = useQuery({ queryKey: ["billing", "run", own?.id], enabled: Boolean(own), queryFn: () => ask(api.GET("/v1/billing/runs/{id}", { params: { path: { id: own!.id } } })) }).data;
+  const act = useDo((action: string, key) => sure(() => api.POST("/v1/clubs/{id}/billing/by-itself", { params: { path: { id: club.id } }, headers: key, body: { action } })), () => toast("Paused. No run starts by itself."));
+  const early = useDo((_: void, key) => ask(api.POST("/v1/billing/runs", { headers: key, body: { club_id: club.id, month: p.month, compare: false, needs_approval: false } })), (r) => go(`/billing/${r.id}`, { state: { start: true } }));
+  if (p.not_yet === "other_system") return null;
+  if (!p.bills || p.paused_at) return <NotByItself plan={p} club={club} />;
   if (p.not_yet === "first_run") return <Now title="A person starts the first run after the move"><p>It begins with a small group. A month in which nobody has anything to pay ends by itself. After the first run, Harbor bills by itself on the {nth(p.day)} at {hourOf(p.hour)}.</p></Now>;
   if (own?.stopped) return (
     <Now problem title={`Harbor did not bill ${month(own.period_start, true)}`} action={<LinkButton kind="main" to={`/billing/${own.id}`}>Open it</LinkButton>}><Reasons of={own.stopped} /></Now>
   );
   const difference = run && run.net_minor - run.previous_minor;
+  // The server works out no month after the next one.
+  const near = p.month <= addMonths(`${todayIn(club.time_zone).slice(0, 7)}-01`, 1);
   const waiting = own?.needs_approval && !own.approved_by, which = dayIn(p.next_at, club.time_zone).slice(0, 7) === p.month.slice(0, 7) ? "" : ` It bills ${month(p.month, true)}.`;
   return (
     <section className="next-run" aria-label="Next run">
@@ -117,13 +136,15 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
         <div><h2>Next run: {momentIn(p.next_at, club.time_zone)}</h2><p className="quiet">{waiting ? "It waits until somebody approves it." : own ? "Automatic. The amounts are worked out again at that hour." : "Automatic. The amounts are worked out three days before."}{which}</p></div>
         {can("billing.write") && <div className="actions">
           <Button busy={act.isPending} onClick={() => { if (!act.isPending) act.mutate("pause"); }}>Pause</Button>
-          {own ? <LinkButton to={`/billing/${own.id}`} state={waiting ? undefined : { start: true }}>{waiting ? "Open it" : "Run now"}</LinkButton> : !live && <Button busy={early.isPending} onClick={() => { if (!early.isPending) early.mutate(); }}>Run now</Button>}
-          {more}
+          {waiting && <LinkButton to={`/billing/${own.id}`}>Open it</LinkButton>}
+          {more(waiting || (!own && (live || !near)) ? [] : [{ name: "Run now", do: () => (own ? go(`/billing/${own.id}`, { state: { start: true } }) : !early.isPending && early.mutate()) }])}
         </div>}
       </header>
       <dl>
         <div><dt>Payers</dt><dd>{own ? <Link className="link" to={`/billing/${own.id}`}>{count(own.payers)}</Link> : <span className="quiet">Not yet known</span>}</dd></div>
-        <div><dt>Total</dt><dd>{own ? money(own.total_minor, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
+        <div><dt>{own && less(own) ? "Billed" : "Total"}</dt><dd>{own ? money(own.total_minor, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
+        {own && less(own) && <div><dt>Charged</dt><dd>{money(own.charged_minor!, own.currency)}</dd></div>}
+        {own && own.not_billed_payers > 0 && <div><dt>Waits for an answer</dt><dd><Link className="link" to={`/billing/${own.id}?waits=1#payers`}>{money(own.not_billed_minor, own.currency)}</Link></dd></div>}
         <div><dt>Difference to last month</dt><dd>{difference !== undefined && own ? signed(difference, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
         <div><dt>Needs attention</dt><dd>{waits ? <Problem>{count(waits)}</Problem> : "Nothing"}</dd></div>
       </dl>
@@ -133,20 +154,39 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
 }
 
 /** The prices of plans and extras in a run that are far above what they cost before. One answer holds for everybody who pays the price. */
-export const PriceQuestions = ({ run: r }: { run: Schemas["BillingRun"] }) => (r.kind === "bill" ? r.prices.map((p) => <PriceQuestion key={`${p.about_id} ${p.price_minor}`} run={r} price={p} />) : null);
+export const PriceQuestions = ({ run: r }: { run: Schemas["BillingRun"] }) => (r.kind === "bill" ? <>{r.prices.map((p) => <PriceQuestion key={`${p.about_id} ${p.price_minor}`} run={r} price={p} />)}<OneByOne run={r} /></> : null);
 
-function PriceQuestion({ run: r, price: p }: { run: Schemas["BillingRun"]; price: Schemas["PriceQuestion"] }) {
+/** Whoever has an amount that is asked about at them alone, so that an answer to a price does not look like the last one. */
+function OneByOne({ run: r }: { run: Schemas["BillingRun"] }) {
+  const { payers: n, first } = r.asked_one_by_one;
+  if (!n) return null;
+  const who = [...first.map((f) => f.payer ?? "Unknown"), ...(n > first.length ? [many(n - first.length, "other")] : [])];
+  const others = r.prices.some((p) => !p.wrong_by);
+  return (
+    <Now problem title={`${many(n, others ? "more question" : "question")}: ${n === 1 ? "is the amount" : "are the amounts"} right for ${new Intl.ListFormat("en").format(who)}?`} action={<LinkButton to={`/billing/${r.id}?waits=1#payers`}>{n === 1 ? "See the question" : "See the questions"}</LinkButton>}>
+      <p>Far above the usual one. {n === 1 ? "This payer is" : `These ${count(n)} payers are`} not billed until somebody answers.</p>
+    </Now>
+  );
+}
+
+/** What a price was before, for everybody who is asked about. */
+const before = (p: Schemas["PriceQuestion"], currency: string) => {
+  const least = money(p.was_minor ?? 0, currency), most = money(p.was_most_minor ?? 0, currency);
+  return p.was_prices > 2 ? `between ${least} and ${most}` : p.was_prices === 2 ? `${least} or ${most}` : least;
+};
+
+export function PriceQuestion({ run: r, price: p }: { run: Schemas["BillingRun"]; price: Schemas["PriceQuestion"] }) {
   const can = useCan(r.club_id), zone = useZone(r.club_id), price = money(p.price_minor, r.currency), fee = p.kind === "fee";
   const say = useDo(
     (is_right: boolean, key) => ask(api.POST("/v1/billing/runs/{id}/prices", { params: { path: { id: r.id } }, headers: key, body: { about_id: p.about_id, price_minor: p.price_minor, is_right } })),
     (now) => toast(now.prices.some((x) => x.about_id === p.about_id && x.price_minor === p.price_minor) ? fee ? "Nobody is billed this fee. Let it go or undo it at each member." : "Nobody is billed at this price. Undo it on the page of each member." : "Confirmed. Harbor bills them by itself."),
   );
   const send = (is_right: boolean) => () => { if (!say.isPending) say.mutate(is_right); };
-  const title = `${p.name} ${p.was_minor ? `went from ${money(p.was_minor, r.currency)} to ${price}` : `costs ${price}`} at ${many(p.members, "member")}. ${p.wrong_by ? "The price is wrong." : "Is that right?"}`;
+  const title = `${p.name} ${p.was_minor ? `went from ${before(p, r.currency)} to ${price}` : `costs ${price}`} at ${many(p.members, "member")}. ${p.wrong_by ? "The price is wrong." : "Is that right?"}`;
   return (
     <Now problem title={title} action={can("billing.write") && <>{!p.wrong_by && <Button busy={say.isPending} onClick={send(false)}>No</Button>}<Button kind="main" busy={say.isPending} onClick={send(true)}>{p.wrong_by ? "It is right" : "Yes"}</Button></>}>
       <p>{p.first_day && `From ${date(p.first_day)}. `}{p.changed_by && `Changed by ${p.changed_by}${p.changed_at && zone ? ` on ${momentIn(p.changed_at, zone)}` : ""}.`}</p>
-      <p>{p.wrong_by ? `${p.wrong_by} said so, and nobody is billed ${fee ? "this fee. Let it go, or undo it and enter it again, on the page" : "at this price. Undo it on the page"} of each member, one at a time. Harbor bills whoever is corrected the next day.` : "They are not billed until somebody answers. Everybody else is."}</p>
+      <p>{p.wrong_by ? `${p.wrong_by} said so, and nobody is billed ${fee ? "this fee. Let it go, or undo it and enter it again, on the page" : "at this price. Undo it on the page"} of each member, one at a time. Harbor bills whoever is corrected the next day.` : `${p.members === 1 ? "This member is" : `These ${count(p.members)} are`} not billed until somebody answers.${p.waits_with > 0 ? ` ${p.waits_with === 1 ? "1 payer who shares a membership with them waits" : `${count(p.waits_with)} payers who share a membership with them wait`} too.` : ""}`}</p>
       {p.wrong_by && <p><Link className="link" to={`/billing/${r.id}?about=${p.about_id}#payers`}>Show {p.members === 1 ? "the member" : `these ${count(p.members)} members`}</Link></p>}
       <Wrong error={say.error} />
       <WhoCan to="answer" needs={["billing.write"]} club={r.club_id} />
