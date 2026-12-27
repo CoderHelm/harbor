@@ -40,4 +40,4 @@ What was taken out does not come back by itself. If it was right after all, add 
 | --- | --- |
 | A new membership stays among the refused rows. | Harbor is not sure whether it is the one sold here. Write its number on the change. |
 | Harbor cannot take this out again. | Type it in there, or say that it is only in Harbor. |
-| One change from the last time Harbor ran this is still open. | Deal with it here. Then you can switch. |
+| One change from the last time Harbor ran this is still open. | Harbor names it and the switch it belongs to. Settle it here. Then you can switch. |

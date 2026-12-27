@@ -1,5 +1,6 @@
+import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
-import { ago } from "../../format";
+import { ago, many } from "../../format";
 import { may, useSession } from "../../session";
 import { Button, Failed, LinkButton, Now, Problem } from "../../ui";
 import { type Move, type Turn, useDo, wait } from "./use";
@@ -22,6 +23,13 @@ export function UnderWay({ move: m, turn: t, label, title, lost }: { move: Move;
       {error && <Failed error={error} />}
     </>
   );
+}
+
+/** What was changed while Harbor ran it before. The next switch stops as long as one of these is open. */
+export function StillToSettle({ move: m }: { move: Move }) {
+  return m.turns.filter((t) => t.open_changes > 0 && t.state === "back" && !t.rehearsal).map((t) => (
+    <p key={t.id}><Problem>{many(t.open_changes, "change is", "changes are")} still open from when Harbor ran {t.what === "club" ? "this club" : t.name}.</Problem> <Link className="link" to={`/move/club/${m.id}/switch/${t.id}`}>Settle {t.open_changes === 1 ? "it" : "them"}</Link></p>
+  ));
 }
 
 /** For the page staff look at first. */

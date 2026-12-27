@@ -8,7 +8,7 @@ import { price } from "../memberships/data";
 import { WhoPays } from "./apart";
 import { SavedTick } from "./saved-tick";
 import { match, type Move, turnWords, underWay, useDo, viewOf } from "./use";
-import { UnderWay } from "./under-way";
+import { StillToSettle, UnderWay } from "./under-way";
 import { Why } from "./why";
 
 type Line = Schemas["SheetLine"];
@@ -41,7 +41,8 @@ export function Switch({ move: m, lost }: { move: Move; lost?: boolean }) {
           {shut.length > 0 && <p><Problem>{many(shut.length, "readiness check")} still open: {shut.map((g) => g.title).join(", ")}.</Problem></p>}
           {first.map((w) => <p key={w.message}><Problem>{local(w.message)}</Problem> {w.step !== "who_pays" && <Link className="link" to={w.import_id ? `/move/${w.import_id}${w.step === "balances" ? "#balances" : ""}` : viewOf(m.id, w.step)}>{!w.import_id ? "Go to the files" : w.step === "balances" ? "Go to the balances" : "Open the last import"}</Link>}</p>)}
           {worth.map((w) => <p key={w}>{w} That does not stop the switch. <Link className="link" to={viewOf(m.id, "prices")}>Look at the prices</Link></p>)}
-          {failed && <p><Problem>The last try was stopped, and changed nothing. {failed.failure}</Problem></p>}
+          {failed && <p><Problem>The last try was stopped, and changed nothing. {local(failed.failure ?? "")}</Problem></p>}
+          <StillToSettle move={m} />
         </Now>
       )}
       {m.state === "preparing" && <WhoPays move={m} />}

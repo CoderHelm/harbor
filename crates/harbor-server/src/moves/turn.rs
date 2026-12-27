@@ -172,22 +172,57 @@ pub struct NewTurn {
     pub activities: Vec<Uuid>,
 }
 
+#[derive(FromRow)]
+struct LeftOpen {
+    file: String,
+    person: Option<String>,
+    switched_at: Option<DateTime<Utc>>,
+    open: i64,
+    owed: bool,
+    changed: bool,
+}
+
 /// What was changed in Harbor before it was given back, and is dealt with by nobody. The next switch would build on it.
 async fn left_open(db: &mut PgConnection, about: &MoveRow, what: &str, people: &[Uuid]) -> Result<()> {
-    let open: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM platform.move_change c JOIN platform.move_turn t ON t.id = c.turn_id WHERE c.move_id = $1 AND c.state = 'open' AND NOT t.rehearsal
-           AND CASE $2 WHEN 'classes' THEN starts_with(c.file, 'class_') WHEN 'people' THEN c.person_id = ANY($3) ELSE true END",
+    let found: Vec<LeftOpen> = sqlx::query_as(
+        "SELECT c.file, p.first_name || ' ' || p.last_name AS person, t.switched_at, count(*) OVER () AS open, bool_or(c.file = $4) OVER () AS owed, bool_or(c.file <> $4) OVER () AS changed
+         FROM platform.move_change c JOIN platform.move_turn t ON t.id = c.turn_id LEFT JOIN people.person p ON p.id = c.person_id
+         WHERE c.move_id = $1 AND c.state = 'open' AND NOT t.rehearsal
+           AND CASE $2 WHEN 'classes' THEN starts_with(c.file, 'class_') WHEN 'people' THEN c.person_id = ANY($3) ELSE true END
+         ORDER BY t.started_at DESC, t.id, p.last_name, p.first_name, c.file, c.id LIMIT 3",
     )
     .bind(about.id)
     .bind(what)
     .bind(people)
-    .fetch_one(db)
+    .bind(handback::DEBTS)
+    .fetch_all(&mut *db)
     .await?;
-    match open {
-        0 => Ok(()),
-        1 => Err(Error::conflict("One change from the last time Harbor ran this is still open. Deal with it under Changes to enter first.")),
-        n => Err(Error::conflict(format!("{n} changes from the last time Harbor ran this are still open. Deal with them under Changes to enter first."))),
-    }
+    let Some(first) = found.first() else { return Ok(()) };
+    let which: Vec<String> = found
+        .iter()
+        .map(|c| match &c.person {
+            // Who owes money is for those who may read about it.
+            _ if c.file == handback::DEBTS => "a bill owed to Harbor".into(),
+            Some(person) => format!("{person} ({})", c.file.replace('_', " ")),
+            None => c.file.replace('_', " "),
+        })
+        .collect();
+    let rest = first.open - found.len() as i64;
+    let more = if rest > 0 { format!(" and {rest} more") } else { String::new() };
+    let (head, them) = if first.open == 1 { ("One change".into(), "is still open") } else { (format!("{} changes", first.open), "are still open") };
+    let place = match (first.changed, first.owed) {
+        (true, true) => "Changes to enter and Amounts owed to Harbor",
+        (false, true) => "Amounts owed to Harbor",
+        _ => "Changes to enter",
+    };
+    let of = match first.switched_at {
+        Some(at) => format!("the switch of {}", super::clock(db, about.club_id, at).await?),
+        None => "that switch".into(),
+    };
+    Err(Error::conflict(format!(
+        "{head} from the last time Harbor ran this {them}: {}{more}. Under History open {of}, and settle this under {place}.",
+        which.join(", ")
+    )))
 }
 
 async fn closed_gates(db: &mut PgConnection, about: &MoveRow) -> Result<()> {

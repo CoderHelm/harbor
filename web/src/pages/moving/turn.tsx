@@ -3,12 +3,12 @@ import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { useClub } from "../../club";
-import { ago, count, date, many, moment, money } from "../../format";
+import { ago, count, date, local, many, moment, money } from "../../format";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
 import { WhoPays } from "./apart";
 import { failure, match, type Move, other, type Turn, underWay, useDo } from "./use";
-import { UnderWay } from "./under-way";
+import { StillToSettle, UnderWay } from "./under-way";
 import { Why } from "./why";
 
 /** One switch, of the club, some people or some classes: what is left to do about it, and the way back. */
@@ -28,8 +28,9 @@ export function TurnView({ move: m, turn: id, lost }: { move: Move; turn: string
         action={live && <Button onClick={() => setBack(true)}>Go back</Button>}
       >
         <p>
-          {[t.switched_at && `Switched ${ago(t.switched_at)} by ${t.started_by}.`, t.returned_at && `Went back ${ago(t.returned_at)}: ${t.why_back}`, t.state === "stopped" && `${t.failure} Nothing changed.`].filter(Boolean).join(" ")}
+          {[t.switched_at && `Switched ${ago(t.switched_at)} by ${t.started_by}.`, t.returned_at && `Went back ${ago(t.returned_at)}: ${t.why_back}`, t.state === "stopped" && `${local(t.failure ?? "")} Nothing changed.`].filter(Boolean).join(" ")}
         </p>
+        {t.state === "stopped" && m.state === "preparing" && <StillToSettle move={m} />}
         {bills && !t.confirmed_at && <p><Problem>{t.off_at ? "Harbor charges none of them until an export made after your current system stopped agrees with it." : "Harbor charges none of them until your current system has stopped."}</Problem></p>}
         {bills && t.confirmed_at && <p>{t.off_by} said that your current system bills none of them, and {t.confirmed_by} let Harbor charge them {ago(t.confirmed_at)}.</p>}
       </Now>

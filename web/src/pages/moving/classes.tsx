@@ -2,10 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
-import { ago, count, date, many } from "../../format";
+import { ago, count, date, local, many } from "../../format";
 import { Button, Dialog, Effect, Failed, Finish, List, Loading, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { type Move, turnWords, useDo } from "./use";
-import { UnderWay } from "./under-way";
+import { StillToSettle, UnderWay } from "./under-way";
 
 type Kind = Schemas["ClassKind"];
 
@@ -30,7 +30,7 @@ export function Classes({ move: m }: { move: Move }) {
     <>
       <p className="lead">{!kinds.length ? "No class with a time ahead has come in for this club." : there.length === 0 ? "Harbor runs all classes of this club." : there.length === kinds.length ? "Your current system runs all classes. Names, descriptions and photographs are yours to write in Harbor already." : `Harbor runs ${kinds.length - there.length} of ${kinds.length} types of class.`}</p>
       {busy && <UnderWay move={m} turn={busy} label="Progress" title={`${turnWords[busy.state]}: ${busy.name}`} />}
-      {failed && <Now label="Progress" title={`${turnWords[failed.state]}: ${failed.name}`} problem><p role="status"><Problem>{failed.failure} Nothing changed.</Problem></p></Now>}
+      {failed && <Now label="Progress" title={`${turnWords[failed.state]}: ${failed.name}`} problem><p role="status"><Problem>{local(failed.failure ?? "")} Nothing changed.</Problem></p><StillToSettle move={m} /></Now>}
       {kinds.length > 0 && (
         <Section title="Types of class" aside={there.length > 0 && <TextButton onClick={() => setChosen(all ? [] : there.map((k) => k.activity_id))}>{all ? "Choose none" : "Choose all"}</TextButton>}>
           <List

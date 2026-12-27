@@ -4933,6 +4933,33 @@ async fn a_lost_switch_is_taken_up_by_the_regular_work_and_charges_nobody(pool: 
     assert_eq!(boss.send("POST", &format!("{path}/{at}/go-on"), None).await.status, 409);
     sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut *other).await.unwrap();
 
+    // The same for a switch that is really under way, and waits for a load to end.
+    let mut other = pool.acquire().await.unwrap();
+    let loads = harbor::db::lock_key("moves");
+    sqlx::query("SELECT pg_advisory_lock_shared($1)").bind(loads).execute(&mut *other).await.unwrap();
+    let job = Job::Turn(at.parse().unwrap());
+    let slow = tokio::spawn({
+        let works = works.clone();
+        async move { works.run(job, None).await }
+    });
+    let free = async || {
+        let mut look = pool.begin().await.unwrap();
+        sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock($1)").bind(key).fetch_one(&mut *look).await.unwrap()
+    };
+    while free().await {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    look_after_turns(&works, 600).await;
+    assert_eq!((now(&boss, &north, at).await["state"].clone(), tries(&pool).await), (json!("switching"), 0));
+    assert_eq!(boss.send("POST", &format!("{path}/{at}/go-on"), None).await.status, 409);
+    // Its program is gone.
+    slow.abort();
+    assert!(slow.await.unwrap_err().is_cancelled());
+    sqlx::query("SELECT pg_advisory_unlock_shared($1)").bind(loads).execute(&mut *other).await.unwrap();
+    while !free().await {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
     // Several look after it at the same moment.
     let looks = (0..4).map(|_| {
         let works = works.clone();
@@ -5074,6 +5101,42 @@ async fn a_switch_of_some_that_was_cut_off_asks_again_whether_all_can_pay(pool: 
     look_after_turns(&works, 300).await;
     comes_to(&boss, &north, &at, "switched").await;
     assert_eq!(billed_by(&pool, club, fay).await, "nobody", "only a person lets Harbor charge");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_switch_that_stops_for_an_open_change_says_which_and_where(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &clubs(&[])).await;
+    pass(&boss, &north).await;
+    let first = turn(&app, &boss, &north, json!({ "what": "club" })).await;
+    assert_eq!(rename(&boss, id(&pool, "people", "ada").await, "Addie").await.status, 200);
+    back(&app, &boss, &north, &first).await;
+    let settle = async |state: &str| {
+        let list = boss.get(&format!("/v1/moves/{north}/turns/{}/changes", first["id"].as_str().unwrap())).await.body;
+        assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+        let r = Client { app: app.clone(), headers: boss.headers.clone() }
+            .with("if-match", &format!("\"{}\"", list[0]["version"]))
+            .send("PUT", &format!("/v1/moves/{north}/changes/{}", list[0]["id"].as_str().unwrap()), Some(json!({ "state": state })))
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    };
+    settle("harbor").await;
+    pass(&boss, &north).await;
+    settle_who_pays(&boss, &north).await;
+    let path = format!("/v1/moves/{north}/turns");
+    let at = asks_for(&boss, path.clone(), Some(json!({ "what": "club" }))).await["id"].as_str().unwrap().to_string();
+    // Somebody opens it again before the switch happens.
+    settle("open").await;
+    app.run(Job::Turn(at.parse().unwrap()), None).await.unwrap();
+    let end = now(&boss, &north, &at).await;
+    assert_eq!(end["state"], "stopped", "{end}");
+    let says = end["failure"].as_str().unwrap();
+    assert!(says.starts_with("One change from the last time Harbor ran this is still open: Ada Moss (people). Under History open the switch of 20"), "{says}");
+    assert!(says.ends_with(", and settle this under Changes to enter."), "{says}");
+    let again = boss.send("POST", &path, Some(json!({ "what": "club" }))).await;
+    assert_eq!((again.status.as_u16(), again.body["detail"].as_str()), (409, Some(says)));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
