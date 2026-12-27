@@ -3,7 +3,7 @@ import { useParams, useSearchParams } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { count, length, many } from "../../format";
-import { Area, Button, Choose, type Col, Dialog, Empty, Failed, Field, Loading, MoneyField, Page, Rows, Section, Tick, Views } from "../../ui";
+import { Area, Button, Choose, type Col, Dialog, Empty, Failed, Field, Group, Loading, MoneyField, Page, Rows, Section, Tick, Views } from "../../ui";
 import { ask, loose, match, type Setup as Lists, useChange, useOneClub, useSetup, wrong } from "./data";
 import "../schedule.css";
 
@@ -26,17 +26,17 @@ export function ScheduleSetup() {
   const setOpen = (what: string) => (what === "qualification" ? setAdds(true) : setQuery((q) => { q.set("edit", "new"); return q; }));
   const close = () => { setAdds(false); setQuery((q) => { q.delete("edit"); return q; }, { replace: true }); };
   const s = q.data;
-  const buttons: Record<string, string> = { "": "Add a class", rooms: "Add a room", rules: "Add a rule", levels: "Add a level" };
-  const titles: Record<string, string> = { "": "Classes", rooms: "Rooms", rules: "Booking rules", levels: "Levels and qualifications" };
+  const buttons: Record<string, string> = { "": "Add a class type", rooms: "Add a room", rules: "Add a rule", levels: "Add a level" };
+  const titles: Record<string, string> = { "": "Class types", rooms: "Rooms", rules: "Booking rules", levels: "Levels and qualifications" };
   const lessons = useMemo((): Lesson[] => (s?.activities ?? []).filter((a) => !a.club_id || a.club_id === id).map((a) => { const h = here(a, id); return {
     id: a.id, name: a.name, group: s!.groups.find((g) => g.id === a.group_id)?.name ?? "", minutes: h.minutes, places: h.capacity, wait: a.waitlist_size, needs: s!.qualifications.find((k) => k.id === a.qualification_id)?.name ?? null, state: a.state === "retired" ? "Retired" : !h.offered ? "Not here" : a.club_id ? "Only here" : null }; }), [s, id]);
   if (!(view in titles)) return <Page title="Not found"><Empty title="There is nothing at this address" /></Page>;
   return (
     <Page title={titles[view]!} about={view === "rooms" && club ? `Where things take place at ${club.name}.` : undefined} actions={<Button kind="main" onClick={() => setOpen(view)}>{buttons[view]}</Button>}>
-      <Views label="Set up" items={[{ to: "/schedule-setup", name: "Classes", end: true }, { to: "/schedule-setup/rooms", name: "Rooms" }, { to: "/schedule-setup/rules", name: "Booking rules" }, { to: "/schedule-setup/levels", name: "Levels and qualifications" }]} />
+      <Views label="Set up" items={[{ to: "/schedule-setup", name: "Class types", end: true }, { to: "/schedule-setup/rooms", name: "Rooms" }, { to: "/schedule-setup/rules", name: "Booking rules" }, { to: "/schedule-setup/levels", name: "Levels and qualifications" }]} />
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !s ? <Loading rows={8} /> : view === "" ? (
-        !s.activities.length ? <Empty title="Nothing to teach yet" action={<Button onClick={() => setOpen("")}>Add a class</Button>}>Say once what a class is, how long it takes and who may come. Then put it on the schedule as often as you like.</Empty>
-          : <Rows<Lesson> name="setup-classes" label="Classes" rows={lessons} first={{ name: "Class", width: 240, sort: "name", cell: (a) => a.name }} columns={lessonCols} by={lessonBy} sort="name" to={(a) => `/schedule-setup?edit=${a.id}`} hint="Find a class" words={(a) => `${a.name} ${a.group} ${a.needs ?? ""}`} />
+        !s.activities.length ? <Empty title="Nothing to teach yet" action={<Button onClick={() => setOpen("")}>Add a class type</Button>}>Say once what a class is, how long it takes and who may come. Then put it on the schedule as often as you like.</Empty>
+          : <Rows<Lesson> name="setup-classes" label="Class types" rows={lessons} first={{ name: "Class", width: 240, sort: "name", cell: (a) => a.name }} columns={lessonCols} by={lessonBy} sort="name" to={(a) => `/schedule-setup?edit=${a.id}`} hint="Find a class type" words={(a) => `${a.name} ${a.group} ${a.needs ?? ""}`} />
       ) : view === "rooms" ? (
         <Rooms rows={s.spaces.filter((r) => r.club_id === id)} kinds={s.space_kinds} />
       ) : view === "rules" ? (
@@ -105,7 +105,7 @@ function ActivityForm({ s, a, club, onClose }: { s: Lists; a?: Activity; club: s
   const n = (field: "minutes" | "capacity" | "wait" | "turn" | "min" | "max") => ({ inputMode: "numeric" as const, value: f[field], onChange: (e: { target: { value: string } }) => set({ [field]: digits(e.target.value) }) });
   if (differs && a) return <Differs a={a} club={clubs.find((c) => c.id === club)!} onClose={onClose} />;
   return (
-    <Dialog title={a ? `Edit ${a.name}` : "Add a class"} wide onClose={onClose}>
+    <Dialog title={a ? `Edit ${a.name}` : "Add a class type"} wide onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
         {loose(save.error, ...own) && <Failed error={save.error} />}
         <div className="two">
@@ -113,22 +113,33 @@ function ActivityForm({ s, a, club, onClose }: { s: Lists; a?: Activity; club: s
           <Choose label="Group" value={f.group} error={wrong(save.error, "group_id")} onChange={(e) => set({ group: e.target.value })}><option value="">A new group</option>{s.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</Choose>
           {!f.group && <Field label="Name of the new group" value={group} onChange={(e) => setGroup(e.target.value)} />}
           <Choose label="Kind" value={f.kind} onChange={(e) => set({ kind: e.target.value })}>{s.activity_kinds.map((k) => <option key={k.code} value={k.code}>{k.name}</option>)}</Choose>
+          <Field label="Minutes" {...n("minutes")} error={wrong(save.error, "minutes")} /><Field label="Places" {...n("capacity")} error={wrong(save.error, "capacity")} />
         </div>
-        <Area label="About it" optional hint="People who book can read it." rows={2} value={f.description} onChange={(e) => set({ description: e.target.value })} />
-        <div className="two">
-          <Field label="Minutes" {...n("minutes")} error={wrong(save.error, "minutes")} /><Field label="Minutes to clear the room" {...n("turn")} error={wrong(save.error, "turnover_minutes")} />
-          <Field label="Places" {...n("capacity")} error={wrong(save.error, "capacity")} /><Field label="Places on the waitlist" {...n("wait")} error={wrong(save.error, "waitlist_size")} />
-          <Field label="Youngest" optional {...n("min")} error={wrong(save.error, "min_age")} /><Field label="Oldest" optional {...n("max")} error={wrong(save.error, "max_age")} />
-          <Choose label="Booking rule" value={f.rule} onChange={(e) => set({ rule: e.target.value })}>{s.rules.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Choose>
-          <Choose label="A coach needs" value={f.needs} onChange={(e) => set({ needs: e.target.value })}><option value="">Nothing</option>{s.qualifications.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</Choose>
-          <Choose label="Covered by" value={f.covered} onChange={(e) => set({ covered: e.target.value })}><option value="">Nothing needed</option>{s.entitlements.map((k) => <option key={k.code} value={k.code}>{k.name}</option>)}</Choose>
-          <Field label="Document to hand in" optional value={f.document} onChange={(e) => set({ document: e.target.value })} />
-        </div>
-        <Tick label="People choose their spot, such as a bike or a mat" checked={f.spots} onChange={(e) => set({ spots: e.target.checked })} />
-        {!a && clubs.length > 1 && <Tick label={`Only at ${clubs.find((c) => c.id === club)?.name}`} checked={f.only} onChange={(e) => set({ only: e.target.checked })} />}
-        {a && <Tick label="No longer offered" checked={f.retired} onChange={(e) => set({ retired: e.target.checked })} />}
-        {a && !a.club_id && clubs.length > 1 && <p><button type="button" className="link" onClick={() => setDiffers(true)}>What is different at {clubs.find((c) => c.id === club)?.name}</button></p>}
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!f.name.trim() || (!f.group && !group.trim())}>{a ? "Save changes" : "Add class"}</Button></footer>
+        <Group title="Booking">
+          <div className="two">
+            <Choose label="Booking rule" hint="When people can book, until when they can cancel, and what it costs." value={f.rule} onChange={(e) => set({ rule: e.target.value })}>{!f.rule && <option value="">Choose a rule</option>}{s.rules.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Choose>
+            <Field label="Places on the waitlist" {...n("wait")} error={wrong(save.error, "waitlist_size")} />
+          </div>
+          <Tick label="People choose their spot, such as a bike or a mat" checked={f.spots} onChange={(e) => set({ spots: e.target.checked })} />
+        </Group>
+        <Group title="Who may come">
+          <div className="two">
+            <Choose label="Covered by" hint="What a membership has to include. Without it, everybody whom the booking rule allows may come." value={f.covered} onChange={(e) => set({ covered: e.target.value })}><option value="">Nothing needed</option>{s.entitlements.map((k) => <option key={k.code} value={k.code}>{k.name}</option>)}</Choose>
+            <Field label="Document to hand in" optional hint="Such as a note from a doctor." value={f.document} onChange={(e) => set({ document: e.target.value })} />
+            <Field label="Youngest" optional {...n("min")} error={wrong(save.error, "min_age")} /><Field label="Oldest" optional {...n("max")} error={wrong(save.error, "max_age")} />
+          </div>
+        </Group>
+        <Group title="More">
+          <Area label="About it" optional hint="People who book can read it." rows={2} value={f.description} onChange={(e) => set({ description: e.target.value })} />
+          <div className="two">
+            <Choose label="A coach needs" hint="Cover is offered only to coaches who have it." value={f.needs} onChange={(e) => set({ needs: e.target.value })}><option value="">Nothing</option>{s.qualifications.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</Choose>
+            <Field label="Minutes to clear the room" {...n("turn")} error={wrong(save.error, "turnover_minutes")} />
+          </div>
+          {!a && clubs.length > 1 && <Tick label={`Only at ${clubs.find((c) => c.id === club)?.name}`} checked={f.only} onChange={(e) => set({ only: e.target.checked })} />}
+          {a && <Tick label="No longer offered" checked={f.retired} onChange={(e) => set({ retired: e.target.checked })} />}
+          {a && !a.club_id && clubs.length > 1 && <p><button type="button" className="link" onClick={() => setDiffers(true)}>What is different at {clubs.find((c) => c.id === club)?.name}</button></p>}
+        </Group>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!f.name.trim() || (!f.group && !group.trim())}>{a ? "Save changes" : "Add class type"}</Button></footer>
       </form>
     </Dialog>
   );

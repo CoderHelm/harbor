@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, type RefObject, useContext, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { Failure } from "../api";
 import { clock, count } from "../format";
@@ -7,16 +7,23 @@ import { Icon } from "./icon";
 import { Menu, Options } from "./pop";
 import { parted } from "./words";
 
+/** What every page of an area says, such as who charges at a club. It stands under the title. */
+export const UnderTitle = createContext<ReactNode>(undefined);
+
 /** The head of a page: its name, one plain fact, and at most one black button. `initials` is for the page of a person. */
 export function Page({ title, beside, views, about, standing, actions, initials, fill, children }: { title: string; /** Beside the title, such as the arrows to another week. */ beside?: ReactNode; /** The views of a list, in one line with the title. */ views?: ReactNode; about?: ReactNode; /** What is true of a person, with a dot between. What is empty is left out. */ standing?: ReactNode[]; actions?: ReactNode; initials?: string; /** Takes the whole height under the bar, and what is in it scrolls by itself. */ fill?: boolean; children: ReactNode }) {
   useEffect(() => { document.title = `${title} · Harbor`; }, [title]);
+  const says = useContext(UnderTitle);
   const head = (
+    <>
       <header className={initials ? "top person" : "top"}>
         {initials && <span className="initials" aria-hidden="true">{lettersOf(initials)}</span>}
         <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && <p>{parted(about)}</p>}{standing && <div className="standing">{standing.filter(Boolean).map((s, n) => <span key={n}>{s}</span>)}</div>}</div>
         {views}
         {actions && <div className="actions">{actions}</div>}
       </header>
+      {says}
+    </>
   );
   return fill ? <div className="whole">{head}<div className="whole-in">{children}</div></div> : <>{head}{children}</>;
 }
