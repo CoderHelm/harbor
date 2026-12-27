@@ -59,8 +59,8 @@ test("a list on a phone says the status of whatever is not simply live", async (
 for (const [what, to] of [["plans", "/plans"], ["products", "/plans?view=pack"]] as const) test(`a list of ${what} on a phone says what is not on sale yet`, async ({ page }) => {
   const stands = [{ state: "live", draft: null }, { state: "draft", draft: "writing" }, { state: "draft", draft: "asked" }, { state: "later", draft: null }, { state: "live", draft: "asked" }];
   await page.route((url) => url.pathname === "/v1/content/page", (r) => {
-    const { rows, ...rest } = answer("GET", r.request().url(), null, "administrator").body as { rows: object[] };
-    return r.fulfill({ json: { ...rest, rows: rows.slice(0, 5).map((x, n) => ({ ...x, name: `Row ${n + 1}`, ...stands[n] })) } });
+    const { rows } = answer("GET", r.request().url(), null, "administrator").body as { rows: object[] };
+    return r.fulfill({ json: { next: null, prev: null, total: { count: 5, exact: true }, rows: rows.slice(0, 5).map((x, n) => ({ ...x, name: `Row ${n + 1}`, ...stands[n] })) } });
   });
   await page.goto(to);
   const row = (n: number) => page.getByRole("row").filter({ has: page.getByRole("link", { name: `Row ${n}`, exact: true }) }).locator("b");
