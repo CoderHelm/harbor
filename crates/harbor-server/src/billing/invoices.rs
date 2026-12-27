@@ -187,13 +187,22 @@ pub async fn paid_ahead(db: &mut PgConnection, account: Uuid) -> Result<i64> {
 
 /// Issues an invoice, posts it, and uses up what the payer had paid ahead. The payer must be held.
 pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'_>) -> Result<Made> {
+    issued(tx, club, payer, new, true).await
+}
+
+/// The same for what is paid at once in a way somebody chose. Nothing they had paid ahead is used, so all of it is open.
+pub async fn issue_to_be_paid(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'_>) -> Result<Made> {
+    issued(tx, club, payer, new, false).await
+}
+
+async fn issued(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'_>, uses_credit: bool) -> Result<Made> {
     let rates = settings::rates(tx, club.id, new.taxed_on).await?;
     let priced = priced(&new.lines, &rates, club.settings.prices_include_tax);
     let total = priced.total();
     if total <= 0 || priced.net < 0 || priced.tax < 0 {
         return Err(Error::invalid("lines", "An invoice has to come to more than zero."));
     }
-    let ahead = paid_ahead(tx, payer.id).await?;
+    let ahead = if uses_credit { paid_ahead(tx, payer.id).await? } else { 0 };
     let id = Uuid::now_v7();
     let terms = payer.terms_days.unwrap_or(club.settings.terms_days).max(0) as u64;
     let due_on = new.due_on.unwrap_or(if payer.collect == "invoice" { club.today + Days::new(terms) } else { club.today });
@@ -215,7 +224,7 @@ pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'
     if ahead > 0 {
         left -= settle(tx, id, ahead.min(left), "balance", None).await?;
     }
-    let credit = ledger::free_credit(tx, payer.id).await?.min(left);
+    let credit = if uses_credit { ledger::free_credit(tx, payer.id).await?.min(left) } else { 0 };
     if credit > 0 {
         let source = Uuid::now_v7();
         left -= settle(tx, id, credit, "credit", Some(source)).await?;

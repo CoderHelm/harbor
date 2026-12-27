@@ -1477,13 +1477,10 @@ const LEFT_OVER: [&str; 5] = [SURPLUS, LINK_SURPLUS, TWICE_ON_PAGE, CAME_BACK, T
 /// Begins what is said when a payment came after all and the credit is from the other one.
 const CAME_TWICE: &str = "The money came twice";
 
-/// What Harbor puts on no other bill by itself, as SQL about a payment `p`.
-pub(super) fn held_apart() -> String {
-    format!("(strpos(p.look, '{SURPLUS}') > 0 OR strpos(p.look, '{TOOK_MORE}') > 0)")
-}
-
 /// The part of a payment `p` that came twice, was never asked for or came back from a refund, and is still account credit.
-/// None once it was given back, used or kept, and for a payment that has no such note.
+/// None once it was given back, used or kept, and for a payment that has no such note. No more is left of it than the least
+/// credit they had since it came, so credit that somebody gave later is not taken for it.
+/// When two records became one, that counts from the day the credit moved.
 pub(super) fn twice() -> String {
     let says = |what: &str| format!("strpos(p.look, '{what}') > 0");
     let (any, came) = (LEFT_OVER.map(says).join(" OR "), says(CAME_TWICE));
@@ -1491,7 +1488,11 @@ pub(super) fn twice() -> String {
     format!(
         "CASE WHEN p.state = 'paid' AND ({any} OR {came}) AND NOT EXISTS (SELECT 1 FROM billing.dispute WHERE payment_id = p.id AND state = 'lost') THEN nullif(greatest(least(
            p.taken_minor - (SELECT coalesce(sum(amount_minor), 0) FROM billing.refund WHERE payment_id = p.id AND state = 'done'),
-           (SELECT coalesce(-sum(amount_minor), 0) FROM billing.ledger_entry WHERE account_id = p.account_id AND ledger_code = 'credit'),
+           (SELECT coalesce(min(b.has), 0) FROM (SELECT created_at, -sum(amount_minor) OVER (ORDER BY created_at) AS has FROM billing.ledger_entry WHERE account_id = p.account_id AND ledger_code = 'credit') b
+             WHERE b.created_at >= greatest(
+               (SELECT max(e.created_at) FROM (SELECT 'payment' AS kind, p.id AS source_id UNION ALL SELECT 'refund_returned', id FROM billing.refund WHERE payment_id = p.id UNION ALL SELECT 'there_after_all', id FROM billing.dispute WHERE payment_id = p.id) s
+                 JOIN billing.ledger_txn t ON t.kind = s.kind AND t.source_id = s.source_id JOIN billing.ledger_entry e ON e.txn_id = t.id AND e.ledger_code = 'credit' AND e.amount_minor < 0),
+               (SELECT max(e.created_at) FROM billing.ledger_entry e WHERE e.account_id = p.account_id AND e.ledger_code = 'credit' AND e.amount_minor < 0 AND NOT EXISTS (SELECT 1 FROM billing.ledger_txn WHERE id = e.txn_id)))),
            CASE WHEN {only_more} THEN p.taken_minor - p.amount_minor ELSE p.taken_minor END,
            CASE WHEN {came} THEN p.taken_minor ELSE (SELECT coalesce(-sum(e.amount_minor), 0)
              FROM (SELECT 'payment' AS kind, p.id AS source_id UNION ALL SELECT k.kind, r.id FROM billing.refund r CROSS JOIN (VALUES ('refund'), ('refund_returned')) k (kind) WHERE r.payment_id = p.id) s
@@ -3100,7 +3101,7 @@ pub struct PaymentPage {
     pub next: Option<Uuid>,
 }
 
-/// Find payments, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.
+/// Find payments, newest first. Among those to look at, money that came twice stands first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.
 #[utoipa::path(get, path = "/v1/payments", operation_id = "findPayments", tag = "Billing", params(PaymentFind), responses((status = 200, body = PaymentPage)))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<PaymentFind>) -> Result<Json<PaymentPage>> {
     let right = match q.account_id {
@@ -3117,9 +3118,19 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Paymen
         Some(_) => return Err(Error::invalid("state", "That is not something payments can be filtered by.")),
     };
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
+    let to_look_at = q.state.as_deref() == Some("look");
+    let (after, order) = if to_look_at {
+        (
+            format!("(twice_minor IS NOT NULL, id) < ((SELECT {} FROM billing.payment p WHERE p.id = $7) IS NOT NULL, $7)", twice()),
+            "twice_minor IS NOT NULL DESC, id DESC",
+        )
+    } else {
+        ("id < $7".to_string(), "id DESC")
+    };
     let sql = format!(
         "SELECT * FROM ({}) x WHERE ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR club_id = $2) AND ($3::uuid IS NULL OR account_id = $3) AND ($4::text[] IS NULL OR state = ANY($4))
-         AND (NOT $5 OR look IS NOT NULL OR late OR collects_until <= now()) AND ($6::text IS NULL OR lower(payer) LIKE $6 OR lower(reference) LIKE $6) AND ($7::uuid IS NULL OR id < $7) ORDER BY id DESC LIMIT $8",
+         AND (NOT $5 OR look IS NOT NULL OR late OR collects_until <= now()) AND ($6::text IS NULL OR lower(payer) LIKE $6 OR lower(reference) LIKE $6)
+         AND ($7::uuid IS NULL OR {after}) ORDER BY {order} LIMIT $8",
         rows()
     );
     let mut payments: Vec<PaymentRow> = sqlx::query_as(fixed(sql))
@@ -3127,7 +3138,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Paymen
         .bind(q.club_id)
         .bind(q.account_id)
         .bind(&states)
-        .bind(q.state.as_deref() == Some("look"))
+        .bind(to_look_at)
         .bind(&search)
         .bind(q.after)
         .bind(limit + 1)

@@ -865,9 +865,9 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
             once_key: None,
             fixed: None,
         };
-        let made = invoices::issue(tx, &club, &payer, New { lines: vec![line], due_on: None, period: None, run_id: None, taxed_on: club.today, actor: &actor })
-            .await?;
-        if body.how != "bill" && made.open > 0 {
+        let new = New { lines: vec![line], due_on: None, period: None, run_id: None, taxed_on: club.today, actor: &actor };
+        let made = if body.how == "bill" { invoices::issue(tx, &club, &payer, new).await? } else { invoices::issue_to_be_paid(tx, &club, &payer, new).await? };
+        if body.how != "bill" {
             by_hand(
                 tx,
                 &club,

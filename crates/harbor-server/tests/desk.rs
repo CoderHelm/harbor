@@ -758,6 +758,82 @@ async fn a_sale_posts_to_the_ledger_and_comes_back_once(pool: PgPool) {
     balanced(&p).await;
 }
 
+/// What was handed over is in the books as that, whatever account credit the payer has. Credit is used when somebody chooses it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whatever_is_handed_over_is_booked_as_that_and_no_credit_is_used(pool: PgPool) {
+    let p = place(pool).await.signed_in().await;
+    let office = with_person(&p.app, &["billing.read", "billing.write", "billing.refund"]).await;
+    let send = async |path: &str, body: Value| {
+        let r = keyed(&office, path, None, body).await;
+        assert!(r.status.is_success(), "{} {}", r.status, r.body);
+        r.body
+    };
+    let account = common::desk::account(&p.app.pool, p.ada, p.club).await;
+    send(&format!("/v1/billing/accounts/{account}/credit"), json!({ "amount_minor": 9_000, "reason": "Broken shower", "something_else": true })).await;
+    p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 0 })).await;
+    p.staff.send("PUT", "/v1/desk/pay-methods", Some(json!({ "club_id": p.club, "methods": ["cash", "check", "wire"] }))).await;
+    let racket = item(&p, "Racket", 5_500, 10).await;
+    let today = harbor::billing::settings::today("America/New_York");
+    for how in ["cash", "check", "wire"] {
+        for way in SELLS {
+            let before = (on(&p, "undeposited").await + on(&p, "bank").await, on(&p, "credit").await, on(&p, "receivable").await);
+            let paid = |amount: i64| json!([{ "method": how, "amount_minor": amount, "reference": (how != "cash").then_some("1042") }]);
+            let (taken, owed_less) = match way {
+                "/v1/desk/sales" => {
+                    let lines = json!([{ "item_id": racket, "quantity": 1, "unit_minor": 5_500 }]);
+                    p.made(way, json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "lines": lines, "payments": paid(5_940) })).await;
+                    (5_940, 0)
+                }
+                "/v1/billing/gift-cards" => {
+                    send(way, json!({ "account_id": account, "amount_minor": 5_500, "how": how, "reference": "1042" })).await;
+                    (5_500, 0)
+                }
+                "/v1/payments" => {
+                    send(way, json!({ "account_id": account, "amount_minor": 5_500, "how": how, "more_than_owed": true, "again": true })).await;
+                    (5_500, 5_500)
+                }
+                "/v1/billing/deposits" => {
+                    let deposit = json!({ "club_id": p.club, "kind": how, "amount_minor": 5_500, "received_on": today, "payment_ids": [] });
+                    let made = send(way, deposit).await;
+                    send(&format!("{way}/{}/match", id(&made)), json!({ "account_id": account })).await;
+                    (5_500, 5_500)
+                }
+                _ => {
+                    // Nothing is owed. Money that is not taken is in no book, and the credit stays.
+                    let refused = p.post(way, json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "payments": paid(5_500) })).await;
+                    assert_eq!(refused.status, 422, "{}", refused.body);
+                    (0, 0)
+                }
+            };
+            let after = (on(&p, "undeposited").await + on(&p, "bank").await, on(&p, "credit").await, on(&p, "receivable").await);
+            assert_eq!(after, (before.0 + taken, before.1 - owed_less, before.2), "{way}, {how}");
+        }
+    }
+    balanced(&p).await;
+}
+
+/// Where money that was handed over comes in.
+const SELLS: [&str; 5] = ["/v1/billing/deposits", "/v1/billing/gift-cards", "/v1/desk/payments", "/v1/desk/sales", "/v1/payments"];
+
+/// A new way to take money that is handed over has to be in the test above.
+#[test]
+fn no_way_to_take_money_by_hand_is_forgotten() {
+    let api: Value = serde_json::from_str(include_str!("../../../web/openapi.json")).unwrap();
+    let mut found: Vec<&str> = Vec::new();
+    for (path, ways) in api["paths"].as_object().unwrap() {
+        let of = &ways["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"];
+        let Some(name) = of.as_str().and_then(|r| r.rsplit('/').next()) else { continue };
+        let has = api["components"]["schemas"][name]["properties"].clone();
+        let says = |field: &str| has[field]["description"].as_str().is_some_and(|d| d.contains("`cash`"));
+        // What goes back is no money that comes in.
+        if (says("how") || says("kind") || has["payments"]["items"]["$ref"].as_str().is_some_and(|r| r.ends_with("/PayWith"))) && !path.ends_with("/returns") {
+            found.push(path);
+        }
+    }
+    found.sort_unstable();
+    assert_eq!(found, SELLS);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn money_toward_a_balance_is_a_payment_like_any_other(pool: PgPool) {
     let p = place(pool).await;

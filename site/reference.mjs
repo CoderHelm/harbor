@@ -264,7 +264,7 @@ export const REFERENCE = [
   ] },
   { name: "Payments and debts", resources: [
     { slug: "payments", name: "Payments", object: "Payment", about: "Money that came in, and what was given back.", routes: [
-      ["findPayments", "List payments", "Lists payments, newest first."],
+      ["findPayments", "List payments", "Lists payments, newest first. Among those to look at, money that came twice stands first."],
       ["readPayment", "Get a payment", "Returns one payment, with what it paid for and what was refunded."],
       ["takePayment", "Create a payment", "Takes a payment. A key records what was paid by cash, check or wire. Charging a payment method on file takes a person, and the answer says how that went. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`. The same amount within ten minutes is refused with the field `again` until you send `again` as true. When you name an invoice, an earlier payment for another invoice does not count."],
       ["refundPayment", "Refund a payment", "Refunds a payment or a part of it, the way it was paid."],
