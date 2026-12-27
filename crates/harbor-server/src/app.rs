@@ -32,9 +32,9 @@ use crate::{
     access, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, seal, signing, stock, stock_find, texts, webhooks,
 };
 use crate::{
-    adults, billing, blocks, change, club_find, club_page, club_sets, companies, company_find, content, events, export, family, imports, keys, mapping, memberships,
-    merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, staff, staff_find, updates, watch,
-    web,
+    adults, billing, blocks, change, club_find, club_page, club_sets, companies, company_find, content, events, export, family, imports, keys, mapping,
+    memberships, merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, staff, staff_find,
+    updates, watch, web,
 };
 
 #[derive(Clone)]
