@@ -57579,6 +57579,27 @@
           "opened_at"
         ],
         "properties": {
+          "banked": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether its cash is in a deposit. Null when there was none to bring, and for whoever may not read the billing of the club."
+          },
+          "banked_as": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the deposit was written down with, such as the number of its slip."
+          },
+          "banked_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
           "closed_at": {
             "type": [
               "string",
@@ -59339,7 +59360,9 @@
           "waiting",
           "came_in",
           "in_today",
-          "card_lengths"
+          "card_lengths",
+          "machines",
+          "not_working"
         ],
         "properties": {
           "came_in": {
@@ -59361,6 +59384,18 @@
             "type": "integer",
             "format": "int64",
             "description": "Different people let in today."
+          },
+          "machines": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many machines of this club are paired and in use."
+          },
+          "not_working": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotWorking"
+            },
+            "description": "What of them does not work now, machines that are quiet first."
           },
           "waiting": {
             "type": "array",
@@ -69376,6 +69411,37 @@
           }
         }
       },
+      "NotWorking": {
+        "type": "object",
+        "description": "A machine, or a scanner or door that belongs to one, that does not work now.",
+        "required": [
+          "machine_id",
+          "name",
+          "why"
+        ],
+        "properties": {
+          "last_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the machine was last heard from."
+          },
+          "machine_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "The machine, or what belongs to it."
+          },
+          "why": {
+            "type": "string",
+            "description": "`quiet` when nobody heard from the machine for five minutes, or `broken` when the machine says that this does not answer it."
+          }
+        }
+      },
       "Note": {
         "type": "object",
         "required": [
@@ -71846,7 +71912,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Whose account is charged, for on account."
+            "description": "Whose account is charged or whose credit is used."
           },
           "reference": {
             "type": [
@@ -71863,9 +71929,15 @@
           "person_id",
           "name",
           "owes_minor",
+          "credit_minor",
           "overdue_minor"
         ],
         "properties": {
+          "credit_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Account credit they can spend at the desk. What is owed comes first, so it is not in it."
+          },
           "declined_on": {
             "type": [
               "string",
@@ -78634,7 +78706,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Whose account was charged."
+            "description": "Whose account was charged, or whose credit was used."
           },
           "reference": {
             "type": [

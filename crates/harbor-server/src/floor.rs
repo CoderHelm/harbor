@@ -17,6 +17,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::desk::{Loan, day_start};
 use crate::error::{Error, Problem, Result, Sent};
+use crate::machines::{self, NotWorking};
 use crate::people;
 
 /// Whoever was refused longer ago than this has left.
@@ -79,6 +80,10 @@ pub struct Floor {
     pub in_today: i64,
     /// How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for.
     pub card_lengths: Vec<i32>,
+    /// How many machines of this club are paired and in use.
+    pub machines: i64,
+    /// What of them does not work now, machines that are quiet first.
+    pub not_working: Vec<NotWorking>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -167,7 +172,8 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtDes
     .fetch_one(&mut *db)
     .await?;
     let card_lengths = rule(&mut db, club.id).await?.card_lengths;
-    Ok(Json(Floor { waiting, came_in, in_today, card_lengths }))
+    let (machines, not_working) = machines::not_working(&mut db, club.id).await?;
+    Ok(Json(Floor { waiting, came_in, in_today, card_lengths, machines, not_working }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
