@@ -15,7 +15,7 @@ use super::{Kinds, OpenClub, Status, Stored, by_code, drafts, kind_of, open_club
 use crate::app::App;
 use crate::auth::Caller;
 use crate::catalog::{self, Shelf, Version};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// Something found by the check, on the record to open to put it right.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -282,8 +282,9 @@ pub struct Going {
 /// What publishing this draft would run into. Changes nothing.
 #[utoipa::path(post, path = "/v1/content/{id}/check", operation_id = "checkContent", tag = "Content", params(("id" = Uuid, Path)), request_body = Going,
     responses((status = 200, body = Checked), (status = 404, body = Problem)))]
-pub async fn check_item(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<Going>) -> Result<Json<Checked>> {
+pub async fn check_item(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<Going>) -> Result<Json<Checked>> {
     drafts(&caller)?;
+    let Json(body) = body?;
     let mut db = app.pool.acquire().await?;
     seen(&mut db, &caller, id).await?;
     let draft = stored(&mut db, id, false).await?.ok_or_else(|| Error::not_found("draft"))?;

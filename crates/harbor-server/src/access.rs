@@ -22,7 +22,7 @@ use crate::auth::Caller;
 use crate::billing::debts::{self, Overdue};
 use crate::change::{Answer, audit, begin_change, event, expected_version, refused};
 use crate::documents;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 use crate::schedule::time;
 use crate::zones;
@@ -297,11 +297,12 @@ pub fn picture(text: &str) -> Result<String> {
     Ok(code.render::<qrcode::render::svg::Color>().min_dimensions(320, 320).build())
 }
 
-/// The code a member shows at the door. It changes every short while, so ask again before it ends.
+/// The code a member shows at the door. It changes every short while, so ask again before it ends. Only a person can do this.
 #[utoipa::path(get, path = "/v1/people/{id}/entry-code", operation_id = "readEntryCode", tag = "Access", params(("id" = Uuid, Path)),
     responses((status = 200, body = EntryCode), (status = 404, body = Problem)))]
 pub async fn entry_code(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<EntryCode>> {
     let clubs = caller.clubs("desk.use")?;
+    caller.person()?;
     let mut db = app.pool.acquire().await?;
     let id = people::known_at(&mut db, id, &clubs).await?;
     let home: Option<(Option<Uuid>,)> = sqlx::query_as("SELECT home_club_id FROM people.person WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
@@ -442,11 +443,13 @@ fn card() -> String {
     "card".into()
 }
 
-/// Give a person a card.
+/// Give a person a card. Only a person can do this.
 #[utoipa::path(post, path = "/v1/people/{id}/cards", operation_id = "addCard", tag = "Access", params(("id" = Uuid, Path)), request_body = NewCard,
     responses((status = 201, body = Card), (status = 409, body = Problem)))]
-pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewCard>) -> Result<Answer> {
+pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewCard>) -> Result<Answer> {
     let clubs = caller.clubs("desk.use")?;
+    caller.person()?;
+    let Json(body) = body?;
     let value = body.value.trim();
     if value.is_empty() || value.len() > 100 {
         return Err(Error::invalid("value", "Scan the card or type its number."));
@@ -489,11 +492,13 @@ pub struct EndCard {
     pub reason: String,
 }
 
-/// Switch a card off, so it opens nothing.
+/// Switch a card off, so it opens nothing. Only a person can do this.
 #[utoipa::path(post, path = "/v1/people/{id}/cards/end", operation_id = "endCard", tag = "Access", params(("id" = Uuid, Path)), request_body = EndCard,
     responses((status = 200, body = Card), (status = 404, body = Problem)))]
-pub async fn end_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EndCard>) -> Result<Answer> {
+pub async fn end_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<EndCard>) -> Result<Answer> {
     let clubs = caller.clubs("desk.use")?;
+    caller.person()?;
+    let Json(body) = body?;
     let why = body.reason.trim();
     if why.is_empty() {
         return Err(Error::invalid("reason", "Give a reason, such as lost."));
@@ -540,10 +545,13 @@ pub async fn read_rule(State(app): State<App>, caller: Caller, Query(q): Query<A
     Ok(Json(rule(&mut db, q.club_id).await?))
 }
 
-/// Change what a club chose. Send back the version you read, or 0 when it never chose.
+/// Change what a club chose. Send back the version you read, or 0 when it never chose. Only a person can do this.
 #[utoipa::path(put, path = "/v1/access/rules", operation_id = "changeEntryRules", tag = "Access", request_body = EntryRule,
     responses((status = 200, body = EntryRule), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<EntryRule>) -> Result<Answer> {
+pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<EntryRule>) -> Result<Answer> {
+    caller.need_any(&["access.manage"])?;
+    caller.person()?;
+    let Json(body) = body?;
     caller.need_at("access.manage", body.club_id)?;
     let bounds = [
         ("owes_limit_minor", body.owes_limit_minor.is_none_or(|v| v >= 0), "This cannot be below zero."),
@@ -625,7 +633,7 @@ pub struct PlanAccessChange {
     pub stretches: Vec<Stretch>,
 }
 
-/// Say where and when a plan opens the door. Replaces what was there.
+/// Say where and when a plan opens the door. Replaces what was there. Only a person can do this.
 #[utoipa::path(put, path = "/v1/access/plans/{id}", operation_id = "changePlanAccess", tag = "Access", params(("id" = Uuid, Path)), request_body = PlanAccessChange,
     responses((status = 200, body = PlanAccessChange), (status = 404, body = Problem), (status = 422, body = Problem)))]
 pub async fn save_plan_access(
@@ -633,9 +641,11 @@ pub async fn save_plan_access(
     caller: Caller,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
-    Json(body): Json<PlanAccessChange>,
+    body: Sent<PlanAccessChange>,
 ) -> Result<Answer> {
     caller.need("access.manage")?;
+    caller.person()?;
+    let Json(body) = body?;
     for s in &body.stretches {
         if s.days.is_empty() || s.days.iter().any(|d| !(1..=7).contains(d)) {
             return Err(Error::invalid("days", "Choose at least one day."));
@@ -716,7 +726,9 @@ pub struct NewPoint {
 /// Add a desk or a door.
 #[utoipa::path(post, path = "/v1/access/points", operation_id = "addPoint", tag = "Access", request_body = NewPoint,
     responses((status = 201, body = Point), (status = 409, body = Problem)))]
-pub async fn add_point(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPoint>) -> Result<Answer> {
+pub async fn add_point(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewPoint>) -> Result<Answer> {
+    caller.need_any(&["access.manage"])?;
+    let Json(body) = body?;
     caller.need_at("access.manage", body.club_id)?;
     let name = body.name.trim();
     if name.is_empty() {
@@ -742,11 +754,12 @@ pub async fn add_point(State(app): State<App>, caller: Caller, headers: HeaderMa
     change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await
 }
 
-/// Take a desk or a door out of use. Its machines must be off first.
+/// Take a desk or a door out of use. Its machines must be off first. Only a person can do this.
 #[utoipa::path(post, path = "/v1/access/points/{id}/close", operation_id = "closePoint", tag = "Access",
     params(("id" = Uuid, Path), ("If-Match" = String, Header)), responses((status = 200, body = Point), (status = 409, body = Problem)))]
 pub async fn close_point(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["access.manage"])?;
+    caller.person()?;
     let version = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/access/points/{id}/close {version}"));
     let tx = &mut change.tx;

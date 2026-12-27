@@ -83,7 +83,13 @@ test.beforeAll(async ({ browser }) => {
   }
   expect(member, "the demo has a member who may come in").toBeTruthy();
 });
-test.afterAll(async () => { await context.close(); expect(trouble).toEqual([]); });
+test.afterAll(async () => {
+  // Leaving the page lets go of whoever stands there. After a story that failed, the next ones would find them held.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  if (new URL(page.url()).pathname === "/desk") await page.goto("/account");
+  await context.close();
+  expect(trouble).toEqual([]);
+});
 
 const line = () => page.getByRole("region", { name: "At the desk" });
 const cameIn = () => page.getByRole("region", { name: "Came in" });
@@ -312,6 +318,114 @@ test("one person with two windows is two desks", async () => {
   await other.close();
   await page.reload();
   await expect.poll(held).toEqual([]);
+});
+
+/** Whoever some desk of this club has now. */
+const heldNow = async () => (await get<{ waiting: { person_id: string; taken_by: string | null }[] }>(`/v1/desk/floor?club_id=${club}`)).waiting.filter((w) => w.taken_by).map((w) => w.person_id);
+const twoInLine = async () => {
+  const two = (await refused("ended", 14)).slice(-2);
+  await openDesk();
+  for (const p of two) { await scan((await get<{ code: string }>(`/v1/people/${p.id}/entry-code`)).code); await expect(personAt(p.name)).toBeVisible(); }
+  await expect.poll(heldNow).toEqual([two[1]!.id]);
+  return two;
+};
+
+test("somebody is let go of again when the first time did not arrive", async () => {
+  await twoInLine();
+  let lost = 0;
+  await page.route("**/v1/desk/waiting/leave", (route) => (lost++ < 2 ? route.abort() : route.continue()));
+  await page.keyboard.press("Escape");
+  await expect(field()).toBeFocused();
+  await expect.poll(heldNow, { timeout: 30_000 }).toEqual([]);
+  expect(lost).toBeGreaterThan(2);
+  await page.unroute("**/v1/desk/waiting/leave");
+});
+
+test("somebody taken late, after the next one was called, is let go of", async () => {
+  const [, last] = await twoInLine();
+  await page.keyboard.press("Escape");
+  await expect.poll(heldNow).toEqual([]);
+  let called = () => {}, taken = () => {}, late = 0;
+  const wasCalled = new Promise<void>((is) => { called = is; }), wasTaken = new Promise<void>((is) => { taken = is; });
+  // Harbor hears that the next one is called first, and the page hears about the late one first.
+  await page.route("**/v1/desk/waiting/take", async (route) => {
+    const { person_id: id } = route.request().postDataJSON() as { person_id?: string };
+    if (id === last!.id && !late++) {
+      await wasCalled;
+      await route.fulfill({ response: await route.fetch() });
+      taken();
+    } else if (!id) {
+      const answer = await route.fetch();
+      called();
+      await wasTaken;
+      await page.waitForTimeout(300);
+      await route.fulfill({ response: answer });
+    } else await route.continue();
+  });
+  await scan((await get<{ code: string }>(`/v1/people/${last!.id}/entry-code`)).code);
+  await expect(personAt(last!.name)).toBeVisible();
+  await expect.poll(() => late).toBeGreaterThan(0);
+  const answer = page.waitForResponse((r) => r.url().endsWith("/v1/desk/waiting/take") && !(r.request().postDataJSON() as { person_id?: string }).person_id);
+  await page.getByRole("button", { name: /^Next in line/ }).click();
+  const { person: next } = (await (await answer).json()) as { person: { person_id: string; name: string } };
+  expect(next.person_id).not.toBe(last!.id);
+  await expect(personAt(next.name)).toBeVisible();
+  await expect.poll(heldNow, { timeout: 15_000 }).toEqual([next.person_id]);
+  await page.unrouteAll({ behavior: "wait" });
+  await page.keyboard.press("Escape");
+  await expect.poll(heldNow).toEqual([]);
+});
+
+test("somebody who was called and never opened is let go of, and a refusal is not asked again at once", async () => {
+  await twoInLine();
+  await page.keyboard.press("Escape");
+  await expect.poll(heldNow).toEqual([]);
+  await page.route("**/v1/desk/people/*", async (route) => { await new Promise((go) => setTimeout(go, 1_500)); await route.continue(); });
+  const answer = page.waitForResponse("**/v1/desk/waiting/take");
+  await page.getByRole("button", { name: /^Next in line/ }).click();
+  await answer;
+  await expect(page.locator(".desk-opening")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(field()).toBeFocused();
+  await expect.poll(heldNow, { timeout: 15_000 }).toEqual([]);
+  await page.unrouteAll({ behavior: "wait" });
+
+  let asked = 0;
+  await page.route("**/v1/desk/waiting/take", (route) => { asked++; return route.fulfill({ status: 500, contentType: "application/problem+json", body: JSON.stringify({ type: "internal", title: "Error", status: 500, detail: "Something went wrong." }) }); });
+  await line().getByRole("button").first().click();
+  await expect.poll(() => asked).toBeGreaterThan(0);
+  await page.waitForTimeout(2_000);
+  expect(asked).toBeLessThan(4);
+  await page.unroute("**/v1/desk/waiting/take");
+  await page.keyboard.press("Escape");
+});
+
+test("what is typed or scanned while an answer is on its way keeps its first letters", async () => {
+  const two = (await refused("ended", 14)).slice(-2), sent: string[] = [];
+  const code = async (n: number) => (await get<{ code: string }>(`/v1/people/${two[n]!.id}/entry-code`)).code;
+  const heard = (r: Request) => void (r.url().endsWith("/v1/desk/scan") && sent.push((r.postDataJSON() as { text: string }).text));
+  page.on("request", heard);
+  await page.route("**/v1/desk/scan", async (route) => { await new Promise((go) => setTimeout(go, 1_000)); await route.continue(); });
+  // This computer hears each letter of the second code later than those of a scanner come.
+  await openDesk();
+  const codes = [await code(0), await code(1)];
+  await scan(codes[0]!);
+  await page.keyboard.type(codes[1]!, { delay: 90 });
+  await page.keyboard.press("Enter");
+  await expect.poll(() => sent).toEqual(codes);
+  await expect(personAt(two[1]!.name)).toBeVisible();
+
+  await openDesk();
+  const answer = page.waitForResponse("**/v1/desk/scan");
+  await scan(await code(0));
+  await page.keyboard.type("Okaf", { delay: 100 });
+  await answer;
+  await page.waitForTimeout(200);
+  await page.keyboard.type("or", { delay: 100 });
+  await expect(field()).toHaveValue("Okafor");
+  page.off("request", heard);
+  await page.unroute("**/v1/desk/scan");
+  await page.keyboard.press("Escape");
 });
 
 test("ten scanned one behind the other all arrive whole, also with slow answers and while something is filled in", async () => {
