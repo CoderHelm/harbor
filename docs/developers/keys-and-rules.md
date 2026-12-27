@@ -63,7 +63,7 @@ A key stands for a program, never for a person. So it cannot do what a member or
 - **Taking money.** Charging a card or bank account on file, charging a debt, a card reader, paying with a gift card, installments, and which payment method is charged. Marking a payment as reviewed.
 - **Giving money back.** Refunds, credit, credit notes, gift cards as a present, waiving a fee, and keeping money that came twice as credit.
 - **What somebody owes.** Billing a booking fee, merging two people, companies with their agreements and lists, tax and the other billing settings, and who shares a bill.
-- **The club itself.** Staff, roles, regions, keys, how staff sign in, the emergency administrator, updates, billing runs, write offs, the payment provider, how messages leave, and how long papers are kept.
+- **The club itself.** Staff, roles, regions, keys, how staff sign in, the emergency administrator, the steps of setting Harbor up, updates, billing runs, write offs, the payment provider, how messages leave, and how long papers are kept.
 
 A key can preview a sale or a change, and record a payment that was taken elsewhere. A machine at a door reads codes with [a key of its own](../spec/04-api-and-events.md#permissions), not with an API key.
 

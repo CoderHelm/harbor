@@ -44816,6 +44816,186 @@
         "security": []
       }
     },
+    "/v1/setup": {
+      "get": {
+        "tags": [
+          "Setup"
+        ],
+        "summary": "Every step of setting Harbor up, and how each one stands now. Only a person can do this.",
+        "operationId": "readSetupSteps",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Setup"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/setup/look": {
+      "post": {
+        "tags": [
+          "Setup"
+        ],
+        "summary": "Look at the address, the alarms and the backups again. AWS is asked once a minute at most, whoever asks. The answer comes under a later `checked_at`. Only a person can do this.",
+        "operationId": "checkSetupSteps",
+        "responses": {
+          "202": {
+            "description": "Accepted, and still to be done"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/setup/steps/{step}": {
+      "put": {
+        "tags": [
+          "Setup"
+        ],
+        "summary": "Leave a step for later, or take it up again. Only a person can do this.",
+        "operationId": "leaveSetupStep",
+        "parameters": [
+          {
+            "name": "step",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaveStep"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Setup"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/sign": {
       "get": {
         "tags": [
@@ -57871,6 +58051,27 @@
           "opened_at"
         ],
         "properties": {
+          "banked": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether its cash is in a deposit. Null when there was none to bring, and for whoever may not read the billing of the club."
+          },
+          "banked_as": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the deposit was written down with, such as the number of its slip."
+          },
+          "banked_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
           "closed_at": {
             "type": [
               "string",
@@ -59631,7 +59832,9 @@
           "waiting",
           "came_in",
           "in_today",
-          "card_lengths"
+          "card_lengths",
+          "machines",
+          "not_working"
         ],
         "properties": {
           "came_in": {
@@ -59653,6 +59856,18 @@
             "type": "integer",
             "format": "int64",
             "description": "Different people let in today."
+          },
+          "machines": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many machines of this club are paired and in use."
+          },
+          "not_working": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotWorking"
+            },
+            "description": "What of them does not work now, machines that are quiet first."
           },
           "waiting": {
             "type": "array",
@@ -62797,6 +63012,18 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "LeaveStep": {
+        "type": "object",
+        "required": [
+          "later"
+        ],
+        "properties": {
+          "later": {
+            "type": "boolean",
+            "description": "True to leave it for later, false to take it up again."
           }
         }
       },
@@ -69689,6 +69916,37 @@
           }
         }
       },
+      "NotWorking": {
+        "type": "object",
+        "description": "A machine, or a scanner or door that belongs to one, that does not work now.",
+        "required": [
+          "machine_id",
+          "name",
+          "why"
+        ],
+        "properties": {
+          "last_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the machine was last heard from."
+          },
+          "machine_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "The machine, or what belongs to it."
+          },
+          "why": {
+            "type": "string",
+            "description": "`quiet` when nobody heard from the machine for five minutes, or `broken` when the machine says that this does not answer it."
+          }
+        }
+      },
       "Note": {
         "type": "object",
         "required": [
@@ -72159,7 +72417,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Whose account is charged, for on account."
+            "description": "Whose account is charged or whose credit is used."
           },
           "reference": {
             "type": [
@@ -72176,9 +72434,15 @@
           "person_id",
           "name",
           "owes_minor",
+          "credit_minor",
           "overdue_minor"
         ],
         "properties": {
+          "credit_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Account credit they can spend at the desk. What is owed comes first, so it is not in it."
+          },
           "declined_on": {
             "type": [
               "string",
@@ -78959,7 +79223,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Whose account was charged."
+            "description": "Whose account was charged, or whose credit was used."
           },
           "reference": {
             "type": [
@@ -79644,6 +79908,17 @@
             ],
             "format": "date-time",
             "description": "Until when the most serious actions need no new sign in."
+          },
+          "setup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SetupLeft",
+                "description": "How far this Harbor is set up, only for somebody who may do it. Null also until it is known."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "team": {
             "type": [
@@ -80541,6 +80816,179 @@
               "null"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "Setup": {
+        "type": "object",
+        "required": [
+          "steps",
+          "can_look"
+        ],
+        "properties": {
+          "can_look": {
+            "type": "boolean",
+            "description": "Whether you can ask for another look at them."
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the address, the alarms and the backups were last looked at. Only an install on AWS does."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first step that is neither done nor left for later."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SetupStep"
+            }
+          }
+        }
+      },
+      "SetupCopy": {
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "SetupLater": {
+        "type": "object",
+        "required": [
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SetupLeft": {
+        "type": "object",
+        "description": "How many steps are left that nobody put off, and whether every one is settled.",
+        "required": [
+          "left",
+          "finished"
+        ],
+        "properties": {
+          "finished": {
+            "type": "boolean"
+          },
+          "left": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "SetupStep": {
+        "type": "object",
+        "required": [
+          "code",
+          "state",
+          "found",
+          "late",
+          "copy",
+          "who",
+          "may",
+          "on_today"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Such as `address` or `club`."
+          },
+          "copy": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SetupCopy"
+            },
+            "description": "What has to be put in somewhere else, letter by letter."
+          },
+          "found": {
+            "type": "string",
+            "description": "What was found."
+          },
+          "late": {
+            "type": "boolean",
+            "description": "Whether it has waited longer than it usually takes."
+          },
+          "later": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SetupLater",
+                "description": "Somebody left it for later."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "may": {
+            "type": "boolean",
+            "description": "Whether you may do it yourself."
+          },
+          "mend": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How to go on, or how to mend it."
+          },
+          "on_today": {
+            "type": "boolean",
+            "description": "Whether the first page still speaks of it."
+          },
+          "otherwise": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to do when it does not come."
+          },
+          "part": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The part of the step to go on with, where it has more than one."
+          },
+          "state": {
+            "type": "string",
+            "description": "`done`, `todo`, `waiting` for somebody or something, `wrong`, `unknown`, or `not_yet` when this Harbor cannot do it yet."
+          },
+          "takes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How long it takes, where that is known."
+          },
+          "who": {
+            "type": "string",
+            "description": "Who can do it."
           }
         }
       },

@@ -296,6 +296,10 @@ async fn every_list_answers_in_time() {
                 asks.push(format!("/v1/payments/page?after={last}"));
             }
         }
+        // Setting Harbor up is for administrators only.
+        if name == "everywhere" {
+            asks.push("/v1/setup".into());
+        }
         for ask in asks {
             // The first time also reads from the disk and prepares the question.
             let mut took = Vec::new();
