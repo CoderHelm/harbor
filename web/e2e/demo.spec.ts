@@ -1,4 +1,5 @@
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { atOneClub, lasts, shown } from "./ended";
 import { problems } from "./readable";
 import { goTo } from "./sign-in";
 
@@ -272,9 +273,10 @@ test("the invented export is moved in, from its own headings to its members", as
 });
 
 const roles = [["Regional manager", "Nora Whitfield", "/"], ["Club manager", "Maya Lund", "/"], ["Front desk", "Jo Ek", "/desk"], ["Billing", "Ines Duarte", "/owed"], ["Coach", "Priya Santoro", "/my-day"], ["Administrator", "Grace Lin", "/"]] as const;
-const become = async (from: string, to: string) => {
+const become = async (from: string, to: string, there = true) => {
   await page.getByRole("button", { name: `Viewing as ${from}. Change` }).click();
   await page.getByRole("menuitemradio", { name: to }).click();
+  if (!there) return;
   await expect(bar().getByRole("button", { name: `Viewing as ${to}. Change` })).toBeVisible();
   await expect(page.locator(".loading")).toHaveCount(0);
 };
@@ -491,6 +493,38 @@ test("a club manager marks a coach as away, and every class of that day is settl
   const mine = await page.evaluate(async () => JSON.stringify(await (await fetch("/v1/my-day")).json()));
   expect(mine).not.toContain(inOrder[0]!.id);
   await become("Coach", "Administrator");
+});
+
+for (const last of lasts) {
+  test(`a copy is gone, and whoever ${last.name} comes to the start page`, async () => {
+    await page.goto("/");
+    await expect(bar()).toContainText(/Deleted at \d/);
+    await atOneClub(page);
+    await page.goto(last.open);
+    await last.ready(page);
+    // Without its cookie a visitor is somebody whose copy is gone.
+    const cookies = await context.cookies();
+    await context.clearCookies();
+    await shown(page, () => last.act(page), "The demo was updated");
+    expect(await page.evaluate(() => sessionStorage.getItem("harbor-after"))).toBe(last.back);
+    await context.addCookies(cookies);
+  });
+}
+
+test("a copy is gone, and whoever changes the role is offered that role and comes back to the page", async () => {
+  await page.goto("/members?view=frozen");
+  await expect(bar()).toContainText(/Deleted at \d/);
+  // Whatever the page still asks for would hear of it before the change of role.
+  await page.waitForLoadState("networkidle");
+  const cookies = await context.cookies();
+  await context.clearCookies();
+  await shown(page, () => become("Administrator", "Front desk", false), "The demo was updated");
+  await works("gone");
+  await context.addCookies(cookies);
+  await page.getByRole("button", { name: "Start as front desk" }).click();
+  await expect(page.getByRole("button", { name: "Viewing as Front desk. Change" })).toBeVisible();
+  await expect(page).toHaveURL("/members?view=frozen");
+  await become("Front desk", "Administrator");
 });
 
 test("a stopped database is said to be starting, and the visitor is let in when it has", async () => {
