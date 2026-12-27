@@ -306,7 +306,7 @@ export const REFERENCE = [
     ] },
     { slug: "debts", name: "Debts", object: "DebtNow", about: "What is due and not paid, and the steps taken to collect it.", routes: [
       ["findDebts", "List debts", "Lists every account with something that is not paid, and why nothing is done about it yet when Harbor does not collect it."],
-      ["pageUnpaid", "List who owes by page", "Returns one page of the people who owe, with how long, why, and what was done. The first page adds up what the rows owe."],
+      ["pageUnpaid", "List who owes by page", "Returns one page of the people and companies who owe, with how long, why, and what was done. The first page adds up what the rows owe."],
       ["markUnpaid", "Get places in the list of who owes", "Returns about a hundred places spread over the list of who owes, to jump to."],
       ["chargeDebt", "Charge a debt", "Charges what is due now to the usual payment method."],
       ["promiseToPay", "Record a promise to pay", "Records that the payer promised to pay. No step is taken until that day has passed. On an account that is charged automatically, a key can only give more time."],

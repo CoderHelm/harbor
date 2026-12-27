@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Navigate, useSearchParams } from "react-router";
 import { count, date, many, money, phone } from "../../format";
 import { useClub } from "../../club";
+import { useClubAsked } from "../../scope";
 import { useMay } from "../../session";
 import { type Bulk, type Chosen, type Col, type FilterField, ListPage, Panel, type View } from "../../ui";
 import { Balances } from "../billing/balance";
@@ -36,7 +37,8 @@ const pageOf = (r: Debt) => (r.kind === "company" ? `/companies/${r.id}` : `/mem
 
 /** Every person and company that owes, and what waits for somebody at the club. */
 export function Unpaid() {
-  const [params] = useSearchParams(), filter = params.get("filter");
+  const [params] = useSearchParams(), filter = params.get("filter"), asked = useClubAsked();
+  if (asked) return <Navigate to="/owed" replace />;
   if (filter && before[filter]) return <Navigate to={`/owed?view=${before[filter]}`} replace />;
   return filter ? <Collecting key={filter} filter={filter} views={views} /> : <Owing />;
 }

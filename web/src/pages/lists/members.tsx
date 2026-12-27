@@ -58,6 +58,8 @@ function useBills() {
 export function Members() {
   const [params] = useSearchParams(), at = useClubAsked(), bills = useBills();
   const asked = params.get("standing"), standing = asked && (bills || !aboutMoney(asked)) ? asked : undefined, search = !params.has("own") && params.get("search");
+  // What is filtered stays, once the club is chosen.
+  if (at && params.has("own")) { const rest = new URLSearchParams(params); rest.delete("club"); return <Navigate to={`/members?${rest}`} replace />; }
   if (at || asked || search) return <Navigate to={`/members?${standing ? standings[standing] ?? "" : search ? new URLSearchParams({ own: "1", search }) : ""}`.replace(/\?$/, "")} replace />;
   return <Everyone />;
 }
