@@ -1209,7 +1209,7 @@ async fn a_settled_page_is_closed_when_the_provider_answers_again_and_a_late_pay
     assert!(told["look"].as_str().unwrap().starts_with("Paid twice: 129.00 USD is still on this account."));
     assert_eq!((w.owes(0).await, w.credit(0).await.abs()), (0, PRICE));
     // That money waits for a person and pays nothing by itself. The next bill is owed in full, and a gift card pays all of it.
-    let card = w.done("POST", "/v1/billing/gift-cards", json!({ "account_id": w.accounts[1], "amount_minor": LOCKER + 500, "how": "cash" })).await;
+    let card = w.done("POST", "/v1/billing/gift-cards", json!({ "account_id": w.accounts[0], "amount_minor": LOCKER + 500, "how": "cash" })).await;
     bill(&w, LOCKER).await;
     let account = format!("/v1/billing/accounts/{}", w.accounts[0]);
     let now = w.get(&account).await;

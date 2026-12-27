@@ -1085,7 +1085,7 @@ export const AFTER = {
   addGame: { kind: "game", name: "Harbour League", staff: [] },
   setScore: { kind: "game", name: "Harbour League", staff: [], home_score: 3, away_score: 1 },
   changeBillingRun: { state: "running" },
-  useGiftCard: { credit_minor: 5000 },
+  useGiftCard: { owes_minor: 0, credit_minor: 0, still_owed_minor: 0, used_minor: 12900, left_minor: 2100 },
   settlePayoutLine: { unmatched_minor: 0 },
   publishRelease: { found: [], ready: true, published_at: "2030-01-15T14:00:00Z", items: [{ id: "01a2a01b-365b-7524-9e54-4ee67f35a849", kind: "plan", title: "One Club", summary: ["Monthly, 129.00 USD"], changes: [], retires: false, to_fix: 0 }] },
   checkImport: { state: "checking", rows_done: 2410 },
