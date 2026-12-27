@@ -1953,13 +1953,17 @@ async fn a_charge_that_fits_two_clubs_holds_both_until_a_person_says_whose_it_wa
 
     // Neither club charges.
     m.first_run().await;
-    // The other club has billed nobody since it moved either, so its run begins with a small group, which is everybody there.
-    let run = far.looked(false).await;
-    for sql in ["UPDATE billing.run_item SET first = true WHERE run_id = $1", "UPDATE billing.run SET first_only = true, approved_by = '{}' WHERE id = $1"] {
-        sqlx::query(sql).bind(run).execute(&m.pool).await.unwrap();
-    }
-    far.say_start(run).await;
-    m.bill(run).await;
+    // Until the other club has billed somebody, each of its runs begins with a small group, which is everybody there.
+    let far_bills = async || {
+        let run = far.looked(false).await;
+        for sql in ["UPDATE billing.run_item SET first = true WHERE run_id = $1", "UPDATE billing.run SET first_only = true, approved_by = '{}' WHERE id = $1"]
+        {
+            sqlx::query(sql).bind(run).execute(&m.pool).await.unwrap();
+        }
+        far.say_start(run).await;
+        m.bill(run).await;
+    };
+    far_bills().await;
     harbor::billing::daily(&crate::common::program(&m.app).await).await;
     assert_eq!(payers_here(&m).await, ["SHOP2"]);
 
@@ -1987,7 +1991,7 @@ async fn a_charge_that_fits_two_clubs_holds_both_until_a_person_says_whose_it_wa
     assert_eq!(m.get("/v1/billing/paid-there").await, json!([]));
 
     another_run(&m).await;
-    far.billed().await;
+    far_bills().await;
     assert_eq!(payers_here(&m).await, ["SHOP1", "SHOP2"]);
     assert_eq!(far.number("SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state = 'paid'").await, 1, "the other club took its own month");
 }
