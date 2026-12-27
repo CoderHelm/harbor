@@ -1,19 +1,19 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { many, money } from "../../format";
+import { date, many, money } from "../../format";
 import { find } from "../../lists";
 import { useScope } from "../../scope";
-import { useMay, useSession } from "../../session";
-import { Area, Button, type Col, Dialog, Facts, Failed, type FilterField, LinkButton, List, ListPage, Loading, Page, Panel, Problem, Section, Sum, TextButton, Tick, toast, type View, ViewLine } from "../../ui";
+import { useMay } from "../../session";
+import { Button, type Col, Facts, Failed, type FilterField, LinkButton, List, ListPage, Loading, Page, Panel, Problem, Section, Sum, type View, ViewLine } from "../../ui";
 import { ChooseClub } from "../choose-club";
 import { club, options, useColumns, useCurrency } from "../lists/shared";
-import { pointsOf, useChange, useOneClub, usePoints, useTimed, useWhen, when } from "./common";
+import { useChange, useOneClub, usePoints, useTimed, useWhen, when } from "./common";
 import { DrawerDialog, useDrawers } from "./drawer";
 import { LastSales } from "./last-sales";
-import { useMethods, useWay, WayFields } from "./pay";
-import { sendReturn } from "./unanswered";
+import { useMethods } from "./pay";
+import { Return } from "./return";
 
 type Head = Schemas["SaleHead"];
 type Row = Schemas["ListedSale"];
@@ -88,55 +88,11 @@ function SalePanel({ id, club, onClose }: { id: string; club: Club; onClose: () 
       {sale.error ? <Failed error={sale.error} again={() => sale.refetch()} /> : !s || !h ? <Loading rows={3} /> : (
         <>
           <Sum lines={[...s.lines.map((l): [React.ReactNode, string] => [<>{l.quantity > 1 && `${l.quantity} `}{l.name}{l.list_minor != null && <small>Member price, usually {money(l.list_minor, h.currency)}</small>}{l.off_reason && <small>{money(l.off_minor, h.currency)} off. {l.off_reason}</small>}{l.returned > 0 && <small>{many(l.returned, "returned", "returned")}</small>}</>, money(l.unit_minor * l.quantity - l.off_minor, h.currency)]), ...(h.tax_minor ? [["Tax", money(h.tax_minor, h.currency)] as [string, string]] : [])]} total={[h.kind === "return" ? "Given back" : "Total", money(h.total_minor, h.currency)]} />
-          <Section title="Details"><Facts rows={[[h.kind === "return" ? "Given back as" : "Paid with", s.payments.map((p) => <span key={p.method + p.payer_id}>{p.name}{p.reference && ` ${p.reference}`}{p.payer && `, ${p.payer}`}</span>)], ["Member", h.person_id && <Link className="link" to={`/members/${h.person_id}`}>{h.person}</Link>], ["Reason", h.reason], ["By", h.by], ["Original sale", h.returns_id && <Link className="link" to={`/sales?own=1&search=${h.returns_number}&open=${h.returns_id}`}>Receipt {(h.returns_number!)}</Link>]]} /></Section>
+          <Section title="Details"><Facts rows={[[h.kind === "return" ? "Given back as" : "Paid with", s.payments.map((p, n) => <span key={n}>{p.name}{p.reference && ` ${p.reference}`}{p.payer && `, ${p.payer}`}</span>)], ["Member", h.person_id && <Link className="link" to={`/members/${h.person_id}`}>{h.person}</Link>], ["Reason", h.reason], ["By", h.by], ["Original sale", h.returns_id && <Link className="link" to={`/sales?own=1&search=${h.returns_number}&open=${h.returns_id}`}>Receipt {(h.returns_number!)}</Link>]]} /></Section>
         </>
       )}
       {returning && s && <Return sale={s} club={club} onClose={() => setReturning(false)} />}
     </Panel>
-  );
-}
-
-function Return({ sale, club, onClose }: { sale: Schemas["Sale"]; club: Club; onClose: () => void }) {
-  const { currency } = sale;
-  usePoints(club.id);
-  const client = useQueryClient(), by = useSession().data?.id ?? "";
-  const [back, setBack] = useState<Record<string, number>>({});
-  const [broken, setBroken] = useState(false);
-  const [reason, setReason] = useState("");
-  const [other, setOther] = useState(false);
-  const its = useWay(club.id, sale.payments.filter((p) => p.payer_id).map((p) => ({ person_id: p.payer_id!, name: p.payer ?? "" })));
-  // The part of a line that is left takes what rounding left over, so nothing is given back twice.
-  const worth = (l: Schemas["SaleLine"]) => {
-    const n = back[l.id] ?? 0, part = (of: number) => Math.floor((of * (l.returned + n)) / l.quantity) - Math.floor((of * l.returned) / l.quantity);
-    return l.unit_minor * n - part(l.off_minor) + part(l.tax_minor);
-  };
-  const total = sale.lines.reduce((sum, l) => sum + worth(l), 0);
-  // The way it was paid, as far as that goes, first to last.
-  let still = total;
-  const same = sale.payments.map((p) => { const part = Math.min(still, p.left_minor); still -= part; return { p, part }; }).filter((x) => x.part > 0);
-  const elsewhere = other || still > 0;
-  const payments = !total ? [] : elsewhere ? its.payment(total) ?? [] : same.map(({ p, part }) => ({ method: p.method, amount_minor: part, reference: p.reference ?? undefined, payer_id: p.payer_id ?? undefined }));
-  const give = useChange(async (_: null, key) => sendReturn({ key, by, club: club.id, total, change: 0, of: sale.id, receipt: sale.number, back: { point_id: (await client.ensureQueryData(pointsOf(club.id)).catch(() => undefined))?.find((p) => p.kind === "desk")?.id, reason: reason.trim(), lines: Object.entries(back).filter(([, n]) => n > 0).map(([line_id, quantity]) => ({ line_id, quantity, to_shelf: !broken })), payments } }), {
-    fresh: ["sales", "list", "stock", "drawers", "person"], done: (made) => { if (made) toast(`${money(total, currency)} given back.`); onClose(); },
-  });
-  return (
-    <Dialog title="Return items" onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (total) give.go(null); }} noValidate>
-        <ul className="lines">
-          {sale.lines.filter((l) => l.returned < l.quantity).map((l) => (
-            <li key={l.id}><span><strong>{l.name}</strong></span>
-              <select aria-label={`How many of ${l.name}`} value={back[l.id] ?? 0} onChange={(e) => setBack({ ...back, [l.id]: Number(e.target.value) })}>{Array.from({ length: l.quantity - l.returned + 1 }, (_, n) => <option key={n} value={n}>{n || "None"}</option>)}</select>
-            </li>
-          ))}
-        </ul>
-        <Tick label="Damaged, so it does not go back in stock" checked={broken} onChange={(e) => setBroken(e.target.checked)} />
-        <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={give.wrong("reason")} />
-        {total > 0 && !elsewhere && <section className="effect"><h3>Given back the way it was paid</h3><ul className="lines">{same.map(({ p, part }) => <li key={p.method + p.payer_id}><span><strong>{p.name}</strong>{(p.reference || p.payer) && <small>{[p.reference, p.payer].filter(Boolean).join(", ")}</small>}</span>{money(part, currency)}</li>)}</ul><TextButton onClick={() => setOther(true)}>Refund another way</TextButton></section>}
-        {total > 0 && elsewhere && <><WayFields its={its} club={club} due={total} back wrong={give.wrong} /><p className="hint">Only someone who may refund can give it back another way than it was paid.{!still && <> <TextButton onClick={() => setOther(false)}>The way it was paid</TextButton></>}</p></>}
-        {give.error && !give.wrong("reason") && !give.wrong("reference") && <Failed error={give.error} />}
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" disabled={!total} busy={give.busy}>Give back {money(total, currency)}</Button></footer>
-      </form>
-    </Dialog>
   );
 }
 
@@ -148,7 +104,7 @@ function Differs({ club }: { club?: Club }) {
   if (!drawers.data) return <Loading />;
   if (!drawers.data.length) return <p className="quiet">Every drawer that was counted held what it should have.</p>;
   return (
-    <List label="Drawers that did not add up" first="Closed" rows={drawers.data} id={(d) => d.id} name={(d) => at(d.closed_at!, d.time_zone)} columns={[
+    <List label="Drawers that did not add up" first="Closed" rows={drawers.data} id={(d) => d.id} name={(d) => at(d.closed_at!, d.time_zone)} short={(d) => <>{[!club && d.club, d.point].filter(Boolean).join(", ")}{d.note && <><br />{d.note}</>}</>} columns={[
       ...(club ? [] : [{ name: "Club", cell: (d: Drawer) => d.club }]), { name: "Drawer", cell: (d) => d.point }, { name: "Opened by", cell: (d) => d.opened_by }, { name: "Counted by", cell: (d) => d.closed_by }, { name: "Reason", cell: (d) => d.note },
       { name: "Expected", right: true, cell: (d) => money(d.expected_minor ?? 0, d.currency) }, { name: "Counted", right: true, cell: (d) => money(d.counted_minor ?? 0, d.currency) },
       { name: "Difference", right: true, phone: true, cell: (d) => { const off = (d.counted_minor ?? 0) - (d.expected_minor ?? 0); return <Problem>{money(Math.abs(off), d.currency)} {off < 0 ? "short" : "over"}</Problem>; } },
@@ -157,7 +113,7 @@ function Differs({ club }: { club?: Club }) {
 }
 
 function Drawers({ club, sells, all }: { club: Club; /** Whether they work at a desk. */ sells: boolean; /** Whether they see the drawers of everybody. */ all: boolean }) {
-  const drawers = useDrawers(club.id);
+  const drawers = useDrawers(club.id), writes = useMay("billing.write");
   const desks = (usePoints(sells ? club.id : undefined).data ?? []).filter((p) => p.kind === "desk");
   const [at, setAt] = useState<{ id: string; name: string }>();
   if (drawers.error) return <Failed error={drawers.error} again={() => drawers.refetch()} />;
@@ -177,9 +133,10 @@ function Drawers({ club, sells, all }: { club: Club; /** Whether they work at a 
       {closed.length > 0 && (
         <Section title={all ? "Counted" : "Your earlier drawers"}>
           <List label="Counted drawers" first="Closed" rows={closed} id={(d) => d.id} name={(d) => when(d.closed_at!, club.time_zone)} sub={(d) => d.point} columns={[
-            ...(all ? [{ name: "By", cell: (d: Drawer) => d.closed_by }] : []), { name: "Note", cell: (d) => d.note },
+            ...(all ? [{ name: "By", cell: (d: Drawer) => d.closed_by }] : []), { name: "Note", cell: (d) => d.note }, ...(closed.some((d) => d.banked !== null) ? [{ name: "Bank", cell: (d: Drawer) => (d.banked ? <>{date(d.banked_on!)}{d.banked_as && <small>{d.banked_as}</small>}</> : d.banked === false && "Not deposited yet") }] : []),
             { name: "Counted", right: true, phone: true, cell: (d) => { const off = (d.counted_minor ?? 0) - (d.expected_minor ?? 0); return <>{money(d.counted_minor ?? 0, d.currency)}<small>{off ? <Problem>{money(Math.abs(off), d.currency)} {off < 0 ? "short" : "over"}</Problem> : "Matches"}</small></>; } },
           ]} />
+          {writes && closed.some((d) => d.banked === false) && <div className="actions"><LinkButton small to="/matching">Record a deposit</LinkButton></div>}
         </Section>
       )}
       {at && <DrawerDialog club={club} point={at} onClose={() => setAt(undefined)} />}

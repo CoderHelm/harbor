@@ -334,7 +334,7 @@ async fn what_was_used_of_a_gift_card_is_not_given_back(pool: PgPool) {
     let card = w.done("POST", "/v1/billing/gift-cards", json!({ "account_id": w.accounts[0], "amount_minor": 10_000, "how": "bill" })).await;
     let payment = charge(&w, 10_000).await;
     let path = format!("/v1/billing/accounts/{}/gift-card", w.accounts[1]);
-    let part = |amount: i64| json!({ "code": card["code"], "amount_minor": amount });
+    let part = |amount: i64| json!({ "code": card["code"], "amount_minor": amount, "more_than_owed": true });
     w.done("POST", &path, part(4_000)).await;
     assert_eq!(refund(&w, payment, Some(10_000)).await, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(refund(&w, payment, Some(1_000)).await, StatusCode::CREATED);
