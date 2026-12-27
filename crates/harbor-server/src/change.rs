@@ -53,6 +53,7 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("POST", "/v1/desk/drawers/{id}/count"),
     ("POST", "/v1/desk/payments"),
     ("POST", "/v1/desk/sales"),
+    ("POST", "/v1/desk/sales/ended"),
     ("POST", "/v1/desk/sales/{id}/returns"),
     ("POST", "/v1/invoices"),
     ("POST", "/v1/invoices/{id}/credit"),
@@ -264,6 +265,32 @@ pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &im
     Ok(Begin::Repeat(Answer { status, version, body, kept: Value::Null }))
 }
 
+/// Stands for a request that somebody asked about before it came.
+const TOO_LATE: &str = "too late";
+
+/// What the request with this key was answered, waiting for it if it is still being made. When there was none, the key is
+/// used up, so the request does nothing should it still arrive.
+pub async fn ended(app: &App, caller: &Caller, headers: &HeaderMap) -> Result<Option<Value>> {
+    let key = sent_key(headers).ok_or_else(Error::needs_key)?;
+    let mut tx = app.pool.begin().await.map_err(Error::no_connection)?;
+    sqlx::query(
+        "INSERT INTO platform.request_key (caller, key, request_hash, status_code, response, expires_at) VALUES ($1, $2, $3, 409, 'null', $4) ON CONFLICT (caller, key) DO NOTHING",
+    )
+    .bind(caller.id().to_string())
+    .bind(key)
+    .bind(TOO_LATE)
+    .bind(Utc::now() + Duration::hours(24))
+    .execute(&mut *tx)
+    .await?;
+    let answer: Value = sqlx::query_scalar("SELECT response FROM platform.request_key WHERE caller = $1 AND key = $2")
+        .bind(caller.id().to_string())
+        .bind(key)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Some(answer).filter(|a| !a.is_null()))
+}
+
 /// Begins a change, or answers with what the same request got before.
 macro_rules! begin_change {
     ($app:expr, $caller:expr, $headers:expr, $body:expr, $route:expr) => {
@@ -276,11 +303,11 @@ macro_rules! begin_change {
 pub(crate) use begin_change;
 
 impl Change {
-    /// Stops the charges that are wrong because of this change, before it is saved. Gives back whether one of them is
-    /// being asked for at this moment. Nothing more may be posted after it.
-    pub async fn stop_what_is_wrong(&mut self, app: &App) -> Result<bool> {
+    /// Stops the charges that are wrong because of this change, before it is saved. While one of them is being asked for
+    /// nothing is saved. Nothing more may be posted after it.
+    pub async fn stop_what_is_wrong(&mut self, app: &App) -> Result<()> {
         self.looked = true;
-        crate::billing::payments::stop_what_is_wrong(app, &mut self.tx, None).await
+        crate::billing::payments::stop_or_refuse(app, &mut self.tx, None).await
     }
 
     /// Saves everything, with the answer for a repeat. Dropping a change instead undoes it.
