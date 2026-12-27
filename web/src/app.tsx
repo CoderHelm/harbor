@@ -9,7 +9,7 @@ import { HOSTED, HOSTING } from "./hosting";
 import { Sign } from "./pages/desk/sign";
 import { Stop } from "./pages/desk/stop";
 import { PayLink } from "./pages/pay-link";
-import { WhoCharges } from "./pages/who-charges";
+import { useWhoCharges, WhoCharges } from "./pages/who-charges";
 import { Asleep, DEMO, DemoBar, Welcome } from "./pages/demo";
 import { Front, NoTeam } from "./pages/front";
 import { Closed, Door } from "./pages/settings/door";
@@ -90,6 +90,8 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
   const here = placeOf(pathname);
   const areas = areasFor(session), first = firstOf(session);
   const page = pageOf(pathname);
+  // The lines about who charges stand above the page, so it is shown together with them and not pushed down by them.
+  const known = useWhoCharges(here?.area === "Billing");
   useEffect(() => {
     window.scrollTo(0, 0);
     // A new page starts at its heading for someone using a screen reader.
@@ -98,7 +100,7 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
   }, [page]);
   return (
     <Frame session={session} above={<>{above}<SettingUp /></>} alone={here?.alone}>
-      <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
+      <main id="main" className={here?.alone ? undefined : known ? "wide" : "wide held"} ref={main} tabIndex={-1}>
         <Offline />
         <Guard turn={key} broken={() => <PageBroken />}>
           {here?.area === "Billing" && <WhoCharges />}

@@ -439,15 +439,17 @@ test("the overview says what is overdue at each club, and each row opens that cl
   // A laptop has no room for the frozen ones.
   await page.setViewportSize({ width: 1440, height: wide.height });
   await page.goto("/?view=balances");
-  const first = table.locator(".row").first(), club = (await first.locator(".lead a").textContent())!, frozen = (await first.locator('[data-col="frozen"]').textContent())!;
+  const first = table.locator(".row").first(), frozen = (await first.locator('[data-col="frozen"]').textContent())!;
   await first.locator('[data-col="frozen"] a').click();
   await expect(page).toHaveURL(/\/members\?view=frozen$/);
   await expect(page.locator(".how-many")).toHaveText(`${frozen} people`);
   await page.goto("/?view=balances");
   await page.getByRole("button", { name: /^Shown: / }).click();
   await page.getByRole("option", { name: /^All/ }).first().click();
-  await first.locator(".lead a").click();
-  await expect(page.getByRole("button", { name: `Shown: ${club}. Change` })).toBeVisible();
+  // The first two are set by hand in the invented answers, and nobody stands behind their numbers.
+  const another = table.locator(".row").nth(2).locator(".lead a"), its = (await another.textContent())!;
+  await another.click();
+  await expect(page.getByRole("button", { name: `Shown: ${its}. Change` })).toBeVisible();
   // One club has its numbers and no table, and each number opens exactly those it counts.
   await expect(page.getByRole("list", { name: "Balances" }).locator("li")).toHaveCount(6);
   await expect(table).toHaveCount(0);

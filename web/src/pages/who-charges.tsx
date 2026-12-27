@@ -10,9 +10,9 @@ import "./moving-payments.css";
 const silentQuery = { queryKey: ["nobody-charges"], queryFn: () => ask(api.GET("/v1/billing/nobody-charges")), staleTime: 60_000 };
 const byQuery = { queryKey: ["run-by"], queryFn: () => ask(api.GET("/v1/run-by")), staleTime: 60_000 };
 /** Whether it is known what stands there, so that a page can wait and is not pushed down later. Once it was asked it stays so: the line itself asks again after a failure, and may not take the page away with it. */
-export function useWhoCharges() {
-  const enabled = useMay("billing.read"), a = useQuery({ ...silentQuery, enabled }), b = useQuery({ ...byQuery, enabled });
-  return !enabled || (a.isFetched && b.isFetched);
+export function useWhoCharges(on = true) {
+  const enabled = useMay("billing.read") && on, a = useQuery({ ...silentQuery, enabled }), b = useQuery({ ...byQuery, enabled });
+  return !enabled || [a, b].every((q) => q.isFetched || q.failureCount > 0);
 }
 
 /** One line for each club whose members Harbor does not charge yet. Without it, a month that looks calm could be one nobody was billed for. */

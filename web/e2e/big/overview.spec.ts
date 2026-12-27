@@ -43,6 +43,16 @@ test("a number opens the rows it is made of, at all clubs and at one", async ({ 
   await page.goBack();
 });
 
+test("on a low window the table keeps some rows, and the page is turned to them", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await open(page, { path: "/?open=all&number=joined" });
+  await expect(page.locator(".row:not(.wait)").nth(5)).toBeAttached();
+  expect(await page.locator("main .table-box").evaluate((e) => e.clientHeight)).toBeGreaterThanOrEqual(320);
+  const cell = page.locator("button.number[aria-label^=Cancelled]").nth(2), n = Number((await cell.textContent())!.replace(/\D/g, ""));
+  await cell.click();
+  await expect(panel(page).locator("tbody tr")).toHaveCount(n);
+});
+
 test("the clubs are sorted by a number, found by a name and compared with a year before", async ({ page }) => {
   await open(page);
   const first = page.locator(".row .lead").first();
@@ -112,7 +122,8 @@ test("the balances stand beside the day, only for whoever sees the billing", asy
   // A club opens in the same view, and there the way back to the day is still beside it.
   await table.locator(".row .lead a").first().click();
   await expect(page).toHaveURL(/\/\?view=balances$/);
-  await expect(table.locator(".row")).toHaveCount(1);
+  await expect(page.getByRole("list", { name: "Balances" }).locator("li")).toHaveCount(6);
+  await expect(table).toHaveCount(0);
   await views.getByRole("link", { name: "Yesterday" }).click();
   await expect(tile(page, "Joined")).toBeVisible();
   // Finance sees no reports, so there is nothing to choose between.
@@ -383,7 +394,7 @@ test("the line of a report has the whole width", async ({ page }) => {
 });
 
 test("a page for one club says so in the bar, when all of them are chosen", async ({ page }) => {
-  await open(page, { path: "/calendar" });
+  await open(page, { path: "/schedule" });
   const bar = page.getByRole("button", { name: /^Shown: / });
   await expect(bar).toContainText("One club at a time");
   await expect(bar).toHaveAccessibleName(/^Shown: .+\. One club at a time\. Change$/);
@@ -418,6 +429,6 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) for (const at 
   await expect(page.locator(".row:not(.wait), .report-rows tbody tr, .of-club b:not(:has(.bone))").first()).toBeVisible();
   await expect(page.locator("main .bone")).toHaveCount(0);
   await page.waitForTimeout(500);
-  const { moved, by } = await page.evaluate(() => window as unknown as { moved: number; by: string[] });
+  const { moved, by } = await page.evaluate(() => { const w = window as unknown as { moved: number; by: string[] }; return { moved: w.moved, by: w.by }; });
   expect(moved, by.join("\n")).toBeLessThanOrEqual(0.05);
 });

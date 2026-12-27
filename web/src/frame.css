@@ -28,6 +28,7 @@
 
 /* A page that fills the screen: its head and tools stand still, and what is in it scrolls */
 .frame > main:has(> .whole) { display: flex; flex-direction: column; height: calc(100dvh - var(--under)); padding: 0; overflow: hidden; } .frame > main:has(> .whole) > [role="status"] { flex: none; padding: 0 20px; }
+main.held > * { visibility: hidden; }
 .whole { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; } .whole > .top { flex: none; align-items: center; min-height: 48px; padding: 8px 20px; } .whole > .top .button { min-height: 32px; } .whole > .whole-in { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 
 /* The panel beside the page */
