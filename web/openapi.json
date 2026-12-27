@@ -33597,6 +33597,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "Everything only about these clubs: `region:<id>`, `club:<id>` or `set:<id>`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -33622,6 +33631,16 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -41216,7 +41235,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "description": "`club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.",
             "required": false,
             "schema": {
               "type": "string"
@@ -41352,7 +41371,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>` for one club. Left out is every club where you may see reports or change the schedule.",
+            "description": "`club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club where you may see reports or change the schedule.",
             "required": false,
             "schema": {
               "type": "string"
@@ -41488,7 +41507,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "description": "`club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.",
             "required": false,
             "schema": {
               "type": "string"
@@ -41624,7 +41643,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "description": "`club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.",
             "required": false,
             "schema": {
               "type": "string"
@@ -41758,7 +41777,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "description": "`club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.",
             "required": false,
             "schema": {
               "type": "string"
@@ -41846,7 +41865,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "description": "`club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.",
             "required": false,
             "schema": {
               "type": "string"
@@ -41916,7 +41935,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "description": "`club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.",
             "required": false,
             "schema": {
               "type": "string"
