@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{self, Caller, Came};
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// How long the emergency administrator stays.
 pub const EMERGENCY_HOURS: i32 = 1;
@@ -147,12 +147,13 @@ pub struct EmergencyRead {
     pub id: Uuid,
 }
 
-/// Mark what happened with the emergency account as read, up to this one. Other administrators still see it.
+/// Mark what happened with the emergency account as read, up to this one. Other administrators still see it. Only a person can.
 #[utoipa::path(post, path = "/v1/sign-in/emergency/read", operation_id = "readEmergencyNotices", tag = "Administration", request_body = EmergencyRead,
     responses((status = 204), (status = 403, body = Problem), (status = 404, body = Problem)))]
-pub async fn read(State(app): State<App>, caller: Caller, Json(body): Json<EmergencyRead>) -> Result<StatusCode> {
+pub async fn read(State(app): State<App>, caller: Caller, body: Sent<EmergencyRead>) -> Result<StatusCode> {
     caller.need("settings.manage")?;
     caller.person()?;
+    let Json(body) = body?;
     let done = sqlx::query(
         "UPDATE platform.staff_user u SET emergency_read_at = GREATEST(COALESCE(u.emergency_read_at, e.at), e.at) FROM platform.emergency_use e
          WHERE u.id = $1 AND e.id = $2",
@@ -247,10 +248,12 @@ async fn whole(app: &App, db: &mut PgConnection) -> Result<(SignInRule, i32)> {
     Ok((SignInRule { directory_only, emergency, can_be_emergency, needs_emergency, has_directory, left_out }, version))
 }
 
-/// Who has to sign in with the company directory, and who can still come in when it does not work.
-#[utoipa::path(get, path = "/v1/sign-in/rule", operation_id = "readSignInRule", tag = "Administration", responses((status = 200, body = SignInRule)))]
+/// Who has to sign in with the company directory, and who can still come in when it does not work. Only a person can read it.
+#[utoipa::path(get, path = "/v1/sign-in/rule", operation_id = "readSignInRule", tag = "Administration", responses((status = 200, body = SignInRule), (status = 403, body = Problem)))]
 pub async fn rule(State(app): State<App>, caller: Caller) -> Result<Response> {
     caller.need("settings.manage")?;
+    // It names the one account that a password still opens.
+    caller.person()?;
     let (rule, version) = whole(&app, &mut *app.pool.acquire().await?).await?;
     Ok(([(header::ETAG, change::etag(version)?)], Json(rule)).into_response())
 }
@@ -263,13 +266,14 @@ pub struct SignInRuleChange {
     pub emergency_id: Option<Uuid>,
 }
 
-/// Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago.
+/// Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago. Only a person can.
 #[utoipa::path(put, path = "/v1/sign-in/rule", operation_id = "saveSignInRule", tag = "Administration", request_body = SignInRuleChange,
     params(("If-Match" = String, Header)), responses((status = 200, body = SignInRule), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<SignInRuleChange>) -> Result<Answer> {
+pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<SignInRuleChange>) -> Result<Answer> {
     caller.need("settings.manage")?;
     caller.person()?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let mut c = match change::begin(&app, &caller, &headers, &(&body, expected), "saveSignInRule").await? {
         Begin::New(c) => c,
@@ -353,19 +357,14 @@ pub struct DirectoryInvited {
     pub more: bool,
 }
 
-/// Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once.
+/// Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once. Only a person can.
 #[utoipa::path(post, path = "/v1/sign-in/providers/{id}/invitations", operation_id = "inviteToDirectory", tag = "Administration", request_body = DirectoryInvitations,
     params(("id" = Uuid, Path)), responses((status = 200, body = DirectoryInvited), (status = 403, body = Problem), (status = 409, body = Problem)))]
-pub async fn invite(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<DirectoryInvitations>,
-) -> Result<Answer> {
+pub async fn invite(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<DirectoryInvitations>) -> Result<Answer> {
     caller.need("staff.manage")?;
     caller.person()?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let mut c = match change::begin(&app, &caller, &headers, &(id, &body), "inviteToDirectory").await? {
         Begin::New(c) => c,
         Begin::Repeat(a) => return Ok(a),
