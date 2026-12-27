@@ -7,11 +7,19 @@ import { useMay } from "../session";
 import { Largest } from "./billing/nobody";
 import "./moving-payments.css";
 
+const silentQuery = { queryKey: ["nobody-charges"], queryFn: () => ask(api.GET("/v1/billing/nobody-charges")), staleTime: 60_000 };
+const byQuery = { queryKey: ["run-by"], queryFn: () => ask(api.GET("/v1/run-by")), staleTime: 60_000 };
+/** Whether it is known what stands there, so that a page can wait and is not pushed down later. */
+export function useWhoCharges() {
+  const enabled = useMay("billing.read"), a = useQuery({ ...silentQuery, enabled }), b = useQuery({ ...byQuery, enabled });
+  return !a.isLoading && !b.isLoading;
+}
+
 /** One line for each club whose members Harbor does not charge yet. Without it, a month that looks calm could be one nobody was billed for. */
 export function WhoCharges() {
   const { clubs, id } = useClub(), enabled = useMay("billing.read");
-  const nobody = useQuery({ queryKey: ["nobody-charges"], enabled, queryFn: () => ask(api.GET("/v1/billing/nobody-charges")), staleTime: 60_000 });
-  const q = useQuery({ queryKey: ["run-by"], enabled, queryFn: () => ask(api.GET("/v1/run-by")), staleTime: 60_000 });
+  const nobody = useQuery({ ...silentQuery, enabled });
+  const q = useQuery({ ...byQuery, enabled });
   const at = (club: string) => !id || club === id;
   const silent = (nobody.data ?? []).filter((n) => at(n.club_id));
   const there = !nobody.data ? [] : (q.data ?? []).filter((r) => r.area === "payments" && r.runner === "there" && at(r.club_id) && !silent.some((n) => n.club_id === r.club_id));

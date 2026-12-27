@@ -9,10 +9,10 @@ import { useClubAsked, useScope } from "../../scope";
 import { useMay } from "../../session";
 import { Bone, type Col, ColumnsButton, Icon, Loading, Page, Panel, Pop, Slow, State, Table, useLayout, ViewLine } from "../../ui";
 import { addDays } from "../../ui/dates";
-import { Balances } from "../balances";
+import { Balances, ClubBalances } from "../balances";
 import { SetUpToday, useSetup } from "../set-up";
 import { NothingYet } from "../today";
-import { WhoCharges } from "../who-charges";
+import { useWhoCharges, WhoCharges } from "../who-charges";
 import { Attention } from "./attention";
 import { DayPicker } from "./day";
 import { type Against, against, change, type Compared, type Figure, fill, median, moved, type NumberOf, share, useNumbers, whyNot, whyNotShort } from "./numbers";
@@ -25,10 +25,10 @@ const ALL = "all";
 
 /** How yesterday went, at every club and at each of them. */
 export function Overview() {
-  const { all } = useScope(), begun = useBegun(), asked = useClubAsked(), balances = useSearchParams()[0].get("view") === "balances";
-  const reports = useMay("reports.read"), counted = useMay("memberships.read", "schedule.read"), bills = useMay("billing.read");
+  const { all, clubs } = useScope(), begun = useBegun(), asked = useClubAsked(), balances = useSearchParams()[0].get("view") === "balances";
+  const reports = useMay("reports.read"), counted = useMay("memberships.read", "schedule.read"), bills = useMay("billing.read"), silent = useWhoCharges();
   if (asked) return <Navigate to={balances ? BALANCES : "/"} replace />;
-  if (begun === undefined) return <Page title="Overview"><Loading rows={6} /></Page>;
+  if (begun === undefined || !silent) return <Page title="Overview" fill={clubs.length !== 1}><div className="report-top"><Loading rows={6} /></div></Page>;
   if (!all.length || !begun) return <NothingYet clubs={all.length} />;
   const day = reports && counted, views = day && bills ? <ViewLine views={[{ key: "day", name: "Yesterday", to: "/", on: !balances }, { key: "balances", name: "Balances", to: BALANCES, on: balances }]} /> : undefined;
   return day && !(bills && balances) ? <Day views={views} /> : <Standing views={views} bills={bills} />;
@@ -37,16 +37,20 @@ const BALANCES = "/?view=balances";
 
 /** What is owed at each club, and what waits for somebody. */
 function Standing({ views, bills }: { views?: ReactNode; bills: boolean }) {
-  const { all, clubs, param, kind, id } = useScope();
+  const { all, clubs, param } = useScope(), one = onlyOf(clubs), top = <><WhoCharges /><SetUpToday /></>;
+  if (one) return <Page title="Overview" views={views}><div className="report-top">{top}{bills && <ClubBalances scope={param} />}<Attention club={one.id} /></div></Page>;
   return (
-    <Page title="Overview" views={views} fill={kind !== "club"}>
-      <div className={kind === "club" ? "balances" : "balances whole-text"}>
-        <div className="report-top"><WhoCharges /><SetUpToday /><Attention club={kind === "club" ? id : ""} /></div>
+    <Page title="Overview" views={views} fill>
+      <div className="balances whole-text">
+        <div className="report-top">{top}<Attention club="" /></div>
         {bills && <Balances all={all} clubs={clubs} scope={param} />}
       </div>
     </Page>
   );
 }
+
+/** The one club that is shown: the one chosen, or the only one somebody looks after. */
+const onlyOf = (clubs: Schemas["Club"][]) => (clubs.length === 1 ? clubs[0] : undefined);
 
 /** Whether anybody is a member yet. Only whoever still sets Harbor up is asked, since the guide is their first page until then. */
 function useBegun() {
@@ -68,8 +72,8 @@ function Day({ views }: { views?: ReactNode }) {
   // It looks at a whole year, so it comes after the numbers and never holds them up.
   const odd = useQuery({ queryKey: ["reports", "unusual", scope.param, day], queryFn: () => ask(api.GET("/v1/reports/unusual", { params: { query: { scope: scope.param, day } } })), enabled: Boolean(q.data) && !q.isPlaceholderData, staleTime: 300_000 });
   const about = useNumbers();
-  const one = scope.kind === "club", number = params.get("number") ?? "", open = params.get("open");
-  const unusual = (code: string, club?: string) => odd.data?.find((u) => u.code === code && (u.club_id ?? undefined) === (club ?? (one ? scope.id : undefined)))?.unusual;
+  const its = onlyOf(scope.clubs), one = its !== undefined, number = params.get("number") ?? "", open = params.get("open");
+  const unusual = (code: string, club?: string) => odd.data?.find((u) => u.code === code && (u.club_id ?? undefined) === (club ?? (scope.kind === "club" ? scope.id : undefined)))?.unusual;
   const show = (club: string, code: string) => put({ open: club, number: code });
 
   const numbers = q.data?.numbers, first = numbers?.find((n) => n.code === number) ?? numbers?.[0];
@@ -77,7 +81,7 @@ function Day({ views }: { views?: ReactNode }) {
   const strip = q.error && !q.data ? <State error={q.error} again={() => q.refetch()} /> : (
     <ul className={q.isPlaceholderData ? "report-numbers old" : "report-numbers"} aria-label={weekdayDate(day)} aria-busy={!numbers || q.isPlaceholderData}>
       {numbers ? numbers.map((f) => <Tile key={f.code} of={f} its={about.find((n) => n.code === f.code)} compared={compared} unusual={unusual(f.code)} pressed={one ? first?.code === f.code : open === ALL && number === f.code} onPress={() => (one ? put({ number: f.code }) : show(ALL, f.code))} />)
-        : about.map((n) => <li key={n.code}><div className="tile"><span className="name">{n.name}</span><b><Bone width="5ch" /></b><span className="vs"><Bone width="16ch" /></span><span className="vs"><Bone width="15ch" /></span></div></li>)}
+        : about.map((n) => <li key={n.code}><div className="tile"><span className="name">{n.name}</span><b><Bone width="5ch" /></b><span className="vs"><Bone width="16ch" /></span>{n.code === "attendance" && <span className="vs"><Bone width="15ch" /></span>}</div></li>)}
     </ul>
   );
   // The largest changes stand first, so the table comes with what is unusual and is never put in another order under the hand.
@@ -91,7 +95,7 @@ function Day({ views }: { views?: ReactNode }) {
         <WhoCharges />
         <SetUpToday />
         {strip}
-        <Attention club={one ? scope.id! : ""} />
+        <Attention club={its?.id ?? ""} />
       </div>
       {one ? first && (
         <section className="report-one">

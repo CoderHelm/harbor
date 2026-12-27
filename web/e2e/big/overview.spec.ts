@@ -381,3 +381,31 @@ test("the line of a report has the whole width", async ({ page }) => {
     await expect(line.locator("path.is")).toHaveAttribute("d", /L/);
   }
 });
+
+test("a page for one club says so in the bar, when all of them are chosen", async ({ page }) => {
+  await open(page, { path: "/calendar" });
+  const bar = page.getByRole("button", { name: /^Shown: / });
+  await expect(bar).toContainText("One club at a time");
+  await expect(bar).toHaveAccessibleName(/^Shown: .+\. One club at a time\. Change$/);
+  const [text, box] = await bar.evaluate((e) => [e.querySelector(".scope-name")!.getBoundingClientRect(), e.getBoundingClientRect()]);
+  expect(text!.top).toBeGreaterThanOrEqual(box!.top);
+  expect(text!.bottom).toBeLessThanOrEqual(box!.bottom);
+  await page.goto("/");
+  await expect(bar).toHaveAccessibleName("Shown: All 250 clubs. Change");
+  await expect(bar).not.toContainText("One club at a time");
+});
+
+for (const [width, height] of [[1440, 900], [390, 844]] as const) for (const at of [undefined, "club-0-3"]) for (const path of ["/", "/?view=balances"]) test(`the overview stays where it is while it loads, ${width}, ${at ?? "all"}, ${path}`, async ({ page }) => {
+  await page.setViewportSize({ width, height });
+  await open(page, { path: "about:blank", at });
+  // Every answer comes at a time of its own.
+  let n = 0;
+  await page.route("**/v1/**", async (route) => { await new Promise((done) => setTimeout(done, [80, 420, 230, 700, 150, 560, 900][n++ % 7])); await route.fallback(); });
+  await page.addInitScript(() => { const seen = window as unknown as { moved: number; by: string[] }; seen.moved = 0; seen.by = []; new PerformanceObserver((all) => { for (const e of all.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean; sources: { node?: Element; previousRect: DOMRect; currentRect: DOMRect }[] })[]) { seen.moved += e.value; for (const s of e.sources) seen.by.push(`${s.node?.nodeName} ${s.node?.className} ${s.previousRect.y} ${s.currentRect.y}`); } }).observe({ type: "layout-shift", buffered: true }); });
+  await page.goto(path);
+  await expect(page.locator(".row:not(.wait), .report-rows tbody tr, .of-club b:not(:has(.bone))").first()).toBeVisible();
+  await expect(page.locator("main .bone")).toHaveCount(0);
+  await page.waitForTimeout(500);
+  const { moved, by } = await page.evaluate(() => window as unknown as { moved: number; by: string[] });
+  expect(moved, by.join("\n")).toBeLessThanOrEqual(0.05);
+});

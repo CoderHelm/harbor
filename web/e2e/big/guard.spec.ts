@@ -8,6 +8,9 @@ const again = (page: Page) => page.getByRole("button", { name: "Load again" });
 const menu = (page: Page) => page.getByRole("navigation", { name: "Menu" });
 const owing = "/owed?own=1&search=mateo+abara+north+shore";
 
+// An answer that is still on its way when the page closes is no fault of the next test.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
+
 /** Answers one address with something no page expects, until it is told to stop. */
 async function broken(page: Page, path: string, wrong: (right: never) => unknown) {
   const now = { broken: true };
