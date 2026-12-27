@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { also } from "./also";
 
 /** An invented organization at full size: 250 clubs in 12 regions, a million members, 6,000 staff. Everything is worked out from its number, so it is the same each time and nothing is stored. */
 export const PEOPLE = 1_000_000;
@@ -496,7 +497,9 @@ export function answer(method: string, address: string, body: string | null, rol
   if (path === "audit-log") return ok({ entries: [], next: null });
   if (path === "views") return ok(method === "POST" ? { id: "v-new", mine: true, ...sent() } : []);
   if (path === "jobs") return ok(desk ? [] : [{ id: "j1", name: "Reminder to 1,204 members", state: "running", done: 412, total: 1204, failed: 0 }, { id: "j2", name: "Members, Northeast", state: "done", done: 118_204, total: 118_204, failed: 0, file: "/v1/jobs/j2/file" }]);
-  if (path === "content/reviews") return ok(desk ? [] : Array.from({ length: 6 }, (_, n) => ({ id: `w${n}`, kind: "price", title: `Price ${n}`, draft: { changes: [] } })));
+  if (path === "content/reviews" && desk) return ok([]);
+  const more = method === "GET" ? also(path, q) : undefined;
+  if (more) return ok(more);
   if (path === "content/kinds") return ok(kinds);
   const sold = path.match(/^content\/([\w-]+)\/prices$/) && records.find((r) => r.id === path.split("/")[1]);
   if (sold) return ok(atClubs(sold).filter((c) => !may || may.has(c.club_id)));

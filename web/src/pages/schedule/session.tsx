@@ -56,7 +56,7 @@ function PublishOne({ s }: { s: Detail }) {
     const body = { club_id: s.club_id, from: day, to: day, space_id: s.space_id };
     const seen = await ask(api.POST("/v1/schedule/publish", { body: { ...body, dry_run: true } }));
     // One planned class in this room today is this one. With more of them they are looked at together.
-    if (seen.items.length !== 1) throw new Failure(`${many(seen.items.length, "class is", "classes are")} planned here that day. Publish them together from the timetable.`, 409);
+    if (seen.items.length !== 1) throw new Failure(`${many(seen.items.length, "class is", "classes are")} planned here that day. Publish them together from the calendar.`, 409);
     return ask(api.POST("/v1/schedule/publish", { headers: key, body: { ...body, seen: seen.seen, dry_run: false } }));
   }, () => `${s.name} is public.`);
   return <>{send.error && <Failed error={send.error} />}<Button kind="main" busy={send.isPending} onClick={() => send.mutate()}>Publish</Button></>;

@@ -6,7 +6,8 @@ import { Icon } from "./icon";
 import { Pop } from "./pop";
 
 const RECENT = "harbor-recent:";
-const recent = (what: string) => (JSON.parse(localStorage.getItem(RECENT + what) ?? "[]") as Found[]).slice(0, 5);
+/** The last ones chosen in a field of this kind, on this device. */
+export const recent = (what: string) => (JSON.parse(localStorage.getItem(RECENT + what) ?? "[]") as Found[]).slice(0, 5);
 const remember = (what: string, f: Found) => localStorage.setItem(RECENT + what, JSON.stringify([{ id: f.id, name: f.name, number: f.number, detail: f.detail }, ...recent(what).filter((r) => r.id !== f.id)].slice(0, 5)));
 
 const groups: Record<string, string> = { chosen: "Chosen", recent: "Recent", likely: "Qualified and free", busy: "Not free then", not_qualified: "Not qualified", regions: "Regions", clubs: "Clubs" };
