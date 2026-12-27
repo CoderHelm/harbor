@@ -14,7 +14,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::settings;
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct ClubCard {
@@ -64,9 +64,10 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 /// Only a person who signed in can do this. Needs `If-Match` with the version you read.
 #[utoipa::path(patch, path = "/v1/clubs/{id}", operation_id = "changeClub", tag = "Clubs", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = ClubChange,
     responses((status = 200, body = ClubCard), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ClubChange>) -> Result<Answer> {
-    caller.need_at("settings.manage", id)?;
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ClubChange>) -> Result<Answer> {
     caller.person()?;
+    caller.need_at("settings.manage", id)?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let name = body.name.as_deref().map(str::trim);
     if name.is_some_and(|n| n.is_empty() || n.chars().count() > 200) {

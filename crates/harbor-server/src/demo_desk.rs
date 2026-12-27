@@ -59,11 +59,32 @@ pub async fn front_desk(app: &App) -> anyhow::Result<()> {
         sign(app, club, waiver).await?;
         todos(db, club).await?;
     }
+    let now = Utc::now();
     for (club, desk) in clubs.iter().zip(&desks) {
-        entries(db, club, *desk).await?;
+        let mut tx = db.begin().await?;
+        entries(&mut tx, club.id, *desk, None, now).await?;
+        just_now(&mut tx, club.id, *desk, now).await?;
+        tx.commit().await?;
+        guests(db, club).await?;
         sales(db, club, *desk).await?;
     }
     sending(db).await?;
+    Ok(())
+}
+
+/// Goes on with the invented day until this moment. A copy of the demo is made hours before somebody opens it, and without
+/// this nobody would have come in since.
+pub async fn up_to_now(db: &PgPool, now: DateTime<Utc>) -> crate::error::Result<()> {
+    let mut tx = db.begin().await?;
+    let last: Vec<(Uuid, Uuid, DateTime<Utc>)> =
+        sqlx::query_as("SELECT c.id, e.point_id, e.happened_at FROM platform.club c CROSS JOIN LATERAL (SELECT point_id, happened_at FROM access.entry WHERE club_id = c.id AND point_id IS NOT NULL ORDER BY happened_at DESC LIMIT 1) e ORDER BY c.id")
+            .fetch_all(&mut *tx)
+            .await?;
+    for (club, desk, at) in last {
+        entries(&mut tx, club, desk, Some(at), now).await?;
+        just_now(&mut tx, club, desk, now).await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -357,24 +378,56 @@ async fn todos(db: &PgPool, club: &Club) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A month of people coming in, busiest before and after work, and today up to now.
-async fn entries(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
+/// A month of people coming in, busiest before and after work, and today up to now. With `after`, only who came since then.
+async fn entries(db: &mut PgConnection, club: Uuid, desk: Uuid, after: Option<DateTime<Utc>>, now: DateTime<Utc>) -> sqlx::Result<()> {
     sqlx::query(
         "WITH member AS (SELECT mp.person_id, row_number() OVER (ORDER BY mp.id) AS n, count(*) OVER () AS many FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
              WHERE m.club_id = $1 AND m.state IN ('active', 'frozen')),
            visit AS (SELECT d, k, (ARRAY[6, 7, 7, 8, 9, 10, 12, 12, 15, 16, 17, 17, 18, 18, 19, 20])[1 + (k * 7 + d * 3) % 16] AS hour, (k * 37 + d * 11) % 60 AS minute, (k * 131 + d * 977) AS pick
              FROM generate_series(0, 30) d, generate_series(1, 38) k WHERE k <= 24 + (d * 5) % 14),
-           came AS (SELECT v.*, m.person_id, platform.moment(platform.today(c.id) - d + make_time(hour, minute, (k * 13) % 60), c.zone_moments, c.zone_offsets) AS at FROM visit v JOIN member m ON m.n = 1 + v.pick % m.many JOIN platform.club c ON c.id = $1)
+           came AS (SELECT v.*, m.person_id, platform.moment(platform.local($5, c.zone_moments, c.zone_offsets)::date - d + make_time(hour, minute, (k * 13) % 60), c.zone_moments, c.zone_offsets) AS at FROM visit v JOIN member m ON m.n = 1 + v.pick % m.many JOIN platform.club c ON c.id = $1)
          INSERT INTO access.entry (id, club_id, point_id, person_id, let_in, how, reason, words, overruled, note, actor, happened_at, recorded_at)
          SELECT gen_random_uuid(), $1, $2, person_id, k % 13 <> 0, CASE k % 5 WHEN 0 THEN 'card' WHEN 3 THEN 'no_card' ELSE 'code' END, CASE WHEN k % 13 = 0 THEN 'frozen' WHEN k % 29 = 0 THEN 'unsigned' ELSE 'ok' END,
            CASE WHEN k % 13 = 0 THEN 'The plan is frozen.' WHEN k % 29 = 0 THEN 'Waiver for juniors must be signed first.' ELSE 'Come in' END, k % 29 = 0, CASE WHEN k % 29 = 0 THEN 'A parent is on the way to sign' END, $3, at, at
-         FROM came WHERE at < now()",
+         FROM came WHERE at < $5 AND ($4::timestamptz IS NULL OR at > $4)",
     )
-    .bind(club.id)
+    .bind(club)
     .bind(desk)
     .bind(staff())
+    .bind(after)
+    .bind(now)
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Five who came in within the last half hour, and one whose plan is frozen and who still stands at the desk, whatever the
+/// hour is. Whoever the invented day already brought in that time counts.
+async fn just_now(db: &mut PgConnection, club: Uuid, desk: Uuid, now: DateTime<Utc>) -> sqlx::Result<()> {
+    sqlx::query(
+        "WITH plans AS (SELECT mp.person_id, bool_or(m.club_id = $1) AS here, bool_and(m.state = 'frozen') AS frozen, bool_or(m.state = 'frozen') AS partly
+             FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id WHERE mp.ends_on IS NULL AND m.state IN ('active', 'frozen') GROUP BY mp.person_id),
+           who AS (SELECT person_id, frozen, row_number() OVER (PARTITION BY frozen ORDER BY seen.at > $4 - interval '4 hours', md5(person_id::text || $4::timestamptz::date::text)) AS n
+             FROM plans JOIN people.person p ON p.id = person_id CROSS JOIN LATERAL (SELECT coalesce(max(happened_at), '-infinity') AS at FROM access.entry WHERE person_id = p.id) seen
+             WHERE here AND frozen = partly AND (frozen OR p.birth_date < $4::date - interval '18 years') AND seen.at < $4 - interval '30 minutes'),
+           at AS (SELECT * FROM (VALUES (false, 1, 27), (false, 2, 19), (false, 3, 12), (false, 4, 6), (false, 5, 2), (true, 1, 4)) v(frozen, n, ago)
+             WHERE n > (SELECT count(*) FROM access.entry e WHERE e.club_id = $1 AND e.let_in <> v.frozen AND e.happened_at > $4 - interval '30 minutes'))
+         INSERT INTO access.entry (id, club_id, point_id, person_id, let_in, how, reason, words, actor, happened_at, recorded_at)
+         SELECT gen_random_uuid(), $1, $2, person_id, NOT frozen, CASE WHEN n = 2 THEN 'card' ELSE 'code' END, CASE WHEN frozen THEN 'frozen' ELSE 'ok' END,
+           CASE WHEN frozen THEN 'The plan is frozen.' ELSE 'Come in' END, $3, $4 - make_interval(mins => ago), $4 - make_interval(mins => ago)
+         FROM who JOIN at USING (frozen, n)",
+    )
+    .bind(club)
+    .bind(desk)
+    .bind(staff())
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Two who come as the guests of members today.
+async fn guests(db: &PgPool, club: &Club) -> anyhow::Result<()> {
     for (n, name) in ["Priya Seaborne", "Tom Ashdown"].iter().enumerate() {
         sqlx::query(
             "INSERT INTO access.guest_pass (id, club_id, host_person_id, name, valid_on, made_by) SELECT $1, $2, person_id, $3, platform.today($2), $4 FROM access.entry WHERE club_id = $2 AND let_in ORDER BY happened_at DESC OFFSET $5 LIMIT 1",
