@@ -51,11 +51,12 @@ async fn left_out(w: &World, n: usize, months: u32) -> Uuid {
     .unwrap();
     sqlx::query(
         "INSERT INTO billing.run_item (id, run_id, account_id, group_no, memberships, state, net_minor, tax_minor, total_minor, previous_minor, currency, how, lines, changes, odd, tries)
-         VALUES (gen_random_uuid(), $1, $2, 1, ARRAY[$3::uuid], 'held', 12900, 0, 12900, 12900, 'USD', 'card', '[]', '[]', '{}', 5)",
+         VALUES (gen_random_uuid(), $1, $2, 1, ARRAY[$3::uuid], 'held', 12900, 0, 12900, 12900, 'USD', 'card', $4, '[]', '{}', 5)",
     )
     .bind(run)
     .bind(w.accounts[n])
     .bind(id)
+    .bind(json!([{ "description": "One Club", "detail": null, "amount_minor": 12900, "net_minor": 12900, "tax_minor": 0, "membership_id": id, "person_id": null, "from": ago(months), "to": end_of(ago(months)) }]))
     .execute(&w.pool)
     .await
     .unwrap();
