@@ -579,6 +579,26 @@ test("what a role can do is on one screen", async ({ page }) => {
   await expect(page.getByRole("row", { name: /^See members and contact details/ })).toBeVisible();
 });
 
+test("a key takes its rights from the same table, and a long list of clubs is searched", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/settings/keys/new");
+  await expect(page.getByRole("heading", { name: "Can do 1 of 24" })).toBeVisible();
+  const members = page.getByRole("group", { name: "Members", exact: true });
+  await expect(members.getByText("Sensitive. Edit members")).toBeVisible();
+  await expect(page.getByRole("group", { name: "Memberships", exact: true }).getByRole("checkbox")).toHaveCount(1);
+  await members.getByRole("checkbox", { name: "Edit" }).check();
+  await expect(page.getByRole("heading", { name: "Can do 2 of 24" })).toBeVisible();
+  await expect(page.locator("main input[type=checkbox]")).toHaveCount(25);
+  const clubs = page.getByRole("button", { name: "At these clubs" });
+  await clubs.click();
+  await page.keyboard.type("quayside");
+  await page.getByRole("option", { name: "Tidewater Quayside", exact: true }).click();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(clubs).toHaveText("Tidewater Harbour, Tidewater Quayside");
+  expect(await problems(page)).toEqual([]);
+});
+
 test("a tick stands on the middle of the first line of its words", async ({ page }) => {
   await world(page, { role: "administrator" });
   for (const width of [1440, 390]) for (const path of ["/settings/roles/role-finance", "/settings/keys/new"]) {
