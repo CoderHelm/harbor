@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import api, { ask, Failure, type Schemas, sure } from "../../api";
 import { useKept } from "../../kept";
 import { countries, currencies, currencyOf, likelyCountry } from "../../countries";
@@ -43,7 +43,7 @@ function One({ of: c, onClose }: { of: Club; onClose: () => void }) {
       <h3>Fixed</h3>
       <Facts rows={[["Country", named.of(c.country)], ["Time zone", c.time_zone.replaceAll("_", " ")], ["Currency", c.currency]]} />
       <p className="hint">These stay as they were when the club was added, because its bills and its days are counted by them.</p>
-      {links.length > 0 && <><h3>Go to</h3><ul className="plain-rows">{links.map(([name, to]) => <li key={name}><Link className="link" to={to!}>{name}</Link></li>)}</ul></>}
+      {links.length > 0 && <><h3>Go to</h3><nav className="actions" aria-label="Go to">{links.map(([name, to]) => <LinkButton key={name} small to={to!}>{name}</LinkButton>)}</nav></>}
       {editing && q.data && <Edit club={q.data} onClose={() => setEditing(false)} />}
     </Panel>
   );
