@@ -59,7 +59,8 @@ async fn some_late(pool: &PgPool) {
     sqlx::raw_sql(
         "SET session_replication_role = replica;
          UPDATE billing.invoice SET due_on = due_on - 40, issued_on = issued_on - 40 WHERE id IN (SELECT id FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM billing.invoice_standing WHERE open_minor > 0) x WHERE n % 2 = 0);
-         SET session_replication_role = origin; SELECT billing.keep_owing(array_agg(id)) FROM billing.account; SELECT billing.unpaid_again(array_agg(id)) FROM people.person;",
+         SET session_replication_role = origin; SELECT billing.keep_owing(array_agg(id)) FROM billing.account; SELECT billing.unpaid_again(array_agg(id)) FROM people.person;
+         SELECT count(*) FROM platform.club c, billing.mend_open(c.id);",
     )
     .execute(pool)
     .await
@@ -96,7 +97,7 @@ async fn off(pool: &PgPool) -> i64 {
         pool,
         "SELECT (SELECT count(*) FROM (TABLE people.listed EXCEPT TABLE people.to_list) x) + (SELECT count(*) FROM (TABLE people.to_list EXCEPT TABLE people.listed) x)
            + (SELECT count(*) FROM (TABLE billing.unpaid EXCEPT TABLE billing.to_unpaid) x) + (SELECT count(*) FROM (SELECT * FROM billing.to_unpaid WHERE person_id IS NOT NULL EXCEPT TABLE billing.unpaid) x)
-           + (SELECT count(*) FROM people.touched) + (SELECT count(*) FROM people.list_later) + (SELECT count(*) FROM platform.club c, billing.owing_off(c.id))",
+           + (SELECT count(*) FROM people.touched) + (SELECT count(*) FROM people.list_later) + (SELECT count(*) FROM platform.club c, billing.owing_off(c.id)) + (SELECT count(*) FROM platform.club c, billing.mend_open(c.id))",
     )
     .await
 }
@@ -834,7 +835,12 @@ async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
     who_bills(&pool, &boss, &clubs).await;
 
     let states = [
-        ("paid", "i.kind = 'invoice' AND s.open_minor = 0 AND s.credited_minor < i.total_minor"),
+        ("paid,written_off", "i.kind = 'invoice' AND s.open_minor = 0 AND s.credited_minor < i.total_minor"),
+        (
+            "paid",
+            "i.kind = 'invoice' AND s.open_minor = 0 AND s.credited_minor < i.total_minor AND i.id NOT IN (SELECT invoice_id FROM billing.settlement WHERE kind = 'write_off')",
+        ),
+        ("written_off", "i.id IN (SELECT invoice_id FROM billing.settlement WHERE kind = 'write_off') AND s.open_minor = 0"),
         ("credited", "i.kind = 'invoice' AND s.credited_minor = i.total_minor"),
         ("credit_note", "i.kind = 'credit_note'"),
         ("open,overdue", "s.open_minor > 0 AND EXISTS (SELECT 1 FROM billing.owing w WHERE w.account_id = i.account_id AND w.open_minor > 0)"),
@@ -848,7 +854,27 @@ async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
         if state == "paid" || state.starts_with("open") {
             assert_eq!(is, number(&pool, &format!("SELECT sum({column})::bigint {from}")).await, "{state}");
         }
+        let alone = page(&boss, "invoices", &format!("where=status:any:{state}&only=sums")).await;
+        assert_eq!((&alone["sums"], &alone["rows"], &alone["total"]), (&some["sums"], &json!([]), &some["total"]), "{state}");
     }
+    // What is not paid is found in another way when only that is wanted, and it is the same.
+    for more in [
+        "",
+        "&sort=due_on",
+        "&sort=-due_on",
+        "&sort=-open",
+        "&sort=open,issued_on",
+        "&where=total:over:5000&where=currency:any:USD",
+        "&where=run_id:empty:no",
+        "&search=an",
+    ] {
+        let (alone, among) = (
+            all(&boss, "invoices", &format!("where=status:any:open,overdue{more}")).await,
+            all(&boss, "invoices", &format!("where=open:empty:no{more}")).await,
+        );
+        assert_eq!(alone, among, "{more}");
+    }
+    assert!(!all(&boss, "invoices", "where=status:any:open").await.is_empty());
     let overdue = page(&boss, "invoices", "where=status:any:overdue&sort=due_on&limit=200").await;
     let days: Vec<i64> = overdue["rows"].as_array().unwrap().iter().map(|r| of(r, "late_days")).collect();
     assert!(!days.is_empty() && days.iter().all(|d| *d > 0) && days.is_sorted_by(|a, b| a >= b), "{days:?}");
@@ -940,4 +966,24 @@ async fn amounts_of_two_currencies_are_kept_apart(pool: PgPool) {
         assert_eq!(boss.get(&format!("/v1/{list}/page?sort=-owes&starts=5000")).await.status, 422);
         page(&boss, list, "sort=-owes&starts=5000&where=currency:any:USD").await;
     }
+}
+
+/// A page never waits for money that takes long to add up, and says how to ask for it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn sums_that_take_long_come_by_themselves(pool: PgPool) {
+    let (_, boss) = filled(&pool).await;
+    let quick = page(&boss, "invoices", "").await;
+    assert_eq!((quick["sums"]["open_minor"].is_array(), &quick["sums_later"]), (true, &json!(false)), "{}", quick["sums"]);
+
+    let mut held = pool.begin().await.unwrap();
+    sqlx::query("LOCK billing.open_invoice IN ACCESS EXCLUSIVE MODE").execute(&mut *held).await.unwrap();
+    let (slow, ()) = tokio::join!(page(&boss, "invoices", ""), async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        held.rollback().await.unwrap();
+    });
+    assert_eq!((&slow["sums"], &slow["sums_later"], &slow["total"]), (&Value::Null, &json!(true), &quick["total"]));
+    assert_eq!(ids(&slow), ids(&quick));
+    let alone = page(&boss, "invoices", "only=sums").await;
+    assert_eq!((&alone["sums"], &alone["sums_later"], &alone["rows"]), (&quick["sums"], &json!(false), &json!([])));
+    assert_eq!(boss.get("/v1/invoices/page?only=rows").await.status, 422);
 }
