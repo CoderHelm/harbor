@@ -481,8 +481,13 @@ async fn a_person_makes_the_first_run(w: &World, month: NaiveDate) -> i64 {
     assert_eq!(ask(&w.desk, json!({ "action": "start" })).await, StatusCode::UNPROCESSABLE_ENTITY, "a small group first");
     assert_eq!(ask(&w.desk, json!({ "action": "start", "first": 1 })).await, StatusCode::OK);
     work(w).await;
+    // Exactly one payer was charged, although nobody else may have anything to pay.
+    let payers =
+        w.number("SELECT count(*) FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1 AND i.first AND i.total_minor > 0").await;
+    let sum =
+        w.number("SELECT sum(i.total_minor)::bigint FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1 AND i.first").await;
+    assert_eq!((payers, w.provider_took().await), (1, sum));
     if w.get(&path).await["state"] == "paused" {
-        assert!(w.provider_took().await < all);
         assert_eq!(ask(&w.desk, json!({ "action": "resume" })).await, StatusCode::OK);
         work(w).await;
     }
