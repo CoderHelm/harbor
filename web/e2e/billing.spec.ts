@@ -384,7 +384,7 @@ test("the next month is billed by itself, and nobody has to press anything", asy
 
   // The page of the run says it as well, and has no button to start it.
   await next.getByRole("link").first().click();
-  await expect(page.getByText(/^[A-Z][a-z]+ \d{4} at Tidewater Harbour\. Billed automatically on [A-Z][a-z]+ \d+, 6:00.AM\.$/)).toBeVisible();
+  await expect(page.getByText(/^[A-Z][a-z]+ \d{4} at Tidewater Harbour\. \$[\d,.]+ is charged to cards and bank accounts\. Billed automatically on [A-Z][a-z]+ \d+, 6:00.AM\.$/)).toBeVisible();
   await expect(page.getByRole("button", { name: "More", exact: true })).toBeVisible();
   for (const name of ["Run now", "Start billing", "Switch it on"]) await expect(page.getByRole("button", { name })).toHaveCount(0);
   await sound(page, "a run that is billed by itself");
