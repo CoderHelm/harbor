@@ -382,7 +382,7 @@ test("the next month is billed by itself, and nobody has to press anything", asy
   await dialog.getByRole("button", { name: "Cancel" }).click();
 
   await page.goto("/billing-setup");
-  await expect(page.getByText(/^On the 1st at 6:00.AM Harbor bills [A-Z][a-z]+ and charges what is stored\.$/)).toBeVisible();
+  await expect(page.getByText(/^On the 1st at 6:00.AM Harbor bills [A-Z][a-z]+ and charges the cards and bank accounts on file\.$/)).toBeVisible();
   await page.getByRole("button", { name: "Change" }).first().click();
   await dialog.getByLabel("Day of the month").fill("31");
   await expect(dialog.getByText("From 1 to 28.")).toBeVisible();
@@ -450,6 +450,9 @@ for (const width of [1440, 390]) {
     await expect(save).toBeEnabled();
     await expect(dialog.locator(".sum").first()).toContainText(other);
     await expect(dialog.locator(".sum").first()).toContainText("Together");
+    // Tax is rounded on each bill, so the parts can come to a cent more or less than one bill.
+    const cents = async () => Math.round(Number((await dialog.locator(".sum > :last-child").first().innerText()).replace(/[^0-9.]/g, "")) * 100);
+    await expect(dialog.getByText("Each bill rounds its own tax")).toHaveCount((await cents()) === before.bills[0]!.total_minor ? 0 : 1);
     if (width === 1440) {
       const together = (await dialog.locator(".sum > :last-child").first().boundingBox())!, foot = (await dialog.locator("footer").boundingBox())!;
       expect(together.y + together.height, "the total can be seen without scrolling").toBeLessThanOrEqual(foot.y);

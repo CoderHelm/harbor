@@ -355,6 +355,7 @@ export const REFERENCE = [
     ] },
     { slug: "desk-sales", name: "Desk sales", object: "Sale", about: "What is sold and paid at the desk.", routes: [
       ["sell", "Create a sale", "Sells what is in the cart. Only a person can put it on an account."],
+      ["askAboutSale", "Ask how a sale ended", "Says how a sale ended whose answer was lost, by its `Idempotency-Key`. Asking makes no sale and takes no money. When there was no sale, that key can make none later. Only the person who sent it can ask."],
       ["readSale", "Get a sale", "Returns a sale with its lines and payments."],
       ["listSales", "List sales", "Lists sales and returns at the desk, newest first. Payments toward a balance are listed for one person, or with `billing.read`."],
       ["pageSales", "List sales by page", "Returns one page of the sales and returns at the desks, with the filters and the order you ask for. With `billing.read` it has the payments toward a balance too."],

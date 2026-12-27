@@ -16303,6 +16303,86 @@
         ]
       }
     },
+    "/v1/desk/sales/ended": {
+      "post": {
+        "tags": [
+          "Desk sales"
+        ],
+        "summary": "How a sale ended whose answer was lost, asked with its `Idempotency-Key`. Asking makes no sale and takes no money.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "askAboutSale",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaleAsked"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleEnded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/desk/sales/marks": {
       "get": {
         "tags": [
@@ -57014,7 +57094,7 @@
               "boolean",
               "null"
             ],
-            "description": "Whether Harbor bills this club every month and charges what is stored, without anybody starting it."
+            "description": "Whether Harbor bills this club every month and charges the cards and bank accounts on file, without anybody starting it."
           },
           "day": {
             "type": [
@@ -78865,6 +78945,40 @@
             }
           }
         ]
+      },
+      "SaleAsked": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "sent_by"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sent_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Who sent the sale. Nobody else hears how it ended."
+          }
+        }
+      },
+      "SaleEnded": {
+        "type": "object",
+        "properties": {
+          "sale": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Sale",
+                "description": "The sale as it was made. Null when it was not, and then it is not made later either."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       "SaleHead": {
         "type": "object",

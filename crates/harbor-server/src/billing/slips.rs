@@ -32,9 +32,10 @@ const ENOUGH: usize = 4;
 
 /// The marks of a payer whom a run that starts by itself sets aside.
 pub(super) const SLIPS: &str = "'{large,raised}'";
-pub(super) const NOTE: &str = "This is far more than usual, so nobody is charged until a person has confirmed the amount.";
+pub(super) const NOTE: &str = "This is far more than usual. This payer is not charged until a person confirms the amount.";
 /// For whoever shares a membership with somebody set aside. Their own amount is not what is asked about.
-pub(super) const SHARES: &str = "This bill waits, because an amount of somebody who shares a membership with this payer is far above the usual.";
+pub(super) const SHARES: &str =
+    "Somebody who shares a membership with this payer has an amount far above the usual. This payer is not charged until a person confirms it.";
 
 /// They were confirmed while another run was open.
 const AFTER: &str = "A person confirmed the amount. Harbor bills them by itself once the run that is open now is over.";

@@ -13,7 +13,7 @@ type Club = Schemas["Club"];
 const nth = (day: number) => { const n = new Intl.PluralRules("en", { type: "ordinal" }).select(day); return `${day}${{ one: "st", two: "nd", few: "rd" }[n as string] ?? "th"}`; };
 const hourOf = (h: number) => hour(`${String(h).padStart(2, "0")}:00`);
 /** What a club chooses, with the month it would begin with. */
-export const what = (day: number, at: number, first: string) => `On the ${nth(day)} at ${hourOf(at)} Harbor bills ${month(first, true).replace(/ \d+$/, "")} and charges what is stored.`;
+export const what = (day: number, at: number, first: string) => `On the ${nth(day)} at ${hourOf(at)} Harbor bills ${month(first, true).replace(/ \d+$/, "")} and charges the cards and bank accounts on file.`;
 const needs = ["settings.manage", "billing.write", "billing.read"];
 const mayDecide = (can: (right: string) => boolean) => needs.every(can);
 
@@ -30,10 +30,10 @@ export function Decide({ plan: p, onClose }: { plan: Plan; onClose: () => void }
           <Field label="Day of the month" name="day" inputMode="numeric" value={day} onChange={(e) => setDay(e.target.value.replace(/\D/g, "").slice(0, 2))} error={wrong(save.error, "day") ?? (day && !fine ? "From 1 to 28." : undefined)} />
           <Choose label="Hour" name="hour" value={at} onChange={(e) => setAt(Number(e.target.value))} error={wrong(save.error, "hour")}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourOf(h)}</option>)}</Choose>
         </div>
-        <Field label="Stop when a month is so many percent above the last" name="limit_percent" inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value.replace(/\D/g, "").slice(0, 4))} error={wrong(save.error, "limit_percent")} hint="Then nobody is billed until a person has looked." />
+        <Field label="Stop when the total is this many percent above last month" name="limit_percent" inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value.replace(/\D/g, "").slice(0, 4))} error={wrong(save.error, "limit_percent")} hint="Then nobody is billed until a person has looked." />
         <p>{on ? fine && what(chosen, at, p.month) : "A person works out each month and starts it."}</p>
         <Wrong error={save.error} fields={["day", "hour", "limit_percent"]} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind={on && !p.bills ? "blue" : "main"} busy={save.isPending}>{on && !p.bills ? "Switch it on" : "Save"}</Button></footer>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending}>{on && !p.bills ? "Switch it on" : "Save"}</Button></footer>
       </form>
     </Dialog>
   );
@@ -49,7 +49,7 @@ export function BillingDay({ club, zone }: { club: string; zone: string }) {
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !p ? <Loading rows={3} /> : (
         <>
           <p>{p.not_yet === "other_system" ? "Another system charges the members of this club." : p.bills ? what(p.day, p.hour, p.month) : p.bills === false ? "A person works out each month and starts it." : <Problem>Nobody has decided whether Harbor bills this club by itself.</Problem>}</p>
-          {p.bills && <Facts rows={[["Stops when it is above last month by", `More than ${count(p.limit_percent)} percent`], ["Switched on", p.decided_at && `${date(dayIn(p.decided_at, zone))}${p.decided_by ? ` by ${p.decided_by}` : ""}`]]} />}
+          {p.bills && <Facts rows={[["Stops at", `More than ${count(p.limit_percent)} percent above last month`], ["Switched on", p.decided_at && `${date(dayIn(p.decided_at, zone))}${p.decided_by ? ` by ${p.decided_by}` : ""}`]]} />}
         </>
       )}
       {asking && p && <Decide plan={p} onClose={() => setAsking(false)} />}
@@ -90,7 +90,7 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
     const nobody = p.bills === null || p.bills === undefined;
     return (
       <>
-        <Now title={nobody ? "Nobody has decided whether Harbor bills this club by itself" : "Harbor does not bill this club by itself"} action={mayDecide(can) && <Button kind={nobody ? "blue" : "plain"} onClick={() => setAsking(true)}>Switch it on</Button>}>
+        <Now title={nobody ? "Nobody has decided whether Harbor bills this club by itself" : "Harbor does not bill this club by itself"} action={mayDecide(can) && <Button kind={nobody ? "main" : "plain"} onClick={() => setAsking(true)}>Switch it on</Button>}>
           <p>{nobody ? what(p.day, p.hour, p.month) : "A person works out each month and starts it."}</p>
           {!mayDecide(can) && can("billing.read") && <p className="quiet">To switch it on, ask somebody whose role has {rightsOf(needs.filter((n) => !can(n)))}.</p>}
         </Now>
@@ -99,7 +99,7 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
     );
   }
   if (p.paused_at) return (
-    <Now problem title="Nothing is billed by itself" action={can("billing.write") && <Button kind="blue" busy={act.isPending} onClick={() => { if (!act.isPending) act.mutate("go_on"); }}>Go on</Button>}>
+    <Now problem title="Nothing is billed by itself" action={can("billing.write") && <Button kind="main" busy={act.isPending} onClick={() => { if (!act.isPending) act.mutate("go_on"); }}>Go on</Button>}>
       <p>{p.paused_why ?? `${p.paused_by ?? "Somebody"} paused it on ${momentIn(p.paused_at, club.time_zone)}.`}</p>
       <Wrong error={act.error} />
       <WhoCan to="let it go on" needs={["billing.write"]} club={club.id} />

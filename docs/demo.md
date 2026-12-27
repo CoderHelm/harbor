@@ -6,6 +6,8 @@ also: demo sandbox trial public visitors
 
 A demo is a complete Harbor that anyone can open without an account. Each visitor gets a copy of Tidewater, an invented club with members, companies and a week of classes, in a database of their own. It is deleted after three hours with everything they typed.
 
+On AWS the clubs come with about six months of billing behind them, counted back from the day the copy was made: monthly invoices, for some of the members at first and for all of them in the last two months, declined cards that were tried again, reminders, late invoices, a dispute, a refund, a returned check and payouts. Tidewater North Shore is still run by another system, and its move to Harbor is planned: Harbor shows its members and classes, and refuses changes to them until the switch. New copies are made each day, once the day has begun at every club.
+
 **Never use it for a club.** Harbor refuses to run as a demo when its database holds a club or a person that is not invented, and turning the demo on for a real install fails and is taken back.
 
 ## Run a demo locally
@@ -15,6 +17,8 @@ harbor serve --demo
 ```
 
 It needs a database user that may make databases. With `./dev` running, the one in `compose.yaml` can.
+
+The clubs then have one month of billing. For the six months of the demo on AWS, start it with `harbor serve --demo --past`. Making the clubs takes some minutes longer.
 
 The browser tests of the demo look for it on another port, beside the Harbor the other tests use: `harbor serve --demo --listen 127.0.0.1:4617`, then `npm --prefix web test -- demo`.
 

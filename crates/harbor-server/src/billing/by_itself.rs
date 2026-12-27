@@ -274,7 +274,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 /// Only the fields you send are changed.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct DecideByItself {
-    /// Whether Harbor bills this club every month and charges what is stored, without anybody starting it.
+    /// Whether Harbor bills this club every month and charges the cards and bank accounts on file, without anybody starting it.
     pub bills: Option<bool>,
     /// From 1 to 28.
     pub day: Option<i32>,
