@@ -317,13 +317,12 @@ impl App {
         };
         // A server with many teams has no shorter clock for what others are waited for.
         let follow = async { if self.team.is_some() { self.follow().await } else { Ok(()) } };
-        let steps: [Step<'_>; 12] = [
+        let steps: [Step<'_>; 11] = [
             Box::pin(tidy(self)),
             Box::pin(messages::setup::note_address(self)),
             Box::pin(follow),
             self.work_on(Job::Memberships, deadline),
             Box::pin(billing),
-            Box::pin(moving_payments::proving::carry_on(self)),
             self.work_on(Job::Schedule, deadline),
             self.work_on(Job::Keep, deadline),
             Box::pin(seal::run(self)),
@@ -347,7 +346,7 @@ impl App {
         done
     }
 
-    /// Billing runs nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, and card readers.
+    /// Billing runs nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, card readers, and the look at stored cards.
     async fn follow(&self) -> Result<()> {
         if let Err(e) = Box::pin(billing::runs::carry_on(self)).await {
             tracing::error!(error = %e, "billing runs could not be carried on");
@@ -367,6 +366,9 @@ impl App {
         let fed = Box::pin(feeds::look(self)).await;
         if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
             tracing::error!(error = %e, "could not ask the card readers");
+        }
+        if let Err(e) = Box::pin(moving_payments::proving::carry_on(self)).await {
+            tracing::error!(error = %e, "looking up the stored cards could not be carried on");
         }
         fed
     }

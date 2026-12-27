@@ -305,7 +305,6 @@ async fn run(command: Command) -> anyhow::Result<()> {
                     }
                 }
             });
-            harbor::moving_payments::proving::carry_on(&app).await?;
             // A version published for a later day starts at midnight at its club, whether or not anybody is working then.
             let clock = app.clone();
             tokio::spawn(async move {
