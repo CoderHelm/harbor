@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::{Caller, overlap};
-use crate::error::{Error, Result};
+use crate::error::{Error, Problem, Result};
+use crate::lists;
 use crate::moving_payments::nobody::{self, NobodyCharges, billed_by, billed_monthly};
 use crate::people_find::{self, looked_after};
 
@@ -68,6 +69,8 @@ pub struct Overview {
 pub struct Stand {
     /// Counts what needs someone at this club only. The rest stays about every club.
     pub club_id: Option<Uuid>,
+    /// Everything only about these clubs: `region:<id>`, `club:<id>` or `set:<id>`.
+    pub scope: Option<String>,
 }
 
 type Clubs = Option<Vec<Uuid>>;
@@ -126,15 +129,19 @@ async fn months(pool: &PgPool, mine: &Clubs) -> Result<Vec<Month>> {
 }
 
 /// How the clubs stand today.
-#[utoipa::path(get, path = "/v1/overview", operation_id = "readOverview", tag = "Overview", params(Stand), responses((status = 200, body = Overview)))]
+#[utoipa::path(get, path = "/v1/overview", operation_id = "readOverview", tag = "Overview", params(Stand),
+    responses((status = 200, body = Overview), (status = 422, body = Problem)))]
 pub async fn overview(State(app): State<App>, caller: Caller, Query(q): Query<Stand>) -> Result<Json<Overview>> {
     let mine = caller.clubs("people.read")?;
+    let at = lists::scope(&mut *app.pool.acquire().await?, q.scope.as_deref(), mine.as_deref()).await?;
+    let needs = q.scope.zip(at.clone()).or(q.club_id.map(|c| (format!("club:{c}"), vec![c])));
+    let mine = overlap(mine, at);
     let bills = overlap(mine.clone(), caller.clubs_or_none("billing.read"));
     let (totals, clubs, months, counts, nobody_charges) = tokio::try_join!(
         totals(&app.pool, &mine),
         standings(&app.pool, &mine, &bills),
         months(&app.pool, &mine),
-        async { people_find::attention(&mut *app.pool.acquire().await?, &caller, q.club_id).await },
+        async { people_find::attention(&mut *app.pool.acquire().await?, &caller, needs).await },
         async { nobody::found(&mut *app.pool.acquire().await?, bills.as_deref()).await },
     )?;
     let attention = counts.into_iter().filter(|c| c.2 > 0).map(|(code, filter, count)| Attention { code: code.into(), filter: filter.into(), count }).collect();

@@ -366,20 +366,20 @@ const ATTENTION: &[(&str, &str)] = &[
     ("ending_soon", "status:any:leaving"),
 ];
 
-/// How many people the list finds for each of them, at `club` or at all the caller looks after. It is the question of the list itself, so a number and what is behind it are one count.
-pub async fn attention(db: &mut PgConnection, caller: &Caller, club: Option<Uuid>) -> Result<Vec<(&'static str, &'static str, i64)>> {
+/// How many people the list finds for each of them, at the clubs of `at` or at all the caller looks after. It is the question of the list itself, so a number and what is behind it are one count.
+pub async fn attention(db: &mut PgConnection, caller: &Caller, at: Option<(String, Vec<Uuid>)>) -> Result<Vec<(&'static str, &'static str, i64)>> {
     let Ok(mine) = caller.clubs("people.read") else { return Ok(Vec::new()) };
     let mut q = QueryBuilder::new("");
     let mut asked = Vec::new();
     for (code, filter) in ATTENTION {
-        let ask = Ask { scope: club.map(|c| format!("club:{c}")), filters: vec![filter.to_string()], ..Ask::default() };
+        let ask = Ask { scope: at.as_ref().map(|(scope, _)| scope.clone()), filters: vec![filter.to_string()], ..Ask::default() };
         // Whoever does not see the billing gets no number about money.
         let mine = match caller.clubs("billing.read") {
             _ if !about_money(&ask) => mine.clone(),
             Ok(bills) => overlap(mine.clone(), bills),
             Err(_) => continue,
         };
-        if club.is_none_or(|c| mine.as_ref().is_none_or(|m| m.contains(&c))) {
+        if at.as_ref().is_none_or(|(_, clubs)| mine.as_ref().is_none_or(|m| clubs.iter().any(|c| m.contains(c)))) {
             q.push(if asked.is_empty() { "SELECT ARRAY[(" } else { "), (" });
             PEOPLE.read(&mut *db, &ask, mine).await?.counts(&mut q);
             asked.push((*code, *filter));

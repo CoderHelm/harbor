@@ -10,7 +10,7 @@ also: today dashboard home start tasks attention
 
 ![The overview of a company with four clubs: memberships that nobody charges, what needs attention, and how each club stands](../images/today-wide-light.webp)
 
-1. Choose your club at the top left, or all of them.
+1. Choose your club at the top left, a region, or all of them.
 2. Press a line under **Needs attention** to see the people behind it.
 3. Open a person and put it right.
 
@@ -25,6 +25,6 @@ Memberships that nobody charges stand above everything else, with what they come
 | People have a freeze with no last day | Ask when they come back, and [end the freeze](../memberships/freeze.md#end-a-freeze). |
 | People leave in the next 30 days | Call them. |
 
-With all clubs chosen, it also has a line for each club, and how many memberships started and ended in the last six months. Where Harbor bills nobody, the line says who does. Money that is still open in Harbor is always shown. **Latest changes** is what your colleagues did last, and **All activity** has the rest.
+With all clubs or a region chosen, it also has a line for each club, and how many memberships started and ended in the last six months. Where Harbor bills nobody, the line says who does. Money that is still open in Harbor is always shown. **Latest changes** is what your colleagues did last, and **All activity** has the rest.
 
 If you teach, open **My day** beside it. It has your own classes and the cover you could take.

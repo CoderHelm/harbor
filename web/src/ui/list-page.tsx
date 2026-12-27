@@ -5,7 +5,7 @@ import { read } from "../api";
 import { count } from "../format";
 import { useKept } from "../kept";
 import { type List, type Question, useList } from "../lists";
-import { useScope } from "../scope";
+import { useByRegion, useScope } from "../scope";
 import { useSession } from "../session";
 import { Button } from "./button";
 import { Dialog } from "./dialog";
@@ -53,6 +53,7 @@ type Its<T> = {
 export function ListPage<T extends { id: string }>({ list: name, title, noun, first, columns, fields, views, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, menu, empty, always, besides, ahead, jump, adds }: Its<T>) {
   const [params, setParams] = useSearchParams(), { pathname } = useLocation();
   const scope = useScope(), layout = useLayout(name, columns);
+  useByRegion();
   // Asked only of a server that says it has them.
   const has = useSession().data?.has ?? [];
   const can = useQuery({ enabled: has.includes("bulk"), queryKey: ["bulk", "actions"], queryFn: () => read<string[]>("/v1/bulk"), staleTime: Infinity, retry: false }).data;

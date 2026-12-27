@@ -735,6 +735,16 @@ async fn a_list_can_be_asked_for_a_region_or_a_set(pool: PgPool) {
     let named: Vec<(&str, &Value, i64)> =
         regions.as_array().unwrap().iter().map(|r| (r["name"].as_str().unwrap(), &r["whole"], r["club_count"].as_i64().unwrap())).collect();
     assert_eq!(named, [("Coast", &json!(false), 1), ("East", &json!(true), 1)]);
+    // The overview is about the clubs of the region alone, and never about more than Maya's.
+    let clubs = async |who: &Browser, scope: String| -> Vec<Value> {
+        let r = who.get(&format!("/v1/overview?scope={scope}")).await;
+        assert_eq!(r.status, 200, "{scope}: {}", r.body);
+        r.body["clubs"].as_array().unwrap().iter().map(|c| c["id"].clone()).collect()
+    };
+    assert_eq!(clubs(&l.ada, format!("region:{}", l.coast)).await, [json!(l.north), json!(l.south)]);
+    assert_eq!(clubs(&l.ada, format!("region:{}", l.east)).await, [json!(l.north)]);
+    assert_eq!(clubs(&maya, format!("region:{}", l.coast)).await, [json!(l.north)]);
+    assert_eq!(maya.get(&format!("/v1/overview?scope=club:{}", l.west)).await.status, 422);
     assert_eq!(maya.get("/v1/find/regions?search=ea").await.body["rows"].as_array().unwrap().len(), 1);
     assert_eq!(maya.get("/v1/clubs").await.body[0]["region_id"], json!(l.east));
 

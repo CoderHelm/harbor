@@ -216,6 +216,11 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
         let overview = me.get(&format!("/v1/overview?{at}")).await.body;
         let attention = overview["attention"].as_array().unwrap();
         assert!(!at.is_empty() || !attention.is_empty());
+        if !at.is_empty() {
+            let scoped = me.get(&format!("/v1/overview?{}", at.replace("club_id=", "scope=club:"))).await.body;
+            assert_eq!(scoped["attention"], overview["attention"], "{at}");
+            assert_eq!(scoped["totals"]["active"], scoped["clubs"][0]["active"], "{at}");
+        }
         for code in needs {
             assert!(attention.iter().filter(|a| a["code"] == code).count() < 2, "{code} {at}");
         }

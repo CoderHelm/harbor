@@ -1,9 +1,8 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { Link, Navigate } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { useClub } from "../club";
 import { count, many, month } from "../format";
-import { useClubAsked } from "../scope";
+import { useByRegion, useClubAsked, useScope } from "../scope";
 import { may, useSession } from "../session";
 import { Empty, Failed, LinkButton, Loading, Page, Section } from "../ui";
 import { Entries } from "./activity";
@@ -17,8 +16,9 @@ const title = () => new Intl.DateTimeFormat(undefined, { weekday: "long", month:
 
 /** What the club stands at, who needs something, and what was done last. */
 export function Today() {
-  const { id } = useClub(), asked = useClubAsked();
-  const q = useOverview(id);
+  const scope = useScope(), id = scope.kind === "club" ? scope.id : "", region = scope.kind === "region" ? scope.param : undefined, asked = useClubAsked();
+  useByRegion();
+  const q = useOverview(id, region);
   const session = useSession().data;
   const setup = useSetup();
   // Asked for at once and not after the numbers, so the page fills in one go.
@@ -40,13 +40,13 @@ export function Today() {
   const one = clubs.find((c) => c.id === id);
   const now = one ?? totals;
   return (
-    <Page title={title()} about={`${count(now.active)} active and ${count(now.frozen)} frozen memberships ${one ? `at ${one.name}` : `in ${many(clubs.length, "club")}`}.`}>
+    <Page title={title()} about={`${count(now.active)} active and ${count(now.frozen)} frozen memberships ${one ? `at ${one.name}` : `in ${many(clubs.length, "club")}${region ? ` of ${scope.name}` : ""}`}.`}>
       <Largest clubs={q.data.nobody_charges.filter((n) => !id || n.club_id === id)} size={(n) => n.memberships} most={1} each={(n) => <NobodyCharges key={n.club_id} of={n} />} />
       <SetUpToday />
       <Attention needs={q.data.attention} />
       {one ? logs && <div className="tight"><Latest q={log} /></div> : (
         <div className="with-clubs">
-          <Balances clubs={clubs} />
+          <Balances clubs={clubs} scope={region} />
           <div className="tight"><Section title="Memberships started and ended"><Months months={months} /></Section>{logs && <Latest q={log} />}</div>
         </div>
       )}
