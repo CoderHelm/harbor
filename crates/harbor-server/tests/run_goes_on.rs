@@ -193,14 +193,16 @@ async fn an_error_that_always_comes_back_ends_with_a_person_and_not_in_a_circle(
     let tries = || w.number("SELECT max(i.tries)::bigint FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1");
     let job = Job::Bill(run);
     queue.run(job, TIME).await.unwrap();
-    for (n, minutes) in [(1, 1), (2, 5), (3, 15), (4, 60)] {
-        assert_eq!((waits(&queue, run).await, tries().await), (Some((job, minutes)), n));
+    let next = "SELECT round(extract(epoch FROM w.next_at - w.updated_at) / 60)::bigint FROM billing.run_work w JOIN billing.run r ON r.id = w.run_id WHERE r.club_id = $1";
+    for (n, minutes, step) in [(1, 1, 1), (2, 5, 5), (3, 15, 10), (4, 60, 10)] {
+        assert_eq!(w.number(next).await, minutes);
+        assert_eq!((waits(&queue, run).await, tries().await), (Some((job, step)), n));
         let page = seen(&w, run).await;
         assert_eq!(page["state"], "running");
         assert!(page["tries_again_at"].is_string() && page["failure"].as_str().unwrap().starts_with("1 payer is not done yet."), "{page}");
         // Whoever comes too early leaves it alone, and so does the regular work.
         queue.run(job, TIME).await.unwrap();
-        assert_eq!((waits(&queue, run).await, tries().await), (Some((job, minutes)), n));
+        assert_eq!((waits(&queue, run).await, tries().await), (Some((job, step)), n));
         runs::carry_on(&queue).await.unwrap();
         assert_eq!(jobs_for(&queue, run).await, 0, "try {n}");
         time_goes_by(&w, run).await;

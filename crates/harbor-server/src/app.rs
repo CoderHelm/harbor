@@ -237,9 +237,11 @@ impl App {
     }
 
     /// Goes on with a run at a time. A program that runs by itself looks for such runs every minute anyway.
-    /// Asked for more than once in a minute it happens once.
+    /// Asked for more than once in a minute it happens once. A long wait goes in steps, because a file that rests in the queue
+    /// for half an hour looks like a message that nobody sends.
     async fn bill_later(&self, run: Uuid, at: DateTime<Utc>) -> Result<()> {
         if self.work == Work::Queue {
+            let at = at.min(Utc::now() + Duration::from_secs(600));
             let key = format!("outgoing/later-{run}-{}.json", at.format("%Y%m%d%H%M"));
             if self.files.get(&key).await?.is_none() {
                 self.files.put(&key, serde_json::to_vec(&Later { at, job: Job::Bill(run) })?).await?;

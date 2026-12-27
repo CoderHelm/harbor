@@ -31,9 +31,9 @@ function sayMoment(text: string, timeZone?: string, soon = false) {
 /** A moment by the clock of this device. */
 export const moment = (text: string) => sayMoment(text);
 /** A moment by the clock of a club. */
-/** The time of a moment there, without its day. */
-export const clockIn = (text: string, timeZone: string) => new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone }).format(new Date(text));
 export const momentIn = (text: string, timeZone: string) => sayMoment(text, timeZone);
+/** The time of a moment by the clock of a club, without its day. */
+export const clockIn = (text: string, timeZone: string) => new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone }).format(new Date(text));
 /** The same within the next days, which needs no year. */
 export const soonIn = (text: string, timeZone: string) => sayMoment(text, timeZone, true);
 
