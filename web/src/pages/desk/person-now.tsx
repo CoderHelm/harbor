@@ -116,6 +116,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onOp
         ["Note", card.todos.some((t) => t.code === "note") && <>{card.todos.filter((t) => t.code === "note").map((t) => <span key={t.about_id} className="desk-note">{t.text} <TextButton disabled={done.busy} onClick={() => done.go(t.about_id!)}>Done</TextButton></span>)}</>],
         ["Clock", card.todos.find((t) => t.code === "clock")?.text],
         ["To sign", !papers && card.todos.some((t) => t.code === "sign") && <>{card.todos.filter((t) => t.code === "sign").map((t) => t.text).join(" ")} {settle.sign(false)}</>],
+        ["Birth date", card.todos.find((t) => t.code === "birth_date")?.text],
         ["To pay", debt && !owing && (debt.overdue_since ? `${sum}, due since ${date(debt.overdue_since)}` : sum)],
         ["Booked today", card.classes.length ? card.classes.map((c) => `${c.name}, ${clockOf(c.starts_local)}${c.state === "waiting" ? ", wait list" : ""}`).join("; ") : "Nothing"],
         ["From the desk", <>{card.loans.map((l) => <span key={l.id} className="desk-note">{l.item} <TextButton disabled={back.busy} onClick={() => back.go(l)}>Give back</TextButton></span>)}<TextButton onClick={() => setAsking("lend")}>Lend</TextButton></>],

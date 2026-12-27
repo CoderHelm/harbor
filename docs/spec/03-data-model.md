@@ -167,6 +167,8 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `template`, `template_version` | A text people sign or receive, and one version of it, fixed once published, with the day it begins | built |
 | `text_rule`, `text_approval` | Whether a second person approves a text before it is published, and each answer with exactly the words it was given to | built |
 | `requirement`, `letter_rule` | Who must sign what and how often, and which letter an event writes | built |
+| `requirement_draft`, `requirement_change` | What was saved of a rule and is not published, and every wording that was, with who wrote and who published it | built |
+| `signing`, `rule_tally` | For each member which rules ask for a signature and which are missing, and the numbers of each rule, kept up as things change | built |
 | `sign_link`, `link_item` | A link that lets one person sign, once, what it covers and how it was handed over | built |
 | `document`, `answer`, `attachment` | A signed copy or a letter, an answer to one of its questions, and a file staff added | built |
 | `club_rule`, `right_proof` | How a club lets people sign, and how staff know that somebody may sign for a child | built |

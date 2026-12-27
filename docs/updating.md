@@ -11,6 +11,8 @@ Before you press it for the first time, [make a snapshot of the database](backup
 
 Harbor looks for a release every hour and shows it under **Settings**, **Updates**, where one press starts it. An update prepares a CloudFormation change set, refuses it if it would replace or remove your database, your files or the list of staff, applies it, and watches for ten minutes. If requests start to fail, AWS takes the whole update back. Database changes always work with the release before, so going back is safe.
 
+If you go back to a release in which [a rule about who signs what](papers/who-signs-what.md) is for one club and one plan only, a rule for several asks for the signature only at its first club and for its first plan, until you update again.
+
 ## Prices that were planned before
 
 If a price change was planned before your club began to send messages about prices, Harbor writes to nobody about it by itself. **Messages** says how many of these messages wait for you, and they go only after somebody presses **Send them**.

@@ -29,7 +29,8 @@ use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps,
 use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{
-    access, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, seal, signing, stock, stock_find, texts, webhooks,
+    access, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, seal, signature_rules, signing, stock, stock_find,
+    texts, webhooks,
 };
 use crate::{
     adults, billing, blocks, change, club_find, club_page, club_sets, companies, company_find, content, events, export, family, imports, keys, mapping,
@@ -104,6 +105,8 @@ pub enum Job {
     Sender(Uuid),
     /// Deletes papers whose time is up.
     Keep,
+    /// Counts who has to sign what, and has not.
+    Signatures,
     /// Look stored ways to pay up at their provider.
     Prove(Uuid),
 }
@@ -261,6 +264,7 @@ impl App {
             Job::Prove(id) => Box::pin(async move { self.or_later(job, moving_payments::proving::go_on(self, id, deadline).await?).await }),
             Job::Schedule => Box::pin(self.keep_schedule(deadline)),
             Job::Keep => Box::pin(keeping::sweep(self)),
+            Job::Signatures => Box::pin(async move { self.or_later(job, signature_rules::run(self, deadline).await?).await }),
         }
     }
 
@@ -281,7 +285,7 @@ impl App {
         };
         // A server with many teams has no shorter clock for what others are waited for.
         let follow = async { if self.team.is_some() { self.follow().await } else { Ok(()) } };
-        let steps: [Step<'_>; 13] = [
+        let steps: [Step<'_>; 14] = [
             Box::pin(tidy(self)),
             Box::pin(messages::setup::note_address(self)),
             Box::pin(follow),
@@ -291,6 +295,7 @@ impl App {
             self.work_on(Job::Schedule, deadline),
             self.work_on(Job::Keep, deadline),
             Box::pin(seal::run(self)),
+            self.work_on(Job::Signatures, deadline),
             Box::pin(async {
                 self.work_on(Job::Remind, deadline).await?;
                 self.work_on(Job::Route, deadline).await
@@ -328,6 +333,9 @@ impl App {
         }
         if let Err(e) = plan_find::keep_counts(self).await {
             tracing::error!(error = %e, "could not count the members of each plan");
+        }
+        if let Err(e) = Box::pin(signature_rules::run(self, Some(Instant::now() + Duration::from_secs(50)))).await {
+            tracing::error!(error = %e, "could not count who has to sign");
         }
         let fed = Box::pin(feeds::look(self)).await;
         if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
@@ -840,6 +848,14 @@ fn document_routes() -> OpenApiRouter<App> {
         .routes(routes!(documents::requirements, documents::add_requirement))
         .routes(routes!(documents::end_requirement))
         .routes(routes!(documents::unsigned))
+        .routes(routes!(signature_rules::add))
+        .routes(routes!(signature_rules::page))
+        .routes(routes!(signature_rules::marks))
+        .routes(routes!(signature_rules::one, signature_rules::change))
+        .routes(routes!(signature_rules::publish))
+        .routes(routes!(signature_rules::history))
+        .routes(routes!(signature_rules::people))
+        .routes(routes!(signature_rules::find_texts))
         .routes(routes!(documents::papers))
         .routes(routes!(documents::file))
         .routes(routes!(documents::health_answers))

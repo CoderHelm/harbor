@@ -33,7 +33,7 @@ const SAME_VISIT_SECONDS: i64 = 60;
 /// Something to do about the person at the desk.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct Todo {
-    /// `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, or `clock` while the clock of the club is not certain.
+    /// `sign`, `birth_date` when it decides what they have to sign, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, or `clock` while the clock of the club is not certain.
     pub code: String,
     pub text: String,
     /// The note or the account it is about.
@@ -357,6 +357,12 @@ async fn todos(
         out.push(plain("note", body, Some(id)));
     }
     for paper in documents::needed(&mut *db, club, &[person], None, today).await?.remove(&person).unwrap_or_default() {
+        if paper.why == "age_unknown" {
+            if !out.iter().any(|t| t.code == "birth_date") {
+                out.push(plain("birth_date", "Ask for the birth date.".into(), None));
+            }
+            continue;
+        }
         out.push(plain("sign", format!("{} is not signed.", paper.title), Some(paper.requirement_id)));
     }
     for p in payers.iter().filter(|p| p.owes_minor > 0) {
