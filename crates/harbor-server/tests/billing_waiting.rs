@@ -64,10 +64,34 @@ async fn who_owes_is_one_number_everywhere(pool: PgPool) {
         let today = today["attention"].as_array().unwrap().iter().find(|a| a["code"] == "owes").unwrap()["count"].as_i64();
         let members = here.get(&format!("/v1/people?standing=owes&{at}")).await;
         let owed = here.get(&format!("/v1/billing/debts?{at}")).await;
-        assert_eq!((today, members["count"].as_i64(), owed["people"].as_i64()), (Some(people), Some(people), Some(people)), "{at}");
+        assert_eq!((today, members["count"].as_i64(), owed["people"].as_i64()), (Some(people + companies), Some(people), Some(people)), "{at}");
+        let unpaid = here.get(&format!("/v1/unpaid/page?{}", at.replace("club_id=", "scope=club:"))).await;
+        assert_eq!(unpaid["total"], json!({ "count": people + companies, "exact": true }), "{at}");
+        assert_eq!(unpaid["sums"]["owes_minor"], owed["total"], "{at}");
+        assert_eq!(unpaid["rows"].as_array().unwrap().iter().filter(|r| r["kind"] == "company").count() as i64, companies, "{at}");
         assert_eq!((owed["companies"].as_i64(), owed["count"].as_i64()), (Some(companies), Some(count)), "{at}");
         assert_eq!(owed["debts"].as_array().map(Vec::len), Some(count as usize), "{at}");
         assert!(members["people"].as_array().unwrap().iter().all(|p| p["owes_minor"].as_i64() > Some(0)), "{members}");
+    }
+
+    // The company says as much of its debt as a person, and is found by its name, by what it is and by the club.
+    let row = &here.get("/v1/unpaid/page?where=kind:any:company").await["rows"][0];
+    assert_eq!(
+        (&row["id"], &row["name"], &row["kind"], &row["status"]),
+        (&json!(company), &json!("Quayside Books"), &json!("company"), &json!("none")),
+        "{row}"
+    );
+    assert_eq!((&row["owes_minor"], &row["why"], &row["invoices"], &row["late_days"]), (&json!(4_000), &json!("invoice"), &json!(1), &json!(0)), "{row}");
+    for (query, count) in [("search=quayside", 1), ("where=kind:any:person", 6), ("where=why:any:invoice", 1), ("sort=name", 7)] {
+        assert_eq!(here.get(&format!("/v1/unpaid/page?{query}")).await["total"]["count"], count, "{query}");
+    }
+    for (club, count) in [(here.club, 1), (there.club, 0)] {
+        let found = here.get(&format!("/v1/unpaid/page?where=kind:any:company&where=club_id:any:{club}")).await;
+        assert_eq!(found["total"]["count"], count);
+    }
+    let clubs = here.get("/v1/clubs/page").await;
+    for (club, count) in [(here.club, 6), (there.club, 2)] {
+        assert_eq!(clubs["rows"].as_array().unwrap().iter().find(|c| c["id"] == json!(club)).unwrap()["owing"], count);
     }
 
     // Whoever is not being collected from says why, with a day only where one is known.

@@ -895,6 +895,7 @@ export const SAMPLES = {
   "Choice.name": "Lena Marsh", "Choice.number": "T10042", "Choice.detail": "Coach at Tidewater North", "Choice.state": null, "Choice.problem": null, "Choice.group": "likely", "Choice.can": true, "Choice.asks_reason": false, more: false,
   "ListMark.value": "lena marsh", "ListMark.position": 420,
   "MemberRow.name": "June Harrow", "MemberRow.number": "20417", "MemberRow.status": "active", "MemberRow.plan": "One Club", "MemberRow.club": "Tidewater North", "MemberRow.owes_minor": 0, "MemberRow.age": 34, "MemberRow.needs": null, "MemberRow.company": null, joined: "2028-03-04",
+  "UnpaidRow.kind": "person", "Attention.code": "no_payment_method", "Attention.list": "people", "Attention.filters": ["needs:any:way_to_pay"], "Attention.filter": "needs:any:way_to_pay",
   "UnpaidRow.name": "June Harrow", "UnpaidRow.number": "20417", "UnpaidRow.status": "active", "UnpaidRow.plan": "One Club", "UnpaidRow.club": "Tidewater North", "UnpaidRow.owes_minor": 12900, "UnpaidRow.age": 34, "UnpaidRow.needs": null, "UnpaidRow.company": null,
   late_days: 12, "UnpaidRow.why": "funds", tries: 2, told_on: "2030-01-08", "UnpaidRow.card": "Visa ending in 4242", "UnpaidRow.invoices": 1,
   "ClubBillingRow.name": "Tidewater Harbour", "ClubBillingRow.waits": 3, "ClubBillingRow.needs_person": 2, "ClubBillingRow.write_offs": 0, "ClubBillingRow.unanswered": 0, "ClubBillingRow.look": 0, "ClubBillingRow.decide": 0, "ClubBillingRow.unmatched": 1, "ClubBillingRow.late": 0,

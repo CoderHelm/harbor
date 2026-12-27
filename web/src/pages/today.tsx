@@ -51,14 +51,21 @@ export function Today() {
   );
 }
 
+/** The list that shows them. While Harbor is updated, the server of before says less. */
+function found({ list, filters, filter }: Partial<Schemas["Attention"]>) {
+  if (list === "unpaid") return `/owed${filters?.length ? `?${where(filters)}` : ""}`;
+  return filters || filter ? `/members?${where(filters ?? [filter!])}` : undefined;
+}
+const where = (all: string[]) => ["own=1", ...all.map((f) => `where=${f}`)].join("&");
+
 function Attention({ needs }: { needs: Schemas["Attention"][] }) {
   const rows = needs.filter((n) => known(n.code));
   return (
     <Section title="Needs attention">
       {!rows.length ? <p className="quiet">Nothing right now.</p> : (
         <ul className="needs" aria-label="Needs attention">{rows.map((r) => { const { count: n, what } = problemOf(r.code, r.count); const says = <><b>{n}</b> <span>{what}</span></>;
-          // The server of before an update does not say how these people are found.
-          return <li key={r.code}>{r.filter ? <Link to={`/members?own=1&where=${r.filter}`}>{says}</Link> : says}</li>; })}</ul>
+          const to = found(r);
+          return <li key={r.code}>{to ? <Link to={to}>{says}</Link> : says}</li>; })}</ul>
       )}
     </Section>
   );

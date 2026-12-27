@@ -384,13 +384,13 @@ test("every line of the overview leads to the list with its filter on, and to as
     await world(page, { role: "administrator", at });
     await page.goto("/");
     const lines = page.getByRole("list", { name: "Needs attention" }).getByRole("link");
-    await expect(lines.first()).toContainText(at ? /(person owes|people owe) money/ : "people owe money");
+    await expect(lines.first()).toContainText(at ? /payers? owes? money/ : "payers owe money");
     const said = await lines.evaluateAll((all) => all.map((a) => ({ to: a.getAttribute("href")!, n: a.querySelector("b")!.textContent! })));
     expect(said.length).toBeGreaterThan(at ? 2 : 5);
     for (const { to, n } of said) {
       expect(n).not.toBe("0");
       await page.goto(to);
-      await expect(page.locator(".how-many"), to).toHaveText(new RegExp(`^${n} (person|people)$`));
+      await expect(page.locator(".how-many"), to).toHaveText(new RegExp(`^${n} (person|people|payers?)$`));
     }
   }
 });
@@ -515,7 +515,7 @@ test("who owes stands by currency, with the sums in one line below", async ({ pa
   await page.goto("/owed");
   await expect(page.getByRole("columnheader", { name: "Owes" })).toContainText("USD first");
   const foot = page.locator(".table-foot"), many = page.locator(".how-many");
-  await expect(foot).toContainText(/^[\d,]+ people owe:\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
+  await expect(foot).toContainText(/^[\d,]+ payers owe:\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
   // The same number above and below.
   expect(await many.textContent()).toBe((await foot.textContent())!.split(" owe:")[0]);
   expect((await foot.boundingBox())!.height).toBeLessThan(48);

@@ -17,7 +17,7 @@ const elsewhere = (c: Club) => { const says = billsElsewhere[c.billed_by ?? ""];
 const overdue = (c: Club) => (c.overdue_minor == null ? elsewhere(c) : c.billed_by === "some_members" ? <span className="worded" title={billsSome.more}>{whole(c.overdue_minor, c.currency)}<small>{billsSome.says}</small></span> : whole(c.overdue_minor, c.currency));
 const waits: Col<Club>[] = [
   { key: "overdue", name: "Overdue", width: 180, right: true, sort: "overdue", cell: overdue, phone: "right", small: (c) => (c.overdue_minor ? overdue(c) : null) },
-  { key: "owing", name: "People who owe", width: 130, right: true, sort: "owing", cell: (c) => number(c.owing), phone: "below", small: (c) => { const owe = c.owing ? `${count(c.owing)} owe` : null, says = billsElsewhere[c.billed_by ?? ""]; return says ? (owe ? `${owe}. ${says}` : says) : owe; } },
+  { key: "owing", name: "Payers who owe", width: 130, right: true, sort: "owing", cell: (c) => number(c.owing), phone: "below", small: (c) => { const owe = c.owing ? `${count(c.owing)} owe` : null, says = billsElsewhere[c.billed_by ?? ""]; return says ? (owe ? `${owe}. ${says}` : says) : owe; } },
   { key: "no_way_to_pay", name: "No payment method", width: 150, right: true, sort: "no_way_to_pay", cell: (c) => number(c.no_way_to_pay) },
 ];
 const members: Col<Club>[] = [
@@ -36,7 +36,7 @@ export function Balances({ clubs: all, scope }: { clubs: Pick<Schemas["Club"], "
   return (
     <Section title="Clubs">
       <ListPart<Club> list="clubs" scope={scope} title="Clubs" noun={["club", "clubs"]} hint="Name of a club" first={{ name: "Club", width: 260, sort: "name", cell: (c) => c.name }} columns={columns} always={open} sort={bills ? "-overdue" : "-active"} to={(c) => `/?club=${c.id}`} />
-      {bills && <p className="hint">A yearly price counts as a twelfth. Frozen memberships are not in the amount.</p>}
+      {bills && <p className="hint">A yearly price counts as a twelfth. Frozen memberships are not in the amount. No payment method counts the members who are at home at the club.</p>}
     </Section>
   );
 }

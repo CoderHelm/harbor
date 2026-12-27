@@ -30,9 +30,9 @@ export const lately = (at?: string | null) => Boolean(at) && Date.now() - Date.p
 /** Accounts are read again while a payment that was just asked for has no answer. */
 export const followed = (all: (Schemas["BillingAccount"] | undefined)[]) => (all.some((a) => a?.debt?.in_flight && lately(a.debt.last_at)) ? 3000 : false);
 
-/** What one person has to pay, at each club. */
-export const useAccounts = (person: string) => useQuery({
-  queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })),
+/** What one person or one company has to pay, at each club. */
+export const useAccounts = (id: string, company = false) => useQuery({
+  queryKey: ["billing", "accounts", company ? { company: id } : { person: id }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: company ? { company_id: id } : { person_id: id } } })),
   refetchInterval: (it) => followed(it.state.data ?? []),
 });
 

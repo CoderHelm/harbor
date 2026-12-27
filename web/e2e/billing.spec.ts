@@ -258,12 +258,16 @@ test("who owes is one number on every page", async ({ page }) => {
   // Again when somebody pays in another test between two answers.
   await expect(async () => {
     const { attention } = await get<{ attention: { code: string; count: number }[] }>(page, "/v1/overview");
-    const people = attention.find((a) => a.code === "owes")!.count;
-    const owed = await get<{ people: number }>(page, "/v1/billing/debts");
+    const payers = attention.find((a) => a.code === "owes")!.count;
+    const owed = await get<{ people: number; companies: number }>(page, "/v1/billing/debts");
     const members = await get<{ count: number }>(page, "/v1/people?standing=owes");
-    expect([owed.people, members.count]).toEqual([people, people]);
+    const clubs = await get<{ debts: number }[]>(page, "/v1/billing/clubs");
+    expect(owed.companies).toBeGreaterThan(0);
+    expect([owed.people + owed.companies, members.count + owed.companies]).toEqual([payers, payers]);
+    // Somebody who owes two clubs counts at both.
+    expect(clubs.reduce((n, c) => n + c.debts, 0)).toBeGreaterThanOrEqual(payers);
     await page.goto("/owed");
-    await expect(page.getByRole("main").getByText(`${people} people`, { exact: true })).toBeVisible({ timeout: 3000 });
+    await expect(page.getByRole("main").getByText(`${payers} payers`, { exact: true })).toBeVisible({ timeout: 3000 });
   }).toPass();
 });
 

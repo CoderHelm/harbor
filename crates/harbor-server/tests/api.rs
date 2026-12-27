@@ -221,7 +221,8 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
         }
         // Every line leads to the list with its filter on, and nothing that is all right has a line.
         for line in attention {
-            let list = me.get(&format!("/v1/people/page?where={}&{}", line["filter"].as_str().unwrap(), at.replace("club_id=", "scope=club:"))).await.body;
+            let filters: String = line["filters"].as_array().unwrap().iter().map(|f| format!("where={}&", f.as_str().unwrap())).collect();
+            let list = me.get(&format!("/v1/{}/page?{filters}{}", line["list"].as_str().unwrap(), at.replace("club_id=", "scope=club:"))).await.body;
             assert_eq!(list["total"], json!({ "count": line["count"], "exact": true }), "{line} {at}");
             assert!(line["count"].as_i64().unwrap() > 0, "{line} {at}");
         }

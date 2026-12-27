@@ -30,8 +30,8 @@ export const happened = (d: Debt): string => (d.in_flight ? "A payment is on its
 type Off = { id: string; amount_minor: number; reason: string; by?: string | null; by_id?: string | null };
 
 /** What a person owes at each club, inside a panel. With `full` also what was done about it and what comes next. */
-export function Balances({ person, full }: { person: string; full?: boolean }) {
-  const q = useAccounts(person);
+export function Balances({ of: id, company, full }: { of: string; company?: boolean; full?: boolean }) {
+  const q = useAccounts(id, company);
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Waiting />;
   const owing = q.data.filter((a) => a.owes_minor > 0);
