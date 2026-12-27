@@ -41,6 +41,7 @@ pub const PERMISSIONS: &[&str] = &[
     "billing.write",
     "billing.refund",
     "schedule.own",
+    "schedule.away",
     "schedule.read",
     "schedule.write",
     "bookings.write",
@@ -53,7 +54,7 @@ pub const PERMISSIONS: &[&str] = &[
     "webhooks.manage",
 ];
 /// What is decided by a person every time, so no key is ever given it.
-pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.except"];
+pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.except", "schedule.away"];
 /// How long after proving who they are someone can do the most serious things.
 pub const PROOF_LASTS: Duration = Duration::minutes(10);
 /// A header another site's page cannot send, asked for on every change made with a session.
@@ -604,7 +605,10 @@ pub async fn make_key(
 ) -> Result<(Uuid, String)> {
     known(permissions)?;
     if permissions.iter().any(|p| NEVER_FOR_A_KEY.contains(&p.as_str())) {
-        return Err(Error::invalid("permissions", "Only a person can make an exception to the rules, so a key cannot be given that."));
+        return Err(Error::invalid(
+            "permissions",
+            "Only a person can make an exception to the rules, or say that they are away, so a key cannot be given that.",
+        ));
     }
     let (id, key) = (Uuid::now_v7(), format!("hbr_{}", secret()));
     sqlx::query(

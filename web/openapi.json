@@ -15836,6 +15836,86 @@
         ]
       }
     },
+    "/v1/desk/sales/ended": {
+      "post": {
+        "tags": [
+          "Desk sales"
+        ],
+        "summary": "How a sale ended whose answer was lost, asked with its `Idempotency-Key`. Asking makes no sale and takes no money.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "askAboutSale",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaleAsked"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleEnded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/desk/sales/marks": {
       "get": {
         "tags": [
@@ -21269,7 +21349,7 @@
         "tags": [
           "Instructors"
         ],
-        "summary": "Take back a time away.",
+        "summary": "Take back a time away. One that has begun ends now, and what they missed until then stays missed.\nOne that is over is taken back whole, as a mistake, and only by someone who may change the schedule.",
         "operationId": "endInstructorAway",
         "parameters": [
           {
@@ -21315,6 +21395,16 @@
           },
           "404": {
             "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22038,7 +22128,7 @@
         "tags": [
           "Instructors"
         ],
-        "summary": "Mark an instructor as away. Sessions they teach then must be given to someone else first.",
+        "summary": "Mark an instructor as away. Their sessions stay as they are and count as uncovered until someone else takes them.",
         "operationId": "addInstructorAway",
         "parameters": [
           {
@@ -22067,7 +22157,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Instructor"
+                  "$ref": "#/components/schemas/MarkedAway"
                 }
               }
             }
@@ -22092,8 +22182,125 @@
               }
             }
           },
-          "409": {
-            "description": "It does not fit with how things are now",
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/instructors/{id}/away/preview": {
+      "get": {
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "Look at what an absence would leave to do. Nothing is changed.",
+        "operationId": "previewInstructorAway",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "first_day",
+            "in": "query",
+            "description": "Days on the calendar of the instructor's first club.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "last_day",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "from_time",
+            "in": "query",
+            "description": "When it begins on the first day, such as `12:00`. The whole day when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to_time",
+            "in": "query",
+            "description": "When it ends on the last day.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwayPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -43377,6 +43584,164 @@
         ]
       }
     },
+    "/v1/schedule/uncovered": {
+      "get": {
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "Classes from now on that need somebody else: nobody was put on them, whoever was is away, or somebody asked for cover.",
+        "operationId": "listUncovered",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "description": "Every club whose schedule you look after when it is left out. Coaches are suggested for one club at a time only.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Today when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Two weeks in all when it is left out, and 45 days at most.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UncoveredClasses"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "Settle classes that need somebody else: give each to a coach, ask several, or cancel it.\nEach class is settled whole or left as it is, and one that is refused does not hold up the others.",
+        "operationId": "settleUncovered",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettleMany"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettledClasses"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/seasons": {
       "get": {
         "tags": [
@@ -49901,6 +50266,10 @@
               "string",
               "null"
             ]
+          },
+          "tell_coaches": {
+            "type": "boolean",
+            "description": "Tell the coaches it is offered to. Nobody is told when it is left out."
           }
         }
       },
@@ -50331,11 +50700,65 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Shown to the instructor and to those who may change the schedule. Empty for everybody else."
           },
           "starts_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "AwayPreview": {
+        "type": "object",
+        "description": "What an absence would leave to do.",
+        "required": [
+          "instructor_id",
+          "name",
+          "starts_at",
+          "ends_at",
+          "starts_local",
+          "ends_local",
+          "time_zone",
+          "classes",
+          "elsewhere"
+        ],
+        "properties": {
+          "classes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Uncovered"
+            },
+            "description": "Every class of theirs from now on within that time, soonest first."
+          },
+          "elsewhere": {
+            "type": "integer",
+            "description": "How many more there are at clubs you may not see.",
+            "minimum": 0
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ends_local": {
+            "type": "string"
+          },
+          "instructor_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "starts_local": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string"
           }
         }
       },
@@ -51563,7 +51986,7 @@
           "unit_minor": {
             "type": "integer",
             "format": "int64",
-            "description": "The price the clerk saw. The sale is refused if it has changed since."
+            "description": "The price the clerk saw, which is the member's own for a member who has one. The sale is refused if it has changed since."
           }
         }
       },
@@ -52216,6 +52639,7 @@
           "waiting",
           "state",
           "needs_coach",
+          "uncovered",
           "staff",
           "version"
         ],
@@ -52367,6 +52791,10 @@
           "turnover_minutes": {
             "type": "integer",
             "format": "int32"
+          },
+          "uncovered": {
+            "type": "boolean",
+            "description": "It needs a coach and nobody who leads it is there: nobody was put on it, or whoever was is away."
           },
           "version": {
             "type": "integer",
@@ -52949,6 +53377,13 @@
             "format": "int64",
             "description": "Memberships. Null for whoever does not see the members of the club."
           },
+          "billed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`harbor`, `some_members` where Harbor bills some of them and the other system the rest, `other_system` while a move is\nplanned, or `nobody_said`. With the last two, what is billed each month is null, and so is what is owed unless something is\nstill open in Harbor. Null, as the four after it, for whoever does not see the billing of the club."
+          },
           "country": {
             "type": "string"
           },
@@ -52999,7 +53434,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "People who owe the club something. Null, as the three after it, for whoever does not see its billing."
+            "description": "People who owe the club something."
           },
           "state": {
             "type": "string",
@@ -53096,7 +53531,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Empty for whoever does not see the billing of the club."
+            "description": "What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Only of the members Harbor bills, and null where it bills none, or for whoever does not see the billing of the club."
           },
           "name": {
             "type": "string"
@@ -55516,19 +55951,25 @@
           "on_date",
           "minutes",
           "booked",
-          "asked_by_id",
-          "asked_by",
+          "told",
           "state",
           "created_at",
           "candidates"
         ],
         "properties": {
           "asked_by": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "asked_by_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Who cannot teach it. Empty when nobody was on the class yet."
           },
           "booked": {
             "type": "integer",
@@ -55539,7 +55980,7 @@
             "items": {
               "$ref": "#/components/schemas/Candidate"
             },
-            "description": "Who is qualified and free. Only for open requests."
+            "description": "Who is qualified and free, among those who were asked when they were asked by name. Only for open requests."
           },
           "club": {
             "type": "string"
@@ -55606,6 +56047,10 @@
               "string",
               "null"
             ]
+          },
+          "told": {
+            "type": "boolean",
+            "description": "Whoever asked chose to tell the coaches. When they did, whoever could not teach it hears who takes it."
           }
         }
       },
@@ -56247,6 +56692,7 @@
           "first_name",
           "last_name",
           "decision",
+          "member_of",
           "todos",
           "household",
           "payers",
@@ -56322,6 +56768,14 @@
             "items": {
               "$ref": "#/components/schemas/Loan"
             }
+          },
+          "member_of": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The plans by which they pay a member's price here today. Empty when they pay the usual one."
           },
           "payers": {
             "type": "array",
@@ -61239,6 +61693,34 @@
           }
         }
       },
+      "ItemRate": {
+        "type": "object",
+        "description": "A price for members. It goes by the person the sale is for, not by who pays.",
+        "required": [
+          "price_minor"
+        ],
+        "properties": {
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "readOnly": true
+          },
+          "plan_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Empty for every member."
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ItemTerms": {
         "type": "object",
         "required": [
@@ -61290,6 +61772,16 @@
           "price_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "rates": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ItemRate"
+            },
+            "description": "What members pay here instead. Left out, it stays as it is, and an empty list ends it."
           },
           "tax_rate": {
             "type": "integer",
@@ -63449,6 +63941,31 @@
             "description": "`attended`, `no_show`, or `booked` to undo either."
           }
         }
+      },
+      "MarkedAway": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Instructor"
+          },
+          {
+            "type": "object",
+            "required": [
+              "away",
+              "uncovered"
+            ],
+            "properties": {
+              "away": {
+                "$ref": "#/components/schemas/Away"
+              },
+              "uncovered": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Sessions from now on within that time that have nobody to teach them."
+              }
+            }
+          }
+        ],
+        "description": "An instructor, the time away that was saved, and what it leaves to do."
       },
       "Marks": {
         "type": "object",
@@ -65654,9 +66171,17 @@
           "date",
           "sessions",
           "busy_days",
-          "covers"
+          "covers",
+          "away"
         ],
         "properties": {
+          "away": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Away"
+            },
+            "description": "When they are away, from now on."
+          },
           "busy_days": {
             "type": "array",
             "items": {
@@ -66060,6 +66585,13 @@
             "format": "date",
             "description": "Whole days, on the calendar of the instructor's first club."
           },
+          "from_time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it begins on the first day, such as `12:00`. The whole day when it is left out."
+          },
           "last_day": {
             "type": "string",
             "format": "date"
@@ -66069,6 +66601,13 @@
               "string",
               "null"
             ]
+          },
+          "to_time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it ends on the last day."
           }
         }
       },
@@ -77614,6 +78153,40 @@
           }
         ]
       },
+      "SaleAsked": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "sent_by"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sent_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Who sent the sale. Nobody else hears how it ended."
+          }
+        }
+      },
+      "SaleEnded": {
+        "type": "object",
+        "properties": {
+          "sale": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Sale",
+                "description": "The sale as it was made. Null when it was not, and then it is not made later either."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "SaleHead": {
         "type": "object",
         "required": [
@@ -77730,6 +78303,14 @@
           "item_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "list_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The usual price, when a member paid less."
           },
           "name": {
             "type": "string"
@@ -78558,6 +79139,20 @@
               "null"
             ]
           },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell a coach who is new on it, and whoever it is taken from. Nobody is told when it is left out."
+          },
+          "tell_members": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether everyone booked is told of a new time, room or instructor. They are when it is left out."
+          },
           "title": {
             "type": [
               "string",
@@ -79141,6 +79736,83 @@
           }
         }
       },
+      "SettleClass": {
+        "type": "object",
+        "description": "What to do about one class.",
+        "required": [
+          "session_id",
+          "version",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`assign`, `ask` or `cancel`."
+          },
+          "ask": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "For `ask`: who is asked. Everybody at the club who is qualified and free when it is empty."
+          },
+          "instructor_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "For `assign`: who takes it."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `ask`: a line for those who are asked."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `cancel`: why, told to everyone booked. For `assign`: why somebody without the qualification takes it."
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tell_coaches": {
+            "type": "boolean",
+            "description": "Tell the coach who takes it and whoever could not teach it, or those who are asked. Nobody is told when it is left out."
+          },
+          "tell_members": {
+            "type": "boolean",
+            "description": "Tell everyone booked or waiting. Nobody is told when it is left out."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version you looked at. When somebody was faster, the class is left as it is and you hear who."
+          }
+        }
+      },
+      "SettleMany": {
+        "type": "object",
+        "required": [
+          "classes"
+        ],
+        "properties": {
+          "classes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettleClass"
+            },
+            "description": "1 to 50, each of them once. Send more in parts, so that what is done can be shown."
+          }
+        }
+      },
       "SettleUnseen": {
         "type": "object",
         "required": [
@@ -79149,6 +79821,105 @@
         "properties": {
           "reason": {
             "type": "string"
+          }
+        }
+      },
+      "SettledClass": {
+        "type": "object",
+        "description": "What came of one class.",
+        "required": [
+          "session_id",
+          "action",
+          "done",
+          "told_members",
+          "told_coaches"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "coach": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who teaches it now."
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The field at fault, when there is one."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty when there is no such class for you."
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "starts_local": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "told_coaches": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many coaches are to be told: who takes it and who could not teach it, or everybody asked. Whoever cannot sign in is not counted."
+          },
+          "told_members": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many people booked or waiting are to be told."
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it was left as it is."
+          }
+        }
+      },
+      "SettledClasses": {
+        "type": "object",
+        "required": [
+          "done",
+          "refused",
+          "classes"
+        ],
+        "properties": {
+          "classes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettledClass"
+            },
+            "description": "One for each class, in the order they were sent."
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "refused": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -79513,6 +80284,7 @@
           "counted",
           "on_hand",
           "version",
+          "rates",
           "sold_lately"
         ],
         "properties": {
@@ -79560,6 +80332,13 @@
           "price_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "rates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemRate"
+            },
+            "description": "What members pay for it here, when that is less than the price."
           },
           "sold_lately": {
             "type": "integer",
@@ -81082,6 +81861,55 @@
           "ignore"
         ]
       },
+      "SuggestedCoach": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "club_id",
+          "club",
+          "why",
+          "taught",
+          "classes_that_day",
+          "signs_in"
+        ],
+        "properties": {
+          "classes_that_day": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The club of the class when they work there, or else the first of theirs."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "signs_in": {
+            "type": "boolean",
+            "description": "Whether they can sign in to Harbor. Without that no message reaches them."
+          },
+          "taught": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How often they taught this activity at this club in the last 8 weeks."
+          },
+          "why": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WhyThisCoach"
+            }
+          }
+        }
+      },
       "Sum": {
         "type": "object",
         "required": [
@@ -81554,15 +82382,46 @@
           }
         }
       },
+      "Teaches": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "role",
+          "signs_in"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "description": "`lead`, `assistant` or `cover`."
+          },
+          "signs_in": {
+            "type": "boolean",
+            "description": "Whether they can sign in to Harbor. Without that no message reaches them."
+          }
+        }
+      },
       "Teaching": {
         "type": "object",
         "description": "Someone who teaches a session.",
         "required": [
           "instructor_id",
           "name",
-          "role"
+          "role",
+          "away"
         ],
         "properties": {
+          "away": {
+            "type": "boolean",
+            "description": "They are away then. They stay on the class until somebody takes it over. Always false on a weekly pattern."
+          },
           "cover_id": {
             "type": [
               "string",
@@ -81988,6 +82847,7 @@
           "sessions",
           "holds",
           "busy",
+          "uncovered",
           "planned",
           "open_covers",
           "open_rentals"
@@ -82034,6 +82894,11 @@
           },
           "time_zone": {
             "type": "string"
+          },
+          "uncovered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions in this span that begin later than now and have nobody to teach them."
           }
         }
       },
@@ -82481,6 +83346,187 @@
           "to": {
             "type": "string",
             "format": "date"
+          }
+        }
+      },
+      "Uncovered": {
+        "type": "object",
+        "description": "A class that needs somebody else.",
+        "required": [
+          "session_id",
+          "version",
+          "activity_id",
+          "group_id",
+          "name",
+          "kind",
+          "club_id",
+          "club",
+          "starts_at",
+          "starts_local",
+          "minutes",
+          "state",
+          "capacity",
+          "booked",
+          "waiting",
+          "absent",
+          "present",
+          "uncovered",
+          "can",
+          "only_ask",
+          "asked",
+          "people",
+          "coaches",
+          "more"
+        ],
+        "properties": {
+          "absent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Teaches"
+            },
+            "description": "Who is away, or asked for somebody else to take it."
+          },
+          "activity_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "asked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            },
+            "description": "Who was asked by name. Empty when everybody at the club who is qualified and free was asked."
+          },
+          "booked": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "can": {
+            "type": "boolean",
+            "description": "Whether you may do something about it here."
+          },
+          "capacity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "coaches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuggestedCoach"
+            },
+            "description": "The best coaches who are free and qualified, the best one first."
+          },
+          "cover_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An open request for somebody to take it."
+          },
+          "group_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "more": {
+            "type": "integer",
+            "description": "How many more would do.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "only_ask": {
+            "type": "boolean",
+            "description": "You may ask others to take it, and nothing more."
+          },
+          "people": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Everyone booked or waiting, who would be told."
+          },
+          "present": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Teaches"
+            },
+            "description": "Who still teaches it."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why nothing can be done about it here."
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "space": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "starts_local": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "`planned` or `published`."
+          },
+          "uncovered": {
+            "type": "boolean",
+            "description": "Nobody who is there leads it. False when only an assistant is missing."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Send it back when you settle the class, so that nobody settles it twice."
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "UncoveredClasses": {
+        "type": "object",
+        "required": [
+          "classes",
+          "total"
+        ],
+        "properties": {
+          "classes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Uncovered"
+            },
+            "description": "Soonest first, and 500 at most."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many there are in all."
           }
         }
       },
@@ -82941,16 +83987,16 @@
             "type": "boolean",
             "description": "Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`."
           },
-          "more_than_owed": {
-            "type": "boolean",
-            "description": "Use more than they owe. The rest becomes account credit. Without it, more than they owe is refused with `422`, and so is any use while they owe nothing."
-          },
           "open_reason": {
             "type": [
               "string",
               "null"
             ],
             "description": "Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in."
+          },
+          "more_than_owed": {
+            "type": "boolean",
+            "description": "Use more than they owe. The rest becomes account credit. Without it, more than they owe is refused with `422`, and so is any use while they owe nothing."
           }
         }
       },
@@ -83994,6 +85040,18 @@
             "type": "string"
           }
         }
+      },
+      "WhyThisCoach": {
+        "type": "string",
+        "description": "Why a coach is suggested, or what speaks against it.",
+        "enum": [
+          "here",
+          "taught_before",
+          "there_that_day",
+          "within_hours",
+          "outside_hours",
+          "few_classes"
+        ]
       },
       "WithSecret": {
         "type": "object",
