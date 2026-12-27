@@ -246,6 +246,9 @@ export const REFERENCE = [
       ["confirmBillingRunItem", "Confirm a high amount", "Says that an amount far above the usual one is right, so that Harbor bills it. Only a person can say so."],
       ["answerBillingRunPrice", "Answer for a new price", "Says whether a price of a plan or an extra that is far above what it cost before is right. One answer holds for everybody who pays it. Only a person can give it."],
       ["listBillingRunItems", "List the payers in a run", "Lists the payers in a run."],
+      ["listUnbilledMonths", "List months nobody was billed for", "Lists the months of a club that no bill has, the oldest first, with what each comes to."],
+      ["billUnbilledMonth", "Bill a month that was left out", "Bills one of these months, once. It makes an invoice for each payer and charges nobody. Only a person can."],
+      ["letUnbilledMonthGo", "Do not bill a month", "Decides that nobody is billed for one of these months, with a reason. It cannot be taken back. Only a person can."],
       ["checkBillingRun", "Check a billing run", "Checks a run against every membership of the month: each was billed, had a reason not to be, or is listed."],
       ["listComparisons", "List comparisons", "Lists the comparisons made with a run, newest first."],
       ["compareBillingRun", "Compare a run with a file", "Compares a run with the file of another system."],
@@ -270,6 +273,8 @@ export const REFERENCE = [
   { name: "Payments and debts", resources: [
     { slug: "payments", name: "Payments", object: "Payment", about: "Money that came in, and what was given back.", routes: [
       ["findPayments", "List payments", "Lists payments, newest first."],
+      ["pagePayments", "List payments by page", "Returns one page of the payments, newest first, with the filters you ask for."],
+      ["markPayments", "Get places in the list of payments", "Returns places spread over the list, for moving through it quickly."],
       ["readPayment", "Get a payment", "Returns one payment, with what it paid for and what was refunded."],
       ["takePayment", "Create a payment", "Takes a payment. A key records what was paid by cash, check or wire. Charging a payment method on file takes a person, and the answer says how that went. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`. The same amount within ten minutes is refused with the field `again` until you send `again` as true. When you name an invoice, an earlier payment for another invoice does not count."],
       ["refundPayment", "Refund a payment", "Refunds a payment or a part of it, the way it was paid."],
@@ -809,6 +814,9 @@ export const REFERENCE = [
       ["ready", "Check that Harbor is ready", "Returns whether Harbor can read its database, for a program that asks every minute. The answer is up to five seconds old, and is `503` when it cannot. It says nothing else."],
       ["readUpdates", "Get updates", "Returns where the install stands with updates."],
       ["startUpdate", "Start an update"],
+      ["readSetupSteps", "Get the setup", "Returns every step of setting Harbor up, and how it stands now. Only a person can do this."],
+      ["checkSetupSteps", "Check the setup again", "Looks at the address, the alarms and the backups again. Only a person can do this."],
+      ["leaveSetupStep", "Leave a setup step for later", "Leaves a step for later, or takes it up again. Only a person can do this."],
       ["readHelp", "Get support access", "Returns whether support is let in."],
       ["allowHelp", "Allow support access", "Lets support in for some hours. It can read and change nothing."],
       ["endHelp", "End support access", "Stops support access. Whoever is in is out at once."],
@@ -854,6 +862,7 @@ const BANK_WORDS = { version: "2026-12-22", text: "I authorize Tidewater Harbour
 export const SAMPLES = {
   // People
   first_name: "June", last_name: "Harrow", preferred_name: "June", email: "june.harrow@example.com", "NewStaff.email": "lena.marsh@tidewater.example.com", "OwnWay.email": "lena.marsh@tidewater.example.com", "StaffWay.email": "lena.marsh@tidewater.example.com", phone: "+12125550134", birth_date: "1991-04-12",
+  "SetupStep.code": "administrator", "SetupStep.state": "waiting", "SetupStep.found": "Lena Marsh has not signed in yet.", "SetupStep.mend": "Send the invitation again, or invite somebody else.", "SetupStep.who": "An administrator", "SetupStep.takes": null, "SetupStep.otherwise": "Look in the spam folder together, then send it again under Users.", "SetupStep.part": null, "SetupStep.later": null, "Setup.next": "administrator",
   charged_there: "Tidewater North", no_last_day: "One Club", person: "June Harrow", payer: "June Harrow", member: "June Harrow", instructor: "Rafael Moss",
   by: "Lena Marsh", approved_by: "Lena Marsh", started_by: "Lena Marsh", lead: "Lena Marsh", owner: "Lena Marsh",
   "PayerReady.name": "June Harrow", "SampleMember.name": "June Harrow", "Player.name": "June Harrow", "Coming.name": "June Harrow", "OffPayer.name": "June Harrow", "PaidFor.name": "June Harrow",
@@ -1005,7 +1014,7 @@ export const SAMPLES = {
   "Scan.text": "TB-3001", "MachineCheck.text": "TB-3001", "ScanAnswer.again": false,
   "EntryRow.how": "card", "EntryRow.reason": "ok", "EntryRow.words": "Come in", "EntryRow.offline": false, "EntryRow.overruled": false, "EntryRow.undone": false, "EntryDecision.words": "Come in",
   "MachineEntry.how": "card", "MachineEntry.reason": "ok", "MachineEntry.words": "Come in", "MachineEntry.offline": false, "MachineEntry.sequence": 42, "EntriesTaken.sequence": 42,
-  "AtHome.name": "Emil Harrow", "AtHome.inside": false, "AtHome.reason": "ok", "FoundPerson.name": "June Harrow", "Payer.name": "June Harrow", "Payer.owes_minor": 17400, "Payer.overdue_minor": 4500, "Payer.overdue_since": "2030-01-01", "Todo.code": "note", "Todo.text": "Has a towel to collect", "DeskCard.visits_this_month": 6, "DeskCard.guests_left": 2,
+  "AtHome.name": "Emil Harrow", "AtHome.inside": false, "AtHome.reason": "ok", "FoundPerson.name": "June Harrow", "Payer.name": "June Harrow", "Payer.owes_minor": 17400, "Payer.credit_minor": 0, "Payer.overdue_minor": 4500, "Payer.overdue_since": "2030-01-01", "Todo.code": "note", "Todo.text": "Has a towel to collect", "DeskCard.visits_this_month": 6, "DeskCard.guests_left": 2,
   "FoundPerson.allowed": true, "FoundPerson.reason": "ok", "FoundPerson.words": "Come in", "FoundPerson.matched": "name", "FoundPerson.here_today": false, "DeskFound.total": 3, "DeskPlan.name": "One Club", "DeskPlan.cadence": "monthly", "DeskPlan.price_minor": 12900, "DeskPlan.sold_lately": 214, "DeskPlans.total": 40, "Loan.item": "Lock 14", "Loan.lent_at": "2030-01-15T17:52:00Z", "NewLoan.item": "Lock 14",
   "TodayClass.name": "Slow Yoga", "TodayClass.space": "Studio 1", "TodayClass.starts_local": "2030-01-15T18:30", "TodayClass.state": "booked",
   "InLine.name": "June Harrow", "InLine.reason": "owes", "InLine.words": "Overdue: 45.00 USD since 2030-01-01.", "InLine.since": "2030-01-15T17:48:00Z", "InLine.taken_by": "Jo Ek", "InLine.mine": true,
@@ -1018,12 +1027,12 @@ export const SAMPLES = {
   "CartLine.unit_minor": 500, "PayWith.method": "cash", "PayWith.amount_minor": 540,
   "SaleHead.net_minor": 500, "SaleHead.tax_minor": 40, "SaleHead.total_minor": 540, "SaleHead.number": 1284, "Sale.net_minor": 500, "Sale.tax_minor": 40, "Sale.total_minor": 540, "Sale.number": 1284,
   "SaleLine.name": "Tennis balls", "SaleLine.unit_minor": 500, "SaleLine.off_minor": 0, "SaleLine.list_minor": null, "SaleLine.tax_minor": 40, "SaleLine.returned": 0, "SalePayment.method": "cash", "SalePayment.name": "Cash", "SalePayment.amount_minor": 540, "SalePayment.left_minor": 540,
-  "Drawer.point": "Front desk", "Drawer.club": "Tidewater North", "Drawer.time_zone": "America/New_York", "Drawer.float_minor": 10000, "Drawer.taken_minor": 21060, "OpenDrawer.float_minor": 10000, "CountDrawer.counted_minor": 31060,
+  "Drawer.point": "Front desk", "Drawer.banked": true, "Drawer.banked_on": "2030-01-16", "Drawer.banked_as": "Slip 1182", "Drawer.club": "Tidewater North", "Drawer.time_zone": "America/New_York", "Drawer.float_minor": 10000, "Drawer.taken_minor": 21060, "OpenDrawer.float_minor": 10000, "CountDrawer.counted_minor": 31060,
   "PayMethod.code": "cash", "PayMethod.name": "Cash", "PayMethodChoice.methods": ["cash", "check", "on_account"],
   "SaleLine.quantity": 1, "CartLine.quantity": 1, "ReturnLine.quantity": 1,
 
   // Coming in
-  "EntryRule.code_seconds": 30, "EntryRule.allow_list_hours": 72, "EntryRule.guest_passes_month": 2, "EntryRule.card_lengths": [8], "Floor.card_lengths": [8], "Reading.point": "Main door", "Reading.scans": 2140, "Reading.not_read": 12, "Reading.nobodys": 3, "Reading.last_not_read": "2030-01-15T13:42:10Z", "Stretch.opens": 360, "Stretch.closes": 1320, "Stretch.days": [1, 2, 3, 4, 5], "Stretch.every_club": false,
+  "EntryRule.code_seconds": 30, "EntryRule.allow_list_hours": 72, "EntryRule.guest_passes_month": 2, "EntryRule.card_lengths": [8], "Floor.card_lengths": [8], "Floor.machines": 4, "NotWorking.name": "Pool door controller", "NotWorking.why": "quiet", "NotWorking.last_seen_at": "2030-01-15T13:14:00Z", "Reading.point": "Main door", "Reading.scans": 2140, "Reading.not_read": 12, "Reading.nobodys": 3, "Reading.last_not_read": "2030-01-15T13:42:10Z", "Stretch.opens": 360, "Stretch.closes": 1320, "Stretch.days": [1, 2, 3, 4, 5], "Stretch.every_club": false,
   "Card.kind": "card", "Card.value": "10048213", "NewCard.value": "10048213", "EndCard.value": "10048213", "EndCard.reason": "Lost", "EntryCode.code": "HB-example-entry-code", "EntryCode.picture": "<svg viewBox=\"0 0 29 29\">...</svg>", "EntryCode.good_until": "2030-01-15T14:00:30Z",
   "Point.name": "Front desk", "NewPoint.name": "Front desk", "Machine.name": "North entrance", "Machine.kind_name": "Door", "Machine.kind": "door", "Machine.point": "Main door", "Machine.state": "connected", "NewMachine.name": "North entrance", "NewMachine.kind": "door", "SwitchOff.reason": "Replaced by a new one",
   "Device.name": "Card scanner", "MachineReport.platform": "linux-arm64", "MachineReport.program_version": "1.0.0", "Paired.key": "example-machine-key", "Paired.name": "North entrance", "Paired.public_key": "example-public-key", "SignedList.list": "example-allow-list", "SignedList.signature": "example-signature",

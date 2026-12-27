@@ -644,6 +644,27 @@ pub(super) async fn questions(db: &mut PgConnection, run: Uuid) -> Result<Vec<Pr
     Ok(sqlx::query_as(sql).bind(run).fetch_all(db).await?)
 }
 
+/// What a month of a membership still waits for in the newest run that set it aside: its own prices nobody said yes to, and whether the
+/// whole bill of its payer is asked about.
+pub(super) async fn waits(db: &mut PgConnection, club: Uuid, months: &[(Uuid, NaiveDate)]) -> Result<HashMap<(Uuid, NaiveDate), (Vec<RaisedPrice>, bool)>> {
+    let (ids, days): (Vec<Uuid>, Vec<NaiveDate>) = months.iter().copied().unzip();
+    let rows: Vec<(Uuid, NaiveDate, Value, bool)> = sqlx::query_as(
+        "SELECT DISTINCT ON (a.id, a.month) a.id, a.month,
+           (SELECT coalesce(jsonb_agg(x), '[]') FROM jsonb_array_elements(i.raised) x WHERE (x ->> 'membership_id')::uuid = a.id AND NOT EXISTS (SELECT 1 FROM billing.confirmed k WHERE k.club_id = $1 AND k.is_right
+             AND (k.about = (x ->> 'about_id')::uuid AND k.amount_minor = (x ->> 'price_minor')::bigint OR k.about = (x ->> 'own_id')::uuid AND k.amount_minor >= (x ->> 'price_minor')::bigint))),
+           'large' = ANY(i.odd) AND NOT EXISTS (SELECT 1 FROM billing.confirmed k WHERE k.club_id = $1 AND k.is_right AND k.about = i.account_id AND k.amount_minor >= i.net_minor)
+         FROM unnest($2::uuid[], $3::date[]) a(id, month) JOIN billing.run r ON r.club_id = $1 AND r.kind = 'bill' AND r.period_start = a.month
+         JOIN billing.run_item i ON i.run_id = r.id AND i.state = 'held' AND i.confirmed_at IS NULL AND i.odd && '{large,raised}' AND a.id = ANY(i.memberships)
+         ORDER BY a.id, a.month, i.id DESC",
+    )
+    .bind(club)
+    .bind(ids)
+    .bind(days)
+    .fetch_all(db)
+    .await?;
+    rows.into_iter().map(|(id, month, raised, large)| Ok(((id, month), (serde_json::from_value(raised)?, large)))).collect()
+}
+
 async fn said(tx: &mut PgConnection, club: Uuid, about: &[Uuid], amounts: &[i64], is_right: bool, actor: &Value) -> Result<()> {
     sqlx::query(
         "INSERT INTO billing.confirmed (club_id, about, amount_minor, is_right, confirmed_by) SELECT $1, a, m, $4, $5 FROM unnest($2::uuid[], $3::bigint[]) x(a, m)

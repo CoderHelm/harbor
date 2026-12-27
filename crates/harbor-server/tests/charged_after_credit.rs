@@ -297,6 +297,7 @@ async fn killed_at_any_step_credit_is_used_once_and_said_once(pool: PgPool) {
         let id = w.started().await;
         let finished = stops::run(n, runs::bill(&program(&app).await, id, None)).await;
         if finished.is_none() {
+            w.nobody_at_a_run().await;
             assert!(runs::bill(&program(&app).await, id, None).await.unwrap());
         }
         let mut each = bills(&w, id).await;

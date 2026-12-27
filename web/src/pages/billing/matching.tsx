@@ -116,7 +116,7 @@ function Whose({ deposit: d, onClose }: { deposit: Deposit; onClose: () => void 
         {(accounts.data?.length ?? 0) > 1 && <Choose label="Account" value={account?.id} onChange={(e) => setChosen(e.target.value)}>{accounts.data?.map((a) => <option key={a.id} value={a.id}>{a.club}</option>)}</Choose>}
         {accounts.data && (account ? <p>{account.owes_minor > 0 ? `Owes ${money(account.owes_minor, account.currency)}.` : "Owes nothing. It is kept as credit."}</p> : <p className="problem">There is no account to put it on.</p>)}
         <Wrong error={save.error} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={save.isPending} disabled={!account}>Put it on the account</Button></footer>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!account}>Put it on the account</Button></footer>
       </form>
     </Dialog>
   );

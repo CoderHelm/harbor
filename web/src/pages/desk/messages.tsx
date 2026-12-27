@@ -13,7 +13,8 @@ import { OldPrices } from "./old-prices";
 
 type Message = Schemas["MessageRow"];
 const states: Record<string, string> = { waiting: "Waiting", sending: "On its way", sent: "Sent", failed: "Not delivered", not_sent: "Not sent", unsure: "May not have been delivered", came_back: "Bounced", kept: "Held until morning", gathered: "Sent in a summary", would_send: "Would be sent" };
-const stateOf = (m: Message) => (["failed", "unsure", "came_back"].includes(m.state) ? <Problem>{states[m.state]}</Problem> : states[m.state] ?? m.state);
+const trouble = ["came_back", "failed", "unsure", "not_sent"];
+const stateOf = (m: Message) => (trouble.includes(m.state) ? <Problem>{states[m.state]}</Problem> : states[m.state] ?? m.state);
 
 export const useMessages = (filter: { state?: string; person_id?: string }) => useInfiniteQuery({
   queryKey: ["messages", filter], initialPageParam: undefined as string | undefined,
@@ -32,7 +33,7 @@ export function MessageList({ query, person }: { query: ReturnType<typeof useMes
     <>
       <List label="Messages" first="Subject" rows={rows} old={query.isPlaceholderData} id={(x) => x.id} name={(x) => x.subject} sub={(x) => (x.test ? "Test" : names.get(x.kind) ?? (x.kind === "way_changed" ? "To Harbor administrators" : undefined))} open={(x) => setOpen(x.id)} current={open} columns={[
         ...(person ? [] : [{ name: "To", cell: (x: Message) => <>{x.person ?? x.address}{x.about && x.about !== x.person && <small>About {x.about}</small>}</> }]),
-        { name: "When", cell: (x) => when(x.sent_at ?? x.created_at, x.time_zone ?? undefined) }, { name: "Status", phone: true, cell: (x) => <>{stateOf(x)}{x.state === "waiting" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>{`Goes ${when(x.due_at, x.time_zone ?? undefined)}`.replaceAll(" ", "\u00a0")}</small>}{x.state === "would_send" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>{`Goes ${when(x.due_at, x.time_zone ?? undefined)}`.replaceAll(" ", "\u00a0")}</small>}</> },
+        { name: "When", cell: (x) => when(x.sent_at ?? x.created_at, x.time_zone ?? undefined) }, { name: "Status", phone: true, cell: (x) => <>{stateOf(x)}{trouble.includes(x.state) && x.why && <small>{x.why}</small>}{x.state === "waiting" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>{`Goes ${when(x.due_at, x.time_zone ?? undefined)}`.replaceAll(" ", "\u00a0")}</small>}{x.state === "would_send" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>{`Goes ${when(x.due_at, x.time_zone ?? undefined)}`.replaceAll(" ", "\u00a0")}</small>}</> },
       ]} more={query.hasNextPage ? { busy: query.isFetchingNextPage, load: () => query.fetchNextPage() } : undefined} />
       {m && (
         <SidePanel title={m.subject} about={when(m.sent_at ?? m.created_at, m.time_zone ?? undefined)} onClose={() => setOpen(undefined)}>
@@ -44,7 +45,6 @@ export function MessageList({ query, person }: { query: ReturnType<typeof useMes
   );
 }
 
-const trouble = ["failed", "came_back", "unsure"];
 export function Messages() {
   const { "*": view = "" } = useParams();
   const [query] = useSearchParams();
@@ -65,7 +65,7 @@ function Log({ state }: { state?: string }) {
   const go = useNavigate(), query = useMessages({ state });
   return (
     <>
-      {state && <div className="search"><select aria-label="What happened" value={state} onChange={(e) => go(`/messages?show=${e.target.value}`, { replace: true })}><option value="came_back">Bounced</option><option value="failed">Could not be sent</option><option value="unsure">May not have been delivered</option></select></div>}
+      {state && <div className="search"><select aria-label="What happened" value={state} onChange={(e) => go(`/messages?show=${e.target.value}`, { replace: true })}><option value="came_back">Bounced</option><option value="failed">Could not be sent</option><option value="unsure">May not have been delivered</option><option value="not_sent">Not sent</option></select></div>}
       {!state && <OldPrices />}
       <MessageList query={query} />
     </>

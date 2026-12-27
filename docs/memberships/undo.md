@@ -15,7 +15,7 @@ A new price, an extra, a freeze with a fee and leaving early can also be undone 
 
 **For everybody:** open **Members**, **Scheduled changes**. It lists what is planned by day, with who planned it and why. Choose a kind at the top to see only freezes, or only price changes.
 
-![Scheduled changes: two freezes and two changes of plan, each with its day](../images/coming-wide-light.webp)
+![Scheduled changes: freezes, plan changes and members who leave, each with its day](../images/coming-wide-light.webp)
 
 If a line says **Will not happen**, something changed since it was planned. The reason stands beside it.
 

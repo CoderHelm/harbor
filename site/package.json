@@ -7,6 +7,7 @@
     "dev": "node serve.mjs --watch",
     "draw": "node drawings.mjs",
     "pictures": "node shots/all.mjs",
+    "pictures:set-up": "node build.mjs && node shots/set-up.mjs",
     "test": "node --test test/*.test.mjs && playwright test"
   },
   "devDependencies": {

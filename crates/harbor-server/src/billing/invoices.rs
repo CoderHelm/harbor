@@ -395,6 +395,11 @@ pub async fn settle(tx: &mut PgConnection, invoice: Uuid, amount: i64, kind: &st
     Ok(amount)
 }
 
+/// The account credit that can be spent on something else, since what is owed comes first. To spend it, hold the payer.
+pub async fn credit_to_spend(db: &mut PgConnection, account: Uuid) -> Result<i64> {
+    Ok((ledger::free_credit(db, account).await? - ledger::owes(db, account).await?.max(0)).max(0))
+}
+
 /// Uses account credit for what is owed, before anything is charged. The payer must be held.
 pub async fn use_credit(tx: &mut PgConnection, club: &Club, payer: &Payer, actor: &Value) -> Result<i64> {
     let amount = ledger::free_credit(tx, payer.id).await?.min(ledger::owes(tx, payer.id).await?);

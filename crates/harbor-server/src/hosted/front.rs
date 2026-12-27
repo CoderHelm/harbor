@@ -24,7 +24,7 @@ use crate::address::Address;
 use crate::app::{App, NOBODYS, dress, on, routes};
 use crate::auth::{self, Cookie, SAME_SITE_HEADER};
 use crate::error::{Error, Result};
-use crate::{db, demo, signin, web};
+use crate::{db, demo, demo_desk, signin, web};
 
 /// How long the first request waits for a sleeping database before it says so.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -93,12 +93,12 @@ pub(super) fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
 }
 
 /// Who comes in, what they may do, how messages leave, how long papers are kept and which release
-/// runs can be looked at and never changed.
+/// runs can be looked at and never changed. So can the steps of setting Harbor up.
 /// The database of each copy refuses it as well.
 fn is_off(method: &Method, path: &str) -> bool {
     let area = path.strip_prefix("/v1/").and_then(|p| p.split('/').next()).unwrap_or_default();
     !method.is_safe()
-        && (matches!(area, "staff" | "roles" | "regions" | "keys" | "sign-in" | "help" | "updates")
+        && (matches!(area, "staff" | "roles" | "regions" | "keys" | "sign-in" | "help" | "updates" | "setup")
             || matches!(area, "message-adapters" | "message-setup" | "message-rules" | "document-keeping" | "document-rules")
             || area == "people" && (path.contains("/hold") || path.contains("/papers/forget"))
             // Signing out stays, and so does ending one of your own sessions.
@@ -127,11 +127,26 @@ async fn pass_on(State(demo): State<Arc<Demo>>, mut request: Request) -> Result<
         let Some(place) = demo.find(request.headers()).await? else {
             return Ok(demo.outside.clone().oneshot(request).await.unwrap_or_else(|never| match never {}));
         };
-        demo.places.app(place)
+        let app = demo.places.app(place);
+        if matches!(path, "/v1/desk/floor" | "/v1/access/machines") {
+            hear_machines(&app).await?;
+        }
+        app
     };
     request.extensions_mut().insert(app.clone());
     // The answer is always one, because a router turns every failure into an answer.
     Ok(on(demo.routes.clone(), app).oneshot(request).await.unwrap_or_else(|never| match never {}))
+}
+
+/// Nobody runs the invented machines, so those that worked when the copy was made are heard from as long as somebody looks.
+async fn hear_machines(app: &App) -> Result<()> {
+    sqlx::query(
+        "UPDATE access.machine SET last_seen_at = now() WHERE key_hash IS NOT NULL AND last_seen_at < now() - interval '1 minute'
+           AND last_seen_at > (SELECT max(last_seen_at) FROM access.machine WHERE key_hash IS NOT NULL) - interval '1 hour'",
+    )
+    .execute(&app.pool)
+    .await?;
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -220,6 +235,12 @@ async fn enter(demo: &Demo, headers: &HeaderMap, place: Place, role: &str, secre
     let who =
         place.staff.iter().find(|s| s.role == role).map(|s| s.id).ok_or_else(|| Error::Broken(anyhow::anyhow!("a copy of the demo has nobody for {role}")))?;
     let app = demo.places.app(place);
+    if secret.is_some()
+        && let Err(e) = demo_desk::up_to_now(&app.pool, Utc::now()).await
+    {
+        // The visitor goes in all the same, to a desk where it has been quiet.
+        tracing::error!(error = %e, "nobody came in since this copy was made");
+    }
     let mut tx = app.pool.begin().await?;
     if let Some(old) = Cookie::Session.read(&app, headers) {
         sqlx::query("UPDATE platform.staff_session SET ended_at = now() WHERE token_hash = $1 AND ended_at IS NULL")

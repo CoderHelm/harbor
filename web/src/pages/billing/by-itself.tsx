@@ -73,7 +73,7 @@ export function LateMonths({ plan: p }: { plan: Plan }) {
   return (
     <Now problem title={`${names(all)} ${all.length === 1 ? "is" : "are"} not billed`}>
       {near.length > 0 && <p>{p.paused_at ? `Billing is paused. After Go on, Harbor bills ${names(near)} with the next run.` : p.bills ? `The next run bills ${names(near)} as well.` : `Work ${names(near)} out and start the run.`}</p>}
-      {far.length > 0 && <p>No billing run goes back to {names(far)}. Bill the members for {far.length === 1 ? "it" : "them"} by hand.</p>}
+      {far.length > 0 && <p>No billing run goes back to {names(far)}. Once a later month is billed, each member is listed under <Link to={far.length === 1 ? `/unbilled?month=${far[0]}` : "/unbilled"}>Months not billed</Link>. Bill {far.length === 1 ? "it" : "them"} there, or decide not to.</p>}
     </Now>
   );
 }
@@ -106,7 +106,7 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
       <WhoCan to="let it go on" needs={["billing.write"]} club={club.id} />
     </Now>
   );
-  if (p.not_yet === "first_run") return <Now title="A person starts the first run after the move"><p>It begins with a small group. After it, Harbor bills by itself on the {nth(p.day)} at {hourOf(p.hour)}.</p></Now>;
+  if (p.not_yet === "first_run") return <Now title="A person starts the first run after the move"><p>It begins with a small group. A month in which nobody has anything to pay ends by itself. After the first run, Harbor bills by itself on the {nth(p.day)} at {hourOf(p.hour)}.</p></Now>;
   if (own?.stopped) return (
     <Now problem title={`Harbor did not bill ${month(own.period_start, true)}`} action={<LinkButton kind="main" to={`/billing/${own.id}`}>Open it</LinkButton>}><Reasons of={own.stopped} /></Now>
   );
