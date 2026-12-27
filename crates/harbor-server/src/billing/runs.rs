@@ -752,52 +752,90 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
 /// Bills and charges whoever is left in a run. False when time ran out before the end.
 /// Only one worker is at a run. Another one leaves it alone.
 pub async fn bill(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool> {
-    let Some(mut mine) = tries::take(app, id).await? else { return Ok(true) };
-    let went = Box::pin(bill_alone(app, id, deadline, &mut mine)).await;
-    mine.let_go().await;
-    went
-}
-
-async fn bill_alone(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut tries::Mine) -> Result<bool> {
-    if !mine.begin(app).await? {
-        return Ok(true);
-    }
-    match Box::pin(go_through(app, id, deadline, mine)).await {
-        Ok(Pass::Through) => {}
-        Ok(Pass::Late) => {
-            mine.late(app).await?;
-            return Ok(false);
-        }
-        Ok(Pass::Missed(missed)) => mine.not_done(app, missed).await?,
-        Err(e) => {
-            tracing::error!(run = %id, error = %e, "a billing run could not go on");
-            mine.not_done(app, tries::Missed { why: tries::words(&e), often: false }).await?;
-        }
-    }
-    Ok(true)
+    Ok(go_on(app, id, deadline).await == Pass::Through)
 }
 
 /// How far one try came.
-enum Pass {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Pass {
     /// Nobody is left, or the run was paused.
+    Through,
+    /// Time ran out, and the rest can be done at once.
+    Late,
+    /// Somebody else is at the run or something went wrong, and somebody is left. The next try has to wait a little.
+    Again,
+}
+
+/// One try at a run. What went wrong is in the log, and never looks like the end of the run.
+pub async fn go_on(app: &App, id: Uuid, deadline: Option<Instant>) -> Pass {
+    let went = match tries::take(app, id).await {
+        Ok(Some(mut mine)) => {
+            let went = Box::pin(bill_alone(app, id, deadline, &mut mine)).await;
+            mine.let_go().await;
+            went
+        }
+        Ok(None) => {
+            tracing::info!(run = %id, "somebody else is at this billing run");
+            Ok(Pass::Again)
+        }
+        Err(e) => Err(e),
+    };
+    let went = went.unwrap_or_else(|e| {
+        tracing::error!(run = %id, error = %e, "a try at a billing run did not end well");
+        Pass::Again
+    });
+    if went != Pass::Again {
+        return went;
+    }
+    match tries::somebody_left(app, id).await {
+        Ok(false) => Pass::Through,
+        Ok(true) => Pass::Again,
+        Err(e) => {
+            tracing::error!(run = %id, error = %e, "nobody knows whether anybody is left in a billing run");
+            Pass::Again
+        }
+    }
+}
+
+async fn bill_alone(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut tries::Mine) -> Result<Pass> {
+    if !mine.begin(app).await? {
+        return Ok(Pass::Through);
+    }
+    let missed = match Box::pin(go_through(app, id, deadline, mine)).await {
+        Ok(End::Through) => return Ok(Pass::Through),
+        Ok(End::Late) => {
+            mine.late(app).await?;
+            return Ok(Pass::Late);
+        }
+        Ok(End::Missed(missed)) => missed,
+        Err(e) => {
+            tracing::error!(run = %id, error = %e, "a billing run could not go on");
+            tries::Missed { why: tries::words(&e), often: false }
+        }
+    };
+    mine.not_done(app, missed).await?;
+    Ok(Pass::Again)
+}
+
+enum End {
     Through,
     Late,
     Missed(tries::Missed),
 }
 
-async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut tries::Mine) -> Result<Pass> {
+async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut tries::Mine) -> Result<End> {
     let row: Option<(Uuid, NaiveDate, Value)> = sqlx::query_as("SELECT club_id, period_start, started_by FROM billing.run WHERE id = $1 AND state = 'running'")
         .bind(id)
         .fetch_optional(&app.pool)
         .await?;
-    let Some((club, month, actor)) = row else { return Ok(Pass::Through) };
+    let Some((club, month, actor)) = row else { return Ok(End::Through) };
     // Who decided that Harbor starts it stands on the run, and not on every bill.
     let actor = if actor["kind"] == "harbor" { harbor() } else { actor };
     let record = match on_record::begin(app, club, month, id, false).await? {
         Ok(record) => record,
         Err(mark) => {
             Box::pin(by_itself::stand_still(app, club, id, mark)).await?;
-            return Ok(Pass::Through);
+            return Ok(End::Through);
         }
     };
     let mut missed: Option<tries::Missed> = None;
@@ -860,11 +898,11 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
                     }
                     // Without the database everybody else would only fail as well.
                     if cut_off >= 3 {
-                        end.get_or_insert(Pass::Through);
+                        end.get_or_insert(End::Through);
                     }
                 }
-                Went::Paused => _ = end.get_or_insert(Pass::Through),
-                Went::Late => _ = end.get_or_insert(Pass::Late),
+                Went::Paused => _ = end.get_or_insert(End::Through),
+                Went::Late => _ = end.get_or_insert(End::Late),
             }
             // After an end nobody new is begun, and the ones being charged are heard out.
             if let (None, Some((_, group, invoiced))) = (&end, todo.next()) {
@@ -873,13 +911,13 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
         }
         match (end, missed) {
             (None, _) => {}
-            (Some(Pass::Late), _) => return Ok(Pass::Late),
-            (_, Some(missed)) => return Ok(Pass::Missed(missed)),
+            (Some(End::Late), _) => return Ok(End::Late),
+            (_, Some(missed)) => return Ok(End::Missed(missed)),
             (Some(end), None) => return Ok(end),
         }
     }
     if let Some(missed) = missed {
-        return Ok(Pass::Missed(missed));
+        return Ok(End::Missed(missed));
     }
     sqlx::query("UPDATE billing.run SET failure = NULL, version = version + 1 WHERE id = $1 AND state = 'running' AND failure IS NOT NULL")
         .bind(id)
@@ -888,7 +926,7 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
     if !first_done(app, id).await? {
         close(app, id).await?;
     }
-    Ok(Pass::Through)
+    Ok(End::Through)
 }
 
 /// Pauses a run once its first group is billed and others are left.

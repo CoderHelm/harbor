@@ -108,6 +108,13 @@ pub enum Job {
     Prove(Uuid),
 }
 
+/// A job that waits for its time.
+#[derive(Serialize, Deserialize)]
+pub struct Later {
+    pub at: DateTime<Utc>,
+    pub job: Job,
+}
+
 type Step<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
 impl App {
@@ -229,6 +236,19 @@ impl App {
         Ok(())
     }
 
+    /// Goes on with a run in about a minute. A program that runs by itself looks for such runs every minute anyway.
+    /// Asked for more than once in a minute it happens once.
+    async fn bill_later(&self, run: Uuid) -> Result<()> {
+        if self.work == Work::Queue {
+            let at = Utc::now() + Duration::from_secs(60);
+            let key = format!("outgoing/later-{run}-{}.json", at.format("%Y%m%d%H%M"));
+            if self.files.get(&key).await?.is_none() {
+                self.files.put(&key, serde_json::to_vec(&Later { at, job: Job::Bill(run) })?).await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Does a job. When time runs short, what is left is queued as a new one.
     pub async fn run(&self, job: Job, time: Option<Duration>) -> Result<()> {
         self.work_on(job, time.map(|t| Instant::now() + t)).await?;
@@ -259,7 +279,13 @@ impl App {
                 billing::runs::preview(self, id).await?;
                 billing::by_itself::worked_out(self, id).await
             }),
-            Job::Bill(id) => Box::pin(async move { self.or_later(job, billing::runs::bill(self, id, deadline).await?).await }),
+            Job::Bill(id) => Box::pin(async move {
+                match billing::runs::go_on(self, id, deadline).await {
+                    billing::runs::Pass::Through => Ok(()),
+                    billing::runs::Pass::Late => self.queue(job).await,
+                    billing::runs::Pass::Again => self.bill_later(id).await,
+                }
+            }),
             Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)),
             Job::Prove(id) => Box::pin(async move { self.or_later(job, moving_payments::proving::go_on(self, id, deadline).await?).await }),
             Job::Schedule => Box::pin(self.keep_schedule(deadline)),

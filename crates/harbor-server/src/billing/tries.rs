@@ -101,6 +101,12 @@ async fn left(db: &mut PgConnection, run: Uuid) -> sqlx::Result<(i32, i32)> {
         .await
 }
 
+/// Whether a run still goes on and has somebody to bill or charge.
+pub(super) async fn somebody_left(app: &App, run: Uuid) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM billing.run r JOIN billing.run_item i ON i.run_id = r.id WHERE r.id = $1 AND r.state = 'running' AND i.state IN ('new', 'invoiced'))";
+    Ok(sqlx::query_scalar(sql).bind(run).fetch_one(&app.pool).await?)
+}
+
 impl Mine {
     /// Counts this try. False when there is nothing to do, or when it was tried too often.
     pub async fn begin(&mut self, app: &App) -> Result<bool> {

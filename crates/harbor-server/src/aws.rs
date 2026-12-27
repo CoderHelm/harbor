@@ -21,7 +21,7 @@ use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::sync::Mutex;
 
 use crate::address::{Address, COUNTED_AS};
-use crate::app::{App, Job, Work, router};
+use crate::app::{App, Job, Later, Work, router};
 use crate::asking::Asking;
 use crate::db;
 use crate::directory::{Accounts, Directory, Keep, Kept};
@@ -479,8 +479,9 @@ async fn courier() -> Result<(), lambda_runtime::Error> {
             let Some(file) = files.get(&key).await? else { continue };
             let (team, name) = whose(&key);
             let its = &its(files, team);
-            if name.starts_with("wake-") {
-                let at: chrono::DateTime<chrono::Utc> = serde_json::from_slice(&file)?;
+            if name.starts_with("wake-") || name.starts_with("later-") {
+                let Later { at, job } =
+                    if name.starts_with("wake-") { Later { at: serde_json::from_slice(&file)?, job: Job::Send } } else { serde_json::from_slice(&file)? };
                 let left = (at - chrono::Utc::now()).num_seconds();
                 if left > 0 {
                     let record = &event.payload["Records"][0];
@@ -493,7 +494,7 @@ async fn courier() -> Result<(), lambda_runtime::Error> {
                         .await?;
                     return Ok(json!({ "batchItemFailures": [{ "itemIdentifier": record["messageId"] }] }));
                 }
-                its.put(&format!("jobs/{}.json", uuid::Uuid::now_v7()), serde_json::to_vec(&Job::Send)?).await?;
+                its.put(&format!("jobs/{}.json", uuid::Uuid::now_v7()), serde_json::to_vec(&job)?).await?;
                 files.remove(&key).await?;
                 continue;
             }
