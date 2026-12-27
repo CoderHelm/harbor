@@ -2414,6 +2414,23 @@ async fn a_balance_that_changes_after_two_records_became_one_is_owed_once(pool: 
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payer_who_was_kept_is_not_shown_as_another_one(pool: PgPool) {
+    let w = World::new(pool).await;
+    let staff = w.staff().await;
+    let me = browser(&w, &staff);
+    let pays = |amount: &str| format!("{PAYS}M1,L1,C1,P3,active,2024-01-01,{amount},USD\n");
+    bring(&w, &me, &[("people", THREE), PLAN, ("memberships", &pays("49.00"))]).await;
+    let (ada, cal) = (person(&w, "Ada").await, person(&w, "Cal").await);
+    assert_eq!(join(&staff, ada, cal).await.status, 200);
+    let id = check(&w, &me, &[("people", THREE), PLAN, ("memberships", &pays("59.00"))]).await;
+    let seen = me.get(&format!("/v1/imports/{id}")).await.body;
+    let asked: Vec<&Value> = seen["preview"].as_array().unwrap().iter().flat_map(|c| c["waiting"].as_array().unwrap()).collect();
+    assert_eq!(asked.len(), 1, "{seen}");
+    let differs: Vec<_> = asked[0]["differs"].as_array().unwrap().iter().map(|d| d["what"].as_str().unwrap()).collect();
+    assert_eq!(differs, ["price"], "{}", asked[0]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_person_joins_a_membership_while_two_records_become_one(pool: PgPool) {
     let w = World::new(pool).await;
     let staff = w.staff().await;
