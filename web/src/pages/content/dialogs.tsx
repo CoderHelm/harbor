@@ -6,7 +6,7 @@ import { useKept } from "../../kept";
 import { useClub, useToday } from "../../club";
 import { date, local, many } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Effect, Failed, Field, Loading, toast } from "../../ui";
-import { type Item, type Kind, newOne, shown, useAddress, type Values } from "./data";
+import { currencyOf, type Item, type Kind, type Money, newOne, shown, useAddress, type Values } from "./data";
 import { Fields } from "./fields";
 import { act, sent } from "./saving";
 
@@ -15,11 +15,20 @@ const Trouble = ({ error }: { error: unknown }) => (error ? <p className="wrong"
 /** Asks for the few things a new record cannot be without, and opens it. The rest is written there. */
 export function New({ kind, start = {}, goesWith, onClose, onMade }: { kind: Kind; start?: Values; goesWith?: string; onClose: () => void; onMade?: (item: Item) => void }) {
   const go = useNavigate(), address = useAddress(), client = useQueryClient();
-  const { clubs, id: club } = useClub();
+  const { clubs } = useClub();
   const [values, setValues] = useState<Values>({ ...Object.fromEntries(kind.fields.filter((f) => f.start != null).map((f) => [f.name, f.start])), ...start });
   const [tried, setTried] = useState(false);
   const plain = ["text", "money", "number", "percent", "link", "choice"];
-  const fields = kind.fields.filter((f) => (f.name === kind.title_from || (f.required && plain.includes(f.type) && f.start == null)) && !(f.name in start)).slice(0, 4);
+  const asked = kind.fields.filter((f) => (f.name === kind.title_from || (f.required && plain.includes(f.type) && f.start == null)) && !(f.name in start)).slice(0, 4);
+  const currency = currencyOf(clubs, values.clubs), where = kind.fields.find((f) => f.type === "clubs"), sum = asked.findIndex((f) => f.type === "money");
+  // An amount says nothing before its currency is known.
+  const fields = where && sum >= 0 && !(where.name in start) && !currencyOf(clubs, undefined) ? asked.toSpliced(sum, 0, where) : asked;
+  const put = (f: string, v: unknown) => setValues((old) => {
+    const next = { ...old }; if (v === undefined || v === "") delete next[f]; else next[f] = v;
+    const own = f === where?.name ? currencyOf(clubs, v) : undefined;
+    if (own) for (const { name } of asked.filter((x) => x.type === "money")) if (next[name]) next[name] = { ...(next[name] as Money), currency: own };
+    return next;
+  });
   const missing = (f: string) => (tried && values[f] === undefined ? "This is needed." : undefined);
   const make = useKept(
     (_: void, key) => ask(api.POST("/v1/content", { headers: key, body: { kind: kind.code, values: sent(values), goes_with: goesWith } })),
@@ -32,13 +41,12 @@ export function New({ kind, start = {}, goesWith, onClose, onMade }: { kind: Kin
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
-    if (!fields.some((f) => shown(f, values) && values[f.name] === undefined)) make.mutate();
+    if (!asked.some((f) => shown(f, values) && values[f.name] === undefined)) make.mutate();
   };
-  const currency = clubs.find((c) => c.id === ((start.clubs as string[] | undefined)?.[0] ?? club))?.currency ?? clubs[0]?.currency ?? "USD";
   return (
     <Dialog title={newOne(kind)} onClose={onClose}>
       <form onSubmit={submit}>
-        <Fields fields={fields.map((f) => ({ ...f, help: f.help?.startsWith("Leave") ? null : f.help }))} values={values} currency={currency} epoch={0} wrong={missing} set={(f, v) => setValues((old) => { const next = { ...old }; if (v === undefined || v === "") delete next[f]; else next[f] = v; return next; })} />
+        <Fields fields={fields.map((f) => ({ ...f, help: f.help?.startsWith("Leave") ? null : f.help }))} values={values} currency={currency} epoch={0} wrong={missing} set={put} />
         <Trouble error={make.error} />
         <footer><Button onClick={onClose}>Cancel</Button><Button kind="main" type="submit" busy={make.isPending}>Start a draft</Button></footer>
       </form>

@@ -1,6 +1,7 @@
 import { expect as soon, type Page, test } from "@playwright/test";
 import { problems } from "../readable";
 import { world } from "./open";
+import { clubs } from "./world";
 
 // What is planned for memberships, and new prices for everyone on a plan. The answers are invented.
 test.setTimeout(150_000);
@@ -92,5 +93,43 @@ for (const at of ["/coming", "/price-increases"]) test(`${at} fits a phone`, asy
   await page.goto(at);
   await expect(page.locator(".phone-rows .row .lead a").first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  expect(await problems(page)).toEqual([]);
+});
+
+/** Opens a list that is searched, and takes what the words find. */
+async function choose(page: Page, label: string, words: string) {
+  await page.getByRole("dialog").getByLabel(label, { exact: true }).click();
+  await page.getByRole("combobox", { name: `Find: ${label}` }).fill(words);
+  await page.getByRole("option").filter({ hasText: words }).first().click();
+}
+
+test("with 250 clubs a price is asked for once its club is known, in the currency of that club", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.route("**/v1/plans", (r) => r.fulfill({ json: Array.from({ length: 40 }, (_, n) => ({ id: `plan-${n}`, name: `Swim ${n + 10}`, people_covered: 1, billing_cadence: "monthly", usual_minor: null, currency: null })) }));
+  await page.goto("/price-increases");
+  await page.getByRole("button", { name: "New price increase" }).click();
+  const box = page.getByRole("dialog"), sum = box.getByLabel("New price", { exact: true });
+  await expect(sum).toBeDisabled();
+  await expect(box.getByText("Choose a plan or a club first.")).toBeVisible();
+  await choose(page, "Plan", "Swim 31");
+  const club = clubs.find((c) => c.currency === "GBP")!;
+  await choose(page, "Club", club.name);
+  await expect(sum).toBeEnabled();
+  await expect(box.locator(".money-field")).toContainText("\u00a3");
+  expect(await box.evaluate((e) => Math.max(...[...e.querySelectorAll(".picker")].map((p) => p.getBoundingClientRect().right)) < e.getBoundingClientRect().right)).toBe(true);
+  expect(await problems(page)).toEqual([]);
+
+  await page.route((url) => url.pathname === "/v1/content", (r) => r.fulfill({ json: { items: Array.from({ length: 40 }, (_, n) => ({ id: `rec-plan-${n}`, kind: "plan", title: `Swim ${n + 10}` })) } }));
+  await page.goto("/prices");
+  await page.getByRole("button", { name: "New price", exact: true }).click();
+  const price = box.getByLabel("Price", { exact: true });
+  await expect(price).toBeDisabled();
+  await expect(box.getByLabel("What it is the price of")).toHaveAttribute("aria-haspopup", "listbox");
+  await box.getByLabel("At", { exact: true }).click();
+  await page.getByRole("combobox", { name: "Find: At" }).fill(club.name);
+  await page.getByRole("option").filter({ hasText: club.name }).first().click();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(box.locator(".money-field")).toContainText("\u00a3");
+  await price.fill("42");
   expect(await problems(page)).toEqual([]);
 });

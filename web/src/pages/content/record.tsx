@@ -7,7 +7,7 @@ import { useClub } from "../../club";
 import { ago, date, local, many } from "../../format";
 import { useSession } from "../../session";
 import { type Action, Button, Empty, Failed, LinkButton, List, Loading, Menu, Now, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
-import { type Change, clubNames, draftWord, inside, type Item, type Kind, listed, type Money, pageOf, price, useAddress, useKinds, useTop, type Version, words } from "./data";
+import { type Change, clubNames, currencyOf, draftWord, inside, type Item, type Kind, listed, type Money, pageOf, price, useAddress, useKinds, useTop, type Version, words } from "./data";
 import { Counted, IntoRelease, New, Note, Publish, Sure } from "./dialogs";
 import { Form } from "./fields";
 import { Preview } from "./preview";
@@ -51,7 +51,7 @@ function stands(item: Item, kind: Kind) {
 function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType<typeof useDraft>; view: string }) {
   const go = useNavigate(), client = useQueryClient(), address = useAddress(), phone = useSmall();
   const { hash } = useLocation();
-  const { clubs, id: club } = useClub();
+  const { clubs } = useClub();
   const [open, setOpen] = useState<Open>();
   useTop();
   const [tried, setTried] = useState(false);
@@ -111,7 +111,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
     { to: `${base}/history`, name: "History", end: true },
   ];
   const said = d.saving === "failed" ? <Problem>Not saved. {d.failure?.message}</Problem> : d.clashes.length ? "Choose which words to keep." : d.saving === "saved" ? `Saved ${draft ? ago(draft.updated_at) : "as you write"}.` : "Saving.";
-  const currency = clubs.find((c) => c.id === (((d.values.clubs as string[] | undefined) ?? [])[0] ?? club))?.currency ?? clubs[0]?.currency ?? "USD";
+  const currency = currencyOf(clubs, d.values.clubs);
   const wrong = (path: string) => (tried || touched.has(path.split(".")[0]!) ? draft?.problems.find((p) => p.field === path)?.message : undefined);
   const preview = <Preview item={item} kind={kind} values={d.values} typed={d.typed} />;
   const other = draft?.writers.at(-1)?.name;
