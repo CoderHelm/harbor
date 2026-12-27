@@ -10,6 +10,38 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/.well-known/oauth-authorization-server": {
+      "get": {
+        "tags": [
+          "Member sign-in"
+        ],
+        "summary": "How members sign in here, for OAuth libraries.",
+        "operationId": "aboutMemberSignIn",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AboutSignIn"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
     "/v1/access/machines": {
       "get": {
         "tags": [
@@ -1434,7 +1466,7 @@
         "tags": [
           "Developers"
         ],
-        "summary": "Let a website or app in. The answer has its publishable key.",
+        "summary": "Let a website or app in. The answer has its publishable key. Once Harbor's own address is saved, a new app has to tie\nevery sign-in to the device. See `changeAppProof` for one that cannot.",
         "operationId": "addApp",
         "requestBody": {
           "content": {
@@ -1615,6 +1647,471 @@
         "responses": {
           "204": {
             "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{id}/own-sign-in": {
+      "get": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "The club's own sign-in that this app may hand over tokens of.",
+        "operationId": "readOwnSignIn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnSignIn"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Let an app hand over tokens that your own sign-in signed. The app needs a secret. Whoever can sign with these keys can be any member that is linked, so guard them well.",
+        "operationId": "saveOwnSignIn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnSignInFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnSignIn"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Stop taking tokens of the club's own sign-in, and sign out everybody who came in with one.",
+        "operationId": "removeOwnSignIn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{id}/proof": {
+      "get": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "How an app proves itself.",
+        "operationId": "readAppProof",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppProof"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Say who runs an app and whether its tokens have to be tied to a key. Asking for a key signs out everybody whose tokens have none, and another company signs out everybody.",
+        "operationId": "changeAppProof",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppProofFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppProof"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{id}/secret": {
+      "post": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Make a secret for an app that has a server. It is shown once. The one before works for another day, unless `stop_old` is true.",
+        "operationId": "makeAppSecret",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSecret"
+                }
+              }
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -2595,6 +3092,87 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StoreSetup"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/accounts/{id}/move-rest": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Move what is left on a closed account to the one that took it over. Only a person can.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "moveRest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveRest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingAccount"
                 }
               }
             }
@@ -15525,6 +16103,88 @@
         ]
       }
     },
+    "/v1/desk/people/{id}/rights": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "Rights over this person, and of this person over others, that nobody has confirmed. Such a right signs, pays and books nothing.",
+        "operationId": "listRightsAtDesk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RightAtDesk"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/desk/plans": {
       "get": {
         "tags": [
@@ -18302,6 +18962,512 @@
         ]
       }
     },
+    "/v1/email-changes": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Changed emails that need a look: somebody objected, the email before could not be told, or it changed twice within seven days.",
+        "operationId": "listEmailChanges",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EmailChange"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/email-changes/{id}/settle": {
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Say that the emails on record now are right. It settles every change of this member that is still open, and if they were\nkept out, they can sign in again. After an objection it is refused as long as they still have the email it was about:\nput the right one in first, or say with `theirs` that it is right.",
+        "operationId": "settleEmailChange",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailSettled"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "They still have the email somebody objected to",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/emails-to-confirm": {
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Say that these emails are theirs and that they do hold these rights, after you looked at them. From then on they act for\nthose they hold confirmed rights over. A person who signed in within the last ten minutes does this, and only one who\nlooks after members at every club that knows them or anybody they hold rights over.",
+        "operationId": "confirmEmails",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailsConfirmed"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailsDone"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/emails-to-confirm/marks": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Places spread over the list of emails to confirm, for moving through it quickly.",
+        "operationId": "markEmailsToConfirm",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/emails-to-confirm/page": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "A page of the emails of people who act or pay for others, and of rights over somebody, that nobody at the club has decided\nabout. With such an email somebody signs in and sees what is theirs. They act for nobody, and freeze or cancel no\nmembership that others are on. With such a right they act for nobody it is over. Somebody is here without a name in\n`acts_for`, `pays_for` or `rights` when it is about a person whom only other clubs know. `where=apart:is:yes` leaves out the\nrights that can be confirmed together with the others of their import, which `listImportsWithRights` counts.",
+        "operationId": "pageEmailsToConfirm",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailsToConfirm"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/endless-freezes": {
       "get": {
         "tags": [
@@ -19966,7 +21132,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Change someone's role in a household. Making someone the main contact replaces the one before.",
+        "summary": "Change someone's role in a household. Making someone the main contact replaces the one before. Where it makes an adult\nof somebody who counts as a child, it takes a person who signed in within the last ten minutes. Where it makes a child\nof somebody who can sign in, or whom somebody holds rights over, it takes a person.",
         "operationId": "changeHouseholdRole",
         "parameters": [
           {
@@ -20064,7 +21230,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Take someone out of a household. Their memberships, ties and rights stay as they are.",
+        "summary": "Take someone out of a household. Their memberships stay as they are, and so do their ties and rights unless you name them.",
         "operationId": "leaveHousehold",
         "parameters": [
           {
@@ -20085,6 +21251,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Leaving"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Done",
@@ -20108,6 +21290,16 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20319,7 +21511,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Add someone to a household, or move them into it.",
+        "summary": "Add someone to a household, or move them into it. Adding somebody as a child who can sign in, or whom somebody holds rights over, takes a person.",
         "operationId": "addToHousehold",
         "parameters": [
           {
@@ -20830,7 +22022,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Load what was checked. Read the import again until it is `done`. A key cannot load what changes what somebody pays at a club that Harbor charges, and never sends `overwrite`.",
+        "summary": "Load what was checked. Read the import again until it is `done`. Rights over somebody, another email for whoever holds\nsuch rights, a birth date in place of another, and whatever makes an adult of a child or a child of somebody who can\nsign in are loaded for a person who sent these files, looks after people at every club and signed in within the last\nten minutes. For anybody else, such as a key, the rest is loaded and these wait. See `importWaiting`.\nA key cannot load what changes what somebody pays at a club that Harbor charges, and never sends `overwrite`.",
         "operationId": "loadImport",
         "parameters": [
           {
@@ -21335,6 +22527,167 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/imports/{id}/waiting": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Rights over somebody, emails of those who hold them, and birth dates that an import brought and that wait for a person to allow them, 100 at a time.",
+        "operationId": "importWaiting",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The id of the last one you have.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ImportAsk"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Allow what waits of an import, or leave it out. Allowing rights also decides that the emails of whoever gets them are\ntheirs, so send those along. When one is missing, nothing is settled and the answer is `email_undecided`. A person who\nsigned in within the last ten minutes does this, at a club that knows everybody it is about.",
+        "operationId": "settleImportWaiting",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AsksSettled"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsksDone"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24425,7 +25778,7 @@
         "tags": [
           "Me"
         ],
-        "summary": "What the member owes, at each club where they pay. Only their own accounts.",
+        "summary": "What the member owes, at each club where they pay. Only their own accounts, and only at the clubs of the app.",
         "operationId": "readMyBalance",
         "responses": {
           "200": {
@@ -24902,6 +26255,95 @@
         ]
       }
     },
+    "/v1/me/identity": {
+      "post": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "Link the member who is signed in to their account in the club's own sign-in, so that its tokens sign them in from now on. Needs a sign-in from the last ten minutes.",
+        "operationId": "linkMyAccount",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewIdentity"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "400": {
+            "description": "The request cannot be read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": []
+          }
+        ]
+      }
+    },
     "/v1/me/memberships": {
       "get": {
         "tags": [
@@ -25153,7 +26595,7 @@
         "tags": [
           "Me"
         ],
-        "summary": "Freeze or cancel, where the plan allows it.",
+        "summary": "Freeze or cancel, where the plan allows it. Refused with `email_undecided` as its preview is.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeMyMembership",
         "parameters": [
@@ -25263,7 +26705,7 @@
         "tags": [
           "Me"
         ],
-        "summary": "See what a freeze or a cancellation does. Nothing is saved.",
+        "summary": "See what a freeze or a cancellation does. Nothing is saved. When others are on the membership and nobody at the club has\nconfirmed the member's email, both this and the change are refused with `email_undecided`.",
         "operationId": "previewMyChange",
         "parameters": [
           {
@@ -25630,7 +27072,7 @@
         "tags": [
           "Me"
         ],
-        "summary": "Where the member is signed in.",
+        "summary": "Where the member is signed in. An app that another company runs sees only the sign-ins it made itself.",
         "operationId": "listMySessions",
         "responses": {
           "200": {
@@ -25828,6 +27270,324 @@
             "member": [
               "documents"
             ]
+          }
+        ]
+      }
+    },
+    "/v1/member-sign-in": {
+      "get": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "How members sign in here.",
+        "operationId": "readMemberSignIn",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberSignInSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Save whether members can sign in, Harbor's own address, and the ways members may sign in. From a browser it has to be the address the browser is on. Passkeys work only at the host they were made for, so another host ends them.",
+        "operationId": "changeMemberSignIn",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberSignInFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberSignInSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/member-sign-in/providers": {
+      "get": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "The other companies that members may sign in with.",
+        "operationId": "listMemberProviders",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MemberProvider"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Let members sign in with another company that speaks OpenID Connect. Harbor asks it only who somebody is, and never for a name or an email.",
+        "operationId": "addMemberProvider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMemberProvider"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberProvider"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/member-sign-in/providers/{id}": {
+      "delete": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Stop letting members sign in with a company. Their links to it are removed, and they sign in another way.",
+        "operationId": "removeMemberProvider",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
           }
         ]
       }
@@ -33292,6 +35052,25 @@
               "type": "string"
             },
             "example": "profile bookings"
+          },
+          {
+            "name": "prompt",
+            "in": "query",
+            "description": "`login` to have the member prove who they are once more.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "login"
+          },
+          {
+            "name": "dpop_jkt",
+            "in": "query",
+            "description": "The thumbprint of the key the tokens will be tied to (RFC 9449). A code that is caught is then of no use with another key.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -33339,6 +35118,16 @@
           "200": {
             "description": "Signed out"
           },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenProblem"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Too many requests. `Retry-After` says how many seconds to wait",
             "content": {
@@ -33360,6 +35149,20 @@
         ],
         "summary": "Turn a code into tokens, or a refresh token into new ones.",
         "operationId": "makeMemberTokens",
+        "parameters": [
+          {
+            "name": "DPoP",
+            "in": "header",
+            "description": "A proof made with the key the tokens are tied to (RFC 9449)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
@@ -34842,7 +36645,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Add a person.",
+        "summary": "Add a person. Their email counts as decided only when somebody adds them who signed in within the last ten minutes.",
         "operationId": "addPerson",
         "requestBody": {
           "content": {
@@ -35271,7 +37074,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Change a person. Needs `If-Match` with the version you read.",
+        "summary": "Change a person. Needs `If-Match` with the version you read. Another birth date than the one that is there, and anything\nthat makes an adult of somebody who counts as a child, takes a person who signed in within the last ten minutes. What\nmakes a child of somebody who can sign in, or whom somebody holds rights over, takes a person.",
         "operationId": "changePerson",
         "parameters": [
           {
@@ -35369,7 +37172,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Say whether somebody without a birth date is an adult. A birth date written down later counts for more. Only a person can do this.",
+        "summary": "Say whether somebody without a birth date is an adult. A birth date written down later counts for more.\nOnly a person can do this, and anything but \"no\" may let them sign in, so it takes one who signed in within the last ten\nminutes.",
         "operationId": "sayAdult",
         "parameters": [
           {
@@ -36113,6 +37916,124 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/people/{id}/email": {
+      "put": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Correct a member's email. Whoever has the email before is told and can say that it was not them. Sign-ins that stood on\nit end, and money online waits until somebody signs in with the new one. Sending the one that is there changes nothing but\nsays that it is theirs, which it needs before they act for somebody with it. A person who\nsigned in within the last ten minutes does this, and only one who looks after members at every club that knows this one or anybody they hold rights over.",
+        "operationId": "changeEmail",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -37482,7 +39403,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Where a member is signed in now.",
+        "summary": "Where a member is signed in. For somebody who is kept from signing in, that is where they are signed in again when that ends.",
         "operationId": "listMemberSignIns",
         "parameters": [
           {
@@ -40593,7 +42514,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Give one person rights for another.",
+        "summary": "Give one person rights for another. A person who signed in within the last ten minutes does this, at a club that knows both.\nIt is refused with `email_undecided` as long as nobody has decided whose an email of the one who gets them is.",
         "operationId": "addRelationship",
         "requestBody": {
           "content": {
@@ -40672,7 +42593,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Change what one person may do for another, or until when.",
+        "summary": "Change what one person may do for another, or until when. More rights or a later end needs what giving them needs. Less of either does not.",
         "operationId": "changeRelationship",
         "parameters": [
           {
@@ -40734,6 +42655,16 @@
               }
             }
           },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "412": {
             "description": "Somebody changed it since you read it. Read it again",
             "content": {
@@ -40770,7 +42701,7 @@
         "tags": [
           "People"
         ],
-        "summary": "End a tie now. Its rights stop at once.",
+        "summary": "End a tie now. Its rights stop at once. At a club that another system runs, one that came from its files ends there and with the next load.",
         "operationId": "endRelationship",
         "parameters": [
           {
@@ -40814,6 +42745,16 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -41959,6 +43900,508 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/rights-to-confirm": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Imports that brought rights over somebody which nobody at the club has confirmed, newest first, up to 50. Harbor knows only the last import of each right.",
+        "operationId": "listImportsWithRights",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ImportWithRights"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/rights-to-confirm/marks": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Places spread over the list of rights to confirm, for moving through it quickly.",
+        "operationId": "markRightsToConfirm",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/rights-to-confirm/page": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "A page of the rights over somebody that nobody has confirmed. Filter by `import_id` for those that one import brought and that still are as it brought them.",
+        "operationId": "pageRightsToConfirm",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenRights"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/rights-to-confirm/{id}": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "How many rights over somebody one import brought that can be confirmed together, how many are confirmed, how many are left out and why, and how far confirming them came.",
+        "operationId": "readImportedRights",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportedRights"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Confirm the rights of one import that you looked at. Harbor goes on with it by itself, and `readImportedRights` says how far\nit is. As each one is confirmed, its holder acts for that person. Somebody who signed in within the last ten minutes does\nthis. Nothing begins when others would be confirmed than those you counted, and one that changes on the way is left out.",
+        "operationId": "confirmImportedRights",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmImported"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted, and still to be done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RightsRun"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -49243,6 +51686,91 @@
   },
   "components": {
     "schemas": {
+      "AboutSignIn": {
+        "type": "object",
+        "description": "What an OAuth library asks first (RFC 8414), so nobody has to type addresses.",
+        "required": [
+          "issuer",
+          "authorization_endpoint",
+          "token_endpoint",
+          "revocation_endpoint",
+          "response_types_supported",
+          "response_modes_supported",
+          "grant_types_supported",
+          "code_challenge_methods_supported",
+          "token_endpoint_auth_methods_supported",
+          "revocation_endpoint_auth_methods_supported",
+          "dpop_signing_alg_values_supported",
+          "scopes_supported",
+          "authorization_response_iss_parameter_supported"
+        ],
+        "properties": {
+          "authorization_endpoint": {
+            "type": "string"
+          },
+          "authorization_response_iss_parameter_supported": {
+            "type": "boolean"
+          },
+          "code_challenge_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dpop_signing_alg_values_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "grant_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "issuer": {
+            "type": "string",
+            "example": "https://harbor.example.com"
+          },
+          "response_modes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "response_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "revocation_endpoint": {
+            "type": "string"
+          },
+          "revocation_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scopes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_endpoint": {
+            "type": "string"
+          },
+          "token_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "Accept": {
         "type": "object",
         "required": [
@@ -50127,6 +52655,88 @@
           }
         }
       },
+      "AppProof": {
+        "type": "object",
+        "description": "How an app proves itself.",
+        "required": [
+          "needs_key",
+          "has_secret",
+          "version"
+        ],
+        "properties": {
+          "has_secret": {
+            "type": "boolean",
+            "description": "Whether it has a secret, which only a server can keep."
+          },
+          "needs_key": {
+            "type": "boolean",
+            "description": "Whether every token has to be tied to a key (RFC 9449)."
+          },
+          "old_secret_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The secret before the newest one works until then."
+          },
+          "run_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The company that runs the app, when it is not the club. Members see it.",
+            "example": "Example Fitness Ltd"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of the app."
+          }
+        }
+      },
+      "AppProofFields": {
+        "type": "object",
+        "required": [
+          "needs_key"
+        ],
+        "properties": {
+          "needs_key": {
+            "type": "boolean"
+          },
+          "run_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Leave out when the club runs it."
+          }
+        }
+      },
+      "AppSecret": {
+        "type": "object",
+        "description": "An app's secret. Harbor keeps only its hash, so this is the one time it can be read.",
+        "properties": {
+          "old_secret_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The one before works until then. Null when there was none."
+          },
+          "secret": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Secret"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "ApprovalAnswer": {
         "type": "object",
         "required": [
@@ -50457,6 +53067,23 @@
           }
         }
       },
+      "AskEmail": {
+        "type": "object",
+        "required": [
+          "email",
+          "decided"
+        ],
+        "properties": {
+          "decided": {
+            "type": "boolean",
+            "description": "Whether a person at the club decided that it is theirs. Nobody did when a key or a feed brought it, or when\nHarbor cannot tell. Allowing rights for them decides it."
+          },
+          "email": {
+            "type": "string",
+            "example": "ada@example.com"
+          }
+        }
+      },
       "AskForApproval": {
         "type": "object",
         "properties": {
@@ -50527,6 +53154,60 @@
           }
         }
       },
+      "AskPerson": {
+        "type": "object",
+        "description": "Somebody a waiting row is about, with what tells them from another of the same name.",
+        "required": [
+          "id",
+          "name",
+          "is_new",
+          "emails"
+        ],
+        "properties": {
+          "birth_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AskEmail"
+            },
+            "description": "Every email they can sign in with now, the main one first."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_new": {
+            "type": "boolean",
+            "description": "Their record came with this import."
+          },
+          "name": {
+            "type": "string",
+            "example": "Ada Moss"
+          }
+        }
+      },
+      "AskProblem": {
+        "type": "object",
+        "required": [
+          "id",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "AskToForget": {
         "type": "object",
         "required": [
@@ -50572,6 +53253,54 @@
           "letter": {
             "type": "string",
             "description": "A letter to the current provider with what is still wanted."
+          }
+        }
+      },
+      "AsksDone": {
+        "type": "object",
+        "required": [
+          "settled",
+          "refused"
+        ],
+        "properties": {
+          "refused": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AskProblem"
+            },
+            "description": "Those that wait on, with the reason."
+          },
+          "settled": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "AsksSettled": {
+        "type": "object",
+        "required": [
+          "ids",
+          "allow"
+        ],
+        "properties": {
+          "allow": {
+            "type": "boolean",
+            "description": "False leaves them out, and what is in Harbor stays."
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TheirEmails"
+            },
+            "description": "For rights: the emails of whoever gets them that nobody has decided about, as `importWaiting` gave them and you looked at them."
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Up to 100, as `importWaiting` gives them."
           }
         }
       },
@@ -53017,6 +55746,47 @@
           }
         }
       },
+      "ClosedBalance": {
+        "type": "object",
+        "required": [
+          "account_id",
+          "payer",
+          "kept_id",
+          "kept_payer",
+          "club",
+          "currency",
+          "owed_minor"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The closed account."
+          },
+          "club": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "kept_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The account that took it over."
+          },
+          "kept_payer": {
+            "type": "string"
+          },
+          "owed_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Below zero when the kept account is asked for too much, and above it when it is asked for too little."
+          },
+          "payer": {
+            "type": "string"
+          }
+        }
+      },
       "Club": {
         "type": "object",
         "required": [
@@ -54012,6 +56782,31 @@
           }
         }
       },
+      "ConfirmImported": {
+        "type": "object",
+        "required": [
+          "ready",
+          "as_of",
+          "how"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "how": {
+            "type": "string",
+            "description": "How you know. It stays in the history of each of them, with your name and the time.",
+            "example": "Compared with the signed forms",
+            "maxLength": 200
+          },
+          "ready": {
+            "type": "integer",
+            "format": "int64",
+            "description": "As `readImportedRights` gave it."
+          }
+        }
+      },
       "ConnectionTest": {
         "type": "object",
         "required": [
@@ -54097,6 +56892,13 @@
               "string",
               "null"
             ]
+          },
+          "decided": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether a person at the club decided that this email is theirs. Until then they act for nobody new with it, and for\nnobody at all when a key, a feed or the member brought it. Null for what is no email."
           },
           "id": {
             "type": "string",
@@ -57769,6 +60571,318 @@
           }
         }
       },
+      "EmailChange": {
+        "type": "object",
+        "description": "Somebody got another email, and it needs a look.",
+        "required": [
+          "id",
+          "person_id",
+          "name",
+          "email",
+          "before",
+          "made_at",
+          "not_sent",
+          "still_there",
+          "changes"
+        ],
+        "properties": {
+          "before": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The emails that were told."
+          },
+          "changes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many times it changed in the last seven days."
+          },
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "made_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "not_sent": {
+            "type": "boolean",
+            "description": "The message could not be sent for hours, or Harbor cannot send any here. Call the member instead."
+          },
+          "objected_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When somebody with the old email said they did not ask for it. Nobody can sign in as this person until it is settled."
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "proved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When somebody first signed in with the new email."
+          },
+          "still_there": {
+            "type": "boolean",
+            "description": "They still have the new email. After an objection, put the right one in its place before you settle it."
+          },
+          "told_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Null when the message has not gone out."
+          }
+        }
+      },
+      "EmailFields": {
+        "type": "object",
+        "required": [
+          "how"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null takes the one before away and puts none in its place.",
+            "example": "ada@example.com"
+          },
+          "how": {
+            "type": "string",
+            "description": "How you know that it is theirs. It stays in the history with your name and the time.",
+            "example": "Came to the desk with a passport",
+            "maxLength": 200
+          },
+          "instead_of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The id of the contact it takes the place of. Leave out for their main email."
+          }
+        }
+      },
+      "EmailProblem": {
+        "type": "object",
+        "required": [
+          "person_id",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "EmailSettled": {
+        "type": "object",
+        "required": [
+          "how"
+        ],
+        "properties": {
+          "how": {
+            "type": "string",
+            "description": "How you know which email is right.",
+            "example": "Came to the desk with a passport"
+          },
+          "theirs": {
+            "type": "boolean",
+            "description": "The new email is theirs, although somebody with the old one said it was not them."
+          }
+        }
+      },
+      "EmailToConfirm": {
+        "type": "object",
+        "description": "Somebody with something that nobody at the club has decided about: an email, when they act or pay for others, or a right.",
+        "required": [
+          "id",
+          "name",
+          "emails",
+          "shared",
+          "rights",
+          "may",
+          "acts_for",
+          "pays_for",
+          "from_a_program"
+        ],
+        "properties": {
+          "acts_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Whom they hold rights over, now or from a later day, as far as your clubs know them.",
+            "example": [
+              "Ben Moss"
+            ]
+          },
+          "birth_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "club": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where they are at home."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their first email."
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Emails of theirs that nobody has decided about."
+          },
+          "from_a_program": {
+            "type": "boolean",
+            "description": "A key, a feed or a script brought their record, an email or a right they hold. Look at these first. Harbor knows only\nthe last import of each, so false does not say that nothing of it came that way."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Who it is."
+          },
+          "may": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "All that they may do for others once everything is confirmed.",
+            "example": [
+              "view",
+              "sign_for"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "example": "Ada Moss"
+          },
+          "pays_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Others on the memberships they pay for, as far as your clubs know them."
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RightToConfirm"
+            },
+            "description": "Rights they hold that nobody confirmed, over people whom your clubs know."
+          },
+          "shared": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharedEmail"
+            },
+            "description": "Those of their emails that others have too. Whoever reads such an email can sign in as any of them."
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why you cannot confirm it. `child`: they are under 18 and would sign or pay for somebody. `club`: a club that you do not\nlook after knows them or somebody they act for. Null when you can."
+          }
+        }
+      },
+      "EmailsConfirmed": {
+        "type": "object",
+        "required": [
+          "people",
+          "how"
+        ],
+        "properties": {
+          "how": {
+            "type": "string",
+            "description": "How you know. It stays in the history of each of them, with your name and the time.",
+            "example": "Compared with the signed forms",
+            "maxLength": 200
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TheirsConfirmed"
+            },
+            "description": "Up to 100 people, each with every email that `pageEmailsToConfirm` gave for them, and with those of the rights that\nthey do hold. A right you leave out goes on waiting. End one that is wrong with `endRelationship`."
+          }
+        }
+      },
+      "EmailsDone": {
+        "type": "object",
+        "required": [
+          "confirmed",
+          "refused"
+        ],
+        "properties": {
+          "confirmed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "refused": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailProblem"
+            },
+            "description": "Those that stay as they were, with the reason."
+          }
+        }
+      },
+      "EmailsToConfirm": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/EmailToConfirm"
+                }
+              }
+            }
+          }
+        ]
+      },
       "EmergencyNotice": {
         "type": "object",
         "description": "Something about the emergency account that every administrator should know.",
@@ -60740,6 +63854,7 @@
           "rows_total",
           "rows_done",
           "warnings",
+          "waiting",
           "mapped",
           "whole",
           "held_why",
@@ -60781,6 +63896,13 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who allowed those that came with it, when that was whoever sent the files."
           },
           "failure": {
             "type": [
@@ -60891,6 +64013,11 @@
             "format": "date-time",
             "description": "When the export was made in the other system."
           },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rights over somebody, emails of those who hold them, and birth dates that wait for a person to allow them."
+          },
           "warnings": {
             "type": "integer",
             "format": "int64"
@@ -60898,6 +64025,41 @@
           "whole": {
             "type": "boolean",
             "description": "Everything there was, or only what changed since the delivery before."
+          }
+        }
+      },
+      "ImportAsk": {
+        "type": "object",
+        "description": "Something an import brought that waits for a person.",
+        "required": [
+          "id",
+          "person",
+          "says"
+        ],
+        "properties": {
+          "holder": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AskPerson",
+                "description": "Who gets rights over them, when it is about that. Look at their record too, since a name says little."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person": {
+            "$ref": "#/components/schemas/AskPerson",
+            "description": "Whom it is about."
+          },
+          "says": {
+            "type": "string",
+            "description": "What it would change, in words.",
+            "example": "Ada Moss can book for and pay for Ben Moss."
           }
         }
       },
@@ -60956,6 +64118,119 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "ImportWithRights": {
+        "type": "object",
+        "description": "An import with rights that nobody has confirmed.",
+        "required": [
+          "id",
+          "name",
+          "ready",
+          "left_out",
+          "running"
+        ],
+        "properties": {
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "left_out": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many have to be looked at one by one."
+          },
+          "name": {
+            "type": "string",
+            "example": "Members and families"
+          },
+          "ready": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many can be confirmed together."
+          },
+          "running": {
+            "type": "boolean",
+            "description": "Whether they are being confirmed right now."
+          }
+        }
+      },
+      "ImportedRights": {
+        "type": "object",
+        "description": "What confirming the rights of one import would do. The rights themselves are in `pageRightsToConfirm`.",
+        "required": [
+          "name",
+          "ready",
+          "as_of",
+          "confirmed",
+          "email_undecided",
+          "other_clubs",
+          "too_young",
+          "running"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When they were counted. Send it along too."
+          },
+          "confirmed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of this import were confirmed together already."
+          },
+          "email_undecided": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Left out: nobody has decided whose an email of the holder is."
+          },
+          "name": {
+            "type": "string",
+            "example": "Members and families"
+          },
+          "other_clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Left out: a club that you do not look after knows the holder or somebody they act for."
+          },
+          "ready": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many would be confirmed. Send it along, so that nobody confirms others than were counted."
+          },
+          "run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RightsRun",
+                "description": "The last time they were confirmed together, which may still go on. Null when that also reached clubs you do not look after."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "running": {
+            "type": "boolean",
+            "description": "Whether rights of this import are being confirmed right now, by you or somebody else."
+          },
+          "too_young": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Left out: the holder is under 18 and would sign or pay for somebody."
           }
         }
       },
@@ -62530,6 +65805,19 @@
           "person_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "Leaving": {
+        "type": "object",
+        "properties": {
+          "end_ties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Ties of this person that end with it, such as the rights over a child they no longer live with."
           }
         }
       },
@@ -64154,6 +67442,13 @@
             "type": "boolean",
             "description": "The answers of an earlier import from the same files are filled in."
           },
+          "remembered_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whose answers those are, when Harbor knows. Look them over, since you answer for them once you save."
+          },
           "review": {
             "$ref": "#/components/schemas/Review"
           },
@@ -64560,6 +67855,60 @@
           }
         ]
       },
+      "MemberProvider": {
+        "type": "object",
+        "description": "Another company that members may sign in with.",
+        "required": [
+          "id",
+          "name",
+          "issuer",
+          "client_id",
+          "state",
+          "people"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "issuer": {
+            "type": "string",
+            "example": "https://accounts.example.com"
+          },
+          "name": {
+            "type": "string",
+            "description": "What stands on the button.",
+            "example": "Example Mail"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Members linked to an account there."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "return_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address to give the provider, exactly.",
+            "example": "https://harbor.example.com/v1/oauth/back"
+          },
+          "state": {
+            "type": "string",
+            "description": "`checking`, `problem` or `on`.",
+            "example": "on"
+          }
+        }
+      },
       "MemberRow": {
         "type": "object",
         "required": [
@@ -64661,13 +68010,19 @@
           "id",
           "app",
           "device",
-          "signed_in_at"
+          "signed_in_at",
+          "blocked",
+          "tied"
         ],
         "properties": {
           "app": {
             "type": "string",
             "description": "The website or app.",
             "example": "Tidewater website"
+          },
+          "blocked": {
+            "type": "boolean",
+            "description": "It does nothing as long as this person is kept from signing in, and works again after that."
           },
           "device": {
             "type": "string",
@@ -64688,6 +68043,98 @@
           "signed_in_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "tied": {
+            "type": "boolean",
+            "description": "Whether it works on this device only. A copy of one that is not tied works elsewhere too."
+          }
+        }
+      },
+      "MemberSignInFields": {
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Scheme and host, with nothing after them.",
+            "example": "https://harbor.example.com"
+          },
+          "old_password": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Left as it is when this is left out."
+          },
+          "on": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether members can sign in at all. Left as it is when this is left out."
+          },
+          "passkeys": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Left as it is when this is left out."
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`off`, `alone` or `with_code`. Left as it is when this is left out."
+          }
+        }
+      },
+      "MemberSignInSettings": {
+        "type": "object",
+        "description": "How members sign in here.",
+        "required": [
+          "on",
+          "passkeys",
+          "password",
+          "old_password",
+          "sends_codes",
+          "version"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Harbor's own address. Members cannot use a passkey, and apps cannot tie tokens to a key, until it is saved.",
+            "example": "https://harbor.example.com"
+          },
+          "old_password": {
+            "type": "boolean",
+            "description": "Whether a member may show the password of the system the club comes from, once."
+          },
+          "on": {
+            "type": "boolean",
+            "description": "Whether members can sign in at all. While it is off, `/v1/me` and `/v1/oauth` answer `404` like an address Harbor does not have."
+          },
+          "passkeys": {
+            "type": "boolean",
+            "description": "Whether members may sign in with a passkey."
+          },
+          "password": {
+            "type": "string",
+            "description": "`off`, `alone` when a password is enough by itself, or `with_code` when a code by email follows it.",
+            "example": "off"
+          },
+          "sends_codes": {
+            "type": "boolean",
+            "description": "Whether Harbor can send a code by email here. Where it cannot, no page offers one."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -65021,6 +68468,13 @@
           "reason"
         ],
         "properties": {
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What `comparePeople` has in `undecided`, once you looked at them and know that they are this person's."
+          },
           "other_id": {
             "type": "string",
             "format": "uuid"
@@ -66268,6 +69722,19 @@
         "properties": {
           "frozen": {
             "type": "boolean"
+          }
+        }
+      },
+      "MoveRest": {
+        "type": "object",
+        "required": [
+          "owed_minor"
+        ],
+        "properties": {
+          "owed_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was on the closed account when you looked at it."
           }
         }
       },
@@ -67682,6 +71149,14 @@
           "person_id"
         ],
         "properties": {
+          "end_ties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Ties of this person that end with it, as when they are taken out."
+          },
           "leave_others": {
             "type": "boolean",
             "description": "Leave the household they are in now."
@@ -67703,6 +71178,14 @@
           "role"
         ],
         "properties": {
+          "end_ties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Ties of this person that end with it, as when they are taken out."
+          },
           "leave_others": {
             "type": "boolean",
             "description": "Move them here: they leave the household they are in now."
@@ -67713,6 +71196,18 @@
           },
           "role": {
             "type": "string"
+          }
+        }
+      },
+      "NewIdentity": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "A token your own sign-in signed for this member."
           }
         }
       },
@@ -68027,6 +71522,31 @@
           "point_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "NewMemberProvider": {
+        "type": "object",
+        "required": [
+          "name",
+          "issuer",
+          "client_id",
+          "client_secret"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": "string",
+            "description": "Kept encrypted where only the sign-in function can read it, and never shown again.",
+            "writeOnly": true
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -69209,6 +72729,13 @@
           "kind"
         ],
         "properties": {
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The emails of whoever gets the rights that you looked at and that are theirs. Needed for each one with `decided`\nfalse on their record, since whoever reads it can use these rights."
+          },
           "ends_on": {
             "type": [
               "string",
@@ -70329,6 +73856,86 @@
           }
         }
       },
+      "OpenRight": {
+        "type": "object",
+        "description": "A right over somebody that nobody has confirmed.",
+        "required": [
+          "id",
+          "holder_id",
+          "holder",
+          "person_id",
+          "person",
+          "rights",
+          "why"
+        ],
+        "properties": {
+          "club": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the holder is at home."
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "holder": {
+            "type": "string",
+            "example": "Ada Moss"
+          },
+          "holder_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person": {
+            "type": "string",
+            "example": "Leo Moss"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "why": {
+            "type": "string",
+            "description": "`ready` when it can be confirmed. `email`: nobody has decided whose an email of the holder is. `child`: the holder is\nunder 18 and would sign or pay for somebody. `club`: a club that you do not look after knows the holder or somebody they act for."
+          }
+        }
+      },
+      "OpenRights": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/OpenRight"
+                }
+              }
+            }
+          }
+        ]
+      },
       "OpenSession": {
         "type": "object",
         "required": [
@@ -70580,6 +74187,53 @@
           }
         }
       },
+      "OwnSignIn": {
+        "type": "object",
+        "description": "A club's own sign-in, for one of its apps.",
+        "required": [
+          "issuer",
+          "audience",
+          "keys"
+        ],
+        "properties": {
+          "audience": {
+            "type": "string",
+            "description": "What has to stand in `aud`: Harbor's own address, unless you choose another.",
+            "example": "https://harbor.example.com"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "What stands in `iss` of the tokens it signs.",
+            "example": "https://login.example.com"
+          },
+          "keys": {
+            "type": "object",
+            "description": "The public keys it signs with, as a JSON Web Key Set. Up to five, so that they can be changed without a gap."
+          }
+        }
+      },
+      "OwnSignInFields": {
+        "type": "object",
+        "required": [
+          "issuer",
+          "keys"
+        ],
+        "properties": {
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Leave out for Harbor's own address."
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "keys": {
+            "type": "object"
+          }
+        }
+      },
       "OwnWay": {
         "type": "object",
         "required": [
@@ -70823,7 +74477,8 @@
           "other",
           "stops",
           "settles",
-          "doubts"
+          "doubts",
+          "undecided"
         ],
         "properties": {
           "doubts": {
@@ -70853,6 +74508,13 @@
               "$ref": "#/components/schemas/MergeStop"
             },
             "description": "What has to be put right first. Empty when they can be made one."
+          },
+          "undecided": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Emails of either that no person has decided about, when one of them holds rights over somebody else. Whoever reads\none can use these rights afterwards, so `mergePeople` takes them in `emails` from whoever looked at them."
           }
         }
       },
@@ -70933,9 +74595,15 @@
         "required": [
           "id",
           "title",
-          "person_id"
+          "person_id",
+          "club_id"
         ],
         "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The club that wants it."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -72960,7 +76628,9 @@
           "person_id",
           "name",
           "rights",
-          "holds"
+          "holds",
+          "unconfirmed",
+          "here"
         ],
         "properties": {
           "ends_on": {
@@ -72969,6 +76639,10 @@
               "null"
             ],
             "format": "date"
+          },
+          "here": {
+            "type": "string",
+            "description": "What staff can do with it here. `change` is everything. At a club that another system runs it is `end` for one that\nwas given in Harbor, and `nothing` for one that came from the files of that system. It is `settle` when Harbor changed\nsuch a one too, so that its line among the changes made in Harbor has to be settled before the files count again."
           },
           "holds": {
             "type": "boolean",
@@ -73004,6 +76678,10 @@
               "null"
             ],
             "format": "date"
+          },
+          "unconfirmed": {
+            "type": "boolean",
+            "description": "Nobody at the club gave these rights, as far as Harbor can tell. The holder cannot use them as a member until somebody\nconfirms them with `confirmEmails`."
           },
           "version": {
             "type": "integer",
@@ -75289,6 +78967,13 @@
               "$ref": "#/components/schemas/FileProof"
             }
           },
+          "left_over": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClosedBalance"
+            },
+            "description": "Closed accounts at these clubs that still have something on them. What the payer of the kept account owes is wrong by\nthat much, until a person moves it with `moveRest`."
+          },
           "money": {
             "type": "array",
             "items": {
@@ -75732,7 +79417,8 @@
           "may_join",
           "version",
           "created_at",
-          "signed_in"
+          "signed_in",
+          "not_tied"
         ],
         "properties": {
           "clubs": {
@@ -75765,6 +79451,11 @@
           },
           "name": {
             "type": "string"
+          },
+          "not_tied": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of them whose sign-in is not tied to their device, so a copy of it works elsewhere."
           },
           "origins": {
             "type": "array",
@@ -75807,7 +79498,8 @@
           "first_name",
           "last_name",
           "rights",
-          "holds"
+          "holds",
+          "unconfirmed"
         ],
         "properties": {
           "ends_on": {
@@ -75844,6 +79536,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "unconfirmed": {
+            "type": "boolean",
+            "description": "Nobody at the club has confirmed these rights yet. Do not act on them, such as when a child is picked up."
           }
         }
       },
@@ -77355,12 +81051,96 @@
             ],
             "description": "The app's publishable key."
           },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an app with a server: its secret, unless it is sent with `Authorization: Basic`."
+          },
           "token": {
             "type": [
               "string",
               "null"
             ],
             "description": "The refresh token or the access token."
+          }
+        }
+      },
+      "RightAtDesk": {
+        "type": "object",
+        "description": "A right that waits to be confirmed, and who can do it.",
+        "required": [
+          "id",
+          "version",
+          "holder_id",
+          "holder",
+          "person_id",
+          "person",
+          "rights",
+          "can_confirm",
+          "emails",
+          "who_can"
+        ],
+        "properties": {
+          "can_confirm": {
+            "type": "boolean",
+            "description": "You can confirm it with `confirmEmails`."
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Emails of the holder that nobody has decided about. They are confirmed along with the right. Empty when you cannot confirm it."
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "holder": {
+            "type": "string",
+            "example": "Ada Moss"
+          },
+          "holder_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person": {
+            "type": "string",
+            "example": "Leo Moss"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Send it along when you confirm, so that nobody confirms more than was on the screen."
+          },
+          "who_can": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of up to three staff of this club who can, when you cannot.",
+            "example": [
+              "Marta Quill"
+            ]
           }
         }
       },
@@ -77373,6 +81153,125 @@
           "how": {
             "type": "string",
             "description": "Such as \"Birth certificate seen at the desk\". Not a number from it."
+          }
+        }
+      },
+      "RightSeen": {
+        "type": "object",
+        "description": "Rights of one person that you looked at.",
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "RightToConfirm": {
+        "type": "object",
+        "description": "Rights over somebody that nobody at the club has confirmed.",
+        "required": [
+          "id",
+          "version",
+          "person_id",
+          "name",
+          "rights"
+        ],
+        "properties": {
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "example": "Ben Moss"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Whom the rights are over."
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Send it along when you confirm, so that nobody confirms more than was on the screen."
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What stands in the way of confirming it as it is: `email`, `child` or `club`, as in `pageRightsToConfirm`. Null when nothing does."
+          }
+        }
+      },
+      "RightsRun": {
+        "type": "object",
+        "description": "Confirming the rights of one import together.",
+        "required": [
+          "state",
+          "asked",
+          "confirmed",
+          "left",
+          "started_at"
+        ],
+        "properties": {
+          "asked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many were to be confirmed."
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Grace Lin"
+          },
+          "confirmed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are confirmed so far."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are left. After the end these are the ones that changed since they were counted."
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "description": "`running`, `done`, or `stopped` when whoever started it may not confirm rights any more."
           }
         }
       },
@@ -79153,6 +83052,15 @@
         "type": "string",
         "description": "Given out in the first answer only. A repeat of the request gets `null` here and `shown_once`, because it is not kept."
       },
+      "SecretAsk": {
+        "type": "object",
+        "properties": {
+          "stop_old": {
+            "type": "boolean",
+            "description": "True when somebody else may have the secret in use now."
+          }
+        }
+      },
       "SendTo": {
         "type": "object",
         "required": [
@@ -80451,6 +84359,25 @@
             "items": {
               "$ref": "#/components/schemas/SharedBill"
             }
+          }
+        }
+      },
+      "SharedEmail": {
+        "type": "object",
+        "description": "An email that several people have.",
+        "required": [
+          "email",
+          "people"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "family@example.com"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many people whom your clubs know have it, with this one."
           }
         }
       },
@@ -82956,12 +86883,70 @@
           }
         }
       },
+      "TheirEmails": {
+        "type": "object",
+        "description": "Emails of one person that you looked at.",
+        "required": [
+          "person_id",
+          "emails"
+        ],
+        "properties": {
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "ada@example.com"
+            ]
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "TheirsConfirmed": {
+        "type": "object",
+        "description": "What you looked at of one person.",
+        "required": [
+          "person_id"
+        ],
+        "properties": {
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "ada@example.com"
+            ]
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RightSeen"
+            }
+          }
+        }
+      },
       "TieChange": {
         "type": "object",
         "required": [
           "rights"
         ],
         "properties": {
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "As in `addRelationship`. Only more rights or a later end need it."
+          },
           "ends_on": {
             "type": [
               "string",
@@ -83012,7 +86997,8 @@
           "from_person_id",
           "to_person_id",
           "kind",
-          "rights"
+          "rights",
+          "unconfirmed"
         ],
         "properties": {
           "ends_on": {
@@ -83042,6 +87028,10 @@
           "to_person_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "unconfirmed": {
+            "type": "boolean",
+            "description": "Nobody at the club has confirmed these rights yet, so the holder cannot use them."
           },
           "version": {
             "type": "integer",
@@ -83208,7 +87198,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The note or the account it is about."
+            "description": "The note, the account or the right it is about."
           },
           "amount_minor": {
             "type": [
@@ -83219,7 +87209,7 @@
           },
           "code": {
             "type": "string",
-            "description": "`sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, or `clock` while the clock of the club is not certain."
+            "description": "`sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, `unconfirmed` for a right that nobody has confirmed, or `clock` while the clock of the club is not certain."
           },
           "currency": {
             "type": [
@@ -83243,6 +87233,13 @@
             ],
             "description": "The app's publishable key."
           },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an app with a server: its secret, unless it is sent with `Authorization: Basic`."
+          },
           "code": {
             "type": [
               "string",
@@ -83262,7 +87259,7 @@
               "string",
               "null"
             ],
-            "description": "`authorization_code` or `refresh_token`.",
+            "description": "`authorization_code`, `refresh_token` or `urn:ietf:params:oauth:grant-type:token-exchange`.",
             "example": "authorization_code"
           },
           "redirect_uri": {
@@ -83278,6 +87275,27 @@
               "null"
             ],
             "description": "For `refresh_token`: the newest one. It works once."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For token exchange: what the sign-in may be used for, with spaces between. Leave out for everything the app may ask for."
+          },
+          "subject_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For token exchange: the token your own sign-in signed."
+          },
+          "subject_token_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For token exchange: always `urn:ietf:params:oauth:token-type:jwt`."
           }
         }
       },
@@ -83295,7 +87313,7 @@
             "properties": {
               "error": {
                 "type": "string",
-                "description": "`invalid_request`, `invalid_client`, `invalid_grant` or `unsupported_grant_type`.",
+                "description": "`invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type`, `invalid_dpop_proof` or `use_dpop_nonce`.",
                 "example": "invalid_grant"
               },
               "error_description": {
@@ -83318,13 +87336,20 @@
         "properties": {
           "access_token": {
             "type": "string",
-            "description": "Send it as `Authorization: Bearer`."
+            "description": "Send it as `Authorization`, after the `token_type` and a space."
           },
           "expires_in": {
             "type": "integer",
             "format": "int64",
             "description": "Seconds.",
             "example": 600
+          },
+          "issued_token_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only after a token exchange."
           },
           "refresh_token": {
             "type": "string",
@@ -83336,7 +87361,7 @@
           },
           "token_type": {
             "type": "string",
-            "description": "Always `Bearer`.",
+            "description": "`DPoP` when it is tied to a key, and `Bearer` when not.",
             "example": "Bearer"
           }
         }
