@@ -21004,10 +21004,10 @@ export interface components {
             code: string;
             /** @description Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`. */
             even_if_open?: boolean;
-            /** @description Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in. */
-            open_reason?: string | null;
             /** @description Use more than they owe. The rest becomes account credit. Without it, more than they owe is refused with `422`, and so is any use while they owe nothing. */
             more_than_owed?: boolean;
+            /** @description Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in. */
+            open_reason?: string | null;
         };
         Verdict: {
             /** @description What is wrong. Needed for `wrong`. */
