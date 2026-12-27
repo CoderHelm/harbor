@@ -20,7 +20,7 @@ Your copy is deleted after three hours. The bar at the top says when. Do not typ
 
 Harbor opens on **Overview**. Under **Needs attention** it counts what needs somebody, such as people who owe money. Press a line to see who is behind it.
 
-![The overview of a company with four clubs: memberships that nobody charges, what needs attention, and how each club stands](../images/today-wide-light.webp)
+![The overview of a company with four clubs: what needs attention, and how each club stands](../images/today-wide-light.webp)
 
 ## 3. Find a member
 

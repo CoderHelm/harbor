@@ -4,7 +4,7 @@
 mod billing_help;
 mod common;
 
-use billing_help::{club, dispute, paid, send, world};
+use billing_help::{World, club, dispute, paid, send, world};
 use common::desk::{Place, member, person, place};
 use common::{Client, app, with_key, with_person};
 use harbor::billing::provider::{About, Outcome};
@@ -205,6 +205,134 @@ async fn a_card_that_was_declined_says_so_at_the_desk(pool: PgPool) {
     w.sound().await;
 }
 
+/// A club that takes account credit, with a towel for 5.00, somebody at the desk, and credit for the payers.
+async fn takes_credit(w: &World, credit: &[i64]) -> (Client, Value, Vec<Uuid>) {
+    let manager = with_person(&w.app, &["desk.use", "access.manage"]).await;
+    let ways = send(&manager, "PUT", "/v1/desk/pay-methods", json!({ "club_id": w.club, "methods": ["credit", "check"] }), None).await;
+    assert_eq!(ways.status, 200, "{}", ways.body);
+    let towel = json!({ "club_id": w.club, "name": "Towel", "barcodes": [], "price_minor": 500, "tax_rate": 0, "counted": false });
+    let towel = asks(&manager, "/v1/stock", towel).await.body["id"].clone();
+    let mut owners = vec![];
+    for (account, amount) in w.accounts.iter().zip(credit) {
+        let path = format!("/v1/billing/accounts/{account}/credit");
+        w.done("POST", &path, json!({ "amount_minor": amount, "reason": "Broken shower" })).await;
+        owners.push(sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(account).fetch_one(&w.pool).await.unwrap());
+    }
+    (with_person(&w.app, &["desk.use"]).await, towel, owners)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn credit_pays_at_the_desk_and_is_never_spent_twice(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let (desk, towel, owners) = takes_credit(&w, &[800, 500]).await;
+    let to_spend = async |n: usize| {
+        let card = desk.get(&format!("/v1/desk/people/{}?club_id={}", owners[n], w.club)).await.body;
+        card["payers"][0]["credit_minor"].as_i64().unwrap()
+    };
+    let credit = |n: usize, amount: i64| json!({ "method": "credit", "amount_minor": amount, "payer_id": owners[n] });
+    let check = |amount: i64| json!({ "method": "check", "amount_minor": amount, "reference": "1042" });
+    let sale = |n: usize, quantity: i64, payments: Value| json!({ "club_id": w.club, "person_id": owners[n], "lines": [{ "item_id": towel, "quantity": quantity, "unit_minor": 500 }], "payments": payments });
+    let sells = async |who: &Client, body: Value| asks(who, "/v1/desk/sales", body).await;
+    assert_eq!(to_spend(0).await, 800);
+    let key = with_key(&w.app, &["desk.use", "billing.write"]).await;
+    assert_eq!(sells(&key, sale(0, 1, json!([credit(0, 500)]))).await.status, 403, "only a person spends somebody's credit");
+    assert_eq!(sells(&desk, sale(0, 1, json!([credit(1, 500)]))).await.status, 422, "somebody who does not pay for them");
+
+    // Two desks at once, and the credit is enough for one.
+    let (a, b) = tokio::join!(sells(&desk, sale(0, 1, json!([credit(0, 500)]))), sells(&desk, sale(0, 1, json!([credit(0, 500)]))));
+    let mut codes = [a.status.as_u16(), b.status.as_u16()];
+    codes.sort_unstable();
+    assert_eq!((codes, w.credit(0).await, to_spend(0).await), ([201, 409], 300, 300), "{} {}", a.body, b.body);
+    let parts = sells(&desk, sale(0, 1, json!([credit(0, 200), credit(0, 300)]))).await;
+    assert_eq!((parts.status.as_u16(), w.credit(0).await), (409, 300), "two parts count together: {}", parts.body);
+
+    // As far as it goes, and the rest another way. It comes back as credit.
+    let sold = sells(&desk, sale(0, 2, json!([credit(0, 300), check(700)]))).await;
+    assert_eq!((sold.status.as_u16(), w.credit(0).await), (201, 0), "{}", sold.body);
+    let returns = format!("/v1/desk/sales/{}/returns", sold.body["id"].as_str().unwrap());
+    let back = |payments: Value| json!({ "reason": "Torn", "lines": [{ "line_id": sold.body["lines"][0]["id"], "quantity": 1, "to_shelf": false }], "payments": payments });
+    assert_eq!(asks(&desk, &returns, back(json!([credit(0, 500)]))).await.status, 403, "more than was paid with it");
+    let first = asks(&desk, &returns, back(json!([credit(0, 300), check(200)]))).await;
+    assert_eq!((first.status.as_u16(), w.credit(0).await), (201, 300), "{}", first.body);
+    let again = asks(&desk, &returns, back(json!([credit(0, 300), check(200)]))).await;
+    assert_eq!((again.status.as_u16(), w.credit(0).await), (403, 300), "the credit went back already: {}", again.body);
+    assert_eq!(asks(&desk, &returns, back(json!([check(500)]))).await.status, 201);
+    assert_eq!(asks(&desk, &returns, back(json!([check(500)]))).await.status, 409);
+
+    // Only what was paid with credit becomes credit, also for somebody who may refund another way.
+    let other = sells(&desk, sale(0, 1, json!([check(500)]))).await;
+    let refunds = with_person(&w.app, &["desk.use", "billing.refund"]).await;
+    let whole =
+        json!({ "reason": "Torn", "lines": [{ "line_id": other.body["lines"][0]["id"], "quantity": 1, "to_shelf": false }], "payments": [credit(0, 500)] });
+    let no = asks(&refunds, &format!("/v1/desk/sales/{}/returns", other.body["id"].as_str().unwrap()), whole).await;
+    assert_eq!((no.status.as_u16(), w.credit(0).await), (422, 300), "{}", no.body);
+
+    let both = sells(&desk, sale(0, 1, json!([credit(0, 300), check(200)]))).await;
+    let returns = format!("/v1/desk/sales/{}/returns", both.body["id"].as_str().unwrap());
+    let back = |payments: Value| json!({ "reason": "Torn", "lines": [{ "line_id": both.body["lines"][0]["id"], "quantity": 1, "to_shelf": false }], "payments": payments });
+    for more in [json!([credit(0, 500)]), json!([credit(0, 300), credit(0, 200)])] {
+        let no = asks(&refunds, &returns, back(more)).await;
+        assert_eq!((no.status.as_u16(), w.credit(0).await), (422, 0), "more than was paid with credit: {}", no.body);
+    }
+    assert_eq!(asks(&refunds, &returns, back(json!([credit(0, 300), check(200)]))).await.status, 201);
+
+    // What they owe meanwhile is paid first by credit that comes back.
+    let sold = sells(&desk, sale(0, 1, json!([credit(0, 300), check(200)]))).await;
+    w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[0], "lines": [{ "description": "Locker", "amount_minor": 1_000 }] })).await;
+    let whole = json!({ "reason": "Torn", "lines": [{ "line_id": sold.body["lines"][0]["id"], "quantity": 1, "to_shelf": false }], "payments": [credit(0, 300), check(200)] });
+    let returned = asks(&desk, &format!("/v1/desk/sales/{}/returns", sold.body["id"].as_str().unwrap()), whole).await;
+    assert_eq!((returned.status.as_u16(), w.credit(0).await, w.owes(0).await), (201, 0, 700), "{}", returned.body);
+    w.sound().await;
+
+    // While another system charges them, their credit is not spent here.
+    sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'payments', 'there')")
+        .bind(w.club)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let no = sells(&desk, sale(1, 1, json!([credit(1, 500)]))).await;
+    assert_eq!((no.status.as_u16(), to_spend(1).await, w.credit(1).await), (409, 0, 500), "{}", no.body);
+}
+
+/// A bill and a sale that both want the same credit. Whoever is first has it, and it is spent once.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_bill_and_the_desk_never_use_the_same_credit(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let (desk, towel, owners) = takes_credit(&w, &[500, 500]).await;
+    let waiting = async |n: i64| {
+        for _ in 0..200 {
+            let waits = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+            if sqlx::query_scalar::<_, i64>(waits).fetch_one(&w.pool).await.unwrap() >= n {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("nobody waited for the payer");
+    };
+    for (n, desk_first) in [(0, true), (1, false)] {
+        let mut held = w.pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(w.accounts[n]).execute(&mut *held).await.unwrap();
+        let sale = async {
+            waiting(i64::from(!desk_first)).await;
+            let pay = json!([{ "method": "credit", "amount_minor": 500, "payer_id": owners[n] }]);
+            let lines = json!([{ "item_id": towel, "quantity": 1, "unit_minor": 500 }]);
+            asks(&desk, "/v1/desk/sales", json!({ "club_id": w.club, "person_id": owners[n], "lines": lines, "payments": pay })).await
+        };
+        let bill = async {
+            waiting(i64::from(desk_first)).await;
+            w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[n], "lines": [{ "description": "Locker", "amount_minor": 500 }] })).await
+        };
+        let go = async {
+            waiting(2).await;
+            held.commit().await.unwrap();
+        };
+        let (sale, _, ()) = tokio::join!(sale, bill, go);
+        let (status, owes) = if desk_first { (201, 500) } else { (409, 0) };
+        assert_eq!((sale.status.as_u16(), w.credit(n).await, w.owes(n).await), (status, 0, owes), "{}", sale.body);
+    }
+    w.sound().await;
+}
+
 /// The keys of a club were changed, so the news that a declined payment was paid arrives where nobody can act on it.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_desk_takes_nothing_for_a_debt_while_news_about_its_payment_waits(pool: PgPool) {
@@ -369,4 +497,49 @@ async fn a_desk_sees_what_sells_most_first_at_its_own_price(pool: PgPool) {
     assert_eq!((&all["plans"][0]["name"], &all["plans"][0]["sold_lately"], &all["plans"][0]["currency"]), (&json!("Family"), &json!(1), &json!("USD")));
     let swim = list("&text=swim%208").await;
     assert_eq!((&swim["total"], &swim["plans"][0]["name"], &swim["plans"][0]["price_minor"]), (&json!(1), &json!("Swim 8"), &Value::Null));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_desk_hears_what_does_not_work(pool: PgPool) {
+    let p = place(pool).await;
+    let now = floor(&p, &p.staff).await;
+    assert_eq!((&now["machines"], &now["not_working"]), (&json!(0), &json!([])));
+
+    let mut keys = vec![];
+    for (club, point, name) in [(p.club, p.desk, "Left"), (p.club, p.desk, "Pool"), (p.club, p.desk, "Tablet"), (p.club, p.desk, "Old")] {
+        let made = p.made("/v1/access/machines", json!({ "point_id": point, "club_id": club, "name": name, "kind": "desk" })).await;
+        if name != "Tablet" {
+            let paired = Client::new(&p.app).with("x-harbor-pair", made["code"].as_str().unwrap()).send("POST", "/v1/machine/pair", None).await;
+            keys.push((made["machine_id"].as_str().unwrap().to_string(), paired.body["key"].as_str().unwrap().to_string()));
+        }
+    }
+    let off = format!("/v1/access/machines/{}/switch-off", keys[2].0);
+    assert!(asks(&p.staff, &off, json!({ "reason": "Lost" })).await.status.is_success());
+    let now = floor(&p, &p.staff).await;
+    assert_eq!((&now["machines"], &now["not_working"]), (&json!(2), &json!([])), "one waits to be paired, and one is switched off");
+
+    let report = async |n: usize, works: bool| {
+        let devices = json!([{ "name": "Turnstile", "kind": "door", "working": works, "detail": null }, { "name": "Scanner", "kind": "scanner", "working": true, "detail": null }]);
+        let said = json!({ "program_version": "0.1.0", "platform": "linux", "devices": devices });
+        assert_eq!(Client::new(&p.app).with("x-harbor-machine", &keys[n].1).send("POST", "/v1/machine/report", Some(said)).await.status, 204);
+    };
+    let wrong = async || {
+        let now = floor(&p, &p.staff).await;
+        now["not_working"].as_array().unwrap().iter().map(|w| format!("{} {}", w["name"].as_str().unwrap(), w["why"].as_str().unwrap())).collect::<Vec<_>>()
+    };
+    report(0, false).await;
+    assert_eq!(wrong().await, ["Turnstile broken"]);
+    let quiet = |minutes: i32| sqlx::query("UPDATE access.machine SET last_seen_at = now() - make_interval(mins => $1) WHERE name = 'Pool'").bind(minutes);
+    quiet(4).execute(&p.app.pool).await.unwrap();
+    assert_eq!(wrong().await, ["Turnstile broken"]);
+    quiet(6).execute(&p.app.pool).await.unwrap();
+    assert_eq!(wrong().await, ["Pool quiet", "Turnstile broken"]);
+    assert!(!floor(&p, &p.staff).await.to_string().contains(&keys[1].1));
+
+    // Another club hears nothing of it, and it is over as soon as they are heard again.
+    let other = p.staff.get(&format!("/v1/desk/floor?club_id={}", p.other_club)).await.body;
+    assert_eq!((&other["machines"], &other["not_working"]), (&json!(0), &json!([])));
+    report(0, true).await;
+    report(1, true).await;
+    assert_eq!(wrong().await, Vec::<String>::new());
 }

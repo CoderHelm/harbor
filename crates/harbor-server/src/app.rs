@@ -33,8 +33,8 @@ use crate::{
 };
 use crate::{
     adults, billing, blocks, change, club_find, club_sets, companies, company_find, content, events, export, family, imports, keys, mapping, memberships,
-    merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, staff, staff_find, updates, watch,
-    web,
+    merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, setup, staff, staff_find, updates,
+    watch, web,
 };
 
 #[derive(Clone)]
@@ -281,7 +281,7 @@ impl App {
         };
         // A server with many teams has no shorter clock for what others are waited for.
         let follow = async { if self.team.is_some() { self.follow().await } else { Ok(()) } };
-        let steps: [Step<'_>; 12] = [
+        let steps: [Step<'_>; 13] = [
             Box::pin(tidy(self)),
             Box::pin(messages::setup::note_address(self)),
             Box::pin(follow),
@@ -300,6 +300,7 @@ impl App {
                 watch::look(self).await;
                 Ok(())
             }),
+            Box::pin(setup::keep(self)),
         ];
         let mut done = Ok(());
         for step in steps {
@@ -462,6 +463,7 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(staff::change_role, staff::remove_role))
         .routes(routes!(staff::role_directory))
         .routes(routes!(keys::list, keys::make))
+        .routes(routes!(keys::permissions))
         .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
         .routes(routes!(reports::list))
@@ -612,6 +614,9 @@ fn export_routes() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .routes(routes!(setup::read))
+        .routes(routes!(setup::ask))
+        .routes(routes!(setup::leave))
 }
 
 fn content_routes() -> OpenApiRouter<App> {
@@ -663,6 +668,9 @@ fn billing_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::runs::read, billing::runs::act))
         .routes(routes!(billing::runs::items))
         .routes(routes!(billing::check::read))
+        .routes(routes!(billing::missed::list))
+        .routes(routes!(billing::missed::bill))
+        .routes(routes!(billing::missed::let_go))
         .routes(routes!(billing::compare::list, billing::compare::create).layer(DefaultBodyLimit::max(billing::compare::MAX_BYTES)))
         .routes(routes!(billing::failures::list))
         .routes(routes!(billing::failures::unplaced))
@@ -678,6 +686,8 @@ fn billing_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::invoices::find, billing::invoices::create))
         .routes(routes!(billing::invoice_find::page))
         .routes(routes!(billing::invoice_find::marks))
+        .routes(routes!(billing::payment_find::page))
+        .routes(routes!(billing::payment_find::marks))
         .routes(routes!(billing::invoices::read))
         .routes(routes!(billing::invoices::credit))
         .routes(routes!(billing::invoices::installments))
@@ -685,6 +695,7 @@ fn billing_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::payments::read))
         .routes(routes!(billing::payments::ask_again))
         .routes(routes!(billing::payments::looked))
+        .routes(routes!(billing::payments::keep_credit))
         .routes(routes!(billing::payments::refund))
 }
 
@@ -813,6 +824,7 @@ fn sale_routes() -> OpenApiRouter<App> {
         .routes(routes!(sales::sell, sales::list))
         .routes(routes!(sale_find::page))
         .routes(routes!(sale_find::marks))
+        .routes(routes!(sales::ended))
         .routes(routes!(sales::take_back))
         .routes(routes!(sales::take_payment))
         .routes(routes!(sales::read))

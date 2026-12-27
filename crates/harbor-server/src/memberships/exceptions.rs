@@ -17,7 +17,7 @@ use crate::app::App;
 use crate::auth::{Caller, overlap};
 use crate::catalog;
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// How far a change goes against the rules.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -219,9 +219,10 @@ pub struct Said {
 /// Say yes or no to an exception that waits. It takes `memberships.except`, a person, and somebody else than who asked. With a yes the change is made as it was asked for, or not at all when it would now go further against the rules.
 #[utoipa::path(post, path = "/v1/membership-exceptions/{id}/answer", operation_id = "answerMembershipException", tag = "Memberships", params(("id" = Uuid, Path)), request_body = Said,
     responses((status = 200, body = Exception), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn answer(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Said>) -> Result<Answer> {
+pub async fn answer(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Said>) -> Result<Answer> {
     caller.need_any(&["memberships.except"])?;
     let by = caller.person()?;
+    let Json(body) = body?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/membership-exceptions/{id}/answer")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
@@ -250,7 +251,7 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     };
     let mut made = None;
     if body.approved {
-        let p = prepare(tx, &caller, membership, &ask).await.map_err(|e| match e {
+        let p = prepare(tx, &caller, ask.change.right(), membership, &ask).await.map_err(|e| match e {
             Error::Told(no) if no.status == 422 => {
                 Error::conflict(format!("It can no longer be done as it was asked for. {} Say no, and have it asked for again.", no.detail))
             }

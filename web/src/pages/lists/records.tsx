@@ -50,7 +50,7 @@ function Records(its: Asks) {
   return <Rows {...its} here={here} />;
 }
 
-function Rows({ page, title, noun, first = "Name", add: button = `New ${noun[0]}`, columns, views = [], usual = () => true, opens, ahead, empty, here }: Asks & { here: Kind[] }) {
+function Rows({ page, title, noun, first = "Name", add: button = `Add a ${noun[0]}`, columns, views = [], usual = () => true, opens, ahead, empty, here }: Asks & { here: Kind[] }) {
   const [params] = useSearchParams(), address = useAddress(), scope = useScope(), writes = useMay("content.write"), currency = useCurrency();
   const [adding, setAdding] = useState<Kind>();
   const several = here.length > 1, seen = params.get("view"), kind = several ? here.find((k) => k.code === seen) ?? here.find((k) => k.code === opens && seen !== "all") : here[0];

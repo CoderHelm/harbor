@@ -49,4 +49,4 @@ export function Segments<V extends string>({ label, value, options, onChange, qu
 }
 
 /** The shape of a form that is on its way, from its own labels. */
-export const FormWait = ({ groups }: { groups: string[][] }) => <div className="form" aria-hidden="true">{groups.map((g, n) => <section key={n} className="group-of">{g.map((l) => <div key={l} className="field"><span className="label">{l}</span><div className="shape"><Bone width="40%" /></div></div>)}</section>)}<footer /></div>;
+export const FormWait = ({ groups, above }: { groups: string[][]; /** The labels stand over the fields. */ above?: boolean }) => <div className={above ? "form above" : "form"} aria-hidden="true">{groups.map((g, n) => <section key={n} className="group-of">{g.map((l) => <div key={l} className="field"><span className="label">{l}</span><div className="shape"><Bone width="40%" /></div></div>)}</section>)}<footer /></div>;

@@ -86,7 +86,7 @@ function Plans() {
         <ul className="lines">
           {plans.data.map((p) => (
             <li key={p.plan_id}>
-              <span><strong>{p.plan}</strong>{p.stretches.length ? p.stretches.map((s, n) => <small key={n}>{s.every_club ? "Every club" : "Home club"}. {stretchWords(s)}</small>) : <small>Home club. Every day</small>}</span>
+              <span><strong>{p.plan}</strong>{p.stretches.length ? p.stretches.map((s, n) => <small key={n}>{s.every_club ? "All clubs" : "Home club"}. {stretchWords(s)}</small>) : <small>Home club. Every day</small>}</span>
               {everywhere && <Button small onClick={() => setOpen(p)}>Change</Button>}
             </li>
           ))}
@@ -112,7 +112,7 @@ function PlanDialog({ plan, onClose }: { plan: Schemas["PlanAccess"]; onClose: (
               <Field label="From" type="time" value={clockOf(s.opens)} onChange={(e) => set(n, { opens: minutesOf(e.target.value) })} />
               <Field label="Until" type="time" hint="Use midnight for the end of the day" value={clockOf(s.closes % 1440)} onChange={(e) => set(n, { closes: minutesOf(e.target.value) || 1440 })} />
             </div>
-            <Tick label="At every club" checked={s.every_club} onChange={(e) => set(n, { every_club: e.target.checked })} />
+            <Tick label="At all clubs" checked={s.every_club} onChange={(e) => set(n, { every_club: e.target.checked })} />
             {all.length > 1 && <TextButton onClick={() => setAll(all.filter((_, i) => i !== n))}>Remove this time</TextButton>}
           </fieldset>
         ))}

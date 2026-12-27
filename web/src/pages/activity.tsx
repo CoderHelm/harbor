@@ -24,9 +24,13 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "import.started": return "Sent files to move in";
     case "import.same_membership": return `Said that memberships ${after.number} and ${after.other} are the same one`;
     case "import.membership_allowed": return after.other ? `Let in membership ${after.number}, a second one beside ${after.other}` : `Let in membership ${after.number}, which Harbor charges for`;
+    case "import.change_allowed": return "Said that Harbor may charge what the files changed";
+    case "import.allowed": return "Looked at files a program sent, and loaded them";
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "export.started": return "Took a copy of everything";
     case "update.asked": return `Asked for the update to ${after.version}`;
+    case "setup.left": return "Left a step of the setup for later";
+    case "setup.taken_up": return "Took up a step of the setup again";
     case "content.started": return "Began a draft of";
     case "content.draft_started": return "Began a change to";
     case "content.draft_changed": return "Went on writing";

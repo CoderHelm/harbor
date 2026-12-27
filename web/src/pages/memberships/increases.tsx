@@ -1,10 +1,11 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { todayAt, useClub, useToday } from "../../club";
 import { count, date, every, many, money } from "../../format";
 import { everywhere, useMay, useSession } from "../../session";
+import { useGoAfter } from "../../kept";
 import { Button, Choose, DateField, Empty, Facts, Failed, Field, Finish, List, Loading, MoneyField, Page, Search, Section, TextButton, Tick } from "../../ui";
 import { addMonths } from "../../ui/dates";
 import { price, seen, usePlans } from "./data";
@@ -20,7 +21,7 @@ function useStanding() {
 }
 
 export function New({ onClose }: { onClose: () => void }) {
-  const go = useNavigate();
+  const go = useGoAfter();
   const { clubs, id } = useClub();
   const plans = usePlans();
   const [planId, setPlan] = useState("");
@@ -41,7 +42,7 @@ export function New({ onClose }: { onClose: () => void }) {
   const save = useSave((key) => ask(api.POST("/v1/price-increases", { headers: key, body: { plan_id: planId, club_id: club || null, effective_on: from!, how: kind, amount: amount!, own_prices: own, reason } })), (made) => go(`/price-increases/${made.id}`));
   const wrong = wrongIn(save);
   return (
-    <Ask title="New price increase" button="See who it is for" ready={planId !== "" && from !== null && amount !== null} save={save} onClose={onClose} fields={["club_id", "plan_id", "amount", "effective_on", "reason"]}>
+    <Ask title="Add a price increase" button="See who it is for" ready={planId !== "" && from !== null && amount !== null} save={save} onClose={onClose} fields={["club_id", "plan_id", "amount", "effective_on", "reason"]}>
       <div className="two">
         <Choose label="Plan" value={planId} onChange={(e) => setPlan(e.target.value)} error={wrong("plan_id")}><option value="">Choose</option>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}{p.usual_minor != null && p.currency ? `, ${price(p.usual_minor, p.currency, p.billing_cadence)}` : ""}</option>)}</Choose>
         {clubs.length > 1 && <Choose label="Club" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}>{all && <option value="">All clubs</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}

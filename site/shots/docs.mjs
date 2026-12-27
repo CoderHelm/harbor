@@ -31,7 +31,7 @@ const single = active.find((p) => p.plan === "One Club" && !p.owes_minor);
 const gone = await (async () => { for (const p of await people("ended")) if (!(await get(`/v1/people/${p.id}/memberships`)).some((m) => ["active", "frozen", "pending"].includes(m.state ?? m.standing))) return p; })();
 /** Somebody whose last payment did not work and is tried again. */
 const today = new Date().toLocaleDateString("en-CA", { timeZone: looks.timezoneId }), debts = (await get("/v1/billing/debts")).debts.filter((d) => d.club_id === club && d.person_id && !d.in_flight);
-const owing = debts.find((d) => d.cause === "no_money" && d.next_on > today) ?? debts.find((d) => d.cause === "expired");
+const owing = debts.find((d) => d.cause === "no_money" && d.next_action === "retry" && d.next_on > today) ?? debts.find((d) => d.cause === "expired");
 if (!family || !single || !gone || !owing) throw new Error("The demo has nobody for one of the pictures.");
 /** A public class in the days ahead with people in it and places left. */
 const open = (await get(`/v1/schedule?club_id=${club}&from=${day(0)}&to=${day(4)}`)).sessions.find((s) => s.state === "published" && s.taken > 3 && s.taken < s.capacity - 2 && s.staff.every((x) => !x.cover_id));
@@ -118,18 +118,18 @@ const SHOTS = {
   freeze: { at: `/members/${single.id}`, go: async (p) => { await button(p, "Freeze").click(); await box(p).getByLabel("Reason").selectOption("Not using it"); await worked(p); }, show: box, tall: 1300 },
   "change-plan": { at: `/members/${single.id}`, go: async (p) => { await button(p, "Change plan").click(); await box(p).getByRole("combobox").first().selectOption({ index: 2 }); await box(p).getByLabel("Reason").fill("Wants to swim at the Lakeside club"); await worked(p); }, show: box, tall: 1000 },
   end: { at: `/members/${single.id}`, go: async (p) => { await button(p, /^End$/).click(); await box(p).getByLabel("Reason").selectOption("Moved away"); await worked(p); }, show: box, tall: 1000 },
-  share: { at: `/billing/share/${membership}`, go: async (p) => { await button(p, "Add a payer").click(); await pick(p, "Person", gone.last_name); await box(p).getByLabel("How much").selectOption({ label: "A percent of the price" }); await box(p).getByLabel("Percent").fill("25"); await box(p).getByText("Together").waitFor(); }, show: box, tall: 1100 },
+  share: { at: `/billing/share/${membership}`, go: async (p) => { await button(p, "Add a payer").click(); await pick(p, "Person", gone.last_name); await box(p).getByLabel("How much").selectOption({ label: "A percent of the price" }); await box(p).getByLabel("Percent").fill("25"); await box(p).getByText("Together", { exact: true }).first().waitFor(); }, show: box, tall: 1100 },
   block: { at: `/members/${single.id}`, go: async (p) => { await more(p, "Block"); await box(p).getByLabel("Reason").fill("Used another member's card"); }, show: box },
   company: { at: `/companies/${firm.id}`, high: 640, phone: 640 },
   coming: { at: "/coming", high: 560, phone: 560 },
-  increase: { at: "/price-increases", go: async (p) => { await button(p, "New price increase").click(); await box(p).getByLabel("Plan").selectOption({ index: 1 }); await box(p).getByLabel("New price").fill("139"); await box(p).getByRole("button", { name: /^Feb|^Mar/ }).first().click(); await box(p).getByLabel("Reason").fill("Yearly change"); }, show: box },
+  increase: { at: "/price-increases", go: async (p) => { await button(p, "Add a price increase").click(); await box(p).getByLabel("Plan").selectOption({ index: 1 }); await box(p).getByLabel("New price").fill("139"); await box(p).getByRole("button", { name: /^Feb|^Mar/ }).first().click(); await box(p).getByLabel("Reason").fill("Yearly change"); }, show: box },
   prices: { at: "/prices", every: true, high: 560, phone: 560 },
   unpaid: { at: "/owed", high: 620, phone: 620 },
   schedule: { at: `/schedule?view=day&day=${day(0)}`, go: evening, high: 700, phone: 760 },
   week: { at: `/schedule?view=week&day=${day(0)}`, wide: 1180, high: 700, phone: 700 },
   class: { at: opened, show: (p) => p.locator(".panel"), small: 860 },
   book: { at: opened, go: async (p) => { await button(p, "Book someone").click(); await pick(p, "Person", free[0]); }, show: box },
-  cover: { at: "/coaches/cover", wide: 1000, high: 420, phone: 480 },
+  cover: { at: "/coaches/cover", go: (p) => p.locator(".row .lead a").first().click(), wide: 1180, high: 620, phone: 640 },
   publish: { at: `/schedule?day=${day(0)}`, go: async (p) => { if (p.viewportSize().width < 800) await button(p, "Filters").click(); await button(p, /^Publish/).click(); }, show: box },
   weekly: { at: "/weekly", high: 560, phone: 600 },
   closures: { at: "/closures", high: 420, phone: 480 },
@@ -139,7 +139,7 @@ const SHOTS = {
   invite: { at: "/settings/staff/invite", every: true, go: async (p) => { await p.getByLabel("Name", { exact: true }).fill("Iris Vale"); await p.getByLabel("Work email").fill("iris.vale@tidewater.example.com"); }, high: 560, phone: 720 },
   role: { at: "/settings/roles", every: true, go: (p) => p.getByRole("link", { name: "Front desk" }).click(), high: 640, phone: 650 },
   "sign-in": { at: "/settings/sign-in", every: true, high: 580, phone: 640 },
-  key: { at: "/settings/keys/new", every: true, go: (p) => p.getByLabel("What it is for").fill("Website"), high: 610, phone: 600 },
+  key: { at: "/settings/keys/new", every: true, go: (p) => p.getByLabel("Name", { exact: true }).fill("Website"), high: 610, phone: 600 },
   activity: { at: "/activity", go: work, high: 560, phone: 560 },
   match: { at: "/move", go: async (p) => { await p.locator("input[type=file]").first().setInputFiles({ name: "members.csv", mimeType: "text/csv", buffer: Buffer.from(EXPORT) }); await p.getByRole("button", { name: "Check every row" }).waitFor({ timeout: 30_000 }); }, high: 820, phone: 740 },
   proof: { at: `/move/${(await loaded()).id}`, high: 760, phone: 760 },
@@ -147,8 +147,8 @@ const SHOTS = {
   "my-day": { at: "/my-day", role: "Coach", menu: true, high: 420, phone: 420 },
 };
 
-/** Where the page itself begins, under the bars that every page has. */
-const below = (p) => p.evaluate(() => Math.round(document.querySelector("main").getBoundingClientRect().top + scrollY));
+/** Where the page itself begins, under the bars that every page has. On a phone the panel of a row is the page. */
+const below = (p) => p.evaluate(() => Math.round(((innerWidth < 821 && document.querySelector(".panel")) || document.querySelector("main")).getBoundingClientRect().top + scrollY));
 
 /** How far a list that scrolls by itself goes into its next row. */
 const half = (p) => p.evaluate(() => {

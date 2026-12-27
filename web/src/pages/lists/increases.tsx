@@ -32,7 +32,7 @@ export function Increases() {
     <>
       <ListPage<Increase>
         list="price-increases" title="Price changes" noun={["price change", "price changes"]} hint="Product, club or reason" sort="-created" first={{ name: "Product", width: 220, sort: "name", cell: (r) => r.plan }} columns={columns} views={views} fields={fields} to={(r) => `/price-increases/${r.id}`}
-        actions={writes && <Button kind="main" onClick={() => setAdding(true)}>New price increase</Button>} empty={{ title: "No price increases yet", children: "A new price for everyone on a plan. You see who it is for before anything changes." }}
+        actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Add a price increase</Button>} empty={{ title: "No price increases yet", children: "A new price for everyone on a plan. You see who it is for before anything changes." }}
       />
       {adding && <New onClose={() => setAdding(false)} />}
     </>
