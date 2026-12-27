@@ -1,8 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { useNavigate } from "react-router";
 import api, { Failure, type Schemas, sure } from "../../api";
-import { useKept } from "../../kept";
+import { useGoAfter, useKept } from "../../kept";
 import { countries, currencies, currencyOf, likelyCountry } from "../../countries";
 import { count } from "../../format";
 import { Button, Choose, type Col, Failed, Field, type FilterField, LinkButton, ListPage, Page, toast, type View } from "../../ui";
@@ -28,7 +27,7 @@ export const Clubs = () => (
 );
 
 export function NewClub() {
-  const go = useNavigate();
+  const go = useGoAfter();
   const client = useQueryClient();
   const [lists] = useState(() => ({ countries: countries(), currencies: currencies(), zones: Intl.supportedValuesOf("timeZone") }));
   const [form, setForm] = useState(() => { const country = likelyCountry(); return { name: "", country, currency: currencyOf(country), time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }; });
