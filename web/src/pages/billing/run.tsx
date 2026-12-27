@@ -119,12 +119,12 @@ function Actions({ run: r, named }: { run: Run; named: string }) {
     <>
       {act.error && !asking && <Wrong error={act.error} />}
       {r.state === "ready" && !(waits && r.by_itself) && <Menu words="More" items={[...(waits || r.cannot_charge ? [] : [{ name: "Bill a few first", do: () => setAsking("few" as const) }]), ...(r.by_itself ? [] : [{ name: "Drop this run", do: () => setAsking("drop" as const) }])]} />}
-      {r.state === "ready" && (waits ? approves && <Button kind="main" busy={act.isPending} onClick={does("approve")}>Approve</Button> : !r.cannot_charge && <Button kind={r.by_itself && !r.stopped ? "plain" : "main"} onClick={() => setAsking("start")}>{r.by_itself ? "Run now" : "Start billing"}</Button>)}
+      {r.state === "ready" && (waits ? approves && <Button kind="main" busy={act.isPending} onClick={does("approve")}>Approve</Button> : !r.cannot_charge && <Button kind={r.by_itself && !r.stopped ? "plain" : "blue"} onClick={() => setAsking("start")}>{r.by_itself ? "Run now" : "Start billing"}</Button>)}
       {r.state === "running" && <Button kind="main" busy={act.isPending} onClick={does("pause")}>Pause</Button>}
-      {r.state === "paused" && <Button kind="main" busy={act.isPending} onClick={r.refused ? () => setAsking("again") : does("resume")}>Go on billing</Button>}
+      {r.state === "paused" && <Button kind="blue" busy={act.isPending} onClick={r.refused ? () => setAsking("again") : does("resume")}>Go on billing</Button>}
       {asking === "again" && <WorksAgain club={r.club_id} onClose={() => setAsking(undefined)} />}
       {asking === "start" && (
-        <Sure title={`Bill ${named}?`} button={`Bill ${money(r.total_minor, r.currency)}`} busy={act.isPending} error={act.error} onYes={() => act.mutate({ action: "start" })} onClose={() => setAsking(undefined)}>
+        <Sure title={`Bill ${named}?`} button={`Bill ${money(r.total_minor, r.currency)}`} blue busy={act.isPending} error={act.error} onYes={() => act.mutate({ action: "start" })} onClose={() => setAsking(undefined)}>
           <p>{many(r.payers, "payer")} will be billed now.</p>
           <Facts rows={r.by_how.map((x) => [how[x.key] ?? x.key, `${money(x.amount_minor, r.currency)} from ${count(x.count)}`])} />
           {r.by_itself && r.odd.filter((x) => ["raised", "large"].includes(x.key)).map((x) => <p key={x.key}><Problem>{odd[x.key]}: {many(x.count, "payer")}, billed as well.</Problem></p>)}
@@ -145,7 +145,7 @@ function Few({ run: r, busy, error, onYes, onClose }: { run: Run; busy: boolean;
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!busy && n > 0) onYes(n); }}>
         <Field label="How many payers" name="first" inputMode="numeric" value={first} onChange={(e) => setFirst(e.target.value.replace(/\D/g, ""))} error={wrong(error, "first") ?? (first && !n ? "At least one." : undefined)} hint={`Of ${count(r.payers)}. Billing then pauses, so you can look at the result.`} />
         <Wrong error={error} fields={["first"]} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={busy}>Bill {n > 0 ? many(n, "payer") : "them"}</Button></footer>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={busy}>Bill {n > 0 ? many(n, "payer") : "them"}</Button></footer>
       </form>
     </Dialog>
   );

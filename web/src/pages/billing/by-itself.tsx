@@ -33,7 +33,7 @@ export function Decide({ plan: p, onClose }: { plan: Plan; onClose: () => void }
         <Field label="Stop when the total is this many percent above last month" name="limit_percent" inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value.replace(/\D/g, "").slice(0, 4))} error={wrong(save.error, "limit_percent")} hint="Then nobody is billed until a person has looked." />
         <p>{on ? fine && what(chosen, at, p.month) : "A person works out each month and starts it."}</p>
         <Wrong error={save.error} fields={["day", "hour", "limit_percent"]} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending}>{on && !p.bills ? "Switch it on" : "Save"}</Button></footer>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind={on && !p.bills ? "blue" : "main"} busy={save.isPending}>{on && !p.bills ? "Switch it on" : "Save"}</Button></footer>
       </form>
     </Dialog>
   );
@@ -90,7 +90,7 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
     const nobody = p.bills === null || p.bills === undefined;
     return (
       <>
-        <Now title={nobody ? "Nobody has decided whether Harbor bills this club by itself" : "Harbor does not bill this club by itself"} action={mayDecide(can) && <Button kind={nobody ? "main" : "plain"} onClick={() => setAsking(true)}>Switch it on</Button>}>
+        <Now title={nobody ? "Nobody has decided whether Harbor bills this club by itself" : "Harbor does not bill this club by itself"} action={mayDecide(can) && <Button kind={nobody ? "blue" : "plain"} onClick={() => setAsking(true)}>Switch it on</Button>}>
           <p>{nobody ? what(p.day, p.hour, p.month) : "A person works out each month and starts it."}</p>
           {!mayDecide(can) && can("billing.read") && <p className="quiet">To switch it on, ask somebody whose role has {rightsOf(needs.filter((n) => !can(n)))}.</p>}
         </Now>
@@ -99,7 +99,7 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
     );
   }
   if (p.paused_at) return (
-    <Now problem title="Nothing is billed by itself" action={can("billing.write") && <Button kind="main" busy={act.isPending} onClick={() => { if (!act.isPending) act.mutate("go_on"); }}>Go on</Button>}>
+    <Now problem title="Nothing is billed by itself" action={can("billing.write") && <Button kind="blue" busy={act.isPending} onClick={() => { if (!act.isPending) act.mutate("go_on"); }}>Go on</Button>}>
       <p>{p.paused_why ?? `${p.paused_by ?? "Somebody"} paused it on ${momentIn(p.paused_at, club.time_zone)}.`}</p>
       <Wrong error={act.error} />
       <WhoCan to="let it go on" needs={["billing.write"]} club={club.id} />
