@@ -365,7 +365,7 @@ test("the next month is billed by itself, and nobody has to press anything", asy
   for (const says of ["Payers", "Total", "Difference to last month", "Needs attention"]) await expect(next.getByText(says, { exact: true })).toBeVisible();
   await expect(next.getByText("Not yet known")).toHaveCount(0);
   const table = page.getByRole("table", { name: "Runs" });
-  await expect(table.getByText(/^Starts [A-Z][a-z]+ \d+, 6:00.AM$/)).toBeVisible();
+  await expect(table.getByRole("cell", { name: /^Starts [A-Z][a-z]+ \d+, 6:00.AM ?Automatic$/ })).toBeVisible();
   await expect(table.getByText("Ready to look at")).toHaveCount(0);
   await sound(page, "billing by itself");
   await page.setViewportSize({ width: 1440, height: 900 });

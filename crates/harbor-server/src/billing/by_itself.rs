@@ -641,7 +641,7 @@ async fn in_the_way(tx: &mut PgConnection, club: &Club, plan: &Kept, month: Naiv
 /// Works a month out anew.
 async fn afresh(tx: &mut PgConnection, club: &Club, month: NaiveDate, due: DateTime<Utc>) -> Result<Does> {
     let failed: Option<(Uuid, DateTime<Utc>, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT id, updated_at, told_at FROM (SELECT * FROM billing.run WHERE club_id = $1 AND by_itself AND rest_of IS NULL AND period_start = $2 ORDER BY created_at DESC, id DESC LIMIT 1) r WHERE state = 'failed'",
+        "SELECT id, updated_at, told_at FROM (SELECT id, updated_at, told_at, state FROM billing.run WHERE club_id = $1 AND by_itself AND rest_of IS NULL AND period_start = $2 ORDER BY created_at DESC, id DESC LIMIT 1) r WHERE state = 'failed'",
     )
     .bind(club.id)
     .bind(month)
@@ -963,7 +963,7 @@ async fn sums(db: &mut PgConnection, club: &Club, run: Uuid, approved: bool) -> 
     let sql = format!(
         "SELECT count(*) FILTER (WHERE i.total_minor > 0 AND i.mine), count(*) FILTER (WHERE i.previous_minor + r.why <> n.lines),
            coalesce(sum(i.previous_minor) FILTER (WHERE i.mine), 0)::bigint, count(*) FILTER (WHERE i.previous_minor > 0 AND i.mine)
-         FROM (SELECT *, {mine} AS mine FROM billing.run_item WHERE run_id = $1) i
+         FROM (SELECT total_minor, previous_minor, changes, lines, {mine} AS mine FROM billing.run_item WHERE run_id = $1) i
          CROSS JOIN LATERAL (SELECT coalesce(sum((x ->> 'amount_minor')::bigint), 0) AS why FROM jsonb_array_elements(i.changes) x) r
          CROSS JOIN LATERAL (SELECT coalesce(sum((l ->> 'amount_minor')::bigint) FILTER (WHERE NOT coalesce((l ->> 'to_credit')::boolean, false)), 0) AS lines FROM jsonb_array_elements(i.lines) l) n"
     );

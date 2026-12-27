@@ -107,7 +107,7 @@ pub(super) async fn no_way(app: &App, db: &mut PgConnection, run: Uuid) -> Resul
     .fetch_all(db)
     .await?;
     if ways.iter().any(|(_, refused)| *refused) {
-        return Ok(Some(REFUSED.into()));
+        return certain(db, run, REFUSED.into()).await.map(Some);
     }
     let why = |provider: &Option<String>| match provider {
         Some(provider) => super::provider::refused(app, provider).map(Into::into),
@@ -115,7 +115,22 @@ pub(super) async fn no_way(app: &App, db: &mut PgConnection, run: Uuid) -> Resul
     };
     // While one of them works, the others are listed when the run ends.
     let all: Option<Vec<String>> = ways.iter().map(|(provider, _)| why(provider)).collect();
-    Ok(all.and_then(|all| all.into_iter().next()))
+    match all.and_then(|all| all.into_iter().next()) {
+        Some(why) => certain(db, run, why).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Says that nobody was charged only where no payment of the run was taken or can still turn out to be.
+async fn certain(db: &mut PgConnection, run: Uuid, why: String) -> Result<String> {
+    let Some(short) = why.strip_suffix(" Nobody was charged.") else { return Ok(why) };
+    let nobody: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE i.run_id = $1 AND p.state NOT IN ('declined', 'missed'))",
+    )
+    .bind(run)
+    .fetch_one(db)
+    .await?;
+    Ok(if nobody { why } else { short.to_owned() })
 }
 
 /// A person says that the provider accepts the club again. It counts for every account with the same key at the clubs where they

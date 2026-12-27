@@ -1627,8 +1627,6 @@ pub async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingRu
     let mut take = || next.next().unwrap_or_default();
     let refused = sqlx::query_scalar("SELECT refused AND state = 'paused' FROM billing.run WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
     let cannot_charge = if row.kind == "bill" && ["ready", "paused"].contains(&row.state.as_str()) { refusals::no_way(app, &mut *db, id).await? } else { None };
-    // Some may have been charged before it paused.
-    let cannot_charge = cannot_charge.map(|why| if row.state == "paused" { why.trim_end_matches(" Nobody was charged.").to_owned() } else { why });
     Ok(BillingRun {
         row,
         net_minor,
