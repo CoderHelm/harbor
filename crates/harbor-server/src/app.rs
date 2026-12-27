@@ -684,6 +684,7 @@ fn billing_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::payments::read))
         .routes(routes!(billing::payments::ask_again))
         .routes(routes!(billing::payments::looked))
+        .routes(routes!(billing::payments::keep_credit))
         .routes(routes!(billing::payments::refund))
 }
 

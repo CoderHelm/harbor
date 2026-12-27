@@ -358,6 +358,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "askAboutPayment",
             "refundPayment",
             "markPaymentLookedAt",
+            "keepPaymentAsCredit",
             "billBookingFee",
             "takeOnOldPayment",
             "sayWhatOldPaymentWasFor",

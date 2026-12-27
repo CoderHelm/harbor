@@ -194,7 +194,8 @@ impl Billed<'_> {
                 .bind(started)
                 .execute(&app.pool)
                 .await?;
-            return runs::bill(app, run, None).await;
+            runs::bill(app, run, None).await?;
+            return Ok(());
         }
         sqlx::query(fixed(format!(
             "UPDATE billing.run_item SET first = true WHERE id IN (SELECT i.id FROM billing.run_item i JOIN billing.account a ON a.id = i.account_id

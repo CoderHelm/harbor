@@ -102,6 +102,7 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
         ("/v1/invoices/{}/installments", json!({ "parts": [] }), s(invoice)),
         ("/v1/payments/{}/ask", nothing(), s(payment.0)),
         ("/v1/payments/{}/looked", nothing(), s(payment.0)),
+        ("/v1/payments/{}/keep-credit", why(), s(payment.0)),
         ("/v1/payments/{}/refunds", why(), s(payment.0)),
         ("/v1/bookings/{}/bill-fee", json!({ "not_charged_elsewhere": true }), s(booking)),
         ("/v1/bookings/{}/waive-fee", why(), s(booking)),
