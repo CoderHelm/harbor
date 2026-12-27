@@ -810,7 +810,7 @@ pub async fn give_back(tx: &mut PgConnection, club: &Club, payer: &Payer, lines:
 pub struct InvoiceFind {
     pub club_id: Option<Uuid>,
     pub account_id: Option<Uuid>,
-    /// `open`, `overdue`, `paid` or `credit_notes`.
+    /// `open`, `overdue`, `paid`, `written_off` or `credit_notes`.
     pub state: Option<String>,
     /// A number or part of a payer's name.
     pub search: Option<String>,
@@ -833,8 +833,11 @@ pub struct InvoiceRow {
     pub total_minor: i64,
     /// What is still to be paid.
     pub open_minor: i64,
+    /// What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it.
+    pub paid_minor: i64,
     pub currency: String,
-    /// `paid`, `open`, `overdue`, `credited` or `credit_note`.
+    /// `paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay
+    /// on it and at least a part of it was written off.
     pub state: String,
 }
 
@@ -855,8 +858,9 @@ pub struct Sum {
 
 const ROWS: &str = "
   SELECT i.id, i.kind, i.prefix || lpad(i.number::text, 5, '0') AS number, i.number AS raw, i.club_id, c.name AS club, i.account_id, a.person_id, i.bill_to ->> 'name' AS payer,
-    i.issued_on, i.due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, i.currency::text AS currency,
-    CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited' WHEN s.open_minor = 0 THEN 'paid'
+    i.issued_on, i.due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, coalesce(s.settled_minor - i.written_off_minor, 0) AS paid_minor, i.currency::text AS currency,
+    CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited'
+      WHEN s.open_minor = 0 AND i.written_off_minor > 0 THEN 'written_off' WHEN s.open_minor = 0 THEN 'paid'
       WHEN billing.late(i.id, platform.local(now(), c.zone_moments, c.zone_offsets)::date) > 0 THEN 'overdue' ELSE 'open' END AS state
   FROM billing.invoice i JOIN platform.club c ON c.id = i.club_id JOIN billing.account a ON a.id = i.account_id LEFT JOIN billing.invoice_standing s ON s.id = i.id
   WHERE ($1::uuid[] IS NULL OR i.club_id = ANY($1)) AND ($2::uuid IS NULL OR i.club_id = $2) AND ($3::uuid IS NULL OR i.account_id = $3)";
@@ -874,7 +878,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Invoic
         None | Some("") => None,
         Some("credit_notes") => Some(vec!["credit_note"]),
         Some("open") => Some(vec!["open", "overdue"]),
-        Some(s @ ("overdue" | "paid")) => Some(vec![s]),
+        Some(s @ ("overdue" | "paid" | "written_off")) => Some(vec![s]),
         Some(_) => return Err(Error::invalid("state", "That is not something invoices can be filtered by.")),
     };
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));

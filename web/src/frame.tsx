@@ -88,7 +88,7 @@ export function Frame({ session, above, alone, children }: { session: Session; a
   );
 }
 
-const item = (p: Place, here?: Place) => <li key={p.to}><Link to={p.to} aria-current={p === here ? "page" : undefined}>{p.name}</Link></li>;
+const item = (p: Place, here?: Place) => <li key={p.to}><Link to={p.to} aria-current={p === here ? "page" : here?.under === p.to ? "true" : undefined}>{p.name}</Link></li>;
 
 /** The areas with the pages of the open one. When there are few, all of them stand open. */
 function AreaMenu({ areas, here, folded }: { areas: Area[]; here?: Place; folded: boolean }) {
