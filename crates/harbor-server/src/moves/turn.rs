@@ -18,6 +18,7 @@ use super::handback::{self, Scope, Snapshot};
 use super::{MoveRow, again, alone, balances, changing_hands, choose, classes, csv_file, hold, joins, no_load, noted, one, payers, shares, steps};
 use crate::app::{App, Job};
 use crate::auth::Caller;
+use crate::billing::by_itself::{self, DecideByItself};
 use crate::billing::{debts, invoices, payments, settings};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::not_long;
@@ -756,6 +757,10 @@ pub async fn payers(State(app): State<App>, caller: Caller, Path((id, at)): Path
 pub struct AllOff {
     /// How many payers are on the list you worked through. Harbor refuses when its list has another number.
     pub payers: i64,
+    /// Whether Harbor bills the club by itself from its second run on. The first one is started by a person. Left out, nothing is
+    /// decided. It counts when the whole club moved, and takes `settings.manage`.
+    #[serde(default)]
+    pub bills_by_itself: Option<bool>,
 }
 
 fn as_listed(listed: usize, said: i64) -> Result<()> {
@@ -819,6 +824,9 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
     }
     caller.proved_person()?;
     let Json(body) = body?;
+    if body.bills_by_itself.is_some() {
+        caller.need("settings.manage")?;
+    }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/confirm"));
     let tx = &mut change.tx;
     not_long(tx).await?;
@@ -862,6 +870,10 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
                 .await?;
         } else {
             sqlx::query("UPDATE platform.person_here SET charge_from = now() WHERE turn_id = $1 AND ended_at IS NULL").bind(at).execute(&mut **tx).await?;
+        }
+        if let Some(bills) = body.bills_by_itself.filter(|_| now.what == "club") {
+            let choice = DecideByItself { bills: Some(bills), day: None, hour: None, limit_percent: None };
+            by_itself::decide(tx, about.club()?, &choice, &caller.actor()).await?;
         }
         noted(
             tx,

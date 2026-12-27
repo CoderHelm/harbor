@@ -6,6 +6,7 @@ import { useClub } from "../../club";
 import { ago, count, date, local, many, moment, money } from "../../format";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
+import { useCan } from "../billing/shared";
 import { WhoPays } from "./apart";
 import { failure, match, type Move, other, type Turn, underWay, useDo } from "./use";
 import { StillToSettle, UnderWay } from "./under-way";
@@ -124,6 +125,8 @@ function Begin({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const [asking, setAsking] = useState(false);
   const [day, setDay] = useState<string | null>(null);
   const [time, setTime] = useState("");
+  const [itself, setItself] = useState(true);
+  const club = useCan(null)("settings.manage") && t.what === "club";
   const begin = useDo((body: Schemas["Confirm"], key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/confirm", { params, headers: key, body })), () => setAsking(false));
   if (!t.off_at) return null;
   const last = apart.data?.compared_with, unsaid = last && !last.time_known;
@@ -131,7 +134,7 @@ function Begin({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!payers.data || (unsaid && (!day || !time))) return;
-    begin.mutate({ payers: payers.data.length, made_at: unsaid ? new Date(`${day}T${time}`).toISOString() : null });
+    begin.mutate({ payers: payers.data.length, made_at: unsaid ? new Date(`${day}T${time}`).toISOString() : null, bills_by_itself: club ? itself : null });
   };
   return (
     <Section title="Final comparison before charging">
@@ -149,6 +152,7 @@ function Begin({ move: m, turn: t }: { move: Move; turn: Turn }) {
         <Dialog title="Start charging in Harbor" onClose={() => setAsking(false)}>
           <form onSubmit={submit}>
             <Effect><p>Harbor may charge these {many(payers.data.length, "payer")} from now on. Everything on this page has to be settled first.</p></Effect>
+            {club && <><Tick label="Harbor bills this club by itself after the first run" checked={itself} onChange={(e) => setItself(e.target.checked)} /><p className="quiet">{itself ? "A person starts the first run with a small group. After it, Harbor bills on the 1st at 6:00 AM and charges what is stored. You can change the day under Billing setup." : "A person works out each month and starts it."}</p></>}
             {unsaid && (
               <>
                 <p>The files of {last.name} do not say when they were made. They came on {moment(last.taken_at)}.</p>

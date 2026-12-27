@@ -210,7 +210,11 @@ async fn stopped(boss: &Client, id: &str, turn: &Value, payers: i64) {
 
 /// Says that all are off there, as if the last complete export was made after that, and lets Harbor charge them.
 async fn let_charge(boss: &Client, path: &str, payers: i64) -> common::Reply {
-    let off = boss.send("POST", &format!("{path}/off"), Some(json!({ "payers": payers }))).await;
+    let_charge_with(boss, path, json!({ "payers": payers })).await
+}
+
+async fn let_charge_with(boss: &Client, path: &str, body: Value) -> common::Reply {
+    let off = boss.send("POST", &format!("{path}/off"), Some(json!({ "payers": body["payers"] }))).await;
     assert_eq!(off.status, 200, "{}", off.body);
     sqlx::query("UPDATE platform.import_batch SET taken_at = clock_timestamp(), created_at = clock_timestamp() WHERE state = 'done' AND whole")
         .execute(&boss.app.pool)
@@ -220,11 +224,11 @@ async fn let_charge(boss: &Client, path: &str, payers: i64) -> common::Reply {
     let club = boss.get(&format!("/v1/moves/{id}")).await.body["club_id"].as_str().unwrap().to_string();
     let open = boss.get(&format!("/v1/clubs/{club}/moving/open?turn={turn}")).await.body;
     if open.as_array().unwrap().iter().any(|o| o["accepted_by"].is_null()) {
-        let early = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": payers }))).await;
+        let early = boss.send("POST", &format!("{path}/confirm"), Some(body.clone())).await;
         assert_eq!(early.status, 409, "their ways to pay are not proved: {}", early.body);
         accept(boss, id, turn).await;
     }
-    boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": payers }))).await
+    boss.send("POST", &format!("{path}/confirm"), Some(body)).await
 }
 
 /// What the database says to a bill for a month, or to a charge of a stored card.
@@ -5623,6 +5627,162 @@ async fn files_before_the_confirmation(pool: PgPool, by: By, whole_club: bool) {
     let taken: Vec<i64> = sqlx::query_scalar("SELECT taken_minor FROM billing.payment WHERE state = 'paid'").fetch_all(&pool).await.unwrap();
     assert_eq!(taken, [8_000, 8_000]);
     left_alone(&pool, runs).await;
+}
+
+/// Harbor bills this club by itself, as one that was here before may have been, and the hour of this month has come.
+async fn due_by_itself(pool: &PgPool, club: Uuid, month: chrono::NaiveDate) {
+    sqlx::query(
+        "INSERT INTO billing.by_itself (club_id, bills, decided_by, month, once_at) VALUES ($1, true, $2, $3, now() - interval '1 minute')
+         ON CONFLICT (club_id) DO UPDATE SET month = excluded.month, once_at = excluded.once_at",
+    )
+    .bind(club)
+    .bind(actor())
+    .bind(month)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// The regular work with every run it begins, until nothing is left to do.
+async fn regular_work(app: &App, club: Uuid) {
+    let work = crate::common::program(app).await;
+    for _ in 0..12 {
+        harbor::billing::by_itself::look(&work).await.unwrap();
+        let sql = "SELECT id, state FROM billing.run WHERE club_id = $1 AND state IN ('previewing', 'running')";
+        let open: Vec<(Uuid, String)> = sqlx::query_as(sql).bind(club).fetch_all(&app.pool).await.unwrap();
+        if open.is_empty() {
+            return;
+        }
+        for (id, state) in open {
+            work.run(if state == "running" { Job::Bill(id) } else { Job::Preview(id) }, None).await.unwrap();
+        }
+    }
+    panic!("the regular work never came to an end");
+}
+
+/// Every run Harbor began by itself: its state, whether it ever started, and why not.
+async fn by_themselves(pool: &PgPool) -> Vec<(String, bool, Option<String>)> {
+    sqlx::query_as("SELECT state, started_at IS NOT NULL, stopped FROM billing.run WHERE by_itself ORDER BY created_at, id").fetch_all(pool).await.unwrap()
+}
+
+async fn taken(pool: &PgPool) -> Vec<i64> {
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.payment WHERE state <> 'paid'").fetch_one(pool).await.unwrap(), 0);
+    sqlx::query_scalar("SELECT taken_minor FROM billing.payment ORDER BY created_at, id").fetch_all(pool).await.unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_run_that_begins_by_itself_charges_nobody_before_somebody_lets_harbor_charge_and_nobody_after_going_back(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &export("fay", month(0), "80.00")).await;
+    let (n, m4) = (id(&pool, "clubs", "N").await, id(&pool, "memberships", "m4").await);
+    let on = json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } });
+    assert_eq!(boss.send("POST", &format!("/v1/clubs/{n}/billing"), Some(on)).await.status, 200);
+    let itself = format!("/v1/clubs/{n}/billing/by-itself");
+    let not_yet = async || boss.get(&itself).await.body["not_yet"].clone();
+    let nothing = async || {
+        assert_eq!((bills(&pool).await.len(), taken(&pool).await.len()), (0, 0));
+        assert!(by_themselves(&pool).await.iter().all(|r| !r.1), "none has started");
+    };
+
+    // The other system runs the club, and goes on charging in a rehearsal.
+    due_by_itself(&pool, n, month(0)).await;
+    regular_work(&app, n).await;
+    assert_eq!((by_themselves(&pool).await, not_yet().await), (vec![], json!("other_system")));
+    let rehearsed = turn(&app, &boss, &north, json!({ "what": "club", "rehearsal": true })).await;
+    assert_eq!(rehearsed["state"], "switched");
+    regular_work(&app, n).await;
+    assert_eq!((by_themselves(&pool).await, not_yet().await), (vec![], json!("other_system")));
+    assert_eq!(boss.get("/v1/billing/nobody-charges").await.body.as_array().unwrap().iter().filter(|c| c["club_id"] == json!(n)).count(), 0);
+    back(&app, &boss, &north, &rehearsed).await;
+
+    // Switched, there and back and there again, while nobody lets Harbor charge.
+    let ours = json!({ "memberships": [m4], "through": null, "reason": "Report 12 does not have it" });
+    let mut path = String::new();
+    for round in 0..2 {
+        load(&app, &export("fay", month(0), "80.00")).await;
+        pass(&boss, &north).await;
+        let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
+        assert_eq!(switched["state"], "switched", "{switched}");
+        path = format!("/v1/moves/{north}/turns/{}", switched["id"].as_str().unwrap());
+        assert_eq!(boss.send("PUT", &format!("{path}/unbilled"), Some(ours.clone())).await.status, 200);
+        for _ in 0..2 {
+            regular_work(&app, n).await;
+        }
+        let runs = by_themselves(&pool).await;
+        let last = runs.last().unwrap();
+        assert!(last.0 == "ready" && last.2.as_deref().unwrap().contains("Nobody has confirmed"), "{runs:?}");
+        nothing().await;
+        if round == 0 {
+            back(&app, &boss, &north, &switched).await;
+            regular_work(&app, n).await;
+            assert_eq!((by_themselves(&pool).await.len(), not_yet().await), (runs.len(), json!("other_system")));
+            nothing().await;
+        }
+    }
+
+    // Whoever lets Harbor charge also says whether it bills by itself from then on.
+    sqlx::query("DELETE FROM billing.by_itself").execute(&pool).await.unwrap();
+    let yes = let_charge_with(&boss, &path, json!({ "payers": 2, "bills_by_itself": true })).await;
+    assert_eq!(yes.status, 200, "{}", yes.body);
+    let about = boss.get(&itself).await.body;
+    assert!(about["bills"] == true && about["decided_by"].is_string() && about["not_yet"] == "first_run", "{about}");
+
+    // The first run is a person's: somebody else approves it, and it begins with a small group.
+    due_by_itself(&pool, n, month(0)).await;
+    for _ in 0..2 {
+        regular_work(&app, n).await;
+    }
+    nothing().await;
+    assert!(by_themselves(&pool).await.iter().all(|r| r.0 == "dropped"), "{:?}", by_themselves(&pool).await);
+    let made = boss.send("POST", "/v1/billing/runs", Some(json!({ "club_id": n, "month": month(0) }))).await;
+    assert_eq!(made.status, 202, "{}", made.body);
+    let run = format!("/v1/billing/runs/{}", made.body["id"].as_str().unwrap());
+    harbor::billing::runs::preview(&crate::common::program(&app).await, made.body["id"].as_str().unwrap().parse().unwrap()).await.unwrap();
+    let ask = async |by: &Client, body: Value| {
+        let version = boss.get(&run).await.body["version"].to_string();
+        Client { app: app.clone(), headers: by.headers.clone() }
+            .with("if-match", &format!("\"{version}\""))
+            .send("POST", &run, Some(body))
+            .await
+            .status
+            .as_u16()
+    };
+    let other = someone(&app, ALL).await;
+    assert_eq!(ask(&boss, json!({ "action": "start", "first": 1 })).await, 409, "somebody else has to approve it");
+    assert_eq!(ask(&other, json!({ "action": "approve" })).await, 200);
+    assert_eq!(ask(&boss, json!({ "action": "start" })).await, 422, "a small group first");
+    regular_work(&app, n).await;
+    nothing().await;
+    assert_eq!(ask(&boss, json!({ "action": "start", "first": 1 })).await, 200);
+    regular_work(&app, n).await;
+    if boss.get(&run).await.body["state"] == "paused" {
+        assert_eq!(ask(&boss, json!({ "action": "resume" })).await, 200);
+        regular_work(&app, n).await;
+    }
+    let once = ("Fay".to_string(), "invoice".to_string(), 8_000, 0);
+    assert_eq!((bills(&pool).await, taken(&pool).await, not_yet().await), (vec![once.clone()], vec![8_000], Value::Null));
+
+    // The next month begins by itself, once.
+    due_by_itself(&pool, n, month(1)).await;
+    for _ in 0..2 {
+        regular_work(&app, n).await;
+    }
+    assert_eq!((bills(&pool).await, taken(&pool).await), (vec![once.clone(), once], vec![8_000, 8_000]));
+    let runs = by_themselves(&pool).await;
+    assert_eq!(runs.last().unwrap(), &("done".to_string(), true, None));
+
+    // The club goes back, and the decision that Harbor bills by itself stands. The other system charges now.
+    let turns = boss.get(&format!("/v1/moves/{north}")).await.body["turns"].clone();
+    let last = turns.as_array().unwrap().iter().find(|t| path.ends_with(t["id"].as_str().unwrap())).unwrap();
+    assert_eq!(back(&app, &boss, &north, last).await["state"], "back");
+    due_by_itself(&pool, n, month(2)).await;
+    for _ in 0..2 {
+        regular_work(&app, n).await;
+    }
+    assert_eq!((by_themselves(&pool).await, not_yet().await), (runs, json!("other_system")));
+    assert_eq!(taken(&pool).await, [8_000, 8_000]);
 }
 
 macro_rules! before_the_confirmation { ($($name:ident $by:expr, $whole_club:expr;)*) => { $(

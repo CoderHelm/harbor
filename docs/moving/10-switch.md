@@ -30,7 +30,7 @@ Harbor charges nobody until your current system has stopped and one more export 
 2. In your current system, stop the billing of each. Take out planned runs, retries and payment links too. Do not end their memberships there, because Harbor would read that as the end of the membership.
 3. Press **Confirm billing has stopped**, then **I have checked, they are off**.
 4. Make one more complete export **after that**, and send it. It has whatever changed there until the end: a price, a freeze, somebody who left.
-5. Settle what the page still lists, then press **Start charging in Harbor**. If your files do not say when they were made, Harbor asks you for the day and the time.
+5. Settle what the page still lists, then press **Start charging in Harbor**. If your files do not say when they were made, Harbor asks you for the day and the time. Here you also choose whether Harbor bills the club by itself after the first run.
 
 ![The payers to take off the old billing, and what each of them pays for](../images/move-off-light.webp)
 

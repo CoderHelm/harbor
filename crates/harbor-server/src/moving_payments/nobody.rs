@@ -91,7 +91,7 @@ pub async fn found(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<Vec<
            JOIN memberships.prices_on(ARRAY[c.id], NULL) l ON l.membership_id = m.id
            WHERE m.club_id = c.id AND m.state IN ('active', 'frozen') AND p.billing_cadence <> 'once' AND l.currency = c.currency AND l.amount_minor > 0 AND NOT platform.may_charge(c.id, a.person_id)) n
          WHERE r.area = 'payments' AND c.state <> 'closed' AND n.memberships > 0 AND ($1::uuid[] IS NULL OR c.id = ANY($1))
-           AND ((r.runner = 'here' AND r.charge_from IS NULL)
+           AND ((r.runner = 'here' AND r.charge_from IS NULL AND platform.billed_by_harbor(c.id, NULL))
              OR (r.runner = 'there' AND NOT EXISTS (SELECT 1 FROM platform.move v WHERE v.club_id = c.id AND v.state IN ('preparing', 'switched'))))
          ORDER BY c.name, c.id",
     )

@@ -2,6 +2,7 @@
  * What a stack of Harbor asks of the roles it is deployed with. The tests hold infra/lib/deploys.mjs against
  * this list, and a deploy from GitHub holds the roles that are in AWS against it before it changes anything.
  */
+import { partOf } from "../../installer/lib/commands.mjs";
 import { may } from "./may.mjs";
 import { where } from "./where.mjs";
 
@@ -97,9 +98,8 @@ export async function mayDeploy(io, { role, boundary, template, host, zone, ther
     throw e;
   });
   const name = `harbor-${stage}`, wanted = JSON.parse(template);
-  const things = there ? (await io.aws(["cloudformation", "describe-stack-resources", "--stack-name", name], { region })).StackResources : [];
   const stack = {
-    name, account, host, boundary, gateway: things.find((x) => x.LogicalResourceId === "Gateway")?.PhysicalResourceId ?? "new",
+    name, account, host, boundary, gateway: (there && (await partOf(io, name, "Gateway", region))?.PhysicalResourceId) ?? "new",
     zone: zone || there?.Parameters.find((p) => p.ParameterKey === "HostedZone")?.ParameterValue,
     // Its name is made up by RDS and only the limit has it. That the function may read one at all is what can be seen here.
     secret: parts.Statement.filter((s) => s.Effect === "Allow" && list(s.Action).includes("secretsmanager:GetSecretValue")).flatMap((s) => list(s.Resource))[0] ?? "none",

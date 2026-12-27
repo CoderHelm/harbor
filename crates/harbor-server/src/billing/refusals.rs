@@ -17,6 +17,7 @@ use uuid::Uuid;
 use super::harbor;
 use super::invoices::{Sum, hold};
 use super::payments::same_place;
+use super::runs;
 use super::settings::{self, BillingSettings, ProviderAccount};
 use crate::app::{App, Job};
 use crate::auth::{Caller, overlap};
@@ -104,10 +105,10 @@ pub(super) async fn no_way(app: &App, db: &mut PgConnection, run: Uuid) -> Resul
          WHERE i.run_id = $1 AND i.how IN ('card', 'bank') AND i.total_minor > 0 AND i.state IN ('new', 'invoiced')",
     )
     .bind(run)
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
     if ways.iter().any(|(_, refused)| *refused) {
-        return Ok(Some(REFUSED.into()));
+        return certain(db, run, REFUSED.into()).await.map(Some);
     }
     let why = |provider: &Option<String>| match provider {
         Some(provider) => super::provider::refused(app, provider).map(Into::into),
@@ -115,7 +116,22 @@ pub(super) async fn no_way(app: &App, db: &mut PgConnection, run: Uuid) -> Resul
     };
     // While one of them works, the others are listed when the run ends.
     let all: Option<Vec<String>> = ways.iter().map(|(provider, _)| why(provider)).collect();
-    Ok(all.and_then(|all| all.into_iter().next()))
+    match all.and_then(|all| all.into_iter().next()) {
+        Some(why) => certain(db, run, why).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Says that nobody was charged only where no payment of the run was taken or can still turn out to be.
+async fn certain(db: &mut PgConnection, run: Uuid, why: String) -> Result<String> {
+    let Some(short) = why.strip_suffix(" Nobody was charged.") else { return Ok(why) };
+    let nobody: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE i.run_id = $1 AND p.state NOT IN ('declined', 'missed'))",
+    )
+    .bind(run)
+    .fetch_one(db)
+    .await?;
+    Ok(if nobody { why } else { short.to_owned() })
 }
 
 /// A person says that the provider accepts the club again. It counts for every account with the same key at the clubs where they
@@ -332,13 +348,13 @@ pub async fn works_again(State(app): State<App>, caller: Caller, Path(id): Path<
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/billing/works-again"));
     let tx = &mut change.tx;
     // Runs before refusals, as whoever lets a single run go on takes them.
-    let held: Vec<(Uuid, i32, Uuid)> =
-        sqlx::query_as("SELECT id, version, club_id FROM billing.run WHERE id = ANY ($1) ORDER BY id FOR UPDATE").bind(&body.runs).fetch_all(&mut **tx).await?;
+    let held: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("SELECT id, club_id FROM billing.run WHERE id = ANY ($1) ORDER BY id FOR UPDATE").bind(&body.runs).fetch_all(&mut **tx).await?;
     let waiting: BTreeSet<Uuid> = paused(tx, &caller, id).await?.runs.into_iter().map(|r| r.run_id).collect();
     if body.runs.iter().any(|run| !waiting.contains(run)) {
         return Err(Error::conflict("One of these runs does not wait for this any more. Look at the list again."));
     }
-    for club in held.iter().map(|h| h.2).collect::<BTreeSet<_>>() {
+    for club in held.iter().map(|h| h.1).collect::<BTreeSet<_>>() {
         if half_written(tx, club).await? {
             return Err(Error::conflict(HALF_WRITTEN));
         }
@@ -347,21 +363,15 @@ pub async fn works_again(State(app): State<App>, caller: Caller, Path(id): Path<
         return Err(Error::conflict("The payment provider does not refuse this club."));
     }
     let (actor, part_of) = (caller.actor(), Uuid::now_v7());
-    for (run, version, _) in &held {
-        sqlx::query("UPDATE billing.run SET state = 'running', failure = NULL, refused = false, updated_at = now(), version = version + 1 WHERE id = $1")
-            .bind(run)
-            .execute(&mut **tx)
-            .await?;
-        sqlx::query("UPDATE billing.run_work SET tries = 0, updated_at = now() WHERE run_id = $1").bind(run).execute(&mut **tx).await?;
+    for (run, _) in &held {
         let detail = json!({ "part_of": part_of, "count": held.len() });
-        audit(tx, &actor, "billing_run.resumed", ("billing_run", *run), None, None, Some(detail)).await?;
-        event(tx, &actor, "billing_run.resumed", ("billing_run", *run), version + 1, json!({})).await?;
+        runs::goes_to(tx, *run, "running", "billing_run.resumed", &actor, Some(detail)).await?;
     }
     let after = settings::all(&app, &caller, &mut change.tx, id).await?;
     let answer = Answer::new(StatusCode::OK, after.settings.version, &after)?;
     let answer = change.finish(&app, answer).await?;
-    let begun = join_all(held.iter().map(|(run, ..)| app.start(Job::Bill(*run)))).await;
-    for (e, (run, ..)) in begun.into_iter().zip(&held).filter_map(|(went, run)| went.err().map(|e| (e, run))) {
+    let begun = join_all(held.iter().map(|(run, _)| app.start(Job::Bill(*run)))).await;
+    for (e, run) in begun.into_iter().zip(&held).filter_map(|(went, (run, _))| went.err().map(|e| (e, run))) {
         // The regular work takes up a run that nobody goes on with.
         tracing::error!(%run, error = %e, "a billing run could not go on at once");
     }

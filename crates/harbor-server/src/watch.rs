@@ -29,7 +29,8 @@ pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
         // One that waits for an answer of the payment provider may take days, so only what Harbor has to do itself counts.
         (
             "billing_stopped",
-            "SELECT count(*) FROM billing.run r WHERE r.updated_at < now() - interval '2 hours' AND (r.state = 'previewing' OR (r.state = 'running'
+            "SELECT count(*) FROM billing.run r WHERE (r.by_itself AND r.told_at IS NOT NULL AND r.state IN ('ready', 'paused'))
+               OR r.updated_at < now() - interval '2 hours' AND (r.state = 'previewing' OR (r.state = 'running'
                AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state IN ('new', 'invoiced'))
                AND NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND updated_at > now() - interval '2 hours')))"
                 .to_owned(),

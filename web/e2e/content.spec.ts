@@ -125,7 +125,7 @@ test("a plan says what it will cost, from when and who has to approve it", async
 
 test("a change waits for a second person, and goes out once it is approved", async () => {
   await page.goto("/changes");
-  await page.locator(".row", { hasText: /days|injury/ }).first().locator(".lead a").click();
+  await page.locator(".row", { hasText: "Freeze rule" }).locator(".lead a").click();
   await expect(page.locator(".changes")).toContainText("Longest freeze");
   await page.getByRole("button", { name: "Approve" }).click();
   await page.getByRole("button", { name: "Publish" }).click();

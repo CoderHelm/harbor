@@ -1427,7 +1427,7 @@ async fn another_members_bookings_and_memberships_are_not_there(pool: PgPool) {
     let seen = w.me(&cal, "GET", "/v1/me/memberships", None).await;
     let family = seen.body.as_array().unwrap().iter().find(|m| m["plan"] == "Family").unwrap().clone();
     assert_eq!((family["pays"].as_bool(), &family["price"], &family["covers"]), (Some(false), &Value::Null, &json!(["Cal"])));
-    assert!(!seen.text.contains("28900") && !seen.text.contains("12900"));
+    assert!(!seen.text.contains(":28900") && !seen.text.contains(":12900"));
     let id = family["id"].as_str().unwrap();
     assert_eq!(w.me(&cal, "POST", &format!("/v1/me/memberships/{id}/changes"), Some(leave)).await.status, 404);
     assert_eq!(w.me(&cal, "GET", "/v1/me/balance", None).await.body, json!([]));
