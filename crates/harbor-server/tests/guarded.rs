@@ -377,7 +377,7 @@ async fn no_more_goes_back_one_way_than_came_in_by_it(pool: PgPool) {
     let now = p.staff.get(&format!("/v1/desk/sales/{}", id(&sale))).await.body;
     assert_eq!(
         now["payments"].as_array().unwrap().iter().map(|x| (x["method"].clone(), x["left_minor"].clone())).collect::<Vec<_>>(),
-        [(json!("on_account"), json!(1_000)), (json!("cash"), json!(0))]
+        [(json!("cash"), json!(0)), (json!("on_account"), json!(1_000))]
     );
     assert_eq!(back(&p, &clerk, &sale, owed(&p)).await, 201);
 }

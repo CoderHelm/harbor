@@ -35,6 +35,8 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "view.removed": return `Removed the view ${(e.before as { name?: string } | null)?.name ?? ""}`;
     case "job.removed": return `Took ${(e.before as { name?: string } | null)?.name ?? "something"} off their running work`;
     case "update.asked": return `Asked for the update to ${after.version}`;
+    case "setup.left": return "Left a step of the setup for later";
+    case "setup.taken_up": return "Took up a step of the setup again";
     case "content.started": return "Began a draft of";
     case "content.draft_started": return "Began a change to";
     case "content.draft_changed": return "Went on writing";
