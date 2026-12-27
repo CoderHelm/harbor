@@ -81,7 +81,7 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Settings, Sign in | Company directories, two step, how long a sign-in lasts | built |
 | Settings, API keys | Keys for other programs | built |
 | Your account | Your role, how you sign in, and where you are signed in | built |
-| Settings, the rest | Clubs | |
+| Settings, Clubs | The clubs, and the name and address of each | built |
 
 ## Changing a membership
 

@@ -9,6 +9,9 @@ use axum::http::{HeaderMap, HeaderValue};
 
 /// What callers count as when nobody can say where they are.
 const UNKNOWN: &str = "unknown";
+/// Written by the function at the edge, `SayAddress` in `infra/lib/template.mjs`, and by nothing else.
+pub const EDGE_SAW: &str = "x-harbor-address";
+pub const EDGE_RAN: &str = "x-harbor-edge-ran";
 /// Asked with an address, answered with yes or no. `infra/check-address.mjs` uses it.
 pub const COUNTED_AS: &str = "x-harbor-counted-as";
 
@@ -19,29 +22,39 @@ pub struct Address(pub String);
 impl Address {
     pub fn of(parts: &Parts) -> Self {
         let known = parts.extensions.get::<Address>().cloned();
-        let direct = || parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|a| Address(a.0.ip().to_string()));
+        let direct = || parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|a| Address::at(a.0.ip()));
         known.or_else(direct).unwrap_or_else(|| Address(UNKNOWN.into()))
     }
 
-    /// On AWS. The edge writes the caller's address after anything the caller wrote, and the gateway
-    /// writes the edge's after that, so the caller's is the last but one. `gateway_saw` is who the
-    /// gateway says called it. When that is not the last entry, the order is not this one and any
-    /// entry may be made up. All callers then count as one, which is too strict and never too loose.
-    pub fn behind_the_edge(headers: &HeaderMap, gateway_saw: Option<&str>) -> Self {
-        let all: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).map(str::trim).collect();
-        let ip = |text: &str| text.parse::<IpAddr>().ok().map(|a| a.to_canonical());
-        let caller = match all.as_slice() {
-            [.., caller, edge] if ip(edge).is_some() && ip(edge) == gateway_saw.and_then(ip) => ip(caller),
-            _ => None,
+    /// One machine has one form here, also when it is written as IPv4 inside IPv6.
+    pub fn at(ip: IpAddr) -> Self {
+        Address(ip.to_canonical().to_string())
+    }
+
+    /// On AWS. A function at the edge writes the caller's address over whatever the caller sent under
+    /// that name, and beside it a key that only this install's edge has. Where it has not run on a
+    /// request, as while an update spreads, the key is missing and a caller may have written the
+    /// address. All such callers count as one, which is too strict and never too loose.
+    pub fn from_the_edge(headers: &HeaderMap, key: &str) -> Self {
+        let one = |name: &str| {
+            let mut all = headers.get_all(name).iter();
+            all.next().filter(|_| all.next().is_none()).and_then(|v| v.to_str().ok())
         };
-        Address(caller.map_or_else(|| UNKNOWN.into(), |a| a.to_string()))
+        let ran = !key.is_empty() && one(EDGE_RAN) == Some(key);
+        one(EDGE_SAW).filter(|_| ran).and_then(|v| v.parse::<IpAddr>().ok()).map_or_else(|| Address(UNKNOWN.into()), Self::at)
+    }
+
+    /// The address to write down beside what somebody signed or agreed to. Nothing when nobody knows it.
+    pub fn known(&self) -> Option<&str> {
+        Some(self.0.as_str()).filter(|a| *a != UNKNOWN)
     }
 
     /// Says yes or no to a caller who asks whether they are counted as the address they name.
     /// It never says which address it is instead.
     pub fn is_it(&self, asked: &HeaderMap) -> Option<HeaderValue> {
         let named = asked.get(COUNTED_AS)?.to_str().ok()?;
-        Some(HeaderValue::from_static(if named == self.0 { "yes" } else { "no" }))
+        let same = named == self.0 || named.parse::<IpAddr>().is_ok_and(|ip| Self::at(ip).0 == self.0);
+        Some(HeaderValue::from_static(if same { "yes" } else { "no" }))
     }
 }
 

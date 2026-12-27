@@ -3,8 +3,8 @@
  *
  *   node infra/check-address.mjs --host demo.example.com
  *
- * It sends made up entries in front and asks, one address at a time, whether that is the one that
- * was counted. Harbor says only yes or no. Your own address comes from checkip.amazonaws.com, or
+ * It writes made up addresses wherever a caller can and asks, one address at a time, whether that is the one
+ * that was counted. Harbor says only yes or no. Your own address comes from checkip.amazonaws.com, or
  * from --own. The computer must reach the internet from one IPv4 address. Nothing is changed.
  */
 import { request } from "node:https";
@@ -19,8 +19,8 @@ export async function check({ host, own }, { get, say }) {
   own ??= (await get("https://checkip.amazonaws.com/", {})).body.trim();
   if (!isIPv4(own)) throw new Error("Your own IPv4 address could not be found. Give it with --own.");
   const counted = [];
-  for (const [address, what] of [[own, "your own address"], ...MADE_UP.map((a) => [a, "a made up entry"]), ["unknown", "one for everybody"]]) {
-    const { status, headers } = await get(`https://${host}/v1/health`, { "x-forwarded-for": MADE_UP.join(", "), "x-harbor-address": MADE_UP[0], "x-harbor-counted-as": address });
+  for (const [address, what] of [[own, "your own address"], ...MADE_UP.map((a) => [a, "a made up address"]), ["unknown", "one for everybody"]]) {
+    const { status, headers } = await get(`https://${host}/v1/health`, { "x-forwarded-for": MADE_UP.join(", "), "x-harbor-address": MADE_UP[0], "x-harbor-edge-ran": "a guess", "x-harbor-counted-as": address });
     const answer = headers["x-harbor-counted-as"];
     if (status !== 200 || !["yes", "no"].includes(answer)) throw new Error(`https://${host} did not answer the question (${status}). It may run a version from before this check.`);
     say(`${answer.padEnd(4)}${address}, ${what}`);
@@ -31,7 +31,7 @@ export async function check({ host, own }, { get, say }) {
     return 0;
   }
   if (counted.some((a) => MADE_UP.includes(a))) say("Bad. A caller can choose the address, so the limits per address stop nobody.");
-  else if (counted.includes("unknown")) say("Too strict. The addresses do not come in the order Harbor expects, so all callers share one limit.");
+  else if (counted.includes("unknown")) say("Too strict. Harbor was not told the address by its own function at the edge, so all callers share one limit.");
   else say("Not clear. Harbor counts an address that is none of these. If your network uses several, give the right one with --own.");
   return 1;
 }
