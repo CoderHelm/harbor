@@ -9,6 +9,7 @@ import { count, many } from "../../format";
 import { useMay, useSession } from "../../session";
 import { applyTheme, theme } from "../../theme";
 import { Button, Dialog, Failed, Icon, Loading, Menu, toast } from "../../ui";
+import { ChangeNow } from "./change";
 import { NextClasses } from "./classes";
 import { clockThere, pointsOf, useOneClub, usePoints } from "./common";
 import { DrawerDialog } from "./drawer";
@@ -20,10 +21,12 @@ import { Line, useFloor } from "./line";
 import { JoinNow, NewMember } from "./new-member";
 import { type Answer, GuestDialog, type Panel, PersonNow } from "./person-now";
 import { TakePhoto } from "./photo";
+import { ReturnFrom } from "./return";
 import { type Line as Taken, oneMore, Sell } from "./sell";
 import { NotLetIn } from "./last-entries";
 import { shortWhy } from "./why";
 import { DESK_WINDOW } from "./window";
+import { AllWorks, NotWorking } from "./working";
 import "../desk.css";
 
 type Club = Schemas["Club"];
@@ -270,16 +273,18 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
           {points.length > 1
             ? <Menu label={`Desk: ${point?.name}. Change`} words={`${club.name}, ${point?.name}`} look="quiet" items={points.map((p) => ({ name: p.name, on: p === point, do: () => { localStorage.setItem(POINT, p.id); setKept(p.id); } }))} />
             : <span className="quiet">{club.name}</span>}
+          <AllWorks club={club} />
           <Clock zone={club.time_zone} />
           <Menu words="More" items={[
             ...(sample ? [{ name: "Scan a sample card", do: sample }] : []),
-            { name: "Cash drawer", do: () => setPanel("drawer") }, { name: "Check-ins", to: "/entries" }, { name: "Sales", to: "/sales" },
+            { name: "Return items", do: () => setPanel("return") }, { name: "Cash drawer", do: () => setPanel("drawer") }, { name: "Check-ins", to: "/entries" }, { name: "Sales", to: "/sales" },
             { name: dark ? "Light screen" : "Dark screen", line: true, do: () => { applyTheme(dark ? "light" : "dark"); setDark(!dark); } },
             ...(onLeave ? [{ name: "Another club", do: onLeave }] : []),
             { name: "Leave the front desk", to: away, line: true },
           ]} />
         </div>
       </header>
+      <NotWorking club={club} />
       <div className={["desk-body", selling && "selling", basket.length > 0 && "has-sale"].filter(Boolean).join(" ")}>
         <Line club={club} open={person} folds={adding || panel === "join" || Boolean(opening) || Boolean(now && now.kind !== "unknown") || typed.length > 1} onOpen={go} />
         <div className="desk-now">
@@ -295,9 +300,11 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
           <footer><Button onClick={() => { const { then } = leaving; flushSync(() => { setLeaving(undefined); setBasket([]); }); sale.current = false; then(); }}>Leave the sale</Button><Button kind="main" data-first onClick={() => setLeaving(undefined)}>Keep selling</Button></footer>
         </Dialog>
       )}
+      {panel === "return" && <ReturnFrom club={club} person={card ? { id: card.person_id, name: `${card.first_name} ${card.last_name}` } : undefined} onClose={close} onDone={() => { if (card) read(card.person_id); }} />}
       {panel === "drawer" && <DrawerDialog club={club} point={point} onClose={close} />}
       {panel === "freeze" && whole && <FreezeNow person={whole} club={club.id} onClose={close} onDone={again} />}
       {panel === "unfreeze" && whole && <EndFreeze person={whole} onClose={again} />}
+      {(panel === "plan" || panel === "end" || panel === "free") && whole && <ChangeNow what={panel} person={whole} club={club.id} onClose={again} />}
       {panel === "photo" && whole && <TakePhoto person={whole} onClose={close} onDone={again} />}
     </div>
   );

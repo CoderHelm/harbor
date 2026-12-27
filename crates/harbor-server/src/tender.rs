@@ -32,7 +32,7 @@ pub struct Posting {
 
 /// Whether a desk can take money this way. Any other way is neither listed nor switched on.
 pub fn known(method: &str) -> bool {
-    matches!(method, "cash" | "check" | "wire" | "on_account")
+    matches!(method, "cash" | "check" | "wire" | "on_account" | "credit")
 }
 
 /// Takes the money. An error undoes the whole sale, so a method that moves money outside the
@@ -59,6 +59,8 @@ fn posting(t: &Tender<'_>) -> Result<Posting> {
         "wire" => Ok(Posting { ledger_code: "undeposited", account: None }),
         "on_account" if t.account.is_none() => missing("payer_id", "Choose whose account to charge."),
         "on_account" => Ok(Posting { ledger_code: "receivable", account: t.account }),
+        "credit" if t.account.is_none() => missing("payer_id", "Choose whose credit to use."),
+        "credit" => Ok(Posting { ledger_code: "credit", account: t.account }),
         _ => missing("method", "That is not a way to pay."),
     }
 }

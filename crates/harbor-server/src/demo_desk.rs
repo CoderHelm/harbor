@@ -93,7 +93,7 @@ async fn places(db: &PgPool, clubs: &[Club]) -> anyhow::Result<Vec<Uuid>> {
                 .execute(db)
                 .await?;
         }
-        sqlx::query("INSERT INTO desk.club_pay_method (club_id, method) SELECT $1, unnest(ARRAY['cash', 'on_account', 'check'])")
+        sqlx::query("INSERT INTO desk.club_pay_method (club_id, method) SELECT $1, unnest(ARRAY['cash', 'on_account', 'credit', 'check'])")
             .bind(club.id)
             .execute(db)
             .await?;

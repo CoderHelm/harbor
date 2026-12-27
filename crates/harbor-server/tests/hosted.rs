@@ -994,6 +994,16 @@ async fn what_the_desk_does_stays_in_the_copy(pool: PgPool) {
         assert_eq!(count(&of_a, table).await, before[before.len() - 1], "{table}");
     }
 
+    // Nobody runs the invented machines. Those that worked still do hours later, and the one that was quiet stays quiet.
+    let quiet = "SELECT array_agg(name ORDER BY name) FROM access.machine WHERE key_hash IS NOT NULL AND last_seen_at < now() - interval '5 minutes'";
+    sqlx::query("UPDATE access.machine SET last_seen_at = last_seen_at - interval '2 hours'").execute(&of_a.pool).await.unwrap();
+    let some: Uuid = sqlx::query_scalar("SELECT club_id FROM access.machine WHERE key_hash IS NOT NULL LIMIT 1").fetch_one(&of_a.pool).await.unwrap();
+    let all: Vec<String> = sqlx::query_scalar(quiet).fetch_one(&of_a.pool).await.unwrap();
+    assert!(all.len() > 3, "{all:?}");
+    assert_eq!(a.get(&format!("/v1/desk/floor?club_id={some}")).await.status, 200);
+    let still: Vec<String> = sqlx::query_scalar(quiet).fetch_one(&of_a.pool).await.unwrap();
+    assert_eq!(still, ["Pool door controller"]);
+
     // The door.
     let (point, club): (Uuid, Uuid) = sqlx::query_as(
         "SELECT p.id, p.club_id FROM access.point p JOIN platform.club c ON c.id = p.club_id WHERE p.kind = 'desk' AND c.name = 'Tidewater Harbour'",
