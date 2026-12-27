@@ -265,7 +265,7 @@ test("the panel says what is owed at which club, and takes the payment", async (
 test("those to call come by the hundreds as one looks further", async ({ page }) => {
   await world(page);
   await page.goto("/owed?filter=person");
-  await expect(page.getByRole("status").filter({ hasText: /^[\d,]+ people$/ })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /^[\d,]+ people/ })).toBeVisible();
   await page.locator(".row .lead a").first().click();
   await expect(panel(page).locator('a[href^="tel:"]')).toBeVisible();
   await page.keyboard.press("Escape");

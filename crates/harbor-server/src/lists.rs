@@ -935,7 +935,7 @@ impl Asked {
                 Ok((line, rows, None))
             },
             async { if top && !counts { Ok(Some(self.total(pool).await?)) } else { Ok(None) } },
-            async { if top { self.sums(pool).await } else { Ok(None) } },
+            async { if top { self.sums(pool, !counts).await } else { Ok(None) } },
         )?;
         let more = rows.len() > limit;
         rows.truncate(limit);
@@ -950,8 +950,8 @@ impl Asked {
         Ok((rows.iter().map(|r| r.id).collect(), ListPlace { next, prev, total, sums }))
     }
 
-    /// The sums, the currency most clubs use first, and how many rows they are the sums of. What takes too long is left out.
-    async fn sums(&self, pool: &PgPool) -> Result<Option<(BTreeMap<String, Vec<Sum>>, Option<i64>)>> {
+    /// The sums, the currency most clubs use first, and with `count` how many rows they are the sums of. What takes too long is left out.
+    async fn sums(&self, pool: &PgPool, count: bool) -> Result<Option<(BTreeMap<String, Vec<Sum>>, Option<i64>)>> {
         let wanted: Vec<&Adds> = self.list.sums.iter().filter(|a| (a.when)(&self.filters)).collect();
         if wanted.is_empty() {
             return Ok(None);
@@ -975,6 +975,9 @@ impl Asked {
                 Err(e) if took_too_long(&e) => return Ok(Some((all, None)).filter(|(all, _)| !all.is_empty())),
                 Err(e) => return Err(e.into()),
             };
+        }
+        if !count {
+            return Ok(Some((all, None)));
         }
         let mut q = QueryBuilder::new("SELECT count(*)");
         self.rows(&mut q);

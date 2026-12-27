@@ -166,9 +166,33 @@ const FROM_THERE: &str = "r.home_club_id = ANY({}) OR (r.kind = 'company' AND EX
 
 /// Why each account is not paid. For people it is kept, for companies it is worked out when somebody asks, as there are few.
 macro_rules! why_unpaid {
-    () => {
-        "(SELECT account_id, late_since, why, tries, told_on, invoices FROM billing.unpaid
-           UNION ALL SELECT account_id, late_since, why, tries, told_on, invoices FROM billing.to_unpaid WHERE person_id IS NULL)"
+    ("person_id") => {
+        "billing.unpaid"
+    };
+    ("company_id") => {
+        "(SELECT * FROM billing.to_unpaid WHERE person_id IS NULL)"
+    };
+}
+
+/// What each payer owes at the clubs that are looked at, one row each. For whoever owes in several currencies it is the one most clubs use:
+/// its place among them stands before the amount, so that the largest number is the one, and nothing has to be sorted.
+macro_rules! owed {
+    ($payer:tt) => {
+        concat!(
+            "(SELECT payer, max(owes) % 1000000000000000 AS owes, coalesce(({currencies}::text[])[max(owes) / 1000000000000000], min(currency::text)) AS currency, greatest(0, {today} - min(late_since))::bigint AS late_days, min(why) AS why, coalesce(sum(tries), 0)::bigint AS tries,
+               max(told_on) AS told_on, min(club) AS club FROM (
+             SELECT w.",
+            $payer,
+            " AS payer, w.currency, coalesce(array_position({currencies}::text[], w.currency::text), 0) * 1000000000000000 + sum(w.open_minor)::bigint AS owes, min(u.late_since) AS late_since, sum(u.tries) AS tries, max(u.told_on) AS told_on, min(lower(c.name)) AS club,
+               min(billing.why_unpaid(u.why, w.method_until, {today})) AS why
+             FROM billing.owing w JOIN platform.club c ON c.id = w.club_id LEFT JOIN ",
+            why_unpaid!($payer),
+            " u ON u.account_id = w.account_id
+             WHERE w.open_minor > 0 AND w.",
+            $payer,
+            " IS NOT NULL AND ({currency}::text IS NULL OR w.currency = {currency}) AND ({at}::uuid[] IS NULL OR w.club_id = ANY({at}))
+             GROUP BY 1, w.currency) x GROUP BY payer) d"
+        )
     };
 }
 
@@ -176,17 +200,18 @@ macro_rules! why_unpaid {
 /// A company stands under its name, and has nothing of what only a person has.
 const UNPAID: List = List {
     name: "unpaid",
-    from: concat!("(SELECT 'person'::text AS kind, l.id, l.last_name, l.first_name, l.words, l.number, l.home_club_id, l.state, l.ends_on, l.plan_ids, l.company_ids, l.way_to_pay, l.lacks_way, l.pays_for_nobody, l.signed_until, l.joined_on, l.born_on
-          FROM people.listed l
-        UNION ALL SELECT 'company'::text, f.id, lower(f.name), ''::text, lower(concat_ws(' ', f.name, f.contact_name, f.contact_email)), ''::text, NULL::uuid, 'company'::text, NULL::date, ARRAY[]::uuid[], ARRAY[f.id], NULL::text, false, false, 'infinity'::date, '-infinity'::date, 'infinity'::date
-          FROM people.company f) r
-      JOIN (SELECT payer, (array_agg(owes ORDER BY place DESC NULLS LAST))[1]::bigint AS owes, (array_agg(currency ORDER BY place DESC NULLS LAST))[1] AS currency, greatest(0, {today} - min(late_since))::bigint AS late_days, min(why) AS why, coalesce(sum(tries), 0)::bigint AS tries,
-          max(told_on) AS told_on, min(club) AS club FROM (
-        SELECT coalesce(w.person_id, w.company_id) AS payer, w.currency, array_position({currencies}::text[], w.currency::text) AS place, sum(w.open_minor) AS owes, min(u.late_since) AS late_since, sum(u.tries) AS tries, max(u.told_on) AS told_on, min(lower(c.name)) AS club,
-          min(billing.why_unpaid(u.why, w.method_until, {today})) AS why
-        FROM billing.owing w JOIN platform.club c ON c.id = w.club_id LEFT JOIN ", why_unpaid!(), " u ON u.account_id = w.account_id
-        WHERE w.open_minor > 0 AND ({currency}::text IS NULL OR w.currency = {currency}) AND ({at}::uuid[] IS NULL OR w.club_id = ANY({at}))
-        GROUP BY 1, w.currency) x GROUP BY payer) d ON d.payer = r.id"),
+    from: concat!(
+        "(SELECT 'person'::text AS kind, d.payer AS id, l.last_name, l.first_name, l.words, l.number, l.home_club_id, l.state, l.ends_on, l.plan_ids, l.company_ids, l.way_to_pay, l.lacks_way, l.pays_for_nobody, l.signed_until, l.joined_on, l.born_on,
+            d.owes, d.currency, d.late_days, d.why, d.tries, d.told_on, d.club
+          FROM ",
+        owed!("person_id"),
+        " LEFT JOIN people.listed l ON l.id = d.payer
+          UNION ALL SELECT 'company'::text, d.payer, lower(f.name), ''::text, lower(concat_ws(' ', f.name, f.contact_name, f.contact_email)), ''::text, NULL::uuid, 'company'::text, NULL::date, ARRAY[]::uuid[], ARRAY[d.payer], NULL::text, false, false, 'infinity'::date, '-infinity'::date, 'infinity'::date,
+            d.owes, d.currency, d.late_days, d.why, d.tries, d.told_on, d.club
+          FROM ",
+        owed!("company_id"),
+        " LEFT JOIN people.company f ON f.id = d.payer) r"
+    ),
     // The clubs are asked where the money is owed.
     mine: "true",
     at: "true",
@@ -202,12 +227,12 @@ const UNPAID: List = List {
         Field::new("club_id", Holds::Id).is(FROM_THERE),
         Field::new("region_id", Holds::Region).is(FROM_THERE),
         COMPANY,
-        Field::new("owes", Holds::Money).is("d.owes").empty("false").of("d.currency").sort(&["d.owes"]),
-        Field::new("late_days", Holds::Number).is("coalesce(d.late_days, 0)").sort(&["coalesce(d.late_days, 0)"]),
-        Field::new("why", Holds::OneOf(WHY)).is("d.why = ANY({})").empty("d.why IS NULL").sort(&["coalesce(d.why, '')"]),
-        Field::new("tries", Holds::Number).is("d.tries").sort(&["d.tries"]),
-        Field::new("told_on", Holds::Day).is("d.told_on").empty("d.told_on IS NULL").sort(&["coalesce(d.told_on, '-infinity')"]),
-        Field::new("club", Holds::Text).sort(&["d.club"]),
+        Field::new("owes", Holds::Money).is("r.owes").empty("false").of("r.currency").sort(&["r.owes"]),
+        Field::new("late_days", Holds::Number).is("coalesce(r.late_days, 0)").sort(&["coalesce(r.late_days, 0)"]),
+        Field::new("why", Holds::OneOf(WHY)).is("r.why = ANY({})").empty("r.why IS NULL").sort(&["coalesce(r.why, '')"]),
+        Field::new("tries", Holds::Number).is("r.tries").sort(&["r.tries"]),
+        Field::new("told_on", Holds::Day).is("r.told_on").empty("r.told_on IS NULL").sort(&["coalesce(r.told_on, '-infinity')"]),
+        Field::new("club", Holds::Text).sort(&["r.club"]),
         JOINED,
         AGE,
         WAY,
@@ -311,7 +336,7 @@ fn rows(ways: bool, more: &str, from: &str) -> String {
 }
 
 /// The companies among the rows of a page of who owes, asked with the same five values as [`rows`].
-const COMPANIES_UNPAID: &str = concat!(
+const COMPANIES_UNPAID: &str =
     "SELECT 'company' AS kind, f.id, f.name, NULL::text AS number, 'none' AS status, NULL::text AS plan, d.club, NULL::text AS phone, f.contact_email AS email, d.owes AS owes_minor, d.currency,
        NULL::date AS joined, NULL::int AS age, NULL::text AS needs, NULL::text AS company, coalesce(greatest(0, $4 - d.late_since), 0)::bigint AS late_days, d.why, d.tries, d.told_on, d.card, d.invoices
      FROM people.company f CROSS JOIN LATERAL (
@@ -319,13 +344,10 @@ const COMPANIES_UNPAID: &str = concat!(
          sum(o.tries)::bigint AS tries, max(o.told_on) AS told_on, (array_agg(o.card) FILTER (WHERE o.card IS NOT NULL))[1] AS card, sum(o.invoices)::bigint AS invoices
        FROM (SELECT w.currency::text AS currency, array_position($5::text[], w.currency::text) AS place, sum(w.open_minor)::bigint AS owes, min(c.name) AS club, min(u.late_since) AS late_since,
              min(billing.why_unpaid(u.why, w.method_until, $4)) AS why, coalesce(sum(u.tries), 0) AS tries, max(u.told_on) AS told_on, min(y.label) AS card, coalesce(sum(u.invoices), 0) AS invoices
-           FROM billing.owing w JOIN platform.club c ON c.id = w.club_id LEFT JOIN ",
-    why_unpaid!(),
-    " u ON u.account_id = w.account_id LEFT JOIN billing.payment_method y ON y.account_id = w.account_id AND y.is_default
+           FROM billing.owing w JOIN platform.club c ON c.id = w.club_id LEFT JOIN billing.to_unpaid u ON u.account_id = w.account_id LEFT JOIN billing.payment_method y ON y.account_id = w.account_id AND y.is_default
            WHERE w.company_id = f.id AND w.open_minor > 0 AND ($2::uuid[] IS NULL OR w.club_id = ANY($2)) AND ($3::text IS NULL OR w.currency = $3) GROUP BY w.currency) o
        HAVING count(*) > 0) d
-     WHERE f.id = ANY($1)"
-);
+     WHERE f.id = ANY($1)";
 
 /// Works out who could not be when they were changed.
 pub async fn later(app: &App) -> Result<()> {
