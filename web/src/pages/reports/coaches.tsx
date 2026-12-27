@@ -41,12 +41,12 @@ export function CoachesReport() {
   const length = r ? Math.round((Date.parse(r.to) - Date.parse(r.from)) / 86_400_000) + 1 : 28, when = chosen ? asked : { ...asked, days: String(length) }, earlier = earlierOf(when);
   const less = q.error instanceof Failure && q.error.status === 422 ? q.error : undefined;
   const columns = useMemo((): Col<Row>[] => [
-    { key: "minutes", name: "Hours in class", width: 176, right: true, sort: "minutes", phone: "right", cell: (x) => <><b>{hours(x.sums.minutes)}</b><span className={by_(x.sums) ? "by" : "by quiet"}>{by_(x.sums) ?? "No data"}</span></>, small: (x) => `${hours(x.sums.minutes)} h` },
+    { key: "minutes", name: "Hours in class", width: 176, right: true, sort: "minutes", phone: "right", cell: (x) => <span className="of-day"><b>{hours(x.sums.minutes)}</b><span className={by_(x.sums) ? "by" : "by quiet"}>{by_(x.sums) ?? "No data"}</span></span>, small: (x) => `${hours(x.sums.minutes)} h` },
     { key: "led", name: "Led", width: 96, right: true, sort: "led", phone: "below", cell: (x) => count(x.sums.led), small: (x) => `${count(x.sums.led)} led` },
     { key: "covered", name: "Covered", width: 112, right: true, sort: "covered", phone: "below", cell: (x) => count(x.sums.covered), small: (x) => `${count(x.sums.covered)} covered` },
-    { key: "assisted", name: "Assisted", width: 112, right: true, sort: "assisted", cell: (x) => count(x.sums.assisted) },
-    { key: "cover_asked", name: "Asked for cover", width: 144, right: true, sort: "cover_asked", cell: (x) => count(x.sums.cover_asked) },
-    { key: "cover_found", name: "Cover found", width: 128, right: true, sort: "cover_found", cell: (x) => count(x.sums.cover_found) },
+    { key: "assisted", name: "Assisted", width: 112, spare: 1, right: true, sort: "assisted", cell: (x) => count(x.sums.assisted) },
+    { key: "cover_asked", name: "Asked for cover", width: 144, spare: 2, right: true, sort: "cover_asked", cell: (x) => count(x.sums.cover_asked) },
+    { key: "cover_found", name: "Cover found", width: 128, spare: 3, right: true, sort: "cover_found", cell: (x) => count(x.sums.cover_found) },
     { key: "pay", name: "Pay", width: 176, right: true, cell: (x) => pay(x.sums) || <span className="quiet">None</span> },
     { key: "no_rate", name: "Without a rate", width: 136, right: true, sort: "no_rate", cell: (x) => count(x.sums.no_rate) },
     { key: "change", name: "Change", width: 112, right: true, off: true, sort: "change", cell: (x) => by_(x.sums) },

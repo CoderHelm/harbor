@@ -63,14 +63,14 @@ export function Attendance() {
 
   const middle = r?.median_fill === null || r?.median_fill === undefined ? "" : `, median ${whole.format(r.median_fill)}`;
   const columns = useMemo((): Col<Row>[] => [
-    { key: "classes", name: "Classes", width: 104, right: true, sort: "classes", cell: (x) => count(x.sums.classes) },
-    { key: "came", name: "Came", width: 168, right: true, sort: "came", phone: "right", cell: (x) => <><b>{count(x.sums.came)}</b><span className={change(x.sums) ? "by" : "by quiet"}>{change(x.sums) ?? "No data"}</span></> },
-    { key: "average", name: "Average per class", width: 144, right: true, sort: "average", cell: (x) => average(x.sums) },
+    { key: "classes", name: "Classes", width: 104, spare: 2, right: true, sort: "classes", cell: (x) => count(x.sums.classes) },
+    { key: "came", name: "Came", width: 168, right: true, sort: "came", phone: "right", cell: (x) => <span className="of-day"><b>{count(x.sums.came)}</b><span className={change(x.sums) ? "by" : "by quiet"}>{change(x.sums) ?? "No data"}</span></span> },
+    { key: "average", name: "Average per class", width: 144, spare: 5, right: true, sort: "average", cell: (x) => average(x.sums) },
     { key: "fill", name: `Fill rate${middle}`, width: 176, right: true, sort: "fill", phone: "below", cell: (x) => rate(x.sums), small: (x) => <>{rate(x.sums)} fill rate</> },
-    { key: "booked", name: "Booked", width: 104, right: true, sort: "booked", cell: (x) => count(x.sums.booked) },
+    { key: "booked", name: "Booked", width: 104, spare: 1, right: true, sort: "booked", cell: (x) => count(x.sums.booked) },
     { key: "no_shows", name: "No-shows", width: 112, right: true, sort: "no_shows", phone: "below", cell: (x) => count(x.sums.no_shows), small: (x) => many(x.sums.no_shows, "no-show") },
-    { key: "late_cancellations", name: "Late cancellations", width: 152, right: true, sort: "late_cancellations", cell: (x) => count(x.sums.late_cancellations) },
-    { key: "not_marked", name: "Not marked", width: 120, right: true, sort: "not_marked", cell: (x) => count(x.sums.not_marked) },
+    { key: "late_cancellations", name: "Late cancellations", width: 152, spare: 3, right: true, sort: "late_cancellations", cell: (x) => count(x.sums.late_cancellations) },
+    { key: "not_marked", name: "Not marked", width: 120, spare: 4, right: true, sort: "not_marked", cell: (x) => count(x.sums.not_marked) },
     { key: "places", name: "Places", width: 104, right: true, off: true, sort: "places", cell: (x) => count(x.sums.places) },
     { key: "change", name: "Change", width: 104, right: true, off: true, sort: "change", cell: (x) => change(x.sums) },
   ], [middle]);

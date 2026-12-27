@@ -116,8 +116,8 @@ function Tile({ of: f, its, compared, unusual, pressed, onPress }: { of: Figure;
       <button type="button" className="tile" aria-pressed={pressed} onClick={onPress}>
         <span className="name">{its?.name}</span>
         <b>{count(f.value)}{unusual && <em className="unusual">Unusual</em>}</b>
-        <span className="both"><Versus of={f.week} words={against.week} all={compared.week} /><Versus of={f.year} words={against.year} all={compared.year} /></span>
-        {attended && <span className="both">
+        <span className="versus"><Versus of={f.week} words={against.week} all={compared.week} /><Versus of={f.year} words={against.year} all={compared.year} /></span>
+        {attended && <span className="versus">
           <span className="vs">{share(fill(f)) ? <><b>{share(fill(f))}</b><span>fill rate</span></> : <span>No classes</span>}</span>
           {f.also.not_marked! > 0 && <span className="vs"><b>{count(f.also.not_marked!)}</b><span>not marked</span></span>}
         </span>}
@@ -154,7 +154,7 @@ function Said({ label, says, className, children }: { label: string; says: React
   return (
     <span className={className}>
       <button
-        type="button" ref={button} className={hover ? "said" : "icon-button"} aria-label={hover ? undefined : label} aria-expanded={open} onClick={() => setOpen(true)} onBlur={() => setOpen(false)}
+        type="button" ref={button} className={hover ? "tell-why" : "icon-button"} aria-label={hover ? undefined : label} aria-expanded={open} onClick={() => setOpen(true)} onBlur={() => setOpen(false)}
         onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) setOpen(true); }} onMouseEnter={hover ? () => setOpen(true) : undefined} onMouseLeave={hover ? () => setOpen(false) : undefined}
         onKeyDown={(e) => { if (e.key === "Escape" && open) { e.preventDefault(); setOpen(false); } }}
       >{children ?? <Icon name="help" size={15} />}</button>

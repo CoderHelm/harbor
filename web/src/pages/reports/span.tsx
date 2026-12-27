@@ -59,7 +59,7 @@ export function OverTime({ what, line, about, names, says, pair, old, error, aga
 }) {
   const [asTable, setAsTable] = useState(false), each = line.weekly ? "week" : "day", two = line.points.some((p) => p.before !== null);
   return (
-    <section className={pair ? "over-time pair" : "over-time"} aria-label="Over time">
+    <section className={pair ? "over-time two-lines" : "over-time"} aria-label="Over time">
       <header>
         <h2>{what}, by {each}</h2>
         <span className="quiet">{about ?? <Bone width="42ch" />}</span>

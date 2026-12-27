@@ -350,19 +350,34 @@ test("hours in class add up by coach and by club, and a coach opens the classes 
   expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
 });
 
-test("no column of the clubs stands half off the page, and on a phone nothing sticks to the edge", async ({ page }) => {
+test("no column stands half off the page, no number is cut, and on a phone nothing sticks to the edge", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
-  const over = () => page.getByRole("grid", { name: "Clubs" }).evaluate((e) => e.scrollWidth - e.clientWidth);
-  for (const width of [1440, 1280, 1024]) {
-    await page.setViewportSize({ width, height: 900 });
-    await expect.poll(over, String(width)).toBeLessThanOrEqual(0);
-  }
-  await page.setViewportSize({ width: 390, height: 844 });
-  for (const path of ["/", "/?view=balances"]) {
+  const table = page.locator(".table[role=grid]"), over = () => table.evaluate((e) => e.scrollWidth - e.clientWidth);
+  // The end of the last word counts, not the box around it, which may hide what is longer.
+  const cut = () => table.locator("[role=gridcell]").evaluateAll((all) => all.filter((c) => { const r = document.createRange(); r.selectNodeContents(c); const its = c.getBoundingClientRect(), words = r.getBoundingClientRect(); return words.right > its.right + 1 || words.left < its.left - 1 || c.scrollWidth > c.clientWidth + 1; }).map((c) => c.textContent));
+  for (const path of ["/", "/?view=balances", "/reports/members", "/reports/attendance", "/reports/coaches"]) {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(path);
-    await expect(page.locator(".row").first()).toBeVisible();
-    const left = await page.locator(".row").first().locator(".lead").evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left; });
-    expect(left, path).toBeGreaterThanOrEqual(15);
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    for (const width of [1440, 1280, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(over, `${path} ${width}`).toBeLessThanOrEqual(0);
+      await expect.poll(cut, `${path} ${width}`).toEqual([]);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    const first = page.locator(".row:not(.wait)").first().locator(".lead").getByText(/\w/).last();
+    await expect.poll(() => first.evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e.lastChild!); return Math.round(r.getBoundingClientRect().left); }), path).toBeGreaterThanOrEqual(16);
+  }
+});
+
+test("the line of a report has the whole width", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  for (const path of ["/reports/members", "/reports/attendance"]) {
+    await page.goto(path);
+    const line = page.getByRole("region", { name: "Over time" });
+    await expect.poll(() => line.locator("svg").evaluate((e) => e.getBoundingClientRect().width), path).toBeGreaterThan(1100);
+    await expect(line.locator("path.is")).toHaveAttribute("d", /L/);
   }
 });

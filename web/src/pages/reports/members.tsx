@@ -22,7 +22,7 @@ const ways: Record<By, { name: string; one: string; many: string }> = { plan: { 
 
 const plus = (n: number) => (n > 0 ? `+${count(n)}` : n < 0 ? `−${count(-n)}` : "0");
 const versus = (s: Sums, what: "members" | "joined" | "left") => (s.against ? change(s.against[what]) : undefined);
-const cell = (s: Sums, what: "members" | "joined" | "left") => <><b>{count(s[what])}</b><span className={versus(s, what) ? "by" : "by quiet"}>{versus(s, what) ?? "No data"}</span></>;
+const cell = (s: Sums, what: "members" | "joined" | "left") => <span className="of-day"><b>{count(s[what])}</b><span className={versus(s, what) ? "by" : "by quiet"}>{versus(s, what) ?? "No data"}</span></span>;
 const flow = (its: Day[]) => ({ now: its.reduce((n, d) => n + d.joined, 0), before: its.reduce((n, d) => n + d.left, 0), also: { count: its.at(-1)!.members, words: "memberships at the end" } });
 
 /** What there is to know about memberships: how many there are, who came and went, and how long they stay. */
@@ -50,9 +50,9 @@ function Counts({ views }: { views: ReactNode }) {
     { key: "members", name: "Memberships", width: 184, right: true, sort: "members", phone: "right", cell: (x) => cell(x.sums, "members") },
     { key: "joined", name: "Joined", width: 160, right: true, sort: "joined", phone: "below", cell: (x) => cell(x.sums, "joined"), small: (x) => `${count(x.sums.joined)} joined` },
     { key: "left", name: "Left", width: 160, right: true, sort: "left", phone: "below", cell: (x) => cell(x.sums, "left"), small: (x) => `${count(x.sums.left)} left` },
-    { key: "moved", name: "Moved", width: 112, right: true, sort: "moved", cell: (x) => plus(x.sums.moved) },
-    { key: "frozen", name: "Frozen", width: 112, right: true, sort: "frozen", cell: (x) => count(x.sums.frozen) },
-    { key: "leaving", name: "Will leave", width: 120, right: true, sort: "leaving", cell: (x) => count(x.sums.leaving) },
+    { key: "moved", name: "Moved", width: 112, spare: 1, right: true, sort: "moved", cell: (x) => plus(x.sums.moved) },
+    { key: "frozen", name: "Frozen", width: 112, spare: 2, right: true, sort: "frozen", cell: (x) => count(x.sums.frozen) },
+    { key: "leaving", name: "Will leave", width: 120, spare: 3, right: true, sort: "leaving", cell: (x) => count(x.sums.leaving) },
     { key: "change", name: "Change", width: 112, right: true, off: true, sort: "change", cell: (x) => versus(x.sums, "members") },
     { key: "began", name: "Before the first day", width: 152, right: true, off: true, cell: (x) => count(x.sums.began) },
   ], []);
