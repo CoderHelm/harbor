@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { type Key, once, spent } from "./api";
 
 /**
@@ -14,6 +15,13 @@ export function useKept<A = void, R = unknown>(send: (what: A, key: Key) => Prom
     onSuccess: (made, what) => { Object.assign(key, once()); return done?.(made, what); },
     onError: (e) => { if (spent(e)) Object.assign(key, once()); failed?.(e); },
   });
+}
+
+/** Goes to another page once something is saved. Whoever left in the meantime is not taken away from where they are. */
+export function useGoAfter() {
+  const go = useNavigate(), here = useRef(false);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  return useCallback((to: string, how?: { replace?: boolean }) => { if (here.current) void go(to, how); }, [go]);
 }
 
 /** The same for many changes that go one after another. Each has a key of its own under its id, and keeps it until Harbor has answered that one. */
