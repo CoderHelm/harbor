@@ -33,6 +33,7 @@ pub mod shares;
 pub mod slips;
 pub mod stops;
 pub mod terminals;
+pub mod told;
 mod tries;
 
 use std::time::Duration;

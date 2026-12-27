@@ -28,6 +28,15 @@ const odd: Record<string, string> = {
   waits: "Has money that waits for a decision",
   no_method: "No way to pay is chosen", not_corrected: "Billed days that are not corrected", expired: "Card has expired", owes: "Owes from before", gap: "Was not billed for more than a month", nobody: "Nobody is on the membership", free: "Pays nothing", part_free: "Has a free membership", below_zero: "Comes to less than zero", large: "Far more than others pay", raised: "A price far above the usual one",
 };
+const words: Record<string, string> = { waits_for: "Waits for an answer", told_first: "Is told the new amount first" };
+/** Why payers of a run are not billed in it. */
+const whyNot = (r: Run) => {
+  const asked = r.not_billed_payers - r.told_first_payers;
+  const told = r.told_first_payers > 0 ? ` ${asked > 0 ? `${count(r.told_first_payers)} of them` : "They"} are told a higher amount first, and Harbor charges them by itself later.` : "";
+  return `${r.state === "ready" && asked > 0 ? ` ${told ? count(asked) : "They"} wait for an answer.` : ""}${told}`;
+};
+/** When a payer was told a new amount, and the day it is charged from. */
+const toldOn = (i: Item) => i.charged_from && (i.told_on ? `Told on ${date(i.told_on)}, charged from ${date(i.charged_from)}` : i.state === "held" && `Charged from ${date(i.charged_from)}`);
 /** Why a payer waits, in a few words. */
 const asks = (i: Item) => {
   const others = i.waits_for.filter((w) => w.id !== i.id).map((w) => w.payer ?? "Unknown");
@@ -65,12 +74,16 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
   const pick = (name: string, value: string) => setParams(params.get(name) === value ? {} : { [name]: value }, { replace: true, preventScrollReset: true });
   const opens = (name: string, value: string, words: ReactNode) => <button type="button" className="link" aria-pressed={params.get(name) === value} onClick={() => { pick(name, value); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }}>{words}</button>;
   const c = r.currency, can = useCan(r.club_id), zone = useZone(r.club_id), waits = r.needs_approval && !r.approved_by && r.state === "ready";
-  const waiting = r.state === "ready" && r.not_billed_payers > 0 ? [{ key: "waits_for", count: r.not_billed_payers, amount_minor: r.not_billed_minor }] : [];
+  const asked = r.not_billed_payers - r.told_first_payers;
+  const waiting = [
+    ...(r.state === "ready" && asked > 0 ? [{ key: "waits_for", count: asked, amount_minor: r.not_billed_minor - r.told_first_minor }] : []),
+    ...(r.told_first_payers > 0 ? [{ key: "told_first", count: r.told_first_payers, amount_minor: r.told_first_minor }] : []),
+  ];
   const plan = useQuery({ queryKey: ["billing", "by-itself", r.club_id], enabled: r.kind === "bill" && r.state === "ready", queryFn: () => ask(api.GET("/v1/clubs/{id}/billing/by-itself", { params: { path: { id: r.club_id } } })) });
   const p = plan.data, hour = billsItself(p, r);
   const next = waits ? "approve it" : { ready: hour ? "bill it sooner" : "start billing", running: "pause it", paused: "go on billing" }[r.state];
   return (
-    <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${less(r) ? `${money(r.charged_minor!, c)} is charged to cards and bank accounts. ` : ""}${said(r, hour, zone)}${r.not_billed_payers > 0 ? ` Not billed in this run: ${leftOut(r)}.${r.state === "ready" ? " They wait for an answer." : ""}` : ""}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} plan={p} known={!plan.isLoading} />}>
+    <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${less(r) ? `${money(r.charged_minor!, c)} is charged to cards and bank accounts. ` : ""}${said(r, hour, zone)}${r.not_billed_payers > 0 ? ` Not billed in this run: ${leftOut(r)}.${whyNot(r)}` : ""}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} plan={p} known={!plan.isLoading} />}>
       {p && zone && r.kind === "bill" && r.state === "ready" && <NotByItself plan={p} club={{ id: r.club_id, time_zone: zone }} />}
       {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}{r.tries_again_at && zone && ` Trying again at ${clockIn(r.tries_again_at, zone)}.`}</p>{r.refused && <p>Put the key right first. To go on is to say that the provider accepts it again.</p>}</Now>}
       {r.state === "ready" && r.cannot_charge && !r.stopped && <Now problem title="This run cannot start"><p>{r.cannot_charge} See the <Link to="/billing-setup/provider">payment provider</Link>.</p></Now>}
@@ -100,9 +113,10 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
               ]} />
             </Section>
           )}
-          {(r.odd.length > 0 || waiting.length > 0) && (
+          {(r.odd.length > 0 || waiting.length > 0 || r.not_told > 0) && (
             <Section title="People to look at">
-              <List headed first="Why" label="People to look at" rows={[...waiting, ...r.odd]} id={(o) => o.key} name={(o) => (o.key === "waits_for" ? "Waits for an answer" : odd[o.key] ?? o.key)} open={(o) => { if (o.key === "waits_for") pick("waits", "1"); else pick("odd", o.key); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }} columns={[
+              {r.not_told > 0 && <p className="quiet">{r.not_told === 1 ? "1 person" : `${count(r.not_told)} people`} could not be told that their payment differs from the usual one.</p>}
+              <List headed first="Why" label="People to look at" rows={[...waiting, ...r.odd]} id={(o) => o.key} name={(o) => (words[o.key] ?? odd[o.key] ?? o.key)} open={(o) => { if (o.key === "waits_for") pick("waits", "1"); else if (o.key === "told_first") pick("told_first", "1"); else pick("odd", o.key); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }} columns={[
                 { name: "Payers", right: true, phone: true, cell: (o) => count(o.count) }, { name: "Amount", right: true, cell: (o) => money(o.amount_minor, c) },
               ]} />
             </Section>
@@ -149,7 +163,7 @@ function Actions({ run: r, named, plan: p, known }: { run: Run; named: string; p
         <Sure title={`Bill ${named}?`} button={`Bill ${money(r.total_minor, r.currency)}`} blue busy={act.isPending} error={act.error} onYes={() => act.mutate({ action: "start" })} onClose={() => setAsking(undefined)}>
           <p>{many(r.payers, "payer")} will be billed now.{less(r) && ` ${money(r.charged_minor!, r.currency)} is charged to cards and bank accounts.`}</p>
           <Facts rows={r.by_how.map((x): [string, string] => [how[x.key] ?? x.key, `${money(x.amount_minor, r.currency)} from ${count(x.count)}`])} />
-          {r.not_billed_payers > 0 && <p>Not billed in this run: {leftOut(r)}. They wait for an answer. <button type="button" className="link" onClick={toQuestions}>See the questions</button></p>}
+          {r.not_billed_payers > 0 && <p>Not billed in this run: {leftOut(r)}.{whyNot(r)}{r.not_billed_payers > r.told_first_payers && <> <button type="button" className="link" onClick={toQuestions}>See the questions</button></>}</p>}
           <p className="quiet">You can pause it. Whoever was charged by then stays charged.</p>
         </Sure>
       )}
@@ -291,13 +305,13 @@ function Payers({ run: r }: { run: Run }) {
   const [open, setOpen] = useState<string>();
   const [search, setSearch] = useState("");
   const get = (name: string) => params.get(name) ?? undefined;
-  const query = { state: get("state"), how: get("how"), change: get("change"), odd: get("odd"), line: get("line"), about: get("about"), waits: get("waits") ? true : undefined, search: search.trim() || undefined, limit: Math.min(shown, 200) };
+  const query = { state: get("state"), how: get("how"), change: get("change"), odd: get("odd"), line: get("line"), about: get("about"), waits: get("waits") ? true : undefined, told_first: get("told_first") ? true : undefined, search: search.trim() || undefined, limit: Math.min(shown, 200) };
   const q = useQuery({
     queryKey: ["billing", "items", r.id, r.state === "running" ? r.version : r.state, query], placeholderData: keepPreviousData, refetchInterval: r.state === "running" ? 3000 : false,
     queryFn: () => ask(api.GET("/v1/billing/runs/{id}/items", { params: { path: { id: r.id }, query } })),
   });
   const items = q.data?.items ?? [], one = items.find((i) => i.id === open);
-  const chosen = query.waits ? "Waits for an answer" : query.about ? `Asked about: ${r.prices.find((p) => p.about_id === query.about)?.name ?? "a high price"}` : query.change ? (change[query.change]?.(q.data?.count ?? 0) ?? query.change) : query.odd ? odd[query.odd] : query.how ? how[query.how] : query.line ?? (query.state ? itemWord[query.state] : undefined);
+  const chosen = query.waits ? words.waits_for : query.told_first ? words.told_first : query.about ? `Asked about: ${r.prices.find((p) => p.about_id === query.about)?.name ?? "a high price"}` : query.change ? (change[query.change]?.(q.data?.count ?? 0) ?? query.change) : query.odd ? odd[query.odd] : query.how ? how[query.how] : query.line ?? (query.state ? itemWord[query.state] : undefined);
   const started = r.state !== "ready" && r.kind === "bill";
   // A link from another page comes to this list, once what stands above it is there.
   const here = useRef<HTMLDivElement>(null), { hash, key } = useLocation(), above = useIsFetching({ queryKey: ["billing", "check", r.id] }), ready = Boolean(q.data) && !above;
@@ -312,7 +326,7 @@ function Payers({ run: r }: { run: Run }) {
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={6} /> : !items.length ? <NothingHere /> : (
           <>
             <List label="Payers" first="Payer" rows={items} id={(i) => i.id} name={(i) => i.payer ?? "Unknown"} sub={(i) => [...new Set(i.lines.map((l) => l.description))].join(", ") || "Nothing to pay"} short={(i) => (i.waits_for.length > 0 ? <Problem>Waits for an answer</Problem> : started ? (bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : i.note && itemWord[i.state]) : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>)} open={(i) => setOpen(i.id)} current={open} old={q.isPlaceholderData} columns={[
-              { name: started ? "Status" : "Look at", cell: (i) => (i.waits_for.length > 0 ? <><Problem>Waits for an answer</Problem><small>{[asks(i), ...i.odd.filter((o) => o !== "large" && o !== "raised").map((o) => odd[o] ?? o)].join(". ")}</small></> : started ? <>{bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : itemWord[i.state]}{i.note && <small>{i.note}</small>}</> : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>) },
+              { name: started ? "Status" : "Look at", cell: (i) => (i.waits_for.length > 0 ? <><Problem>Waits for an answer</Problem><small>{[asks(i), ...i.odd.filter((o) => o !== "large" && o !== "raised").map((o) => odd[o] ?? o)].join(". ")}</small></> : started ? <>{bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : itemWord[i.state]}{toldOn(i) ? <small>{toldOn(i)}</small> : i.note && <small>{i.note}</small>}</> : i.charged_from ? <>{words.told_first}{i.odd.length > 0 && <small>{oddWords(i.odd)}</small>}</> : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>) },
               { name: "Pays with", cell: (i) => i.method ?? how[i.how] },
               { name: "Last month", right: true, cell: (i) => money(i.previous_minor, i.currency) },
               { name: "This month", right: true, cell: (i) => money(i.net_minor, i.currency) },
@@ -354,7 +368,8 @@ function OnePayer({ item: i, run: r, onClose, show }: { item: Item; run: Run; on
   const back = i.lines.filter((l) => l.to_credit);
   return (
     <SidePanel title={i.payer ?? "Unknown"} about={i.waits_for.length > 0 ? "Waits for an answer" : itemWord[i.state]} to={i.person_id ? `/members/${i.person_id}/payments` : undefined} onClose={onClose} foot={i.invoice_id && <LinkButton to={`/invoices/${i.invoice_id}`}>Open invoice {i.invoice}</LinkButton>}>
-      {i.note && <p className="problem">{i.note}</p>}
+      {i.note && <p className={i.charged_from ? undefined : "problem"}>{i.note}</p>}
+      {toldOn(i) && <p>{toldOn(i)}.</p>}
       {whom.length > 0 && <p>Not billed until somebody answers for {whom.map((w, n) => <Fragment key={w.id}>{n > 0 && " and "}<button type="button" className="link" onClick={() => show(w)}>{w.payer ?? "Unknown"}</button></Fragment>)}, who shares a membership with this payer. They are billed together.</p>}
       {r.kind === "bill" && ["new", "held"].includes(i.state) && i.odd.some((o) => o === "large" || o === "raised") && <Confirm item={i} run={r} />}
       <Sum lines={[...i.lines.filter((l) => !l.to_credit).map((l): [ReactNode, ReactNode] => [<>{l.description}{(l.detail || l.from) && <small>{l.detail ?? `${date(l.from!)} to ${date(l.to!)}`}</small>}</>, money(l.net_minor, i.currency)]), ["Tax", money(i.tax_minor, i.currency)]]} total={["This month", money(i.total_minor, i.currency)]} />

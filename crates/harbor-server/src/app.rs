@@ -96,6 +96,8 @@ pub enum Job {
     Preview(Uuid),
     /// Bill and charge what is left of one.
     Bill(Uuid),
+    /// Works out what a club's members are told about their next payment.
+    Told(Uuid),
     /// An answer from a payment provider.
     Heard(Uuid),
     /// Looks for what comes up, and reminds of it.
@@ -280,6 +282,7 @@ impl App {
                 billing::runs::preview(self, id).await?;
                 billing::by_itself::worked_out(self, id).await
             }),
+            Job::Told(id) => Box::pin(billing::told::look(self, id)),
             Job::Bill(id) => Box::pin(async move {
                 match billing::runs::next_try(self, id, deadline).await {
                     billing::runs::Pass::Through => Ok(()),
@@ -410,6 +413,7 @@ async fn tidy(app: &App) -> Result<()> {
     ] {
         sqlx::query(sql).execute(&app.pool).await?;
     }
+    billing::told::tidy(app).await?;
     reports::mend(app, chrono::Utc::now()).await?;
     reports::keep(app, chrono::Utc::now()).await?;
     Ok(())

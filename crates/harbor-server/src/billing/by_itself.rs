@@ -4,6 +4,7 @@
 //! Only a person switches this on. Everything that guards a run somebody started guards this one as well.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -24,7 +25,7 @@ use super::refusals;
 use super::runs::{self, NewItem, NewMonth, NewPayers, Planned};
 use super::settings::{self, Club};
 use super::slips::{NOTE, SHARES, SLIPS};
-use super::{harbor, on_record};
+use super::{harbor, on_record, told};
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, etag, event, expected_version};
@@ -478,6 +479,24 @@ const LATE: &str = "The day of this month has passed, and no billing run has bil
 const HELD_BACK: &str = "The database was put back to an earlier state, so nobody is charged what earlier billing runs held back. Compare the payments with your payment provider. The next billing run pauses and asks a person before anybody is charged.";
 const PUT_BACK: &str = "The database was put back to an earlier state, so no billing starts by itself. Compare the payments with your payment provider, and then let it go on under Billing runs.";
 
+/// The month whose amounts a club's members are told next, and the day of its run. None when Harbor does not bill the club.
+pub(super) async fn told_next(db: &mut PgConnection, club: Uuid) -> Result<Option<(NaiveDate, NaiveDate)>> {
+    let Some(plan) = kept(db, club).await?.filter(|k| k.bills && k.paused_at.is_none()) else { return Ok(None) };
+    if not_yet(db, club).await?.is_some() {
+        return Ok(None);
+    }
+    let zone = zone(db, club).await?;
+    let (month, due) = next(db, club, &plan, zone).await?;
+    Ok((Utc::now() < due - BEFORE).then(|| (month, due.with_timezone(&zone).date_naive())))
+}
+
+/// The month after this one, and the day on which its run comes.
+pub(super) async fn next_day(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Result<(NaiveDate, NaiveDate)> {
+    let after = month + Months::new(1);
+    let day = kept(db, club).await?.map_or(1, |k| k.day);
+    Ok((after, after + Days::new((day.max(1) - 1) as u64)))
+}
+
 /// Goes through every club that is billed by itself. One club's trouble does not hold up another's.
 pub async fn look(app: &App) -> Result<()> {
     let clubs: Vec<Uuid> = sqlx::query_scalar(
@@ -642,7 +661,13 @@ async fn what_is_due(app: &App, tx: &mut PgConnection, id: Uuid) -> Result<Does>
         }
         // Somebody is looking at a month they asked for. A day later Harbor goes on without them.
         Some(l) if early || (!l.by_itself && l.created_at >= due.max(now - Duration::days(1))) => Ok(nothing()),
-        None if early && now < due - BEFORE => rest(tx, &club, &plan, zone).await,
+        None if early && now < due - BEFORE => {
+            // What the next month takes is told as many days ahead as the message about it goes.
+            if told::is_time(tx, id, month, due.with_timezone(&zone).date_naive(), club.today).await? {
+                return Ok(Does { job: Some(Job::Told(id)), say: None });
+            }
+            rest(tx, &club, &plan, zone).await
+        }
         _ => afresh(tx, &club, month, due).await,
     }
 }
@@ -713,7 +738,12 @@ async fn rest(tx: &mut PgConnection, club: &Club, plan: &Kept, zone: Zone) -> Re
     let Some((of, _)) = of.filter(|(_, at)| at.is_none_or(|at| at <= lately)) else { return Ok(Does::default()) };
     sqlx::query("UPDATE billing.by_itself SET looked_at = now() WHERE club_id = $1").bind(club.id).execute(&mut *tx).await?;
     let all = Box::pin(runs::work_out(tx, club, month, false, NewPayers::Named)).await?;
-    if only_the_rest(tx, club, month, all).await?.is_empty() {
+    let mut rest = only_the_rest(tx, club, month, all).await?;
+    runs::use_up(tx, &mut rest).await?;
+    let waits = told::waits(tx, club, month, &rest.iter().map(NewItem::told).collect::<Vec<_>>()).await?;
+    let nobody = rest.iter().all(|i| waits.of(i.group_no, i.account_id).is_some());
+    waits.tell(tx, club, month).await?;
+    if nobody {
         return Ok(Does::default());
     }
     let new = NewMonth { month, compare: false, needs_approval: false, by_itself: Some(Planned { due_at: now, rest_of: Some(of), told_at: None }) };
@@ -876,7 +906,7 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
         sqlx::query(sql).bind(run.id).bind(words).execute(&mut *tx).await?;
         return Ok(Does::default());
     }
-    set_aside(tx, run.id).await?;
+    set_aside(tx, club, run.id).await?;
     if nothing {
         sqlx::query("UPDATE billing.run SET needs_approval = needs_approval AND approved_by IS NOT NULL, first_only = $2 WHERE id = $1")
             .bind(run.id)
@@ -913,11 +943,17 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
 
 /// Nobody has answered for what is far above the usual, so those payers wait, and the others are billed. Neither a start nor an
 /// approval by a person is an answer. True when somebody waits and nobody is left to bill.
-pub(super) async fn set_aside(tx: &mut PgConnection, run: Uuid) -> Result<bool> {
+///
+/// Whoever would be charged more than they were told waits as well, and is told the new amount.
+pub(super) async fn set_aside(tx: &mut PgConnection, club: &Club, run: Uuid) -> Result<bool> {
     let sql = format!(
-        "UPDATE billing.run_item SET state = 'held', note = CASE WHEN odd && {SLIPS} THEN $2 ELSE $3 END, credit_used_minor = 0, updated_at = now() WHERE run_id = $1 AND state = 'new' AND {ASIDE}"
+        "UPDATE billing.run_item SET state = 'held', note = CASE WHEN odd && {SLIPS} THEN $2 ELSE $3 END, credit_used_minor = 0, updated_at = now() WHERE run_id = $1 AND state = 'new' AND {ASKS_ABOUT}"
     );
     let wait = sqlx::query(crate::db::fixed(sql)).bind(run).bind(NOTE).bind(SHARES).execute(&mut *tx).await?.rows_affected();
+    if told::tell_run(tx, club, run).await? {
+        // The run goes on, so that their day comes.
+        return Ok(false);
+    }
     let nobody: bool = sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = $1 AND state = 'new' AND total_minor > 0)")
         .bind(run)
         .fetch_one(tx)
@@ -1001,13 +1037,16 @@ struct Sums {
     by_reason: Vec<(String, i64)>,
 }
 
+/// The payers of run $1 whom it does not bill: whoever is asked about, and whoever is told a higher amount first.
+static ASIDE: LazyLock<String> = LazyLock::new(|| format!("({ASKS_ABOUT} OR charged_from IS NOT NULL)"));
+
 /// The payers of run $1 whose amount is far above the usual, with everybody who shares a membership with them.
-const ASIDE: &str =
+const ASKS_ABOUT: &str =
     "group_no > 0 AND group_no IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND odd && '{large,raised}' AND confirmed_at IS NULL)";
 
 async fn sums(db: &mut PgConnection, club: &Club, run: Uuid) -> Result<Sums> {
     // Whoever is set aside does not count.
-    let mine = format!("NOT ({ASIDE})");
+    let mine = format!("NOT {}", *ASIDE);
     let sql = format!(
         "SELECT count(*) FILTER (WHERE i.total_minor > 0 AND i.mine), count(*) FILTER (WHERE i.previous_minor + r.why <> n.lines),
            coalesce(sum(i.previous_minor) FILTER (WHERE i.mine), 0)::bigint, count(*) FILTER (WHERE i.previous_minor > 0 AND i.mine)

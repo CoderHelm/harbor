@@ -100,6 +100,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `payment`, `refund`, `dispute` | Money taken, given back and argued about | built |
 | `billed_days` | Days a membership or one of its extras was billed for, by Harbor or by the system before it | built |
 | `run`, `run_item`, `comparison` | A monthly run, one payer in it, and a run held against another system's file | built |
+| `told`, `told_month` | What a payer was told that a month takes and from which day, and the months whose amounts were worked out ahead for that | built |
 | `installment_plan`, `installment`, `gift_card`, `gift_card_move` | Ways of paying over time and ahead | built |
 | `debt_step`, `debt_case`, `debt_step_done`, `write_off` | A club's steps, an unpaid balance, each step taken, and a debt given up | built |
 | `payment_failure`, `unread` | Why a payment did not work or came back, and what follows, and the payments whose failure has not been read yet | built |

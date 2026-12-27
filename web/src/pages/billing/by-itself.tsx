@@ -144,7 +144,7 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
         <div><dt>Payers</dt><dd>{own ? <Link className="link" to={`/billing/${own.id}`}>{count(own.payers)}</Link> : <span className="quiet">Not yet known</span>}</dd></div>
         <div><dt>{own && less(own) ? "Billed" : "Total"}</dt><dd>{own ? money(own.total_minor, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
         {own && less(own) && <div><dt>Charged</dt><dd>{money(own.charged_minor!, own.currency)}</dd></div>}
-        {own && own.not_billed_payers > 0 && <div><dt>Waits for an answer</dt><dd><Link className="link" to={`/billing/${own.id}?waits=1#payers`}>{money(own.not_billed_minor, own.currency)}</Link></dd></div>}
+        {own && own.not_billed_payers > own.told_first_payers && <div><dt>Waits for an answer</dt><dd><Link className="link" to={`/billing/${own.id}?waits=1#payers`}>{money(own.not_billed_minor - own.told_first_minor, own.currency)}</Link></dd></div>}
         <div><dt>Difference to last month</dt><dd>{difference !== undefined && own ? signed(difference, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
         <div><dt>Needs attention</dt><dd>{waits ? <Problem>{count(waits)}</Problem> : "Nothing"}</dd></div>
       </dl>

@@ -118,6 +118,7 @@ pub async fn gather(db: &mut PgConnection, about: About, e: &Happened) -> Result
         About::Payment => match e.kind.split('.').next() {
             Some("debt") => debt(db, e).await,
             Some("invoice") => parts(db, e).await,
+            _ if e.subject_type == "told" => told(db, e).await,
             _ if e.subject_type == "run_item" => before(db, e).await,
             _ => payment(db, e).await,
         },
@@ -459,6 +460,30 @@ async fn before(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     f.say("method", paid_by(&how, last_four.as_deref()));
     f.say("items", (!items.is_empty()).then(|| items.iter().map(|i| tame(i)).collect::<Vec<_>>().join(", ")));
     f.holds = Some(json!({ "run_item": e.subject_id }));
+    Ok(Some(f))
+}
+
+/// An amount that is not the usual one, and the day from which it is taken.
+async fn told(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    type Row = (Uuid, Option<Uuid>, String, i64, Option<i64>, NaiveDate, Vec<String>, Vec<NaiveDate>);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT t.club_id, a.person_id, t.currency::text, t.amount_minor, t.usual_minor, t.charged_from, t.items, t.months FROM billing.told t JOIN billing.account a ON a.id = t.account_id WHERE t.id = $1 AND t.tells",
+    )
+    .bind(e.subject_id)
+    .fetch_optional(db)
+    .await?;
+    let Some((club, Some(payer), currency, amount, usual, from, items, months)) = row else { return Ok(None) };
+    let mut f = Facts::new(Some(club), To::Person(payer), Some(payer));
+    f.say("amount", money(amount, &currency));
+    f.say("usual_amount", money(usual.unwrap_or(0), &currency));
+    f.say("pays_on", long(from));
+    let mut what: Vec<String> = items.iter().map(|i| tame(i)).collect();
+    // The sum leaves the account at once, so it says for which months it is.
+    if months.len() > 1 {
+        what.extend(months.iter().map(|m| m.format("%B %Y").to_string()));
+    }
+    f.say("items", (!what.is_empty()).then(|| what.join(", ")));
+    f.holds = Some(json!({ "told": e.subject_id }));
     Ok(Some(f))
 }
 

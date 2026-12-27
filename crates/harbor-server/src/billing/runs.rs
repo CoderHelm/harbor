@@ -34,7 +34,7 @@ use super::payments::{self, Began, NOT_OURS, NOT_SAVED, ON_ITS_WAY, PAID_THERE, 
 use super::refusals::{self, REFUSED};
 use super::settings::{self, Club, Rates};
 use super::slips::{self, RaisedPrice};
-use super::{by_itself, check, debts, harbor, on_record, stops, tries};
+use super::{by_itself, check, debts, harbor, on_record, stops, told, tries};
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
@@ -497,6 +497,26 @@ pub(crate) struct NewItem {
     changes: Vec<BillChange>,
     pub(super) odd: Vec<&'static str>,
     raised: Vec<RaisedPrice>,
+    /// They are told a higher amount first, and not charged before this day.
+    pub(super) charged_from: Option<NaiveDate>,
+    /// Their own amount has grown, and not only that of somebody they share a membership with.
+    pub(super) grown: bool,
+}
+
+impl NewItem {
+    /// What it says about the amount somebody is told. Their credit is taken off before.
+    pub(super) fn told(&self) -> told::Item {
+        told::Item {
+            id: self.id,
+            account_id: self.account_id,
+            group_no: self.group_no,
+            is_charged: ["card", "bank"].contains(&self.how.as_str()),
+            minor: self.total_minor - self.credit_used_minor,
+            currency: self.currency.clone(),
+            lines: self.lines.clone(),
+            asks: self.odd.contains(&"large") || self.odd.contains(&"raised"),
+        }
+    }
 }
 
 #[derive(FromRow)]
@@ -664,6 +684,8 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
             changes,
             odd: odd.into_iter().filter(|o| o.1).map(|o| o.0).collect(),
             raised: too_high,
+            charged_from: None,
+            grown: false,
         });
     }
     // Far above what the others pay, which is often a slip of the keyboard.
@@ -686,7 +708,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
 }
 
 /// How much of each bill credit pays, in the order in which they are billed.
-async fn use_up(db: &mut PgConnection, items: &mut [NewItem]) -> Result<()> {
+pub(super) async fn use_up(db: &mut PgConnection, items: &mut [NewItem]) -> Result<()> {
     let accounts: HashSet<Uuid> = items.iter().filter(|i| i.total_minor > 0).map(|i| i.account_id).collect();
     let mut has = invoices::usable(db, &accounts.into_iter().collect::<Vec<_>>()).await?;
     items.sort_by_key(|i| (i.group_no, i.account_id, i.id));
@@ -740,6 +762,15 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
         // A run that is only compared with another system uses nothing.
         if kind == "bill" {
             use_up(&mut tx, &mut items).await?;
+            let waits = told::waits(&mut tx, &club, month, &items.iter().map(NewItem::told).collect::<Vec<_>>()).await?;
+            for i in &mut items {
+                if let Some((from, own)) = waits.of(i.group_no, i.account_id) {
+                    (i.charged_from, i.grown) = (Some(from), own);
+                }
+            }
+            if rest_of.is_some() {
+                items.retain(|i| i.charged_from.is_none());
+            }
         }
         Ok(items)
     };
@@ -756,11 +787,11 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
     };
     for some in items.chunks(1000) {
         sqlx::query(
-            "INSERT INTO billing.run_item (id, run_id, account_id, method_id, group_no, memberships, net_minor, tax_minor, total_minor, credit_minor, credit_used_minor, waits_minor, previous_minor, currency, how, lines, changes, odd, raised)
+            "INSERT INTO billing.run_item (id, run_id, account_id, method_id, group_no, memberships, net_minor, tax_minor, total_minor, credit_minor, credit_used_minor, waits_minor, previous_minor, currency, how, lines, changes, odd, raised, charged_from, grown)
              SELECT id, $1, account_id, method_id, group_no, ARRAY(SELECT jsonb_array_elements_text(memberships)::uuid), net_minor, tax_minor, total_minor, credit_minor, CASE WHEN $3 THEN credit_used_minor END, waits_minor, previous_minor, currency, how, lines, changes,
-               ARRAY(SELECT jsonb_array_elements_text(odd)), raised
+               ARRAY(SELECT jsonb_array_elements_text(odd)), raised, charged_from, grown
              FROM jsonb_to_recordset($2) AS x(id uuid, account_id uuid, method_id uuid, group_no int, memberships jsonb, net_minor bigint, tax_minor bigint, total_minor bigint, credit_minor bigint, credit_used_minor bigint, waits_minor bigint, previous_minor bigint, currency text,
-               how text, lines jsonb, changes jsonb, odd jsonb, raised jsonb)",
+               how text, lines jsonb, changes jsonb, odd jsonb, raised jsonb, charged_from date, grown boolean)",
         )
         .bind(id)
         .bind(serde_json::to_value(some)?)
@@ -1642,6 +1673,10 @@ pub struct RunRow {
     /// about an amount far above the usual. Neither starting nor approving the run is an answer.
     pub not_billed_minor: i64,
     pub not_billed_payers: i64,
+    /// Of those, the ones whose amount has grown since they were told, and whoever shares a membership with them. They are told the new
+    /// one and charged from the day in `charged_from`, without anybody doing anything.
+    pub told_first_minor: i64,
+    pub told_first_payers: i64,
     /// Who is in the run and has nothing to pay this month. With `payers` and `not_billed_payers` they are everybody in it.
     pub nothing_to_pay: i64,
     /// Somebody else has to approve it before it can start.
@@ -1684,19 +1719,20 @@ const WAIT: &str = "LEFT JOIN LATERAL (SELECT array_agg(DISTINCT f.group_no) AS 
 const WAITS: &str = "coalesce(i.group_no = ANY(wait.groups) AND (i.state = 'held' OR i.state = 'new' AND r.state = 'ready'), false)";
 
 /// Whether item `i` is not billed in its run.
-static APART: LazyLock<String> = LazyLock::new(|| format!("(i.state IN ('held', 'gone') OR {WAITS})"));
+static APART: LazyLock<String> =
+    LazyLock::new(|| format!("(i.state IN ('held', 'gone') OR i.state = 'new' AND r.state = 'ready' AND i.charged_from IS NOT NULL OR {WAITS})"));
 
 static ROWS: LazyLock<String> = LazyLock::new(|| {
     format!(
         "SELECT r.id, r.club_id, c.name AS club, r.kind, r.period_start, r.period_end, r.state,
       CASE WHEN r.refused AND EXISTS (SELECT 1 FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE i.run_id = r.id AND p.state IN ('paid', 'pending', 'unknown'))
         THEN 'The payment provider does not accept this club''s key any more. Nobody else was charged.' ELSE r.failure END AS failure, (SELECT w.next_at FROM billing.run_work w WHERE w.run_id = r.id AND r.state = 'running') AS tries_again_at, c.currency::text AS currency,
-    coalesce(t.total, 0)::bigint AS total_minor, t.used::bigint AS credit_used_minor, t.charged::bigint AS charged_minor, coalesce(t.payers, 0) AS payers, coalesce(t.apart, 0)::bigint AS not_billed_minor, coalesce(t.apart_payers, 0) AS not_billed_payers, coalesce(t.nothing, 0) AS nothing_to_pay, r.needs_approval, r.approved_by ->> 'name' AS approved_by, w.who ->> 'name' AS worked_out_by, (w.who ->> 'id')::uuid AS worked_out_by_id, r.started_by ->> 'name' AS started_by, r.started_by -> 'decided_by' ->> 'name' AS decided_by, r.first_only, r.by_itself, r.due_at, r.rest_of, r.stopped, r.far_below, r.left_over, r.previewed_at, r.started_at, r.finished_at, r.created_at, r.version
+    coalesce(t.total, 0)::bigint AS total_minor, t.used::bigint AS credit_used_minor, t.charged::bigint AS charged_minor, coalesce(t.payers, 0) AS payers, coalesce(t.apart, 0)::bigint AS not_billed_minor, coalesce(t.apart_payers, 0) AS not_billed_payers, coalesce(t.told_first, 0)::bigint AS told_first_minor, coalesce(t.told_first_payers, 0) AS told_first_payers, coalesce(t.nothing, 0) AS nothing_to_pay, r.needs_approval, r.approved_by ->> 'name' AS approved_by, w.who ->> 'name' AS worked_out_by, (w.who ->> 'id')::uuid AS worked_out_by_id, r.started_by ->> 'name' AS started_by, r.started_by -> 'decided_by' ->> 'name' AS decided_by, r.first_only, r.by_itself, r.due_at, r.rest_of, r.stopped, r.far_below, r.left_over, r.previewed_at, r.started_at, r.finished_at, r.created_at, r.version
   FROM billing.run r JOIN platform.club c ON c.id = r.club_id
   {WAIT}
   LEFT JOIN LATERAL (SELECT sum(i.total_minor) FILTER (WHERE NOT x.apart) AS total, CASE WHEN count(i.credit_used_minor) > 0 THEN coalesce(sum(i.credit_used_minor) FILTER (WHERE NOT x.apart), 0) END AS used,
       CASE WHEN count(i.credit_used_minor) > 0 THEN coalesce(sum(i.total_minor - coalesce(i.credit_used_minor, 0)) FILTER (WHERE i.how IN ('card', 'bank') AND NOT x.apart), 0) END AS charged,
-      count(*) FILTER (WHERE i.total_minor > 0 AND NOT x.apart) AS payers, sum(i.total_minor) FILTER (WHERE x.apart) AS apart, count(*) FILTER (WHERE i.total_minor > 0 AND x.apart) AS apart_payers, count(*) FILTER (WHERE i.total_minor <= 0) AS nothing
+      count(*) FILTER (WHERE i.total_minor > 0 AND NOT x.apart) AS payers, sum(i.total_minor) FILTER (WHERE x.apart) AS apart, count(*) FILTER (WHERE i.total_minor > 0 AND x.apart) AS apart_payers, sum(i.total_minor) FILTER (WHERE x.apart AND i.charged_from IS NOT NULL) AS told_first, count(*) FILTER (WHERE i.total_minor > 0 AND x.apart AND i.charged_from IS NOT NULL) AS told_first_payers, count(*) FILTER (WHERE i.total_minor <= 0) AS nothing
     FROM billing.run_item i, LATERAL (SELECT {} AS apart) x WHERE i.run_id = r.id) t ON true
   CROSS JOIN LATERAL (SELECT CASE WHEN r.created_by ->> 'kind' = 'key' THEN r.created_by -> 'made_by' ELSE r.created_by END AS who) w",
         *APART
@@ -1733,6 +1769,8 @@ pub struct BillingRun {
     pub prices: Vec<slips::PriceQuestion>,
     /// Payers with an amount far above the usual that only they have. `confirmBillingRunItem` answers one.
     pub asked_one_by_one: AskedOneByOne,
+    /// Payers who are charged another amount than usual, although the message about it did not go out or came back, or nobody knows yet.
+    pub not_told: i64,
     /// Why it cannot be started or go on as things are, such as a payment provider that refuses the club. To let a paused run go on
     /// is to say that the provider accepts the club again.
     pub cannot_charge: Option<String>,
@@ -1806,6 +1844,7 @@ pub async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingRu
     .await?;
     let asked_one_by_one =
         AskedOneByOne { payers: alone.first().map_or(0, |a| a.2), first: alone.into_iter().map(|(id, payer, _)| WaitsFor { id, payer }).collect() };
+    let not_told: i64 = sqlx::query_scalar(told::NOT_TOLD).bind(id).fetch_one(&mut *db).await?;
     let mut next = tallies.into_iter();
     let mut take = || next.next().unwrap_or_default();
     let refused = sqlx::query_scalar("SELECT refused AND state = 'paused' FROM billing.run WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
@@ -1823,6 +1862,7 @@ pub async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingRu
         corrections,
         prices,
         asked_one_by_one,
+        not_told,
         cannot_charge,
         refused,
     })
@@ -2014,6 +2054,8 @@ pub struct ItemFind {
     pub line: Option<String>,
     /// `true` for whoever waits for an answer and is not billed until somebody gives it.
     pub waits: Option<bool>,
+    /// `true` for whoever is told a higher amount first and charged later.
+    pub told_first: Option<bool>,
     pub search: Option<String>,
     pub offset: Option<i64>,
     pub limit: Option<i64>,
@@ -2065,6 +2107,10 @@ pub struct RunItem {
     /// Who said that the amount is right, when it was far above the usual one.
     pub confirmed_by: Option<String>,
     pub confirmed_at: Option<DateTime<Utc>>,
+    /// The day on which they were told a new amount, because it had grown since the first message about this month.
+    pub told_on: Option<NaiveDate>,
+    /// They are not charged before this day. Harbor bills them by itself then.
+    pub charged_from: Option<NaiveDate>,
     pub invoice_id: Option<Uuid>,
     pub invoice: Option<String>,
     pub credit_note_id: Option<Uuid>,
@@ -2116,16 +2162,17 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         "FROM billing.run r {WAIT} JOIN billing.run_item i ON i.run_id = r.id JOIN billing.account a ON a.id = i.account_id WHERE r.id = $1 AND (coalesce($3::text, $4::text, $6::text) IS NULL OR NOT {apart}) AND ($2::text IS NULL OR i.state = $2) AND ($3::text IS NULL OR (i.how = $3 AND i.total_minor > coalesce(i.credit_used_minor, 0)) OR ($3 = 'credit' AND i.credit_used_minor > 0))
          AND ($4::text IS NULL OR i.changes @> jsonb_build_array(jsonb_build_object('kind', $4)) OR ($4 = 'none' AND i.changes = '[]')) AND ($5::text IS NULL OR $5 = ANY(i.odd) OR ($5 = 'any' AND i.odd <> '{{}}'))
          AND ($6::text IS NULL OR i.lines @> jsonb_build_array(jsonb_build_object('description', $6)) OR ($6 = 'Corrections' AND i.lines @> jsonb_build_array(jsonb_build_object('corrects', true)))) AND ($7::text IS NULL OR lower({PAYER}) LIKE $7)
-         AND ($8::uuid IS NULL OR i.raised @> jsonb_build_array(jsonb_build_object('about_id', $8))) AND ($9::bool IS NULL OR {WAITS} = $9)",
+         AND ($8::uuid IS NULL OR i.raised @> jsonb_build_array(jsonb_build_object('about_id', $8))) AND ($9::bool IS NULL OR {WAITS} = $9) AND ($10::bool IS NULL OR (i.charged_from IS NOT NULL AND {apart}) = $10)",
         apart = *APART
     );
     let page = format!(
         "SELECT i.id, i.account_id, a.person_id, {PAYER} AS payer, i.state, i.net_minor, i.tax_minor, i.total_minor, i.credit_minor, i.credit_used_minor, CASE WHEN i.how IN ('card', 'bank') THEN i.total_minor - i.credit_used_minor WHEN i.credit_used_minor IS NOT NULL THEN 0 END AS charged_minor, i.waits_minor, i.previous_minor, i.currency::text AS currency, i.how,
            (SELECT label FROM billing.payment_method WHERE id = i.method_id) AS method, i.lines, i.changes, i.odd,
            CASE WHEN {WAITS} THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('id', w.id, 'payer', w.payer) ORDER BY w.id), '[]') FROM (SELECT f.id, {PAYER} AS payer FROM billing.run_item f JOIN billing.account a ON a.id = f.account_id
-             WHERE f.run_id = i.run_id AND f.group_no = i.group_no AND f.odd && '{{large,raised}}' AND f.confirmed_at IS NULL) w) ELSE '[]' END AS waits_for, i.raised, i.confirmed_by ->> 'name' AS confirmed_by, i.confirmed_at, i.invoice_id,
+             WHERE f.run_id = i.run_id AND f.group_no = i.group_no AND f.odd && '{{large,raised}}' AND f.confirmed_at IS NULL) w) ELSE '[]' END AS waits_for, i.raised, i.confirmed_by ->> 'name' AS confirmed_by, i.confirmed_at,
+           (SELECT max(t.told_on) FROM billing.told t WHERE t.club_id = r.club_id AND t.month = r.period_start AND t.account_id = i.account_id AND t.again) AS told_on, i.charged_from, i.invoice_id,
            (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = i.invoice_id) AS invoice, i.credit_note_id, (SELECT id FROM billing.payment WHERE run_item_id = i.id) AS payment_id, i.note
-         {filter} ORDER BY i.total_minor DESC, payer, i.id LIMIT $10 OFFSET $11"
+         {filter} ORDER BY i.total_minor DESC, payer, i.id LIMIT $11 OFFSET $12"
     );
     let items = sqlx::query_as(fixed(page))
         .bind(id)
@@ -2137,6 +2184,7 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .bind(&search)
         .bind(q.about)
         .bind(q.waits)
+        .bind(q.told_first)
         .bind(q.limit.unwrap_or(50).clamp(1, 200))
         .bind(q.offset.unwrap_or(0).max(0))
         .fetch_all(&app.pool)
@@ -2154,6 +2202,7 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .bind(&search)
         .bind(q.about)
         .bind(q.waits)
+        .bind(q.told_first)
         .fetch_one(&app.pool)
         .await?;
     Ok(Json(ItemPage { items, count, total_minor, charged_minor }))
@@ -2245,7 +2294,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     {
         return Err(Error::conflict(why));
     }
-    if done == "billing_run.started" && by_itself::set_aside(tx, id).await? {
+    if done == "billing_run.started" && by_itself::set_aside(tx, &settings::club(tx, club).await?, id).await? {
         return Err(Error::conflict("Everybody in this run waits for an answer about their amount. Answer first, and then start it."));
     }
     if few {

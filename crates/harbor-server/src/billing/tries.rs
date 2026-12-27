@@ -249,12 +249,13 @@ pub(super) struct Held {
 }
 
 /// Payers whom finished runs left out, the newest month first. The question skips those whose days were billed since, which are
-/// nearly all of them. Whoever another system charges is not among them.
+/// nearly all of them. Whoever another system charges is not among them,
+/// nor whoever is told a new amount first and whose day has not come.
 pub(super) async fn held(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<Uuid>) -> Result<Vec<Held>> {
     let sql = format!(
         "SELECT r.club_id, r.id AS run_id, r.period_start AS month, i.account_id, i.memberships, ARRAY(SELECT (l ->> 'booking_id')::uuid FROM jsonb_array_elements(i.lines) l WHERE l ->> 'booking_id' IS NOT NULL) AS bookings
          FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id
-         WHERE i.state = 'held' AND (i.tries > 0 OR i.note IS DISTINCT FROM '{NOT_OURS}') AND r.kind = 'bill' AND r.state = 'done' AND ($1::uuid[] IS NULL OR r.club_id = ANY($1)) AND ($2::uuid IS NULL OR $2 = ANY(i.memberships))
+         WHERE i.state = 'held' AND (i.tries > 0 OR i.note IS DISTINCT FROM '{NOT_OURS}') AND r.kind = 'bill' AND r.state = 'done' AND (i.charged_from IS NULL OR i.charged_from < platform.today(r.club_id)) AND ($1::uuid[] IS NULL OR r.club_id = ANY($1)) AND ($2::uuid IS NULL OR $2 = ANY(i.memberships))
            AND (EXISTS (SELECT 1 FROM memberships.membership m WHERE m.id = ANY(i.memberships) AND (m.billed_through IS NULL OR m.billed_through + 1 < r.period_start + interval '1 month'
                OR EXISTS (SELECT 1 FROM memberships.membership_addon WHERE membership_id = m.id)
                OR EXISTS (SELECT 1 FROM memberships.membership_change WHERE membership_id = m.id AND kind IN ('buy_out', 'add_addon'))))

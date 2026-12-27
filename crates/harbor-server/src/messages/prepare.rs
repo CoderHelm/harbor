@@ -631,6 +631,16 @@ pub async fn still(db: &mut PgConnection, holds: Option<&Value>) -> Result<bool>
             .fetch_one(db)
             .await?);
     }
+    // Their day has come, or they were told another amount since.
+    if let Some(told) = id("told") {
+        return Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM billing.told t WHERE t.id = $1 AND t.charged_from > platform.today(t.club_id)
+               AND NOT EXISTS (SELECT 1 FROM billing.told n WHERE n.club_id = t.club_id AND n.month = t.month AND n.account_id = t.account_id AND (n.created_at, n.id) > (t.created_at, t.id)))",
+        )
+        .bind(told)
+        .fetch_one(db)
+        .await?);
+    }
     // The run was dropped or has begun.
     if let Some(item) = id("run_item") {
         return Ok(sqlx::query_scalar(

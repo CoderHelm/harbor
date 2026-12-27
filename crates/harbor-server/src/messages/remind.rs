@@ -37,6 +37,8 @@ macro_rules! approved {
    WHERE r.kind = 'bill' AND r.state = 'ready' AND (r.approved_by IS NOT NULL OR NOT r.needs_approval) AND i.state = 'new' AND i.how IN ('card', 'bank') AND t.amount > 0
      AND s.today BETWEEN d.day - $2::int AND d.day - 1
      AND (NOT r.by_itself OR EXISTS (SELECT 1 FROM billing.by_itself b WHERE b.club_id = r.club_id AND b.bills AND b.paused_at IS NULL))
+     AND i.charged_from IS NULL
+     AND NOT EXISTS (SELECT 1 FROM billing.told n JOIN messages.reminded m ON m.subject_id = n.id AND m.kind = 'payment_differs' WHERE n.club_id = r.club_id AND n.month = r.period_start AND n.account_id = i.account_id AND n.amount_minor = t.amount)
      AND (i.group_no = 0 OR NOT EXISTS (SELECT 1 FROM billing.run_item o WHERE o.run_id = r.id AND o.group_no = i.group_no AND o.odd && '{large,raised}' AND o.confirmed_at IS NULL))
              AND NOT EXISTS (SELECT 1 FROM messages.reminded m JOIN billing.run_item o ON o.id = m.subject_id JOIN billing.run q ON q.id = o.run_id WHERE m.kind IN ('payment_coming', 'payment_differs')
                AND q.club_id = r.club_id AND q.period_start = r.period_start AND m.due = d.day::text AND o.account_id = i.account_id AND o.id <> i.id AND o.total_minor - coalesce(o.credit_used_minor, 0) = i.total_minor - coalesce(i.credit_used_minor, 0))"
@@ -86,7 +88,17 @@ const COMING: &[Coming] = &[
         kind: "payment_differs",
         event: "payment.differs",
         subject: "run_item",
-        find: concat!(approved!(), " AND u.usual <> t.amount"),
+        find: concat!(approved!(), " AND u.usual <> t.amount AND NOT EXISTS (SELECT 1 FROM billing.told_month l WHERE l.club_id = r.club_id AND l.month = r.period_start AND l.looked_at IS NOT NULL)"),
+    },
+    // Worked out by itself as many days ahead as the club wants, which is before there is a run. Somebody whose amount grew is told again.
+    Coming {
+        kind: "payment_differs",
+        event: "payment.differs",
+        subject: "told",
+        find: "SELECT n.id, n.charged_from::text AS due, jsonb_build_object('club_id', n.club_id) AS data
+           FROM billing.told n JOIN sending s ON s.club_id = n.club_id
+           WHERE n.tells AND n.charged_from > s.today AND $2::int IS NOT NULL
+             AND (n.again OR EXISTS (SELECT 1 FROM billing.by_itself b WHERE b.club_id = n.club_id AND b.bills AND b.paused_at IS NULL))",
     },
     Coming {
         kind: "payment_coming",
@@ -127,8 +139,10 @@ const COMING: &[Coming] = &[
 /// every run of that month, so working it out again does not bring the day forward.
 pub async fn told(db: &mut PgConnection, run: Uuid, today: NaiveDate) -> Result<Option<NaiveDate>> {
     Ok(sqlx::query_scalar(
-        "SELECT max(m.due::date) FROM messages.reminded m JOIN billing.run_item i ON i.id = m.subject_id JOIN billing.run o ON o.id = i.run_id JOIN billing.run r ON r.club_id = o.club_id AND r.period_start = o.period_start
-         WHERE r.id = $1 AND CASE WHEN m.kind IN ('payment_coming', 'payment_differs') THEN m.due::date > $2 ELSE false END",
+        "SELECT greatest((SELECT max(t.charged_from) FROM billing.told t JOIN billing.run r ON r.club_id = t.club_id AND r.period_start = t.month JOIN messages.reminded m ON m.subject_id = t.id AND m.kind = 'payment_differs'
+             WHERE r.id = $1 AND t.tells AND NOT t.again AND t.charged_from > $2),
+           (SELECT max(m.due::date) FROM messages.reminded m JOIN billing.run_item i ON i.id = m.subject_id JOIN billing.run o ON o.id = i.run_id JOIN billing.run r ON r.club_id = o.club_id AND r.period_start = o.period_start
+         WHERE r.id = $1 AND CASE WHEN m.kind IN ('payment_coming', 'payment_differs') THEN m.due::date > $2 ELSE false END))",
     )
     .bind(run)
     .bind(today)
