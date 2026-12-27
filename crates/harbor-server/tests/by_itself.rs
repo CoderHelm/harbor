@@ -1057,6 +1057,16 @@ async fn who_shares_a_membership_with_somebody_set_aside_is_told_that_and_not_th
         .collect();
     said.sort();
     assert_eq!(said, [(PRICE - 4_300, 0, false), (PRICE * 10 + 4_300, 1, true)], "{held}");
+
+    // One yes is for both of them, and each is billed once.
+    let item = held["items"].as_array().unwrap().iter().find(|i| i["odd"].as_array().unwrap().iter().any(|o| o == "raised")).unwrap();
+    assert_eq!(confirms(&w.desk, &run, item, PRICE * 10 + 4_300).await.status, StatusCode::OK);
+    for _ in 0..3 {
+        work(&w).await;
+        a_day_later(&w).await;
+    }
+    assert_eq!(w.provider_took().await, PRICE * 13, "{:?}", all(&w).await);
+    w.sound().await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1071,6 +1081,7 @@ async fn a_new_member_far_above_the_plan_waits_whether_they_pay_by_the_month_or_
             .await
             .unwrap();
         // They all joined this month, and one was typed with a zero too many.
+        w.let_days_go_back().await;
         sqlx::query("UPDATE memberships.membership SET starts_on = $2, billed_through = NULL WHERE club_id = $1")
             .bind(w.club)
             .bind(month().0)
@@ -1188,6 +1199,7 @@ async fn an_extra_added_in_a_billed_month_can_be_taken_back_until_it_is_on_a_bil
 async fn many_months_that_are_billed_later_at_once_are_asked_about(pool: PgPool) {
     let w = world(app(pool), &["good"; 2]).await;
     // Harbor billed eight months in which both were frozen, and now they never were.
+    w.let_days_go_back().await;
     for (n, months) in [(0, 8), (1, 3)] {
         let id = membership(&w, n).await;
         let began = month().0 - Months::new(months);
@@ -1597,6 +1609,7 @@ async fn in_a_small_plan_what_the_few_paid_counts_when_the_list_is_wrong(pool: P
     let new = membership(&w, 2).await;
     let plan: Uuid = sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE id = $1").bind(new).fetch_one(&w.pool).await.unwrap();
     list_price(&w, plan, PRICE * 10).await;
+    w.let_days_go_back().await;
     sqlx::query("UPDATE memberships.membership SET starts_on = $2, billed_through = NULL WHERE id = $1")
         .bind(new)
         .bind(month().0)
