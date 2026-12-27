@@ -9899,7 +9899,10 @@ export interface components {
         BillingRun: components["schemas"]["RunRow"] & {
             /** @description Why it is not what it was last month. These come to the whole difference without tax. */
             by_change: components["schemas"]["Tally"][];
-            /** @description How it will be collected: `card`, `bank`, `invoice` or `none`. */
+            /**
+             * @description How it will be collected, after credit: `card`, `bank`, `invoice` or `none`, and `credit` for what account credit pays. A payer
+             *     can be in two of them. They come to `total_minor`.
+             */
             by_how: components["schemas"]["Tally"][];
             /** @description By the words on the lines, without tax. All corrections are together under `Corrections`. */
             by_line: components["schemas"]["Tally"][];
@@ -9915,7 +9918,7 @@ export interface components {
             odd: components["schemas"]["Tally"][];
             /**
              * Format: int64
-             * @description What the same payers owed last month, without tax.
+             * @description What the same payers owed last month, without tax. Whoever is not billed is left out of this and of all sums but `by_state` and `odd`.
              */
             previous_minor: number;
             /** @description Prices of a plan or an extra far above what it cost before. `answerBillingRunPrice` answers one for everybody who pays it. */
@@ -13487,6 +13490,11 @@ export interface components {
             session: components["schemas"]["ClassSession"];
         };
         ItemPage: {
+            /**
+             * Format: int64
+             * @description What is charged of it after credit. Empty as in the run.
+             */
+            charged_minor?: number | null;
             /** Format: int64 */
             count: number;
             items: components["schemas"]["RunItem"][];
@@ -19207,6 +19215,11 @@ export interface components {
             /** Format: uuid */
             account_id: string;
             changes: components["schemas"]["BillChange"][];
+            /**
+             * Format: int64
+             * @description What is left of `total_minor` after the credit, collected as `how` says.
+             */
+            charged_minor?: number | null;
             /** Format: date-time */
             confirmed_at?: string | null;
             /** @description Who said that the amount is right, when it was far above the usual one. */
@@ -19218,6 +19231,12 @@ export interface components {
             credit_minor: number;
             /** Format: uuid */
             credit_note_id?: string | null;
+            /**
+             * Format: int64
+             * @description How much of the bill is paid from account credit, or from what was paid ahead. Before the run it is what Harbor expects, and it is
+             *     worked out again when they are billed. Empty as in the run.
+             */
+            credit_used_minor?: number | null;
             currency: string;
             how: string;
             /** Format: uuid */
@@ -19245,6 +19264,11 @@ export interface components {
             tax_minor: number;
             /** Format: int64 */
             total_minor: number;
+            /**
+             * Format: int64
+             * @description Credit of theirs that waits for a decision, so it pays nothing here.
+             */
+            waits_minor: number;
         };
         RunLine: {
             /**
@@ -19281,11 +19305,22 @@ export interface components {
             approved_by?: string | null;
             /** @description Harbor made it, and starts it at `due_at` when nothing speaks against it. */
             by_itself: boolean;
+            /**
+             * Format: int64
+             * @description What is left of `total_minor` after the credit. This is what payers are charged, or asked for on an invoice.
+             */
+            charged_minor?: number | null;
             club: string;
             /** Format: uuid */
             club_id: string;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: int64
+             * @description How much of it is paid from account credit, or from what was paid ahead. Empty in a run that is only compared, and in one that
+             *     was made before this was written down.
+             */
+            credit_used_minor?: number | null;
             currency: string;
             /** @description Who decided that Harbor bills this club by itself, when Harbor started it. */
             decided_by?: string | null;
@@ -19310,6 +19345,15 @@ export interface components {
             left_over?: number | null;
             /** @description Somebody else has to approve it before it can start. */
             needs_approval: boolean;
+            /**
+             * Format: int64
+             * @description What is worked out and not billed in this run, with tax, and for how many payers. `total_minor` does not have it. Somebody set them
+             *     aside, or nothing is owed any more. Before the hour it is what Harbor sets aside until somebody answers. A person who starts the
+             *     run bills them as well.
+             */
+            not_billed_minor: number;
+            /** Format: int64 */
+            not_billed_payers: number;
             /** Format: int64 */
             payers: number;
             /** Format: date */
@@ -19330,7 +19374,10 @@ export interface components {
             state: string;
             /** @description Why Harbor did not start it at its hour, a line for each reason. A person decides. */
             stopped?: string | null;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description What is billed, with tax.
+             */
             total_minor: number;
             /** Format: int32 */
             version: number;
@@ -25332,7 +25379,7 @@ export interface operations {
             query?: {
                 /** @description A state, as in `by_state`. */
                 state?: string;
-                /** @description How it is collected, as in `by_how`. */
+                /** @description How it is collected, as in `by_how`. With `how`, `change` or `line` only those who are billed are found, as in the sums. */
                 how?: string;
                 /** @description A kind of change, as in `by_change`. `none` for the ones that did not change. */
                 change?: string;

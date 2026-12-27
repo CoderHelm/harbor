@@ -3,9 +3,10 @@ import { type ReactNode, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { useZone } from "../../club";
-import { count, date, dayIn, hour, many, momentIn, money, month } from "../../format";
+import { count, date, dayIn, hour, many, momentIn, money, month, todayIn } from "../../format";
 import { Button, Choose, Dialog, Facts, Failed, Field, LinkButton, Loading, Now, Problem, Section, TextButton, Tick, toast } from "../../ui";
-import { rightsOf, signed, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { addMonths } from "../../ui/dates";
+import { less, rightsOf, signed, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Plan = Schemas["BillingByItself"];
 type Club = Schemas["Club"];
@@ -110,6 +111,8 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
     <Now problem title={`Harbor did not bill ${month(own.period_start, true)}`} action={<LinkButton kind="main" to={`/billing/${own.id}`}>Open it</LinkButton>}><Reasons of={own.stopped} /></Now>
   );
   const difference = run && run.net_minor - run.previous_minor;
+  // The server works out no month after the next one.
+  const near = p.month <= addMonths(`${todayIn(club.time_zone).slice(0, 7)}-01`, 1);
   const waiting = own?.needs_approval && !own.approved_by, which = dayIn(p.next_at, club.time_zone).slice(0, 7) === p.month.slice(0, 7) ? "" : ` It bills ${month(p.month, true)}.`;
   return (
     <section className="next-run" aria-label="Next run">
@@ -117,13 +120,15 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
         <div><h2>Next run: {momentIn(p.next_at, club.time_zone)}</h2><p className="quiet">{waiting ? "It waits until somebody approves it." : own ? "Automatic. The amounts are worked out again at that hour." : "Automatic. The amounts are worked out three days before."}{which}</p></div>
         {can("billing.write") && <div className="actions">
           <Button busy={act.isPending} onClick={() => { if (!act.isPending) act.mutate("pause"); }}>Pause</Button>
-          {own ? <LinkButton to={`/billing/${own.id}`} state={waiting ? undefined : { start: true }}>{waiting ? "Open it" : "Run now"}</LinkButton> : !live && <Button busy={early.isPending} onClick={() => { if (!early.isPending) early.mutate(); }}>Run now</Button>}
+          {own ? <LinkButton to={`/billing/${own.id}`} state={waiting ? undefined : { start: true }}>{waiting ? "Open it" : "Run now"}</LinkButton> : !live && near && <Button busy={early.isPending} onClick={() => { if (!early.isPending) early.mutate(); }}>Run now</Button>}
           {more}
         </div>}
       </header>
       <dl>
         <div><dt>Payers</dt><dd>{own ? <Link className="link" to={`/billing/${own.id}`}>{count(own.payers)}</Link> : <span className="quiet">Not yet known</span>}</dd></div>
-        <div><dt>Total</dt><dd>{own ? money(own.total_minor, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
+        <div><dt>{own && less(own) ? "Billed" : "Total"}</dt><dd>{own ? money(own.total_minor, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
+        {own && less(own) && <div><dt>Charged</dt><dd>{money(own.charged_minor!, own.currency)}</dd></div>}
+        {own && own.not_billed_payers > 0 && <div><dt>Waits for an answer</dt><dd>{money(own.not_billed_minor, own.currency)}</dd></div>}
         <div><dt>Difference to last month</dt><dd>{difference !== undefined && own ? signed(difference, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
         <div><dt>Needs attention</dt><dd>{waits ? <Problem>{count(waits)}</Problem> : "Nothing"}</dd></div>
       </dl>

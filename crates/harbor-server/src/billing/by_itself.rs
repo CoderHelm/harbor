@@ -848,7 +848,7 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
     // Nobody has looked at what is far above the usual, so those payers wait, and the others are billed.
     if !run.approved {
         let sql = format!(
-            "UPDATE billing.run_item SET state = 'held', note = CASE WHEN odd && {SLIPS} THEN $2 ELSE $3 END, updated_at = now() WHERE run_id = $1 AND {ASIDE}"
+            "UPDATE billing.run_item SET state = 'held', note = CASE WHEN odd && {SLIPS} THEN $2 ELSE $3 END, credit_used_minor = 0, updated_at = now() WHERE run_id = $1 AND {ASIDE}"
         );
         sqlx::query(crate::db::fixed(sql)).bind(run.id).bind(NOTE).bind(SHARES).execute(&mut *tx).await?;
     }

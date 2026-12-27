@@ -976,6 +976,50 @@ async fn aside(w: &World, run: &Value) -> Value {
     all["items"][0].clone()
 }
 
+/// Everything a run says about its month comes to the same amount.
+fn adds_up(run: &Value, billed: i64, payers: i64, apart: (i64, i64)) {
+    let minor = |v: &Value| v.as_i64().unwrap();
+    let all = |list: &str| run[list].as_array().unwrap().iter().map(|x| minor(&x["amount_minor"])).sum::<i64>();
+    assert_eq!((minor(&run["total_minor"]), minor(&run["payers"])), (billed, payers), "{run}");
+    assert_eq!((minor(&run["not_billed_minor"]), minor(&run["not_billed_payers"])), apart, "{run}");
+    assert_eq!((all("by_how"), minor(&run["charged_minor"]) + minor(&run["credit_used_minor"])), (billed, billed), "{run}");
+    assert_eq!(all("by_line") + minor(&run["tax_minor"]), billed, "{run}");
+    assert_eq!(minor(&run["previous_minor"]) + all("by_change") + minor(&run["tax_minor"]), billed, "{run}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_run_comes_to_what_it_billed_and_names_the_rest_apart(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good", "good"]).await;
+    on(&w).await;
+    new_price(&w, PRICE * 10).await;
+    let far = PRICE * 10;
+    // Worked out before its hour it says who will wait.
+    due(&w, Duration::hours(-24)).await;
+    work(&w).await;
+    let seen = run_of(&w).await;
+    assert_eq!(seen["state"], "ready", "{seen}");
+    adds_up(&seen, PRICE * 3, 3, (far, 1));
+    due(&w, Duration::minutes(1)).await;
+    work(&w).await;
+    let run = run_of(&w).await;
+    assert_eq!((run["state"].as_str(), w.provider_took().await), (Some("done"), PRICE * 3), "{run}");
+    adds_up(&run, PRICE * 3, 3, (far, 1));
+    let of = async |by: &str| w.get(&format!("/v1/billing/runs/{}/items?{by}", run["id"].as_str().unwrap())).await["count"].as_i64();
+    assert_eq!((of("how=card").await, of("odd=raised").await, of("limit=10").await), (Some(3), Some(1), Some(4)));
+
+    // Whoever was never billed counts neither as more nor as less in the month after.
+    let next = month().0 + Months::new(1);
+    due_for(&w, next, Duration::minutes(1)).await;
+    work(&w).await;
+    let after = all(&w).await.into_iter().find(|r| r["period_start"] == json!(next)).unwrap();
+    assert_eq!((after["state"].as_str(), &after["stopped"], &after["far_below"]), (Some("done"), &Value::Null, &Value::Null), "{after}");
+    assert_eq!(w.provider_took().await, PRICE * 6);
+    let after = w.get(&format!("/v1/billing/runs/{}", after["id"].as_str().unwrap())).await;
+    adds_up(&after, PRICE * 3, 3, (after["not_billed_minor"].as_i64().unwrap(), 1));
+    assert_eq!(after["previous_minor"].as_i64(), Some(PRICE * 3), "{after}");
+    w.sound().await;
+}
+
 async fn confirms(by: &common::Client, run: &Value, item: &Value, total: i64) -> common::Reply {
     let path = format!("/v1/billing/runs/{}/items/{}/confirm", run["id"].as_str().unwrap(), item["id"].as_str().unwrap());
     send(by, "POST", &path, json!({ "total_minor": total }), None).await
@@ -1037,8 +1081,7 @@ async fn a_price_with_a_zero_too_many_waits_for_a_person_and_the_others_are_bill
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn who_shares_a_membership_with_somebody_set_aside_is_told_that_and_not_that_their_own_amount_is_high(pool: PgPool) {
     let w = world(app(pool), &["good", "good", "good", "good"]).await;
-    let payer: Uuid =
-        sqlx::query_scalar("SELECT person_id FROM memberships.membership WHERE id = $1").bind(membership(&w, 0).await).fetch_one(&w.pool).await.unwrap();
+    let payer: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
     let split = json!({ "membership_id": membership(&w, 1).await, "person_id": payer, "amount_minor": 4_300, "starts_on": "2020-01-01" });
     w.done("POST", "/v1/billing/splits", split).await;
     on_and_due(&w).await;

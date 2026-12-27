@@ -115,7 +115,11 @@ export function Beside({ error, button, busy, onGo, onClose }: { error: unknown;
 /** A change with its sign, so that a list of them reads as a sum. */
 export const signed = (minor: number, currency: string) => (minor > 0 ? `+${money(minor, currency)}` : money(minor, currency));
 
-export const how: Record<string, string> = { card: "Card", bank: "Bank account", cash: "Cash", check: "Check", wire: "Wire", invoice: "Sent an invoice", none: "No way to pay" };
+export const how: Record<string, string> = { card: "Card", bank: "Bank account", cash: "Cash", check: "Check", wire: "Wire", invoice: "Sent an invoice", none: "No way to pay", credit: "Account credit" };
+/** What is billed and what is charged, where credit makes them differ. */
+/** Whom a run leaves out, and what they would have been billed. */
+export const leftOut = (r: { not_billed_minor: number; not_billed_payers: number; currency: string }) => `${many(r.not_billed_payers, "payer")}, ${money(r.not_billed_minor, r.currency)}`;
+export const less = (x: { credit_used_minor?: number | null }) => Boolean(x.credit_used_minor);
 export const paymentWord: Record<string, string> = { sent: "Being charged", unknown: "No answer yet", pending: "On its way", paid: "Paid", declined: "Refused", missed: "Never charged" };
 /** When a provider last sent word, and what is wrong when it did not. */
 export function lastNotice(p: Schemas["ProviderAccount"]) {

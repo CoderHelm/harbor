@@ -6,7 +6,7 @@ import { count, date, many, money, month, monthName, soonIn } from "../../format
 import { Button, type Col, Failed, Icon, LinkButton, List, Loading, Menu, Now, Page, Problem, Section } from "../../ui";
 import { hasNext, LateMonths, NextRun, PricesOf } from "./by-itself";
 import { NobodyCharges } from "./nobody";
-import { type ClubLine, OneClub, useCan, useDo, WhoCan, Wrong } from "./shared";
+import { type ClubLine, OneClub, less, useCan, useDo, WhoCan, Wrong } from "./shared";
 
 export const runWord: Record<string, string> = { previewing: "Being worked out", ready: "Ready to look at", running: "Billing now", paused: "Paused", done: "Done", failed: "Could not be worked out", dropped: "Dropped" };
 export const alive = (state: string) => ["previewing", "ready", "running", "paused"].includes(state);
@@ -77,7 +77,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
             { name: "Status", cell: (r) => <><Stands run={r} paused={Boolean(b.by_itself.paused_at)} />{r.left_over ? <small><Problem>{count(r.left_over)} to look at</Problem></small> : null}</> },
             { name: "Finished", cell: (r) => r.finished_at && date(r.finished_at.slice(0, 10)) },
             { name: "Payers", right: true, cell: (r) => count(r.payers) },
-            { name: "Total", right: true, phone: true, cell: (r) => money(r.total_minor, r.currency) },
+            { name: "Total", right: true, phone: true, cell: (r) => <>{money(r.total_minor, r.currency)}{less(r) && <small>{money(r.charged_minor!, r.currency)} charged</small>}{r.not_billed_minor > 0 && <small>{money(r.not_billed_minor, r.currency)} not billed</small>}</> },
           ]} />
         )}
       </Section>

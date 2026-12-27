@@ -176,13 +176,57 @@ pub struct Made {
     pub open: i64,
 }
 
-/// Paid ahead and not put against any invoice yet, such as credit brought over from an old system.
-pub async fn paid_ahead(db: &mut PgConnection, account: Uuid) -> Result<i64> {
-    let open: i64 = sqlx::query_scalar("SELECT coalesce(sum(open_minor), 0)::bigint FROM billing.invoice_standing WHERE account_id = $1")
-        .bind(account)
-        .fetch_one(&mut *db)
-        .await?;
-    Ok((open - ledger::owes(db, account).await?).max(0))
+/// What pays the next bill of a payer before anything is charged. A run and its preview both go by this, so a preview
+/// promises what will be charged.
+#[derive(Clone, Copy, Default)]
+pub struct Usable {
+    /// Paid ahead and not put against any invoice yet, such as credit brought over from an old system.
+    ahead: i64,
+    credit: i64,
+    /// What they owe already. Credit that a correction gives pays the bill it comes with, and then this.
+    owes: i64,
+    /// Credit that waits for a decision. It pays nothing.
+    pub waits: i64,
+}
+
+impl Usable {
+    /// Takes out what pays a bill: first what was paid ahead, then credit.
+    pub fn take(&mut self, total: i64) -> (i64, i64) {
+        let ahead = self.ahead.min(total).max(0);
+        let credit = self.credit.min(total - ahead).max(0);
+        self.ahead -= ahead;
+        self.credit -= credit;
+        (ahead, credit)
+    }
+    pub fn all(&self) -> i64 {
+        self.ahead + self.credit
+    }
+    /// What a run bills with `back` going back as credit, and how much of the bill is paid that way.
+    pub fn bill(&mut self, total: i64, back: i64) -> i64 {
+        self.credit += back;
+        let (ahead, credit) = self.take(total);
+        if back > 0 {
+            let old = self.owes.min(self.credit).max(0);
+            self.owes -= old;
+            self.credit -= old;
+        }
+        ahead + credit
+    }
+}
+
+/// The same for many payers. Whoever has nothing is not in it.
+pub async fn usable(db: &mut PgConnection, accounts: &[Uuid]) -> Result<HashMap<Uuid, Usable>> {
+    let sql = format!(
+        "SELECT * FROM (SELECT a.id, greatest(o.open - l.owes, 0)::bigint AS ahead, {} AS credit, greatest(l.owes, 0)::bigint AS owes, least({}, greatest(l.credit, 0))::bigint AS waits FROM unnest($1::uuid[]) a(id)
+         CROSS JOIN LATERAL (SELECT coalesce(sum(amount_minor) FILTER (WHERE ledger_code = 'receivable'), 0) AS owes, coalesce(-sum(amount_minor) FILTER (WHERE ledger_code = 'credit'), 0) AS credit
+           FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code IN ('receivable', 'credit')) l
+         CROSS JOIN LATERAL (SELECT coalesce(sum(open_minor), 0) AS open FROM billing.invoice_standing WHERE account_id = a.id) o) x
+         WHERE ahead > 0 OR credit <> 0 OR owes > 0 OR waits > 0",
+        ledger::free_credit_of("a.id"),
+        ledger::left_over("a.id")
+    );
+    let rows: Vec<(Uuid, i64, i64, i64, i64)> = sqlx::query_as(crate::db::fixed(sql)).bind(accounts).fetch_all(db).await?;
+    Ok(rows.into_iter().map(|(account, ahead, credit, owes, waits)| (account, Usable { ahead, credit, owes, waits })).collect())
 }
 
 /// Issues an invoice, posts it, and uses up what the payer had paid ahead. The payer must be held.
@@ -193,7 +237,7 @@ pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'
     if total <= 0 || priced.net < 0 || priced.tax < 0 {
         return Err(Error::invalid("lines", "An invoice has to come to more than zero."));
     }
-    let ahead = paid_ahead(tx, payer.id).await?;
+    let (ahead, credit) = usable(tx, &[payer.id]).await?.remove(&payer.id).unwrap_or_default().take(total);
     let id = Uuid::now_v7();
     let terms = payer.terms_days.unwrap_or(club.settings.terms_days).max(0) as u64;
     let due_on = new.due_on.unwrap_or(if payer.collect == "invoice" { club.today + Days::new(terms) } else { club.today });
@@ -211,20 +255,18 @@ pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'
     lines.extend(income.iter().map(|(code, net)| (*code, None, -net)));
     let posted = |kind, source, memo| Post { club: club.id, kind, source, on: club.today, currency: &payer.currency, memo, actor: new.actor };
     post(tx, posted("invoice", id, "Invoice"), &lines).await?;
-    let mut left = total;
     if ahead > 0 {
-        left -= settle(tx, id, ahead.min(left), "balance", None).await?;
+        settle(tx, id, ahead, "balance", None).await?;
     }
-    let credit = ledger::free_credit(tx, payer.id).await?.min(left);
     if credit > 0 {
         let source = Uuid::now_v7();
-        left -= settle(tx, id, credit, "credit", Some(source)).await?;
+        settle(tx, id, credit, "credit", Some(source)).await?;
         post(tx, posted("credit_used", source, "Account credit used"), &[("credit", Some(payer.id), credit), ("receivable", Some(payer.id), -credit)]).await?;
     }
     audit(tx, new.actor, "invoice.issued", ("invoice", id), payer.person_id, None, Some(json!({ "total_minor": total, "currency": payer.currency }))).await?;
     event(tx, new.actor, "invoice.issued", ("invoice", id), 1, json!({ "account_id": payer.id })).await?;
     stops::here().await;
-    Ok(Made { id, total, open: left })
+    Ok(Made { id, total, open: total - ahead - credit })
 }
 
 fn by_code(lines: &[Line], nets: impl Iterator<Item = i64>) -> Vec<(&str, i64)> {
