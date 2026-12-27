@@ -47,6 +47,11 @@ impl Clubs {
         self.charged.is_empty() && self.nobody_said.is_empty()
     }
 
+    /// All of them, one after the other by name.
+    pub(super) fn names(&self) -> BTreeSet<&str> {
+        self.charged.union(&self.nobody_said).map(String::as_str).collect()
+    }
+
     pub(super) fn count(mut self, counts: &mut Counts) {
         counts.needs_person.append(&mut self.charged);
         counts.needs_person.extend(self.nobody_said.iter().cloned());

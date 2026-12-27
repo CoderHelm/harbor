@@ -2701,7 +2701,7 @@ pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadCho
         .execute(&mut *tx)
         .await?;
     if let Some(by) = by.filter(|_| program::is_program(&sent_by)) {
-        let after = json!({ "source": source, "files_sum": files_sum, "clubs": clubs });
+        let after = json!({ "source": source, "files_sum": files_sum, "clubs": clubs.names() });
         audit(&mut tx, by, "import.allowed", ("import", id), None, None, Some(after)).await?;
     }
     tx.commit().await?;

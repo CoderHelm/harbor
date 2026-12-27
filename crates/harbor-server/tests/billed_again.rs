@@ -960,6 +960,8 @@ async fn the_first_load_into_a_new_club_is_made_by_a_person(pool: PgPool) {
     let sum = import["files_sum"].clone();
     assert_eq!(send(&w.desk, "POST", &format!("/v1/imports/{id}/load"), json!({ "files_sum": sum }), None).await.status, StatusCode::ACCEPTED);
     crate::common::program(&app).await.run(Job::Load(id), None).await.unwrap();
+    let allowed: Value = sqlx::query_scalar("SELECT after FROM platform.audit_log WHERE action = 'import.allowed'").fetch_one(&w.pool).await.unwrap();
+    assert_eq!(allowed["clubs"], json!(["Tidewater a"]), "{allowed}");
     // Its old system goes on charging, so a program may keep it current.
     let (id, _) = sent(&w, &key, &with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", "139.00")])).await;
     assert_eq!(send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await.status, StatusCode::ACCEPTED);
