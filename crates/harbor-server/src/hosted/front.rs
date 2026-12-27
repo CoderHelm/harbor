@@ -24,7 +24,7 @@ use crate::address::Address;
 use crate::app::{App, NOBODYS, dress, on, routes};
 use crate::auth::{self, Cookie, SAME_SITE_HEADER};
 use crate::error::{Error, Result};
-use crate::{db, demo, signin, web};
+use crate::{db, demo, demo_desk, signin, web};
 
 /// How long the first request waits for a sleeping database before it says so.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -220,6 +220,12 @@ async fn enter(demo: &Demo, headers: &HeaderMap, place: Place, role: &str, secre
     let who =
         place.staff.iter().find(|s| s.role == role).map(|s| s.id).ok_or_else(|| Error::Broken(anyhow::anyhow!("a copy of the demo has nobody for {role}")))?;
     let app = demo.places.app(place);
+    if secret.is_some()
+        && let Err(e) = demo_desk::up_to_now(&app.pool, Utc::now()).await
+    {
+        // The visitor goes in all the same, to a desk where it has been quiet.
+        tracing::error!(error = %e, "nobody came in since this copy was made");
+    }
     let mut tx = app.pool.begin().await?;
     if let Some(old) = Cookie::Session.read(&app, headers) {
         sqlx::query("UPDATE platform.staff_session SET ended_at = now() WHERE token_hash = $1 AND ended_at IS NULL")
