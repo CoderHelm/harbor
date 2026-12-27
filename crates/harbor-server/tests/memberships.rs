@@ -974,6 +974,43 @@ async fn an_increase_stops_once_its_lock_is_lost_and_another_goes_on(pool: PgPoo
     l.each_once().await;
 }
 
+/// A worker that was cut off may still hold its member. Whoever comes next finds nobody else and ends, and the regular work takes the rest.
+#[sqlx::test]
+async fn a_member_somebody_else_holds_is_raised_once_they_let_go(pool: PgPool) {
+    let l = left(pool).await;
+    let mut held = l.c.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM memberships.price_increase_item WHERE increase_id = $1 AND membership_id = $2::uuid FOR UPDATE")
+        .bind(l.id)
+        .bind(&l.members[1])
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    l.server.run(Job::PriceIncrease(l.id), GO).await.unwrap();
+    let shown = l.read().await;
+    assert_eq!((shown["state"].as_str(), shown["done"].as_i64()), (Some("scheduling"), Some(2)));
+    held.rollback().await.unwrap();
+    l.time_passes().await;
+    l.server.run(Job::Follow, GO).await.unwrap();
+    l.is_done().await;
+    l.each_once().await;
+}
+
+#[sqlx::test]
+async fn an_increase_that_failed_once_goes_on_by_itself(pool: PgPool) {
+    let l = left(pool).await;
+    // The second member cannot be written.
+    l.change("CREATE FUNCTION broken() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF (SELECT count(*) FROM memberships.membership_change WHERE increase_id = NEW.increase_id) > 0 THEN RAISE EXCEPTION 'broken'; END IF; RETURN NEW; END $$").await;
+    l.change("CREATE TRIGGER broken BEFORE INSERT ON memberships.membership_change FOR EACH ROW EXECUTE FUNCTION broken()").await;
+    l.server.run(Job::PriceIncrease(l.id), GO).await.unwrap();
+    let shown = l.read().await;
+    assert_eq!((shown["state"].as_str(), shown["done"].as_i64(), l.tries().await), (Some("scheduling"), Some(1), Some(1)));
+    l.change("DROP TRIGGER broken ON memberships.membership_change").await;
+    l.time_passes().await;
+    l.server.run(Job::Follow, GO).await.unwrap();
+    l.is_done().await;
+    l.each_once().await;
+}
+
 #[sqlx::test]
 async fn an_increase_that_never_ends_waits_for_a_person(pool: PgPool) {
     let l = left(pool).await;
