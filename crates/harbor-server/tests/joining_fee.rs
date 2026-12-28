@@ -7,6 +7,7 @@ mod common;
 use axum::http::StatusCode;
 use billing_help::{World, days_in_month, month, world};
 use chrono::{Datelike, Days, Months, NaiveDate};
+use common::club::Club;
 use common::{Browser, Client, Reply, app, with_key, with_person};
 use harbor::billing::owed::{Since, owed};
 use harbor::billing::runs;
@@ -44,6 +45,8 @@ impl Desk {
             .fetch_one(&w.pool)
             .await
             .unwrap();
+        let club = Club { app: w.app.clone(), pool: w.pool.clone(), desk: with_person(&w.app, &[]).await };
+        club.price(&plan.to_string(), &[], PRICE, -400).await;
         let person = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
         let who = with_person(&w.app, &["people.read", "memberships.read", "memberships.sell", "memberships.write", "memberships.except"]).await;
         Desk { who, plan, person }
@@ -57,7 +60,8 @@ impl Desk {
     }
 
     async fn sell(&self, w: &World, on: NaiveDate, more: Value) -> Uuid {
-        let r = post(&self.who, "/v1/memberships", None, self.wanted(w, on, more)).await;
+        let club = Club { app: w.app.clone(), pool: w.pool.clone(), desk: Client { app: w.app.clone(), headers: self.who.headers.clone() } };
+        let r = club.sell(self.wanted(w, on, more)).await;
         assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
         r.body["id"].as_str().unwrap().parse().unwrap()
     }
@@ -293,6 +297,27 @@ async fn whoever_never_begins_owes_none_and_whoever_left_does(pool: PgPool) {
     bill(&w, 1).await;
     assert_eq!(lines(&w, never).await, []);
     assert_eq!(lines(&w, left).await.iter().filter(|l| l.1 == FEE).count(), 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn it_is_asked_for_only_as_it_was_shown(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let desk = Desk::open(&w).await;
+    let look = async || post(&desk.who, "/v1/memberships/preview", None, desk.wanted(&w, today(), json!({}))).await.body;
+    let sold = async |seen: &Value, fee: &Value| {
+        let shown = json!({ "shown": seen["plan_price"], "shown_joining_fee": fee });
+        post(&desk.who, "/v1/memberships", None, desk.wanted(&w, today(), shown)).await
+    };
+    let seen = look().await;
+    let blind = sold(&seen, &Value::Null).await;
+    assert_eq!((blind.status.as_u16(), &blind.body["field"]), (422, &json!("shown_joining_fee")), "{}", blind.body);
+    sqlx::query("UPDATE catalog.plan SET joining_fee = $1").bind(json!({ "amount_minor": 7_500, "currency": "USD" })).execute(&w.pool).await.unwrap();
+    let late = sold(&seen, &seen["joining_fee"]["amount_minor"]).await;
+    assert_eq!((late.status.as_u16(), &late.body["type"]), (409, &json!("price_changed")), "{}", late.body);
+    assert!(late.body["detail"].as_str().unwrap().contains("75.00 USD"), "{}", late.body);
+    let seen = look().await;
+    let r = sold(&seen, &seen["joining_fee"]["amount_minor"]).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
