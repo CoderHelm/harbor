@@ -160,6 +160,28 @@ test("a payment of the old system waits for somebody to say what it was for", as
   await page.screenshot({ path: "shots/moving-payments-what-it-was-for.png" });
 });
 
+test("days that a file calls paid wait for somebody to say who is right", async ({ page }) => {
+  await told(page);
+  let sent: unknown;
+  await page.route("**/v1/clubs/*/billing/said-paid", (route) => {
+    sent = route.request().postDataJSON();
+    return route.fulfill({ json: { answered: 1 } });
+  });
+  await page.goto("/owed?filter=decide");
+  const list = page.getByLabel("Days that files call paid");
+  await expect(list.getByText("Billed and paid here too")).toBeVisible();
+  await page.getByRole("button", { name: /^Priya Nolan/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Has Priya Nolan paid up to Feb 28, 2030?" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+  await dialog.getByLabel("Who is right").selectOption("files");
+  await dialog.getByLabel("How you know").fill("Their last bill was for February");
+  await page.screenshot({ path: "shots/moving-payments-said-paid.png" });
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(sent).toEqual({ ids: [id(921)], harbor_is_right: false, reason: "Their last bill was for February" });
+});
+
 test("a dispute shows its last day to answer, or that the provider did not say it", async ({ page }) => {
   const { answer_by: _, ...unsaid } = failures[0]!;
   await told(page, [["**/v1/billing/failures?*", [failures[0]!, { ...unsaid, ...payer(1), payment_id: id(912) }, failures[1]!]]]);
