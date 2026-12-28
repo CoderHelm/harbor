@@ -6,6 +6,7 @@ mod common;
 
 use billing_help::{EVERYTHING, World, membership, month, send, world};
 use chrono::Days;
+use common::club::Club;
 use common::{Browser, Client, app, with_key, with_person};
 use harbor::auth;
 use serde_json::{Value, json};
@@ -266,6 +267,8 @@ async fn a_key_writes_down_what_was_paid_elsewhere_and_looks_at_a_change(pool: P
             .fetch_one(&w.pool)
             .await
             .unwrap();
+    let club = Club { app: w.app.clone(), pool: w.pool.clone(), desk: with_person(&w.app, &[]).await };
+    club.price(&plan.to_string(), &[], 12_900, -1).await;
     let today = harbor::billing::settings::today("America/New_York");
     let sell = json!({ "plan_id": plan, "club_id": w.club, "holder_id": person, "payer_id": person, "starts_on": today, "reason": "Walked in" });
     let looks =

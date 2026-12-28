@@ -9,7 +9,7 @@ export type Shows = { part?: (page: Page) => Locator; high?: number; /** How tal
 const cut = (shown: Element, high: number) => {
   const top = shown.getBoundingClientRect().top + scrollY;
   const ends = [...shown.querySelectorAll(":is(tr, li, dl > div, fieldset)")].map((e) => Math.ceil(e.getBoundingClientRect().bottom + scrollY - top)).filter((y) => y > high / 2 && y <= high);
-  return { top: Math.round(top), high: (ends.length ? Math.max(...ends) : high) + 16 };
+  return { top: Math.round(top), high: (ends.length ? Math.max(...ends) : high) + 8 };
 };
 
 /** Hides what lies over the page, or shows it again. The page allows no style element of a test. */
@@ -37,6 +37,8 @@ export async function picture(on: Page, folder: string, name: string, { part, hi
       const from = await on.locator("main").evaluate(cut, high);
       clip = { x: 0, y: from.top, width, height: from.high };
     }
+    // The bar over the page follows the window, and would lie over a part further down.
+    if (!over) await on.evaluate(() => scrollTo(0, 0));
     const png = (await on.screenshot({ clip, fullPage: !over })).toString("base64");
     await on.evaluate(seen, "");
     const webp = await encoder.evaluate(async (data) => {

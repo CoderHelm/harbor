@@ -70,6 +70,13 @@ async fn ok(c: &Club, method: &str, path: &str, version: Option<i64>, body: Valu
     r.body
 }
 
+/// Sells at the price that is shown first.
+async fn sold(c: &Club, ask: Value) -> Value {
+    let r = c.sell(ask).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    r.body
+}
+
 async fn no(c: &Club, method: &str, path: &str, version: Option<i64>, body: Value, says: &str) {
     let r = c.send(method, path, version, body).await;
     assert!(r.status.is_client_error() && r.body.to_string().contains(says), "{} {} does not say {says}", r.status, r.body);
@@ -118,7 +125,7 @@ async fn a_company_stops_paying_after_the_clubs_day(pool: PgPool, zone: &str) {
     let (agreement, path) = company(&c, day).await;
     ok(&c, "POST", &format!("{path}/people"), None, json!({ "people": [{ "person_id": ADA }] })).await;
     let ask = json!({ "plan_id": SOLO, "club_id": NORTH, "holder_id": ADA, "payer_id": ADA, "starts_on": day, "agreement_id": agreement["id"], "reason": "Through work" });
-    let held = ok(&c, "POST", "/v1/memberships", None, ask).await;
+    let held = sold(&c, ask).await;
     let list = c.desk.get(&path).await.body;
     let place = &list["people"][0];
     ok(&c, "POST", &format!("/v1/company-people/{}/leave", place["id"].as_str().unwrap()), place["version"].as_i64(), json!({})).await;
@@ -133,7 +140,7 @@ async fn a_company_counts_what_holds_today(pool: PgPool, zone: &str) {
     let (agreement, path) = company(&c, day).await;
     ok(&c, "POST", &format!("{path}/people"), None, json!({ "people": [{ "person_id": ADA }] })).await;
     let ask = json!({ "plan_id": SOLO, "club_id": NORTH, "holder_id": ADA, "payer_id": ADA, "starts_on": day, "agreement_id": agreement["id"], "reason": "Through work" });
-    ok(&c, "POST", "/v1/memberships", None, ask).await;
+    sold(&c, ask).await;
     let billing = common::with_key(&c.app, &["billing.read", "people.read"]).await;
     let counts = async || {
         let (one, all, paying) = (c.desk.get(&path).await.body, c.desk.get("/v1/companies").await.body, billing.get("/v1/billing/companies").await.body);
@@ -182,7 +189,7 @@ async fn a_payer_is_eighteen_on_the_day(pool: PgPool, zone: &str) {
     born(day + Days::new(1)).await;
     no(&c, "POST", "/v1/memberships", None, ask.clone(), "under 18").await;
     born(day).await;
-    ok(&c, "POST", "/v1/memberships", None, ask).await;
+    sold(&c, ask).await;
 }
 
 async fn a_right_holds_from_its_first_day_to_its_last(pool: PgPool, zone: &str) {
@@ -215,7 +222,7 @@ async fn a_block_holds_to_the_end_of_its_last_day(pool: PgPool, zone: &str) {
     until(day).await;
     no(&c, "POST", "/v1/memberships", None, ask.clone(), "blocked from buying").await;
     until(day - Days::new(1)).await;
-    ok(&c, "POST", "/v1/memberships", None, ask).await;
+    sold(&c, ask).await;
 }
 
 async fn a_person_and_a_household_begin_today(pool: PgPool, zone: &str) {
@@ -235,7 +242,10 @@ async fn a_freeze_that_is_brought_along_is_settled_today(pool: PgPool, zone: &st
     let files = common::folder(&[
         ("clubs", &format!("id,name,time_zone,currency,country\nC1,Tidewater North,{zone},USD,US\n")),
         ("plans", "id,name,billing_cadence\nL1,One Club,monthly\n"),
-        ("memberships", "id,plan_id,club_id,payer_person_id,state,starts_on,amount,currency\nM1,L1,C1,P1,frozen,2024-01-01,49.00,USD\n"),
+        (
+            "memberships",
+            "id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\nM1,L1,C1,P1,frozen,2024-01-01,2024-01-31,49.00,USD\n",
+        ),
         ("membership_people", "id,membership_id,person_id\nMP1,M1,P1\n"),
         ("freezes", "id,membership_id,starts_on\nF1,M1,2024-02-01\n"),
     ]);
@@ -405,7 +415,7 @@ async fn money_goes_by_its_own_club_and_never_by_the_earliest(pool: PgPool) {
     // Eighteen today at the club they pay.
     sqlx::query("UPDATE people.person SET birth_date = $1 WHERE id = $2::uuid").bind(day - Months::new(18 * 12)).bind(CAM).execute(&c.pool).await.unwrap();
     let ask = |holder: &str, payer: &str| json!({ "plan_id": SOLO, "club_id": NORTH, "holder_id": holder, "payer_id": payer, "starts_on": day, "reason": "Walked in" });
-    ok(&c, "POST", "/v1/memberships", None, ask(CAM, CAM)).await;
+    sold(&c, ask(CAM, CAM)).await;
 
     // A right to book holds until its last day is over everywhere.
     sql(&c, format!("INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights, ends_on) VALUES (gen_random_uuid(), '{ADA}', '{DOT}', 'guardian', '{{book_for}}', '{earliest}')")).await;
@@ -423,11 +433,10 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/demo_memberships.rs", &[]),
     ("src/hosted/front.rs", &["demo::old_system("]),
     ("src/hosted/keeper.rs", &[]),
-    ("src/main.rs", &["moving::example("]),
+    ("src/main.rs", &["demo::tidewater(", "moving::example(", "chrono::Local::now()"]),
     ("src/moves/demo.rs", &[]),
     ("src/overview.rs", &[]),
     ("src/people.rs", &["Duration::hours(14)"]),
-    ("src/plans.rs", &["LEFT JOIN memberships.membership_price_line l"]),
     // Days that are over everywhere with room to spare, and a day for when there is no club at all.
     ("src/reports/mend.rs", &["let today = now.date_naive();"]),
     ("src/reports/overview.rs", &["c.today).max().unwrap_or_else("]),
