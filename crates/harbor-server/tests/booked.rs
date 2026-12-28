@@ -6,6 +6,7 @@ mod town;
 
 use chrono::{DateTime, Duration, Utc};
 use harbor::access::may_enter;
+use harbor_core::access::{SignedList, decide_offline, open_list};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use town::{Town, at, id};
@@ -121,4 +122,46 @@ async fn a_place_ends_with_the_membership_that_paid_for_it(pool: PgPool) {
     assert_eq!(door(&t, t.club, p, &class, -8).await, "frozen");
     t.sql("UPDATE memberships.membership_freeze SET ends_on = '2020-03-01'; UPDATE memberships.membership SET ends_on = '2020-04-01'").await.unwrap();
     assert_eq!(door(&t, t.club, p, &class, -8).await, "ended");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_door_without_its_link_says_the_same(pool: PgPool) {
+    let t = Town::new(pool).await;
+    from_ten_to_four(&t).await;
+    let (p, packed) = (t.members(1).await[0], t.people(1, "1990-01-01", false).await[0]);
+    ten_classes(&t, packed).await;
+    let class = t.add(&at(1, "07:15"), json!({ "capacity": 5 })).await;
+    let (far, open) = (t.add(&at(5, "07:15"), json!({})).await, t.add(&at(1, "12:00"), json!({})).await);
+    assert_eq!(as_staff(&t, "one", "/v1/bookings", anyway(&class, p)).await.status, 201);
+    for s in [&class, &far] {
+        t.made("/v1/bookings", wants(s, packed)).await;
+    }
+    for (who, card) in [(p, "CARD-1"), (packed, "CARD-2")] {
+        let sql = "INSERT INTO access.entry_credential (id, person_id, kind, value) VALUES (gen_random_uuid(), $1, 'card', $2)";
+        sqlx::query(sql).bind(who).bind(card).execute(&t.app.pool).await.unwrap();
+    }
+    let point = Uuid::now_v7();
+    sqlx::query("INSERT INTO access.point (id, club_id, name, kind) VALUES ($1, $2, 'Pool door', 'door')")
+        .bind(point)
+        .bind(t.club)
+        .execute(&t.app.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO access.club_rule (club_id, allow_list_hours) VALUES ($1, 72)").bind(t.club).execute(&t.app.pool).await.unwrap();
+    let manager = common::with_person(&t.app, &["access.manage"]).await.with("idempotency-key", "machine");
+    let made = manager.send("POST", "/v1/access/machines", Some(json!({ "point_id": point, "name": "Left", "kind": "door" }))).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let paired = common::Client::new(&t.app).with("x-harbor-pair", made.body["code"].as_str().unwrap()).send("POST", "/v1/machine/pair", None).await.body;
+    let list = common::Client::new(&t.app).with("x-harbor-machine", paired["key"].as_str().unwrap()).get("/v1/machine/allow-list").await;
+    assert_eq!(list.status, 200, "{}", list.body);
+    let signed: SignedList = serde_json::from_value(list.body).unwrap();
+    let public = hex::decode(paired["public_key"].as_str().unwrap()).unwrap();
+    let list = open_list(&public, t.club, &signed).unwrap();
+    assert!(list.people.iter().flat_map(|l| &l.places).all(|c| c.starts.date() == town::today() + Duration::days(1)), "nothing past its time");
+    for (who, card) in [(p, "CARD-1"), (packed, "CARD-2")] {
+        for (class, minutes) in [(&class, -31), (&class, -30), (&class, 59), (&class, 60), (&open, 0)] {
+            let alone = decide_offline(&list, &public, card, begins(class) + Duration::minutes(minutes)).1;
+            assert_eq!(alone.reason, door(&t, t.club, who, class, minutes).await, "{card}, {minutes}");
+        }
+    }
 }
