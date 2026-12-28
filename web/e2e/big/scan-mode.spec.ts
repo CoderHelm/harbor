@@ -70,6 +70,8 @@ for (const kind of ["members", "staff"] as const) test(`each answer fills the sc
         const fits = await page.evaluate(() => { const box = document.querySelector(".scan-mode")!.getBoundingClientRect(), top = document.querySelector(".scan-top")!.getBoundingClientRect(); return [...document.querySelectorAll(".scan-says :is(strong, b, p, svg, .face)")].map((e) => [e.tagName, e.getBoundingClientRect()] as const).filter(([, r]) => r.left < box.left || r.right > box.right + 1 || r.top < top.bottom - 1 || r.bottom > box.bottom).map(([tag, r]) => `${tag} ${Math.round(r.top)} to ${Math.round(r.bottom)}, ${Math.round(r.left)} to ${Math.round(r.right)}`); });
         await page.screenshot({ path: `shots/scan-${kind}-${name}-${width}-${colorScheme}.png` });
         expect(fits, `${name} at ${width}: everything is on the screen`).toEqual([]);
+        const aside = await page.evaluate(() => { const all = [...document.querySelectorAll(".scan-says :is(strong, b, p, svg, .face)")].map((e) => { const words = document.createRange(); words.selectNodeContents(e); const r = (e.matches("svg, .face") ? e : words).getBoundingClientRect(); return [r.left, r.right] as const; }); return (Math.min(...all.map(([l]) => l)) + Math.max(...all.map(([, r]) => r)) - innerWidth) / 2 / innerWidth; });
+        expect(Math.abs(aside), `${name} at ${width} stands in the middle`).toBeLessThanOrEqual(0.03);
         // It is read from the other side of a hall.
         expect((await word(page).evaluate((e) => Number.parseFloat(getComputedStyle(e).fontSize))) / width, `${name} at ${width}`).toBeGreaterThanOrEqual(0.08);
       }

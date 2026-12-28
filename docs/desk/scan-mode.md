@@ -26,14 +26,15 @@ This computer keeps the choice. The next time, scan mode begins at once. **Chang
 | --- | --- | --- |
 | **Come in**, green with a check mark | **Let in** | The visit is written down. |
 | **Please see the front desk**, red with a cross and a white frame | **Don’t let in** | The person now stands under **At the desk** on every desk of the club, with the reason. |
-| **Scan again**, with a yellow edge | **Scan again** | The code was old, or only a part of it was read. |
-| **No answer** | **No answer** | Harbor could not be reached. Look the person up at the desk. |
+| **Scan again**, with a yellow frame | **Scan again** | The code was old, or only a part of it was read. |
+| **Please see the front desk**, with a grey frame and no colour | **See them at the desk** | A guest. The desk checks them in. |
+| **No answer**, with a grey frame | **No answer** | Harbor could not be reached. Look the person up at the desk. |
 
 Two short rising notes are a yes, three low ones a no, and one dull click means scan again.
 
 Members read a first name and nothing else. The screen never says why somebody has to go to the desk. Staff see the photo, the full name, the plan and the class of today, and the reason when somebody may not come in.
 
-When several people scan one after another, each answer stands for a moment with its own name, in their order. Somebody who scans twice within a minute gets the same answer, and it counts as one visit.
+When several people scan one after another, each answer stands for a moment with its own name, in their order. Somebody who scans twice within a minute gets the same answer, and it counts as one visit. A block in between counts at once: the second scan is a no.
 
 ## When somebody may not come in
 
