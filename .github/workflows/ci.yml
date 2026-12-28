@@ -120,6 +120,14 @@ jobs:
           shared-key: rust-tests
           save-if: ${{ matrix.part == 1 }}
       - run: .github/rust-tests.sh ${{ matrix.part }} 4
+      - name: Reading a MariaDB and a MySQL
+        if: ${{ !cancelled() && matrix.part == 1 }}
+        run: |
+          for image in mariadb:11.8 mysql:8.4; do
+            MARIADB_IMAGE=$image sh crates/harbor-server/tests/connect/mariadb.sh
+            cargo test --locked --features aws --test connect -- --ignored
+            docker rm -f harbor-test-mariadb
+          done
 
   # The one name that has to be green before a change goes into main.
   rust:

@@ -4,6 +4,7 @@ import { Activity } from "./pages/activity";
 import { PretendPage, PretendToPay, Stored } from "./pages/billing/account";
 import { Calendar, OneRelease, Releases, Reviews } from "./pages/content/going";
 import { Images } from "./pages/content/images";
+import { NewMembers } from "./pages/content/new-members";
 import { ClubHours } from "./pages/lists/club-hours";
 import { Prices } from "./pages/lists/prices";
 import { Discounts, Kept, Rules, Sell, TaxCodes } from "./pages/lists/records";
@@ -128,7 +129,7 @@ export const places: Place[] = [
   { area: "Billing", name: "Payouts", to: "/matching", page: Matching, needs: ["billing.read"], inner: { ":id": PayoutPage }, also: "bank matching unmatched checks cash" },
   { area: "Products", name: "Products", to: "/plans", page: Sell, needs: ["content.read"], inner: { ":kind": Sell, ":kind/:id/*": Entry }, also: "plans memberships packs services fees shop what you sell" },
   { area: "Products", name: "Discounts", to: "/discounts", page: Discounts, needs: ["content.read"], inner: { ":kind": Discounts, ":kind/:id/*": Entry }, also: "offers codes promotions price rules" },
-  { area: "Products", name: "Prices", to: "/prices", page: Prices, needs: ["content.read"], inner: { ":kind": Prices, ":kind/:id/*": Entry }, also: "price list cost" },
+  { area: "Products", name: "Prices", to: "/prices", page: Prices, needs: ["content.read"], inner: { "new-members": NewMembers, ":kind": Prices, ":kind/:id/*": Entry }, also: "price list cost" },
   { area: "Products", name: "Policies", to: "/rules", page: Rules, needs: ["content.read"], inner: { ":kind": Rules, ":kind/:id/*": Entry }, also: "freeze cancel unpaid booking policy signature rules agreements" },
   { area: "Products", name: "Images", to: "/images", page: Images, needs: ["content.read"], menu: ["content.write"], also: "photos pictures media library" },
   { area: "Products", name: "Price changes", to: "/price-increases", page: Increases, needs: ["memberships.write", "billing.read"], inner: { ":id": Increase } },

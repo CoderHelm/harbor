@@ -24,6 +24,7 @@ use crate::auth::{Caller, overlap};
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::one_moment;
 use crate::error::{Error, Problem, Result, Sent};
+use crate::imports::{HALF_WRITTEN, half_written};
 
 /// Why nobody is charged.
 pub const REFUSED: &str = "The payment provider does not accept this club's key. Nobody was charged.";
@@ -347,25 +348,30 @@ pub async fn works_again(State(app): State<App>, caller: Caller, Path(id): Path<
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/billing/works-again"));
     let tx = &mut change.tx;
     // Runs before refusals, as whoever lets a single run go on takes them.
-    let held: Vec<Uuid> =
-        sqlx::query_scalar("SELECT id FROM billing.run WHERE id = ANY ($1) ORDER BY id FOR UPDATE").bind(&body.runs).fetch_all(&mut **tx).await?;
+    let held: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("SELECT id, club_id FROM billing.run WHERE id = ANY ($1) ORDER BY id FOR UPDATE").bind(&body.runs).fetch_all(&mut **tx).await?;
     let waiting: BTreeSet<Uuid> = paused(tx, &caller, id).await?.runs.into_iter().map(|r| r.run_id).collect();
     if body.runs.iter().any(|run| !waiting.contains(run)) {
         return Err(Error::conflict("One of these runs does not wait for this any more. Look at the list again."));
+    }
+    for club in held.iter().map(|h| h.1).collect::<BTreeSet<_>>() {
+        if half_written(tx, club).await? {
+            return Err(Error::conflict(HALF_WRITTEN));
+        }
     }
     if !ended(tx, &caller, id).await? && held.is_empty() {
         return Err(Error::conflict("The payment provider does not refuse this club."));
     }
     let (actor, part_of) = (caller.actor(), Uuid::now_v7());
-    for run in &held {
+    for (run, _) in &held {
         let detail = json!({ "part_of": part_of, "count": held.len() });
         runs::goes_to(tx, *run, "running", "billing_run.resumed", &actor, Some(detail)).await?;
     }
     let after = settings::all(&app, &caller, &mut change.tx, id).await?;
     let answer = Answer::new(StatusCode::OK, after.settings.version, &after)?;
     let answer = change.finish(&app, answer).await?;
-    let begun = join_all(held.iter().map(|run| app.start(Job::Bill(*run)))).await;
-    for (e, run) in begun.into_iter().zip(&held).filter_map(|(went, run)| went.err().map(|e| (e, run))) {
+    let begun = join_all(held.iter().map(|(run, _)| app.start(Job::Bill(*run)))).await;
+    for (e, run) in begun.into_iter().zip(&held).filter_map(|(went, (run, _))| went.err().map(|e| (e, run))) {
         // The regular work takes up a run that nobody goes on with.
         tracing::error!(%run, error = %e, "a billing run could not go on at once");
     }
