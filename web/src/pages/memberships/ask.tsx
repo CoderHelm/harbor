@@ -1,11 +1,11 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { createContext, type FormEvent, type ReactNode, type RefObject, useContext, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, Failure, type Schemas, sure } from "../../api";
-import { useKept } from "../../kept";
 import { date, local } from "../../format";
-import { Bone, Button, Choose, DateField, Dialog, Field, MoneyField, Problem, TextButton, Tick, toast } from "../../ui";
-import { type Held, seen, useChoices, useFresh, useSettled, useUndo, type Wanted } from "./data";
+import { useKept } from "../../kept";
+import { Button, Choose, DateField, Dialog, Field, MoneyField, Problem, TextButton, Tick, toast } from "../../ui";
+import { type Held, type PlanForSale, seen, useChoices, useFresh, useSettled, useUndo, type Wanted } from "./data";
 import { useCan, WhoCan } from "../billing/shared";
 import { WhatChanges } from "./effect";
 
@@ -40,25 +40,6 @@ function useBelow(form: RefObject<HTMLFormElement | null>, shown: unknown) {
   return below;
 }
 
-const Strict = createContext(false);
-/** Around changes made where nobody goes against the rules, whatever their role allows, such as the front desk. */
-export const ByTheRules = ({ children }: { children: ReactNode }) => <Strict value={true}>{children}</Strict>;
-/** Whether an exception is offered here to whoever is signed in. */
-export function useExcepts(club: string) {
-  const can = useCan(club)("memberships.except");
-  return !useContext(Strict) && can;
-}
-
-/** Who can go against the terms, and where. */
-export function WhoMay({ held }: { held: Held }) {
-  const can = useCan(held.club_id)("memberships.except");
-  if (can) return <p className="quiet">You can do it against the terms on <Link className="link" to={`/members/${held.holder_id ?? held.payer_id}`}>the member's page</Link>.</p>;
-  return <WhoCan to="do it against the terms" needs={["memberships.except"]} club={held.club_id} />;
-}
-
-/** Why somebody leaves or freezes is chosen from a list, so that it can be counted. */
-const listedFor = (kind: string | undefined) => (kind === "freeze" ? "for_freezing" : kind && ["cancel", "buy_out", "cool_off"].includes(kind) ? "for_leaving" : undefined);
-
 /**
  * One change to a membership: its fields, what it would do, the reason, and the button that does it.
  * `wish` is null while something still has to be filled in.
@@ -68,14 +49,10 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
 }) {
   const form = useRef<HTMLFormElement>(null);
   const [reason, setReason] = useState("");
-  const [chosen, setChosen] = useState("");
   const [waive, setWaive] = useState(false);
-  const [tried, setTried] = useState(false);
-  const excepts = useExcepts(held.club_id);
+  const excepts = useCan(held.club_id)("memberships.except");
   const fresh = useFresh();
   const undo = useUndo();
-  const what = listedFor(wish?.change.kind), choices = useChoices(), reasons = choices?.reasons.filter((r) => what && r[what]) ?? [];
-  const why = reasons.find((r) => r.id === chosen);
   const text = wish && JSON.stringify({ on: wish.on ?? null, ...wish.change });
   const settled = useSettled(text);
   const effect = useQuery({
@@ -87,40 +64,31 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   const ready = shown && settled === text && !effect.isPlaceholderData;
   const below = useBelow(form, shown);
   const save = useKept(
-    (_: void, key) => sure(() => api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, shown!.version), headers: key, body: { ...JSON.parse(text!), reason, reason_id: why?.id ?? null, waive } })),
-    (made) => {
-      fresh();
-      if (made.state === "waiting") toast("Sent for approval. Nothing changes until somebody approves it.");
-      else toast(said?.(shown!) ?? `${made.title}, from ${date(made.on)}.`, () => undo(made));
-      onClose();
-    },
-    (e) => { if (e instanceof Failure && e.status === 412) void effect.refetch(); },
+    (_: void, key) => sure(() => api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, shown!.version), headers: key, body: { ...JSON.parse(text!), reason, waive, shown: shown!.plan_price } })),
+    (made) => { fresh(); toast(said?.(shown!) ?? `${made.title}, from ${date(made.on)}.`, () => undo(made)); onClose(); },
+    (e) => { if (e instanceof Failure && (e.status === 412 || e.kind === "price_changed")) void effect.refetch(); },
   );
   const failed = (save.error ?? (wish ? effect.error : null)) as Error | null;
-  const [placed] = useState(() => new Set<string>(["reason", "reason_id", "waive"]));
+  const [placed] = useState(() => new Set<string>(["reason", "waive"]));
   const wrong: Wrong = (field) => { placed.add(field); return failed instanceof Failure && failed.field === field ? local(failed.message) : undefined; };
   const fields = children?.(wrong);
   const loose = failed && !(failed instanceof Failure && failed.field && placed.has(failed.field)) ? local(failed.message) : undefined;
-  const submit = (e: FormEvent) => { e.preventDefault(); if (ready && !save.isPending && (choices || !what)) { setTried(true); if (!reasons.length || why) save.mutate(); } };
+  const submit = (e: FormEvent) => { e.preventDefault(); if (ready && !save.isPending) save.mutate(); };
   return (
     <Dialog title={title} wide onClose={onClose}>
       <form ref={form} onSubmit={submit} noValidate onChange={() => save.error && save.reset()}>
         {fields}
-        {reasons.length ? (
-          <div className="two">
-            <Choose label="Reason" value={why?.id ?? ""} onChange={(e) => setChosen(e.target.value)} error={wrong("reason_id") ?? (tried && !why ? "Choose a reason." : undefined)}><option value="">Choose</option>{reasons.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Choose>
-            <Field label="Note" optional value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} maxLength={500} autoComplete="off" />
-          </div>
-        ) : what && !choices ? <Bone width="100%" /> : <Field label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} maxLength={500} autoComplete="off" />}
+        <Field label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} maxLength={500} autoComplete="off" />
         <div className="outcome" aria-busy={wish !== null && !ready}>
           {shown ? <WhatChanges effect={shown} /> : wish && !failed ? <p className="quiet">Working it out...</p> : !wish && <p className="quiet">Fill in the rest to see what it does.</p>}
           {loose && <p role="alert"><Problem>{loose}</Problem></p>}
+          {loose && failed instanceof Failure && failed.kind === "no_price" && <p><Link className="link" to={`/plans/plan/${held.plan_id}`}>Open {held.plan}</Link></p>}
         </div>
-        {shown?.needs_waiver && !excepts && <WhoMay held={held} />}
-        {shown?.needs_waiver && excepts && <div><Tick label="Do it anyway, against the terms" checked={waive} onChange={(e) => setWaive(e.target.checked)} />{shown.second_person && <p className="quiet">This goes far enough against the rules that somebody else has to approve it first ({shown.second_person}).</p>}{wrong("waive") && <p className="wrong">Tick this to go ahead.</p>}</div>}
+        {shown?.needs_waiver && !excepts && <WhoCan to="do it against the terms" needs={["memberships.except"]} club={held.club_id} />}
+        {shown?.needs_waiver && excepts && <div><Tick label="Do it anyway, against the terms" checked={waive} onChange={(e) => setWaive(e.target.checked)} />{wrong("waive") && <p className="wrong">Tick this to go ahead.</p>}</div>}
         <footer>
           {below.length > 0 && <TextButton onClick={() => form.current!.querySelector(".outcome dl > div:last-child")!.scrollIntoView({ block: "nearest" })}>{moreBelow(below)}</TextButton>}
-          <Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!ready || (shown.needs_waiver && !excepts)}>{shown?.second_person ? "Send for approval" : button}</Button>
+          <Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!ready || (shown.needs_waiver && !excepts)}>{button}</Button>
         </footer>
       </form>
     </Dialog>
@@ -147,6 +115,10 @@ export function OwnPrice({ value, onChange, currency, wrong }: { value: Own; onC
     </>
   );
 }
+/** Plans that cannot be sold there on that day, why not, and where to put it right. */
+export const NotForSale = ({ plans }: { plans: PlanForSale[] }) =>
+  plans.map((p) => p.why && <p key={p.id} className="quiet">{local(p.why)} <Link className="link" to={`/plans/plan/${p.id}`}>Open {p.name}</Link></p>);
+
 /** Whole enough to ask for. */
 export const priced = (own: Own) => (own.price_minor === null || !own.price_reason ? null : { price_minor: own.price_minor, price_reason: own.price_reason, approved_by: own.approved_by });
 

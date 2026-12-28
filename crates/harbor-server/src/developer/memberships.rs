@@ -1,7 +1,5 @@
 //! A member's memberships: seeing them, joining, and the changes the plan lets them make alone.
 
-use std::collections::HashMap;
-
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
@@ -18,7 +16,6 @@ use super::public::club_today;
 use crate::app::App;
 use crate::change::{self, Answer, Begin};
 use crate::error::{Error, Problem, Result};
-use crate::memberships::{self, Known};
 
 /// A membership the member pays for, or that covers them or a child of theirs.
 #[derive(Serialize, ToSchema)]
@@ -68,6 +65,7 @@ struct Row {
     currency: String,
     billing_cadence: String,
     commitment_ends_on: Option<NaiveDate>,
+    notice_days: Option<i32>,
 }
 
 /// The member's memberships, and those that cover their children.
@@ -78,8 +76,7 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
     let people = acts_for(&mut db, &me, "view").await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT m.id, pl.name AS plan, m.club_id, c.name AS club, m.state, m.starts_on, m.ends_on, a.person_id = $1 AS pays, a.currency::text AS currency, pl.billing_cadence,
-           coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= greatest(m.starts_on, platform.today(m.club_id))
-             AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id))), 0)::bigint AS amount_minor, m.commitment_ends_on
+           coalesce((SELECT x.amount_minor FROM memberships.price_on(m.id, platform.today(m.club_id)) x), 0) AS amount_minor, m.commitment_ends_on, pl.notice_days
          FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN platform.club c ON c.id = m.club_id JOIN billing.account a ON a.id = m.account_id
          WHERE a.person_id = $1 OR EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.membership_id = m.id AND mp.person_id = ANY($2) AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(m.club_id)))
          ORDER BY array_position(ARRAY['active', 'frozen', 'pending', 'ended'], m.state), m.starts_on DESC, m.id",
@@ -88,9 +85,6 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
     .bind(&people)
     .fetch_all(&mut *db)
     .await?;
-    // What they signed, which may differ from the plan as it is sold today.
-    let ids: Vec<Uuid> = rows.iter().filter(|r| r.pays).map(|r| r.id).collect();
-    let known: HashMap<Uuid, Known> = memberships::known(&mut db, &ids).await?.into_iter().map(|k| (k.membership_id, k)).collect();
     let mut all = Vec::with_capacity(rows.len());
     for r in rows {
         let today = crate::db::today(&mut db, Some(r.club_id)).await?;
@@ -123,7 +117,7 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
             price: r.pays.then_some(Money { amount_minor: r.amount_minor, currency: r.currency }),
             billing_cadence: r.billing_cadence,
             commitment_ends_on: r.commitment_ends_on.filter(|_| r.pays),
-            notice_days: known.get(&r.id).map(|k| k.life.term_on(today).notice_days as i32).filter(|n| *n > 0),
+            notice_days: r.notice_days.filter(|_| r.pays),
         });
     }
     Ok(Json(all))
