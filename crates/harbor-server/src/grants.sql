@@ -6,7 +6,7 @@ GRANT DELETE ON platform.request_key, platform.sign_in_link, platform.staff_sess
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA platform TO harbor_app;
 GRANT EXECUTE ON FUNCTION billing.forget_old_days, billing.undo_try TO harbor_app;
 GRANT DELETE ON catalog.draft, catalog.due, catalog.plan_reach, catalog.price_from_import TO harbor_app;
-REVOKE UPDATE ON billing.ledger_entry, platform.audit_log, catalog.version, catalog.approval, catalog.called_off FROM harbor_app;
+REVOKE UPDATE ON billing.ledger_entry, platform.audit_log, catalog.version, catalog.approval, catalog.called_off, catalog.not_applied, catalog.difference_seen FROM harbor_app;
 REVOKE UPDATE ON catalog.website_record FROM harbor_app;
 -- the front desk, access, documents and messages
 GRANT USAGE ON SCHEMA access, desk, documents, messages TO harbor_app;
