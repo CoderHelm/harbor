@@ -10,13 +10,13 @@ also: list of changes going back retype enter differences switch again
 
 After you go back, enter in your old system what was changed while Harbor ran the club. No export writes over a change that is still open, even if this takes a week.
 
-1. Open the switch you went back from, and read **Changes to enter**. Press **Download the list** for a spreadsheet.
+1. Open the switch you went back from, and read **Changes to enter**. Press **Download the list** for a spreadsheet. It names members, so Harbor asks you to sign in once more when your last sign in is over ten minutes ago.
 2. Type each change into your old system.
 3. Send the next export. Harbor marks each change it finds there as done.
 4. For classes, bookings and changes planned for later, press the status and choose **Entered**. No export shows these.
 5. For a new member or a new membership, choose **Write its number there** and enter the number your old system gave.
 
-**As files** gives you the same in the [import format](../import-format-v1.md), for a colleague who can load them.
+**As files** gives you the same in the [import format](../import-format-v1.md), for a colleague who can load them. You see it when your role lets you [take a copy of everything](../taking-data-out.md).
 
 ## Statuses
 

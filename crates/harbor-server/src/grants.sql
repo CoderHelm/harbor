@@ -2,7 +2,7 @@
 -- changes tables, and it can never edit the ledger or the audit log.
 GRANT USAGE ON SCHEMA platform, people, catalog, memberships, billing, bookings TO harbor_app;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA platform, people, catalog, memberships, billing, bookings TO harbor_app;
-GRANT DELETE ON platform.request_key, platform.sign_in_link, platform.staff_session, platform.sign_in_attempt, platform.role_grant, platform.group_rule, platform.role, platform.role_over, platform.group_over, platform.region, platform.club_region, platform.club_set, platform.club_in_set, platform.outbox_event, platform.import_problem, platform.connection, platform.payers_told, billing.switch_exception, billing.split TO harbor_app;
+GRANT DELETE ON platform.request_key, platform.sign_in_link, platform.staff_session, platform.sign_in_attempt, platform.role_grant, platform.group_rule, platform.role, platform.role_over, platform.group_over, platform.region, platform.club_region, platform.club_set, platform.club_in_set, platform.outbox_event, platform.import_problem, platform.connection, platform.payers_told, platform.list_view, platform.long_job, billing.switch_exception, billing.split TO harbor_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA platform TO harbor_app;
 GRANT EXECUTE ON FUNCTION billing.forget_old_days, billing.undo_try TO harbor_app;
 GRANT DELETE ON catalog.draft, catalog.due, catalog.plan_reach, catalog.price_from_import TO harbor_app;

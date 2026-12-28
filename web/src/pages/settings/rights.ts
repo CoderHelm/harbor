@@ -10,13 +10,14 @@ export const rights: { group: string; items: [string, string][] }[] = [
   { group: "Front desk", items: [["desk.use", "Check members in"], ["access.manage", "Manage doors, entry and what is sold"]] },
   { group: "Documents and messages", items: [["documents.read", "See signed documents"], ["documents.write", "Collect signatures"], ["health.read", "See answers about health and private files"], ["messages.send", "Send messages to members"]] },
   { group: "Products", items: [["content.read", "See drafts of plans and club hours"], ["content.write", "Write plans, prices and club hours"], ["content.publish", "Approve and publish"]] },
-  { group: "Data", items: [["imports.run", "Move data in"], ["imports.deliver", "Hand over files for one import source"], ["export.read", "Take a copy of everything"], ["reports.read", "See reports about whole clubs"], ["audit.read", "See activity"]] },
+  { group: "Data", items: [["imports.run", "Move data in"], ["imports.deliver", "Hand over files for one import source"], ["export.read", "Export lists of their clubs"], ["reports.read", "See reports about whole clubs"], ["audit.read", "See activity"]] },
   { group: "Settings", items: [["staff.manage", "Invite people and change roles"], ["settings.manage", "Change sign-in, API keys, websites and updates"], ["webhooks.manage", "Send events to other systems"]] },
 ];
 /** Only someone who may do everything can give these to a key. */
 export const guarded = ["health.read"];
 /** What some mean for a key, which can do less with them than a person. */
 const forKeys: Record<string, string> = {
+  "export.read": "Take a copy of everything",
   "billing.write": "Send bills, and record cash, checks and wires",
   "desk.use": "See the front desk, count the stock and make guest passes",
   "access.manage": "See doors and entry rules",
@@ -33,7 +34,7 @@ const short: Record<string, string> = {
   "desk.use": "Check members in", "access.manage": "Doors, entry and what is sold",
   "documents.read": "See signed documents", "documents.write": "Collect signatures", "health.read": "Health and private files", "messages.send": "Send messages",
   "content.read": "See drafts", "content.write": "Write", "content.publish": "Approve and publish",
-  "imports.run": "Move data in", "export.read": "Copy everything", "reports.read": "Reports", "audit.read": "Activity",
+  "imports.run": "Move data in", "export.read": "Export lists", "reports.read": "Reports", "audit.read": "Activity",
   "staff.manage": "Staff and roles", "settings.manage": "Sign in, keys, updates", "webhooks.manage": "Send events",
 };
 const shortForKeys: Record<string, string> = {

@@ -48,7 +48,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `health.read` | Reading answers about health and opening private files. A key gets it only from someone who may do everything |
 | `imports.run` | Checking and running imports |
 | `imports.deliver` | Handing over the files of one system. Harbor makes such a key itself |
-| `export.read` | Taking all data out |
+| `export.read` | Exporting lists. Together with `settings.manage`, both at every club, taking all data out. A key takes all data out with this one alone |
 | `audit.read` | Reading the audit log |
 | `reports.read` | Reading reports, which count whole clubs, beside the permission for what they count: `memberships.read` or `schedule.read`. Rows about members also take `people.read`. The hours of coaches take this or `schedule.write` |
 | `staff.manage` | Inviting staff and giving roles, never more than one holds |

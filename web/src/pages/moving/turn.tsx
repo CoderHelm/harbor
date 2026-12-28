@@ -4,10 +4,12 @@ import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { useClub } from "../../club";
 import { ago, count, date, local, many, moment, money } from "../../format";
+import { takesAll, useSession } from "../../session";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
 import { useCan } from "../billing/shared";
 import { WhoPays } from "./apart";
+import { GetFile } from "./get-file";
 import { failure, match, type Move, other, type Turn, underWay, useDo } from "./use";
 import { StillToSettle, UnderWay } from "./under-way";
 import { Why } from "./why";
@@ -76,7 +78,7 @@ function GoBack({ move: m, turn: t, onClose }: { move: Move; turn: Turn; onClose
       </Effect>
       {bills && (q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={2} /> : list.length > 0 && (
         <>
-          <p>These bills are shared by several payers. Set up in your current system who pays what, before it bills again. <a className="link" href={`/v1/moves/${m.id}/turns/${t.id}/shares.csv`} download>Download the list</a></p>
+          <p>These bills are shared by several payers. Set up in your current system who pays what, before it bills again. <GetFile name="shared-bills.csv" get={() => api.GET("/v1/moves/{id}/turns/{turn}/shares.csv", { params, parseAs: "blob" })}>Download the list</GetFile></p>
           <List headed label="Shared bills" first="Payer" rows={list} id={(s) => `${s.membership_id}${s.payer_id}${s.from}`} name={(s) => s.payer} sub={(s) => [s.plan, s.old_id && `number ${s.old_id}`, s.to && `until ${date(s.to)}`].filter(Boolean).join(", ")} columns={[
             { name: "Pays", phone: true, cell: (s) => s.pays }, { name: "Amount", phone: true, right: true, cell: (s) => <>{money(s.amount_minor, s.currency)}<small>of {money(s.whole_minor, s.currency)}</small></> },
           ]} />
@@ -94,7 +96,7 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const off = useDo((payers: number, key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/off", { params: { path: { id: m.id, turn: t.id } }, headers: key, body: { payers } })), () => setAsking(false));
   if (t.confirmed_at) return null;
   return (
-    <Section title="Payers to stop in the old system" aside={<a href={`/v1/moves/${m.id}/turns/${t.id}/payers.csv`} download>Download the list</a>}>
+    <Section title="Payers to stop in the old system" aside={<GetFile name="stop-billing-these.csv" get={() => api.GET("/v1/moves/{id}/turns/{turn}/payers.csv", { params: { path: { id: m.id, turn: t.id } }, parseAs: "blob" })}>Download the list</GetFile>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : (
         <>
           <p>In your current system, stop the billing of each of these {many(q.data.length, "payer")}. Take out planned runs, retries and payment links too. Then say so here.</p>
@@ -276,7 +278,7 @@ function Billed({ move: m, turn: t }: { move: Move; turn: Turn }) {
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={2} />;
   return (
-    <Section title="Bills from Harbor" aside={q.data.length > 0 && <a href={`/v1/moves/${m.id}/turns/${t.id}/billed.csv`} download>Download</a>}>
+    <Section title="Bills from Harbor" aside={q.data.length > 0 && <GetFile name="billed-by-harbor.csv" get={() => api.GET("/v1/moves/{id}/turns/{turn}/billed.csv", { params: { path: { id: m.id, turn: t.id } }, parseAs: "blob" })}>Download</GetFile>}>
       {!q.data.length ? <p className="quiet">Nothing. Your current system can bill as before.</p> : (
         <>
           <p><Problem>Set these paid through dates in your current system before you turn its billing on.</Problem></p>
@@ -298,17 +300,19 @@ const debts = "debts";
 const byHand = (c: Change) => c.file.startsWith("class_") || c.file === "membership_changes";
 
 function Changes({ move: m, turn: t }: { move: Move; turn: Turn }) {
+  const session = useSession().data;
   const q = useQuery({ queryKey: ["move", m.id, "changes", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/changes", { params: { path: { id: m.id, turn: t.id } } })) });
   const [numbering, setNumbering] = useState<Change>();
   const settle = useDo(({ c, state, source_key }: { c: Change; state: string; source_key?: string }, key) => ask(api.PUT("/v1/moves/{id}/changes/{change}", { params: { path: { id: m.id, change: c.id } }, headers: { ...key, ...match(c.version) }, body: { state, source_key } })), () => setNumbering(undefined));
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={5} />;
   const all = q.data.filter((c) => c.file !== debts);
+  const file = { params: { path: { id: m.id, turn: t.id } }, parseAs: "blob" as const };
   const words: Record<string, string> = { open: "To enter", entered: "Entered", harbor: "Only in Harbor", theirs: "The old system's value is used" };
   const kinds: Record<string, string> = { added: "New", changed: "Changed", removed: "Taken out" };
   const open = all.filter((c) => c.state === "open").length;
   return (
-    <Section title="Changes to enter" aside={all.length > 0 && <><a href={`/v1/moves/${m.id}/turns/${t.id}/changes.csv`} download>Download the list</a><a href={`/v1/moves/${m.id}/turns/${t.id}/changes.zip`} download>As files</a></>}>
+    <Section title="Changes to enter" aside={all.length > 0 && <><GetFile name="changed-in-harbor.csv" get={() => api.GET("/v1/moves/{id}/turns/{turn}/changes.csv", file)}>Download the list</GetFile>{takesAll(session) && <GetFile name="changed-in-harbor.zip" get={() => api.GET("/v1/moves/{id}/turns/{turn}/changes.zip", file)}>As files</GetFile>}</>}>
       {!all.length ? <p className="quiet">Nothing was changed in Harbor while it ran this.</p> : (
         <>
           <p>{open ? `${many(open, "change is", "changes are")} not in your current system yet. Enter each there. Harbor ticks it when the next export has it, and no export writes over it before.` : "Every change is dealt with."}</p>

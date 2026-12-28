@@ -733,6 +733,8 @@ async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Resu
 /// Everyone the previous system must stop billing, as a spreadsheet for whoever does it there.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/payers.csv", operation_id = "payersToTakeOffFile", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn payers_file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.need("billing.read")?;
+    caller.proved_person()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "billing.read", id).await?;
     let at = turn(&mut db, id, at).await?;
@@ -1174,6 +1176,8 @@ pub async fn billed(State(app): State<App>, caller: Caller, Path((id, at)): Path
 /// The same as a spreadsheet, for whoever bills there.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/billed.csv", operation_id = "billedByHarborFile", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn billed_file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.need("billing.read")?;
+    caller.proved_person()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "billing.read", id).await?;
     let at = turn(&mut db, id, at).await?;
@@ -1306,6 +1310,8 @@ fn lines(c: &ChangeBack, names: &HashMap<String, String>) -> Vec<ChangeLine> {
 /// One line for each changed value, to type into the current system by hand.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/changes.csv", operation_id = "changesBackList", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.need("people.read")?;
+    caller.proved_person()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "people.read", id).await?;
     turn(&mut db, id, at).await?;
@@ -1331,6 +1337,8 @@ pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at))
 /// The changed rows in the import format, for a system that can load it.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/changes.zip", operation_id = "changesBackFile", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "application/zip", body = Vec<u8>)))]
 pub async fn changes_file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.may_take_all()?;
+    caller.proved_person()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "export.read", id).await?;
     turn(&mut db, id, at).await?;

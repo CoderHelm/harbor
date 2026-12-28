@@ -51,6 +51,7 @@ import { Programs } from "./pages/schedule/programs";
 import { Rooms } from "./pages/schedule/rooms";
 import { ScheduleSetup } from "./pages/schedule/setup";
 import { Weekly } from "./pages/schedule/weekly";
+import { Running } from "./pages/running";
 import { Clubs, NewClub } from "./pages/settings/clubs";
 import { Help } from "./pages/settings/help";
 import { Keys, NewKey } from "./pages/settings/keys";
@@ -63,7 +64,7 @@ import { DEMO } from "./pages/demo";
 import { SetUp, useLeft } from "./pages/set-up";
 import { YourTeam } from "./pages/team";
 import { Updates } from "./pages/updates";
-import { may, type Session } from "./session";
+import { everywhere, may, type Session, takesAll } from "./session";
 
 /** The areas of the menu, in this order. One without a page is not shown. */
 const order = ["Overview", "Front desk", "Calendar", "Members", "Billing", "Products", "Reports", "Settings"] as const;
@@ -74,6 +75,8 @@ export type Place = {
   area: (typeof order)[number]; /** Of a setting. */ part?: (typeof parts)[number]; name: string; to: string; page: ComponentType;
   /** Shown to people who may do any of these. */
   needs: string[];
+  /** Opens only when this is so as well. */
+  only?: (session?: Session) => boolean;
   /** And to people who may also do any of these. */
   and?: string[];
   /** In the menu only for people who may do any of these. The others reach it by a link. */
@@ -101,6 +104,7 @@ const oneMember = ["accounts.read"];
 export const places: Place[] = [
   { area: "Overview", name: "Overview", to: "/", page: Overview, needs: ["reports.read", "billing.read"], also: "overview home start today" },
   { area: "Overview", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], when: (s) => s?.coach === true, also: "coach teach own classes" },
+  { area: "Overview", name: "Running work", to: "/running", page: Running, needs: ["export.read"], also: "jobs exports files download progress", linked: true },
   { area: "Front desk", name: "Front desk", to: "/desk", page: FrontDesk, needs: ["desk.use"], alone: true, also: "check in scan sell guest front desk" },
   { area: "Front desk", name: "Check-ins", to: "/entries", page: Entries, needs: ["desk.use"], also: "visits door log entries who came in refused" },
   { area: "Front desk", name: "Sales", to: "/sales", page: Sales, needs: ["desk.use", "billing.read"], also: "receipts returns cash drawer desk" },
@@ -150,14 +154,14 @@ export const places: Place[] = [
   { area: "Settings", part: "Money", name: "Billing setup", to: "/billing-setup", page: Setup, needs: ["billing.read"], inner: { "*": Setup }, also: "provider tax accounts journal export settings income accounts" },
   { area: "Settings", part: "Connections and data", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs developers" },
   { area: "Settings", part: "Connections and data", name: "Webhooks", to: "/webhooks", page: Webhooks, needs: ["webhooks.manage"], inner: { ":id": Webhook }, also: "events deliveries secret" },
-  { area: "Settings", part: "Connections and data", name: "Move data", to: "/move", page: MoveData, needs: ["imports.run", "export.read"], inner: { ":id": Import, "club/:id/*": MoveOf }, also: "import export files copy download" },
+  { area: "Settings", part: "Connections and data", name: "Move data", to: "/move", page: MoveData, needs: ["imports.run", "export.read"], only: (s) => everywhere(s, "imports.run") || takesAll(s), inner: { ":id": Import, "club/:id/*": MoveOf }, also: "import export files copy download" },
   { area: "Settings", part: "Connections and data", name: "Moving payments", to: "/moving-payments", page: MovingPayments, needs: ["billing.read"], inner: { ":view": MovingPayments }, also: "cards switch provider old system charge import" },
 ];
 
 /** All that the emergency administrator can use. */
 const inAnEmergency = ["/settings/sign-in", "/settings/staff", "/settings/roles", "/activity"];
 /** Whether a page is there for somebody. */
-export const opens = (session: Session | undefined, p: Place) => may(session, p.needs) && may(session, p.and);
+export const opens = (session: Session | undefined, p: Place) => may(session, p.needs) && may(session, p.and) && (!p.only || p.only(session));
 /** The areas and pages somebody may use. */
 export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && !p.linked && opens(session, p) && may(session, p.menu) && (!p.when || p.when(session)) && (!session?.emergency || inAnEmergency.includes(p.to))) })).filter((a) => a.pages.length > 0);
 /** The page Harbor opens with: how the clubs stand for whoever runs them, and for everybody else the first page of their work. */

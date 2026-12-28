@@ -184,6 +184,8 @@ pub async fn list(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
 /// The same as a spreadsheet, for whoever types them in there.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/shares.csv", operation_id = "sharedBillsFile", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.need("billing.read")?;
+    caller.proved_person()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "billing.read", id).await?;
     let at = turn(&mut db, id, at).await?;

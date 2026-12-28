@@ -32,7 +32,13 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "import.balance_entered": return `Entered a balance by hand that did not come in: ${owing(after)}`;
     case "import.balance_left_out": return `Left out a balance that did not come in: ${owing(after)}`;
     case "import.balance_to_correct": return `Said that a balance is to be loaded again: ${owing(after)}`;
-    case "export.started": return "Took a copy of everything";
+    case "export.started": return "Made a copy of everything";
+    case "export.fetched": return "Downloaded a copy of everything";
+    case "list.exported": return `Exported ${after.name}: ${count(Number(after.count ?? 0))} rows`;
+    case "view.saved": return `Saved the view ${after.name}`;
+    case "view.changed": return `Changed the view ${after.name}`;
+    case "view.removed": return `Removed the view ${(e.before as { name?: string } | null)?.name ?? ""}`;
+    case "job.removed": return `Took ${(e.before as { name?: string } | null)?.name ?? "something"} off their running work`;
     case "update.asked": return `Asked for the update to ${after.version}`;
     case "setup.left": return "Left a step of the setup for later";
     case "setup.taken_up": return "Took up a step of the setup again";

@@ -5,7 +5,7 @@ import api, { ask, Failure, type Schemas, sure } from "../api";
 import { useKept } from "../kept";
 import { ago, count, date, local, many, money, size } from "../format";
 import { DEMO, InventedFiles, NoRealPeople } from "./demo";
-import { may, useSession } from "../session";
+import { everywhere, takesAll, useSession } from "../session";
 import { useNewMemberPrices } from "./content/new-members";
 import { Outcome } from "./left-out";
 import { LostBalances } from "./lost-balances";
@@ -28,7 +28,7 @@ const words: Record<string, string> = { receiving: "Not finished", checking: "Ch
 
 export function MoveData() {
   const session = useSession().data;
-  const [bring, take] = [may(session, ["imports.run"]), may(session, ["export.read"])];
+  const [bring, take] = [everywhere(session, "imports.run"), takesAll(session)];
   const imports = useQuery({ enabled: bring, queryKey: ["imports"], queryFn: () => ask(api.GET("/v1/imports")), refetchInterval: (q) => (q.state.data?.some((i) => i.loads_itself || ["checking", "loading"].includes(i.state)) ? 2000 : false) });
   return (
     <Page title="Move data" about="Bring your data in from another system, or take all of it out.">
@@ -93,6 +93,10 @@ function Bring() {
 function TakeOut() {
   const [id, setId] = useState<string>();
   const start = useKept((_: void, key) => sure(() => api.POST("/v1/exports", { headers: key })), (e) => setId(e.id));
+  const get = useMutation({
+    mutationFn: () => sure(() => api.GET("/v1/exports/{id}/link", { params: { path: { id: id! } } })),
+    onSuccess: ({ url }) => window.location.assign(url),
+  });
   const q = useQuery({ queryKey: ["export", id], enabled: Boolean(id), queryFn: () => ask(api.GET("/v1/exports/{id}", { params: { path: { id: id! } } })), refetchInterval: (x) => (x.state.data?.state === "writing" ? 1500 : false) });
   const writing = start.isPending || (id !== undefined && (!q.data || q.data.state === "writing") && !q.error);
   return (
@@ -101,8 +105,9 @@ function TakeOut() {
       {(start.error || q.error || q.data?.state === "failed") && <Failed error={start.error ?? q.error ?? new Failure("The copy could not be made. Try again.", 0)} />}
       {q.data?.url ? (
         <>
-          <p>{many(q.data.rows ?? 0, "row")}, {size(q.data.size ?? 0)}. Kept for a day.</p>
-          <a className="button main" href={q.data.url} download>Download the zip</a>
+          <p>{many(q.data.rows ?? 0, "row")}, {size(q.data.size ?? 0)}. Deleted within about a day.</p>
+          {get.error && <Failed error={get.error} />}
+          <Button kind="main" busy={get.isPending} onClick={() => get.mutate()}>Download the zip</Button>
         </>
       ) : <Button busy={writing} onClick={() => start.mutate()}>{writing ? "Writing your files" : "Make a copy"}</Button>}
     </Section>

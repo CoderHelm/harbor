@@ -1443,6 +1443,15 @@ async fn some_people_first_with_everyone_who_pays_for_them(pool: PgPool) {
     let turns = format!("/v1/moves/{north}/turns/{}", moved["id"].as_str().unwrap());
     let off = String::from_utf8(boss.get(&format!("{turns}/payers.csv")).await.bytes).unwrap();
     assert_eq!(off, "number,name,stop billing,goes on there\nada,Ada Moss,Solo,\n");
+    let (key, proved) =
+        (common::with_key(&app, harbor::auth::PERMISSIONS).await, "UPDATE platform.staff_session SET proved_at = now() - make_interval(mins => $1)");
+    sqlx::query(proved).bind(11).execute(&pool).await.unwrap();
+    for file in ["payers.csv", "shares.csv", "billed.csv", "changes.csv", "changes.zip"] {
+        let path = format!("{turns}/{file}");
+        assert_eq!(key.get(&path).await.status, 403, "no key takes away {file}, which names people");
+        assert_eq!(boss.get(&path).await.body["type"], "prove_again", "{file}");
+    }
+    sqlx::query(proved).bind(0).execute(&pool).await.unwrap();
     stopped(&boss, &north, &moved, 1).await;
     assert!(may_charge(&pool, club, ada).await && !may_charge(&pool, club, fay).await);
     let from = async |at: &str| {
