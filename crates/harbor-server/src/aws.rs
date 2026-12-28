@@ -450,8 +450,15 @@ async fn relay() -> Result<(), lambda_runtime::Error> {
     .await
 }
 
-/// SQS keeps a message out of sight for at most 12 hours. A longer wait is that, more than once.
-const LONGEST_REST: i64 = 11 * 3600;
+/// How old a message about a later time gets, in seconds. The alarm about late work goes by the age of the oldest
+/// message, whether or not it is only resting.
+const LONGEST_REST: i64 = 25 * 60;
+
+/// How long a message of this age still rests when there are so many seconds left. None when a new one takes its place.
+fn rests(left: i64, age: i64) -> Option<i32> {
+    let rest = left.min(LONGEST_REST - age);
+    (rest > 0).then_some(rest as i32)
+}
 
 /// Sends messages and webhooks, and wakes the worker when something is due. Runs outside the
 /// database's network and cannot reach the database, so it writes down how each one ended.
@@ -479,13 +486,14 @@ async fn courier() -> Result<(), lambda_runtime::Error> {
                 let left = (at - chrono::Utc::now()).num_seconds();
                 if left > 0 {
                     let record = &event.payload["Records"][0];
+                    let since: i64 = record["attributes"]["SentTimestamp"].as_str().and_then(|t| t.parse().ok()).context("a message has no time")?;
+                    let Some(rest) = rests(left, chrono::Utc::now().timestamp() - since / 1000) else {
+                        // Stored again, the file is announced again.
+                        files.put(&key, file).await?;
+                        continue;
+                    };
                     let handle = record["receiptHandle"].as_str().context("a message has no receipt")?;
-                    sqs.change_message_visibility()
-                        .queue_url(queue)
-                        .receipt_handle(handle)
-                        .visibility_timeout(left.clamp(1, LONGEST_REST) as i32)
-                        .send()
-                        .await?;
+                    sqs.change_message_visibility().queue_url(queue).receipt_handle(handle).visibility_timeout(rest).send().await?;
                     return Ok(json!({ "batchItemFailures": [{ "itemIdentifier": record["messageId"] }] }));
                 }
                 its.put(&format!("jobs/{}.json", uuid::Uuid::now_v7()), serde_json::to_vec(&Job::Send)?).await?;
@@ -500,15 +508,10 @@ async fn courier() -> Result<(), lambda_runtime::Error> {
                 continue;
             }
             let parcel: Parcel = serde_json::from_slice(&file)?;
-            // The queue may hand the same file over twice. The first to write this mark sends it.
-            let place = team.map(|t| format!("{t}/")).unwrap_or_default();
-            let mark = format!("sent/{place}{}-{}.mark", parcel.id, parcel.number);
-            if let Err(e) = s3.put_object().bucket(bucket).key(&mark).if_none_match("*").body(Vec::new().into()).send().await {
-                if e.raw_response().is_some_and(|r| r.status().as_u16() == 412) {
-                    files.remove(&key).await?;
-                    continue;
-                }
-                return Err(anyhow::Error::from(e).into());
+            // The queue may hand the same file over twice, and Harbor may have taken it back. The first to write this mark decides.
+            if !its.put_new(&parcel.mark(), Vec::new()).await? {
+                files.remove(&key).await?;
+                continue;
             }
             let outcome = match &parcel.way {
                 Way::Email { .. } => email(ses, set, &parcel, team, shared).await,
@@ -676,6 +679,14 @@ async fn email(ses: &aws_sdk_sesv2::Client, set: &str, parcel: &Parcel, team: Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_about_a_later_time_never_grows_old() {
+        for left in [1, 90, 1_499, 1_500, 1_501, 40_000, 86_400] {
+            assert_eq!(rests(left, 0), Some(left.min(1_500) as i32));
+        }
+        assert_eq!((rests(40_000, 1_500), rests(40_000, 39_600), rests(600, 1_000), rests(20, 1_490)), (None, None, Some(500), Some(10)));
+    }
 
     #[test]
     fn only_what_came_back_for_good_stops_an_address() {

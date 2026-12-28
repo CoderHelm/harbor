@@ -23,6 +23,9 @@ pub struct Parcel {
     /// Which try this is.
     pub number: i32,
     pub is_message: bool,
+    /// When this try began, in microseconds. One that never left gives its number to the next, and this tells the two apart.
+    #[serde(default)]
+    pub began: i64,
     pub way: Way,
 }
 
@@ -67,6 +70,10 @@ pub struct Outcome {
     pub problem: Option<String>,
     pub reference: Option<String>,
     pub took_ms: i32,
+}
+
+pub fn mark(id: Uuid, number: i32, began: i64) -> String {
+    format!("sent/{id}-{number}-{began}.mark")
 }
 
 /// Whether an address is one that everybody can reach.
@@ -168,6 +175,11 @@ fn post(url: &str, headers: &[(String, String)], body: &str, allow_private: bool
 }
 
 impl Parcel {
+    /// The first to store this file decides about the parcel: the function outside sends it, or Harbor takes it back.
+    pub fn mark(&self) -> String {
+        mark(self.id, self.number, self.began)
+    }
+
     /// Sends a parcel that goes by HTTP.
     pub async fn send(&self) -> Outcome {
         let started = Instant::now();

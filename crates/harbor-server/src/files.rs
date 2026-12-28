@@ -67,6 +67,33 @@ pub enum Upload {
     Here,
 }
 
+/// What became of a file that is stored to be sent on.
+pub enum Put {
+    Stored,
+    /// It is certain that nothing was stored.
+    Refused(anyhow::Error),
+    /// It may be there.
+    Unclear(anyhow::Error),
+}
+
+/// The file has its name, and only the folder could not be saved.
+#[derive(Debug)]
+struct Placed(std::io::Error);
+
+impl std::fmt::Display for Placed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for Placed {}
+
+/// Whether a file may be there although storing it ended in this error.
+fn may_be_there(e: &anyhow::Error) -> bool {
+    let placed = |e: &std::io::Error| e.get_ref().is_some_and(|e| e.is::<Placed>());
+    e.chain().any(|e| e.is::<tokio::task::JoinError>() || e.downcast_ref().is_some_and(placed))
+}
+
 /// What is kept where the storage itself refuses a change.
 fn is_kept(key: &str) -> bool {
     ["documents/signed/", "seals/", "kept/"].iter().any(|place| key.starts_with(place))
@@ -114,7 +141,7 @@ async fn store(folder: &Path, key: &str, bytes: Vec<u8>, how: How) -> anyhow::Re
             std::fs::remove_file(&whole).ok();
         }
         if matches!(stored, Ok(true)) {
-            save_names(path.parent())?;
+            save_names(path.parent()).map_err(|e| std::io::Error::new(e.kind(), Placed(e)))?;
         }
         stored
     })
@@ -296,6 +323,41 @@ impl Files {
             Files::Bucket { client, bucket, .. } => {
                 client.put_object().bucket(bucket).key(key).body(bytes.into()).send().await.context("could not store a file")?;
                 Ok(())
+            }
+        }
+    }
+
+    /// Stores a file that somebody else sends on, and says whether it is certain when it could not.
+    pub async fn put_to_send(&self, key: &str, bytes: Vec<u8>) -> Put {
+        match self {
+            Files::Within { files, place, kinds } => match Self::within(place, kinds, key) {
+                Ok(key) => Box::pin(files.put_to_send(&key, bytes)).await,
+                Err(e) => Put::Refused(e),
+            },
+            Files::Folder(folder) => match store(folder, key, bytes, How::Instead).await {
+                Ok(_) => Put::Stored,
+                Err(e) if may_be_there(&e) => Put::Unclear(e),
+                Err(e) => Put::Refused(e),
+            },
+            #[cfg(feature = "aws")]
+            Files::Bucket { client, bucket, .. } => {
+                // The client's own tries would hide an answer that never came behind a later refusal.
+                let once = aws_sdk_s3::config::Builder::new().retry_config(aws_sdk_s3::config::retry::RetryConfig::disabled());
+                let mut unclear = false;
+                let mut pauses = [100, 400].into_iter();
+                loop {
+                    let sent = client.put_object().bucket(bucket).key(key).body(bytes.clone().into()).customize().config_override(once.clone()).send().await;
+                    let Err(e) = sent else { return Put::Stored };
+                    let refused = e.raw_response().is_some_and(|r| r.status().is_client_error());
+                    unclear |= !refused;
+                    let pause = pauses.next().filter(|_| !refused);
+                    if let Some(pause) = pause {
+                        tokio::time::sleep(std::time::Duration::from_millis(pause)).await;
+                        continue;
+                    }
+                    let e = anyhow::Error::from(e).context("could not store a file");
+                    return if unclear { Put::Unclear(e) } else { Put::Refused(e) };
+                }
             }
         }
     }

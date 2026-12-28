@@ -450,6 +450,15 @@ test("only this install's own bounces reach its courier", () => {
   for (const id of ["Jobs", "Events", "UpdateRequests"]) assert.equal(t.Resources[`${id}Policy`].Properties.PolicyDocument.Statement.length, 1);
 });
 
+test("a message that rests until something is due does not ring the alarm about late ones", () => {
+  const source = readFileSync(new URL("../../crates/harbor-server/src/aws.rs", import.meta.url), "utf8");
+  const [, minutes] = source.match(/const LONGEST_REST: i64 = (\d+) \* 60;/);
+  const [late] = watching("ApproximateAgeOfOldestMessage", { "Fn::GetAtt": ["Outgoing", "QueueName"] });
+  assert.ok(minutes * 60 + t.Resources.Outgoing.Properties.VisibilityTimeout < late[1].Properties.Threshold);
+  const mayStore = text(statements(t.Resources.CourierRole).filter((s) => s.Action === "s3:PutObject").map((s) => s.Resource));
+  assert.ok(mayStore.includes("/outgoing/*wake-*.json"), mayStore);
+});
+
 test("a question for a payment provider is not picked up again while it is still being asked", () => {
   const longest = t.Resources.Teller.Properties.Timeout;
   assert.ok(longest >= 180, "a member at a card reader is given time");
