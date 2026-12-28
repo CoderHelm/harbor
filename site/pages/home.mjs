@@ -75,6 +75,15 @@ export function home({ file, code }) {
 
 <section class="part"><div class="wrap">
   <div class="across">
+    <h2>Scan a card and see who may come in</h2>
+    <div><p>A scan opens the member with a photo and plan, and says at once whether they may come in. If not, it says why and what settles it.</p>
+    <p>Staff sell and take what a member owes on the same page. They see that member's account, never the totals of the club.</p></div>
+  </div>
+  ${screen("desk", "The front desk after a scan: a member who may not come in, the reason and what settles it, the buttons for this member, and who came in today", { wide: "(max-width: 1408px) calc(100vw - 64px), 1344px" })}
+</div></section>
+
+<section class="part"><div class="wrap">
+  <div class="across">
     <h2>Every class, coach and room in one calendar</h2>
     <p>See bookings, waitlists and classes without a coach, by day or by week. When a coach is away, Harbor lists who is free and qualified to take the class.</p>
   </div>
