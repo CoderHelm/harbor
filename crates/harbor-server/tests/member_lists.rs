@@ -460,8 +460,7 @@ async fn plans_say_what_they_cost_and_what_hangs_on_them(pool: PgPool) {
     let (app, boss) = filled(&pool).await;
     let club = busiest(&pool).await;
     const BILLED: &str = "SELECT coalesce(sum(CASE p.billing_cadence WHEN 'monthly' THEN x.amount_minor WHEN 'yearly' THEN x.amount_minor / 12.0 ELSE 0 END) FILTER (WHERE m.state = 'active'), 0)::bigint
-      FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id LEFT JOIN LATERAL (SELECT amount_minor FROM memberships.membership_price_line WHERE membership_id = m.id
-        AND starts_on <= platform.today(NULL) AND (ends_on IS NULL OR ends_on >= platform.today(NULL)) ORDER BY for_a_while DESC LIMIT 1) x ON true
+      FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id LEFT JOIN memberships.prices_on(NULL, platform.today(NULL)) x ON x.membership_id = m.id
       WHERE m.state IN ('active', 'frozen')";
     let same = async || {
         for (scope, only) in [(String::new(), "true".to_string()), (format!("scope=club:{club}"), format!("m.club_id = '{club}'"))] {
@@ -542,7 +541,7 @@ async fn every_standing_finds_whom_the_tables_say(pool: PgPool) {
             "no_payment_method",
             pays(
                 "m.state = 'active' AND l.billing_cadence <> 'once' AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id AND is_default)
-                 AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0)",
+                 AND memberships.ever_costs(m.id)",
             ),
         ),
         (
@@ -612,7 +611,9 @@ async fn records_of_every_kind_are_found_by_what_they_say(pool: PgPool) {
     let club = busiest(&pool).await;
     let rows = |p: &Value| p["rows"].as_array().unwrap().clone();
     let every = all(&boss, "content", "").await;
-    assert_eq!(every.len() as i64, number(&pool, "SELECT count(*) FROM catalog.item").await, "a record is one row");
+    // A draft that was thrown away before anybody published it is no record any more.
+    let written = "SELECT count(*) FROM catalog.item i WHERE EXISTS (SELECT 1 FROM catalog.draft WHERE item_id = i.id) OR EXISTS (SELECT 1 FROM catalog.version WHERE item_id = i.id)";
+    assert_eq!(every.len() as i64, number(&pool, written).await, "a record is one row");
     assert_eq!(every.iter().collect::<BTreeSet<_>>().len(), every.len());
     // A price is called after what it is for, and says its own amount.
     let price = &rows(&page(&boss, "content", "where=kind:any:price&where=state:any:live&sort=-price&limit=1").await)[0];
@@ -717,19 +718,23 @@ async fn who_bills(pool: &PgPool, boss: &Browser, clubs: &[Value]) {
     let (mixed, back) = (id(&clubs[0]), id(&clubs[1]));
     assert!(clubs[1]["overdue_minor"].as_i64() > Some(0), "{}", clubs[1]);
     let (moving, silent) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
-    let (theirs, unsure, price): (Uuid, Uuid, i64) = sqlx::query_as(
-        "WITH one AS (SELECT a.person_id, max(l.amount_minor) AS price, row_number() OVER (ORDER BY a.person_id) AS n FROM billing.account a
+    let (theirs, unsure, membership, before): (Uuid, Uuid, Uuid, i64) = sqlx::query_as(
+        "WITH one AS (SELECT a.person_id, (array_agg(m.id))[1] AS membership, max(l.amount_minor) AS price, row_number() OVER (ORDER BY a.person_id) AS n FROM billing.account a
            JOIN memberships.membership m ON m.account_id = a.id JOIN catalog.plan p ON p.id = m.plan_id JOIN memberships.membership_price_line l ON l.membership_id = m.id
            WHERE a.club_id = $1 AND a.person_id IS NOT NULL GROUP BY a.person_id
-           HAVING count(*) = 1 AND bool_and(m.state = 'active' AND p.billing_cadence = 'monthly' AND l.starts_on <= current_date - 1 AND l.ends_on IS NULL AND l.amount_minor > 0))
-         SELECT x.person_id, y.person_id, x.price FROM one x JOIN one y ON x.n = 1 AND y.n = 2",
+           HAVING count(*) = 1 AND bool_and(m.state = 'active' AND p.billing_cadence = 'monthly' AND l.starts_on <= current_date - 1 AND l.ends_on IS NULL AND l.amount_minor > 0 AND l.reason = 'imported')
+             AND NOT EXISTS (SELECT 1 FROM memberships.membership_start s JOIN memberships.membership b ON b.id = s.membership_id JOIN billing.account o ON o.id = b.account_id WHERE o.person_id = a.person_id))
+         SELECT x.person_id, y.person_id, x.membership, x.price FROM one x JOIN one y ON x.n = 1 AND y.n = 2",
     )
     .bind(mixed.parse::<Uuid>().unwrap())
     .fetch_one(pool)
     .await
     .unwrap();
+    // It came with another price from yesterday on, and that is the one Harbor bills.
+    let price = before + 700;
     sqlx::raw_sql(AssertSqlSafe(format!(
-        "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ('{moving}', 'Saltmarsh Moving', 'America/New_York', 'USD', 'US'), ('{silent}', 'Saltmarsh Silent', 'America/New_York', 'USD', 'US');
+        "INSERT INTO memberships.brought_price (id, membership_id, amount_minor, starts_on) VALUES (gen_random_uuid(), '{membership}', {price}, current_date - 1);
+         INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ('{moving}', 'Saltmarsh Moving', 'America/New_York', 'USD', 'US'), ('{silent}', 'Saltmarsh Silent', 'America/New_York', 'USD', 'US');
          INSERT INTO platform.run_by (id, club_id, area, runner) SELECT gen_random_uuid(), c, 'payments', 'there' FROM unnest('{{{moving},{silent},{mixed},{back}}}'::uuid[]) c;
          INSERT INTO platform.move (id, name, club_id, source, size, switch_on, billing_day) SELECT c, 'Moving', c, 'old-books', 'small', '2030-01-01', 1 FROM unnest('{{{moving},{mixed},{back}}}'::uuid[]) c;
          INSERT INTO platform.move_turn (id, move_id, what, name, state, snapshot_key, started_by, switched_at, returned_at) VALUES
@@ -784,7 +789,7 @@ async fn who_bills(pool: &PgPool, boss: &Browser, clubs: &[Value]) {
         }
     }
     sqlx::raw_sql(AssertSqlSafe(format!(
-        "DELETE FROM platform.person_here; DELETE FROM platform.move_turn; DELETE FROM platform.move; DELETE FROM platform.run_by WHERE area = 'payments'; DELETE FROM platform.club WHERE id IN ('{moving}', '{silent}')"
+        "DELETE FROM platform.person_here; DELETE FROM platform.move_turn; DELETE FROM platform.move; DELETE FROM platform.run_by WHERE area = 'payments'; DELETE FROM memberships.brought_price WHERE membership_id = '{membership}'; DELETE FROM platform.club WHERE id IN ('{moving}', '{silent}')"
     )))
     .execute(pool)
     .await

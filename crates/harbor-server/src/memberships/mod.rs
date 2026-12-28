@@ -21,7 +21,7 @@ pub mod reading;
 mod rules;
 pub mod settle;
 mod store;
-mod terms;
+pub mod terms;
 pub(crate) mod words;
 
 pub(crate) use store::{run_here, today_in};

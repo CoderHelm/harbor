@@ -265,11 +265,14 @@ test("the invented export is moved in, from its own headings to its members", as
   await stays(".match > aside");
   await page.getByRole("button", { name: "Check every row" }).click();
   // The person with an impossible birth date is named by number, and everybody else can be loaded.
-  await expect(page.getByText("birth_date is not a date like", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("The birth date is not a date Harbor can read", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("20233").first()).toBeVisible();
   await works("checked");
   await page.getByRole("button", { name: /^Load [\d,]+ rows$/ }).click();
-  await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 30_000 });
+  // Two were refused. One of them had ended, so nobody pays for it.
+  await expect(page.getByRole("heading", { name: "1 membership did not come in" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Its price is $139.00 a month.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Every other row is accounted for, and its money agrees.")).toBeVisible();
 });
 
 const roles = [["Regional manager", "Nora Whitfield", "/"], ["Club manager", "Maya Lund", "/"], ["Front desk", "Jo Ek", "/desk"], ["Billing", "Ines Duarte", "/owed"], ["Coach", "Priya Santoro", "/my-day"], ["Administrator", "Grace Lin", "/"]] as const;
