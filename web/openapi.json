@@ -3877,6 +3877,15 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "gone_cards",
+            "in": "query",
+            "description": "Only the cards that `listGoneCards` counts, or all but them.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -4066,6 +4075,69 @@
           },
           "422": {
             "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/gone-cards": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "List the clubs where the provider does not know some stored cards and Harbor cannot be sure that only those cards are gone, with\nhow many there are. `listPaymentFailures` with `gone_cards` names them.",
+        "operationId": "listGoneCards",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GoneCards"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8953,6 +9025,97 @@
           },
           "412": {
             "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/clubs/{id}/billing/gone-cards": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Ask all payers of a club for another card whose stored one the provider does not know. Their bills are debts from today, and those\ncards are never charged again. It takes up to 100 payers at a time. Only a person who signed in just now can do it.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "askForCards",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskForCards"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskedForCards"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -51705,6 +51868,23 @@
           }
         }
       },
+      "AskForCards": {
+        "type": "object",
+        "required": [
+          "reason",
+          "until"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The `until` that `listGoneCards` gave, so that nobody is asked who was not on the list."
+          }
+        }
+      },
       "AskNow": {
         "type": "object",
         "required": [
@@ -51772,6 +51952,25 @@
           "why": {
             "type": "string",
             "description": "Such as \"Asked by email on 4 May\". It stays in the audit log, so nothing about what is deleted."
+          }
+        }
+      },
+      "AskedForCards": {
+        "type": "object",
+        "required": [
+          "asked",
+          "left"
+        ],
+        "properties": {
+          "asked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many payers were asked in this step."
+          },
+          "left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are left. Ask again, with a new key, until none is or nobody was asked."
           }
         }
       },
@@ -52792,7 +52991,8 @@
               "odd",
               "by_line",
               "corrections",
-              "refused"
+              "refused",
+              "gone_cards"
             ],
             "properties": {
               "by_change": {
@@ -52831,6 +53031,13 @@
               },
               "corrections": {
                 "$ref": "#/components/schemas/RunCorrections"
+              },
+              "gone_cards": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RunGoneCards"
+                },
+                "description": "Cards in this run that the provider does not know, for each account of the club there."
               },
               "net_minor": {
                 "type": "integer",
@@ -53421,6 +53628,24 @@
           "total": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "CardsGone": {
+        "type": "object",
+        "description": "What a person says about the unknown cards of a run.",
+        "required": [
+          "provider_account_id",
+          "reason"
+        ],
+        "properties": {
+          "provider_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "One of the accounts in `gone_cards` of the run."
+          },
+          "reason": {
+            "type": "string"
           }
         }
       },
@@ -60077,7 +60302,8 @@
           "happened_at",
           "held",
           "waits_long",
-          "to_say"
+          "to_say",
+          "covered"
         ],
         "properties": {
           "account_id": {
@@ -60105,7 +60331,7 @@
           },
           "code": {
             "type": "string",
-            "description": "The provider's own code, or the same as `cause` without `billing.read` at the club. For `refused`, it is `kind_off` when\nthe club's account does not take this kind of payment or card, and `refused` otherwise."
+            "description": "The provider's own code, or the same as `cause` without `billing.read` at the club. For `refused`, it is `kind_off` when\nthe club's account does not take this kind of payment or card, `card_unknown` when the provider does not know the stored card\nor bank account, and `refused` otherwise."
           },
           "collects_until": {
             "type": [
@@ -60114,6 +60340,10 @@
             ],
             "format": "date-time",
             "description": "Until when the provider can still collect a payment it could not collect at first."
+          },
+          "covered": {
+            "type": "boolean",
+            "description": "For `refused` while it is held: whether what it was for is settled. Then only the card is left to decide about, and `again`\ncharges nothing and lets Harbor use the card."
           },
           "currency": {
             "type": "string"
@@ -60147,6 +60377,34 @@
           "next": {
             "type": "string",
             "description": "`again`, `nobodys_fault`, `link`, `rest`, `person`, `another` or `stop`."
+          },
+          "paid_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "paid_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The payment that settled it, when it was one, and with what, how much and when."
+          },
+          "paid_how": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paid_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "payer": {
             "type": [
@@ -61227,6 +61485,47 @@
               "null"
             ],
             "description": "The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any."
+          }
+        }
+      },
+      "GoneCards": {
+        "type": "object",
+        "description": "The cards of one club that its provider does not know, and that wait for a person.",
+        "required": [
+          "club_id",
+          "club",
+          "cards",
+          "since",
+          "until",
+          "sums"
+        ],
+        "properties": {
+          "cards": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the first of them was turned down, and the last."
+          },
+          "sums": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Sum"
+            },
+            "description": "What those payments were for, one sum for each currency."
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -79382,6 +79681,17 @@
               "format": "uuid"
             },
             "description": "With `start`: bill only these payers first, and then pause."
+          },
+          "gone_cards": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CardsGone",
+                "description": "With `resume`: the cards that the provider does not know at one account are gone, so the run does not pause for them again.\nNeeds `billing.refund`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -79562,6 +79872,65 @@
             "type": "integer",
             "format": "int64",
             "description": "What goes back as account credit, because it is more than the bill comes to. It pays that bill first."
+          }
+        }
+      },
+      "RunGoneCards": {
+        "type": "object",
+        "description": "The cards that the provider does not know at one account of the club, among those that a run asked for.",
+        "required": [
+          "provider_account_id",
+          "provider",
+          "cards",
+          "takes_others",
+          "passes"
+        ],
+        "properties": {
+          "cards": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What staff call the account, when the club has more than one."
+          },
+          "passes": {
+            "type": "boolean",
+            "description": "Whether the run goes on past them now. A change of the account ends that."
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "said_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "said_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who said that these cards are gone, when and why. None when nobody did."
+          },
+          "takes_others": {
+            "type": "boolean",
+            "description": "Whether the account took a card since the run began that was stored before. Until then the account itself may be the wrong\none, and the run pauses whatever somebody said."
           }
         }
       },

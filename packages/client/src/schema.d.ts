@@ -797,6 +797,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/gone-cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the clubs where the provider does not know some stored cards and Harbor cannot be sure that only those cards are gone, with
+         *     how many there are. `listPaymentFailures` with `gone_cards` names them.
+         */
+        get: operations["listGoneCards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/journal": {
         parameters: {
             query?: never;
@@ -1663,6 +1683,27 @@ export interface paths {
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         patch: operations["changeBillingSettings"];
+        trace?: never;
+    };
+    "/v1/clubs/{id}/billing/gone-cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask all payers of a club for another card whose stored one the provider does not know. Their bills are debts from today, and those
+         *     cards are never charged again. It takes up to 100 payers at a time. Only a person who signed in just now can do it.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["askForCards"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/clubs/{id}/billing/works-again": {
@@ -9642,6 +9683,14 @@ export interface components {
             /** @description What the second person should know. */
             note?: string | null;
         };
+        AskForCards: {
+            reason: string;
+            /**
+             * Format: date-time
+             * @description The `until` that `listGoneCards` gave, so that nobody is asked who was not on the list.
+             */
+            until: string;
+        };
         AskNow: {
             /** @description What the report is usually called. */
             called: string;
@@ -9663,6 +9712,18 @@ export interface components {
         AskToForget: {
             /** @description Such as "Asked by email on 4 May". It stays in the audit log, so nothing about what is deleted. */
             why: string;
+        };
+        AskedForCards: {
+            /**
+             * Format: int64
+             * @description How many payers were asked in this step.
+             */
+            asked: number;
+            /**
+             * Format: int64
+             * @description How many are left. Ask again, with a new key, until none is or nobody was asked.
+             */
+            left: number;
         };
         Asks: {
             asks: components["schemas"]["AskNow"][];
@@ -10024,6 +10085,8 @@ export interface components {
              */
             cannot_charge?: string | null;
             corrections: components["schemas"]["RunCorrections"];
+            /** @description Cards in this run that the provider does not know, for each account of the club there. */
+            gone_cards: components["schemas"]["RunGoneCards"][];
             /** Format: int64 */
             net_minor: number;
             odd: components["schemas"]["Tally"][];
@@ -10241,6 +10304,15 @@ export interface components {
             state: string;
             /** Format: int64 */
             total: number;
+        };
+        /** @description What a person says about the unknown cards of a run. */
+        CardsGone: {
+            /**
+             * Format: uuid
+             * @description One of the accounts in `gone_cards` of the run.
+             */
+            provider_account_id: string;
+            reason: string;
         };
         CartLine: {
             /** Format: uuid */
@@ -12565,7 +12637,8 @@ export interface components {
             club_id: string;
             /**
              * @description The provider's own code, or the same as `cause` without `billing.read` at the club. For `refused`, it is `kind_off` when
-             *     the club's account does not take this kind of payment or card, and `refused` otherwise.
+             *     the club's account does not take this kind of payment or card, `card_unknown` when the provider does not know the stored card
+             *     or bank account, and `refused` otherwise.
              */
             code: string;
             /**
@@ -12573,6 +12646,11 @@ export interface components {
              * @description Until when the provider can still collect a payment it could not collect at first.
              */
             collects_until?: string | null;
+            /**
+             * @description For `refused` while it is held: whether what it was for is settled. Then only the card is left to decide about, and `again`
+             *     charges nothing and lets Harbor use the card.
+             */
+            covered: boolean;
             currency: string;
             /** Format: date-time */
             happened_at: string;
@@ -12591,6 +12669,16 @@ export interface components {
             missing_since?: string | null;
             /** @description `again`, `nobodys_fault`, `link`, `rest`, `person`, `another` or `stop`. */
             next: string;
+            /** Format: date-time */
+            paid_at?: string | null;
+            /**
+             * Format: uuid
+             * @description The payment that settled it, when it was one, and with what, how much and when.
+             */
+            paid_by?: string | null;
+            paid_how?: string | null;
+            /** Format: int64 */
+            paid_minor?: number | null;
             payer?: string | null;
             /** Format: uuid */
             payment_id: string;
@@ -12965,6 +13053,23 @@ export interface components {
             reason: string;
             /** @description The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any. */
             shares?: string | null;
+        };
+        /** @description The cards of one club that its provider does not know, and that wait for a person. */
+        GoneCards: {
+            /** Format: int64 */
+            cards: number;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: date-time
+             * @description When the first of them was turned down, and the last.
+             */
+            since: string;
+            /** @description What those payments were for, one sum for each currency. */
+            sums: components["schemas"]["Sum"][];
+            /** Format: date-time */
+            until: string;
         };
         Grant: {
             /** @description The clubs that were named. Null for every club, and empty for a role over regions only. */
@@ -19236,6 +19341,7 @@ export interface components {
             first?: number | null;
             /** @description With `start`: bill only these payers first, and then pause. */
             first_accounts?: string[];
+            gone_cards?: components["schemas"]["CardsGone"] | null;
         };
         RunBy: {
             /**
@@ -19326,6 +19432,28 @@ export interface components {
              * @description What goes back as account credit, because it is more than the bill comes to. It pays that bill first.
              */
             to_credit_minor: number;
+        };
+        /** @description The cards that the provider does not know at one account of the club, among those that a run asked for. */
+        RunGoneCards: {
+            /** Format: int64 */
+            cards: number;
+            /** @description What staff call the account, when the club has more than one. */
+            name?: string | null;
+            /** @description Whether the run goes on past them now. A change of the account ends that. */
+            passes: boolean;
+            provider: string;
+            /** Format: uuid */
+            provider_account_id: string;
+            reason?: string | null;
+            /** Format: date-time */
+            said_at?: string | null;
+            /** @description Who said that these cards are gone, when and why. None when nobody did. */
+            said_by?: string | null;
+            /**
+             * @description Whether the account took a card since the run began that was stored before. Until then the account itself may be the wrong
+             *     one, and the run pauses whatever somebody said.
+             */
+            takes_others: boolean;
         };
         RunItem: {
             /** Format: uuid */
@@ -24409,6 +24537,8 @@ export interface operations {
                 held?: boolean;
                 /** @description Only the ones that the provider did not try and that nobody has looked at for a week. */
                 waits_long?: boolean;
+                /** @description Only the cards that `listGoneCards` counts, or all but them. */
+                gone_cards?: boolean;
             };
             header?: never;
             path?: never;
@@ -24549,6 +24679,46 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listGoneCards: {
+        parameters: {
+            query?: {
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoneCards"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -27689,6 +27859,68 @@ export interface operations {
             };
             /** @description Somebody changed it since you read it. Read it again */
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    askForCards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskForCards"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskedForCards"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
