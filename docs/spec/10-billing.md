@@ -132,7 +132,7 @@ A run that stopped is looked at again every hour, and starts once the reason is 
 
 **An amount that is far too high** sets its payer aside, and the others are billed. It is a price of more than five times what the plan cost before, a price of more than five times what this member was last billed at, or a bill of more than ten times the usual one that has more than doubled. What the plan cost before is what the member in the middle was last billed at. With fewer than four it is the lower of what they were billed at and the list price. A price they were billed at before is not asked about, and neither is somebody who comes from a low price to the one the others pay.
 
-A new price of a plan is one question for everybody who pays it: "Gold went from $49.00 to $490.00 at 38 members. Is that right?" It names the first day and who typed the price. An extra has no list price, so the same name paid as often counts as the same extra: its price is held against what others and this member were last billed for it. One that nobody was billed for yet is held against what the others with it pay and against the price of the member's plan: more than five months of it when the extra is paid monthly or once, more than twelve when it is paid yearly. For a member whose plan costs nothing it is always asked about. It is asked about in the same way, once for everybody who pays it.
+A new price of a plan is one question for everybody who pays it: "Gold went from $49.00 to $490.00 at 38 members. Is that right?" It names the first day and who typed the price. When they paid different prices before, it names both, or the lowest and the highest. It also says how many others wait because they share a membership with one of them. An extra has no list price, so the same name paid as often counts as the same extra: its price is held against what others and this member were last billed for it. One that nobody was billed for yet is held against what the others with it pay and against the price of the member's plan: more than five months of it when the extra is paid monthly or once, more than twelve when it is paid yearly. For a member whose plan costs nothing it is always asked about. It is asked about in the same way, once for everybody who pays it.
 
 Harbor asks about these amounts and no others. A price that is wrong by less, or a new extra under a new name that costs less than the limits, is billed. The same questions cover what else can reach a bill:
 
@@ -143,7 +143,7 @@ Harbor asks about these amounts and no others. A price that is wrong by less, or
 
 A part that a company or somebody else pays is always a part of a price, and the database refuses parts that come to more.
 
-A price of one member is asked about at that member, with the amount and what it was last month. The questions come when the run is worked out three days before, on the billing page and in the run.
+A price of one member is asked about at that member, with the amount and what it was last month. The billing page and the run name these members beside the other questions until each is answered. The questions come when the run is worked out three days before, on the billing page and in the run.
 
 A person with `billing.write` who signed in within the last ten minutes answers, and the answer stands in **Activity**.
 
@@ -167,7 +167,7 @@ A key cannot answer. A yes to a price is no yes to the total of the month, which
 **Run now**, under **More**, starts the month before its hour. While nothing stops a run that Harbor bills by itself, no button to start it stands on the page. A club that Harbor does not bill by itself does the same for every month:
 
 1. **Look.** Harbor works out the month for every payer and saves the result without billing anyone. The page gives the total, why it is not what it was last month, and the payers somebody should look at first: no way to pay, an expired card, days that were never billed, an amount far above the others.
-2. **Start.** Each payer is billed exactly what was shown. A membership that changed since is set aside with a note and is not billed, and the payer's other memberships are.
+2. **Start.** Each payer is billed exactly what was shown. Whoever waits for an answer about an amount far above the usual is not billed in this run, also when a person starts or approves it, and is billed once somebody says yes. When everybody waits, the run does not start and says so. A membership that changed since is set aside with a note and is not billed, and the payer's other memberships are.
 3. **Watch or pause.** A pause lets the charges on their way finish and begins no new ones. Going on picks up whoever is left.
 
 A payer's invoice, its ledger lines and how far the membership is billed are saved together. The charge follows with a record of its own. So a run that is cut off anywhere leaves each payer either billed or not, and starting again finishes the work. The tests stop a run at every single step, start it again, and compare what the provider took with what Harbor recorded.
@@ -176,7 +176,13 @@ A payer's invoice, its ledger lines and how far the membership is billed are sav
 
 **When a club or a payer goes back during a run**, whoever is not billed yet is held back, and whoever is billed is not charged. The bills that were made stay on the page of the run and on the list of the move.
 
-**Approval.** A club can ask that somebody approves each run, and one run can be held for approval on its own. Whoever worked it out cannot approve it, and the database refuses to start it without. A run that starts by itself waits for the approval and says so once. It bills what was approved, and what changed since is set aside.
+**Approval.** A club can ask that somebody approves each run, and one run can be held for approval on its own. Whoever worked it out cannot approve it, and the database refuses to start it without. A run that starts by itself waits for the approval and says so once. It bills what was approved. What changed since is set aside, and so is whoever waits for an answer: an approval is not an answer.
+
+**Billed and charged.** Account credit, and what was paid ahead, pays a bill before a card is charged. The preview says for each payer what is billed, how much of it credit pays (`credit_used_minor`) and what is then charged to a card or a bank account (`charged_minor`). The run has the same sums. Whoever is sent an invoice or has no way to pay is billed and not charged, so `charged_minor` does not have them. `by_how` splits the whole bill into card, bank account, invoice, no way to pay and `credit`. The preview and the run count credit with one function. Credit that waits for somebody to look at it is not used. Whoever is charged while such credit waits has it named (`waits_minor`), and stands first among the people to look at. When a payer has two bills because they pay with two cards, the first bill in the run uses the credit first. Credit that is given or used up between the preview and the hour is counted again at the hour. New credit makes the charge smaller. Whoever would be charged more than was said, because their credit is gone, is set aside like any other change since the preview. When a card is refused, the credit stays on its bill, and the next card is charged what was said.
+
+**What a run comes to.** The total of a run, how it is paid, what it is for and why it changed count only who is billed in it. Whoever is held back, or owes nothing any more, is counted apart (`not_billed_minor`, `not_billed_payers`), and is left out of last month as well, so that every list adds up to the total. Before the start these are the payers who wait for an answer. Whoever shares a membership with one of them waits as well, because they are billed together, and `waits_for` says whose answer it takes. Those who have nothing to pay this month are counted as `nothing_to_pay`. Billed, not billed and nothing to pay together are everybody in the run.
+
+The limit, the reasons for the difference and the comparison with last month all go by what is billed. A month in which credit pays a lot does not look like a fall.
 
 **A few first.** Start with a number of payers, or with chosen ones. They are billed and charged, and then the run pauses so that you can look at the result before anybody else is billed.
 
@@ -331,7 +337,7 @@ Every provider's code leads to one cause, and the cause to what happens. The lis
 
 ## Unpaid bills
 
-A payment that is turned down opens a debt at once. Any other bill opens one after the club's days of grace. The steps that follow are rows the club can change: after how many days to try again, to say that a message is due, to ask at the door, or to hand it to a person. A new club starts with these:
+A payment that is turned down opens a debt at once. Any other bill opens one after the club's days of grace. What is owed without a bill, such as a sale on account or a balance that was brought along, counts from the day it was put on the account, and money received pays the oldest of it first. The steps that follow are rows the club can change: after how many days to try again, to say that a message is due, to ask at the door, or to hand it to a person. A new club starts with these:
 
 | Days | Step |
 | --- | --- |

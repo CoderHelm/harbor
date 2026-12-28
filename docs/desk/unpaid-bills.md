@@ -27,6 +27,8 @@ Staff can take the payment there, or press **Let in anyway** and write why. The 
 
 The desk begins to ask when your days of grace are over, which is also when the first letter can go out. With 3 days of grace, a bill that was due on December 1 is asked about from December 5. Until then the desk only shows it. You set the days in **Billing**, **Setup**.
 
+Something bought on account, or a balance you brought from another system, has no bill. Its days of grace count from the day it was put on the account. For a balance that you brought, this is the day in your file. A payment counts for the oldest part first.
+
 The desk never asks about:
 
 - a bill that is not due yet, or that is due today

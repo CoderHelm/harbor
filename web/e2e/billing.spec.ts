@@ -3,7 +3,7 @@ import { own } from "./own";
 import { problems } from "./readable";
 import { test } from "./sign-in";
 
-type Run = { id: string; club_id: string; club: string; state: string };
+type Run = { by_itself: boolean; total_minor: number; not_billed_payers: number; charged_minor: number | null; period_start: string; id: string; club_id: string; club: string; state: string };
 type Debt = { id: string; payer: string; person_id: string | null; account_id: string; due_minor: number; in_flight: boolean };
 const get = async <T>(page: Page, path: string) => {
   const answer = await page.request.get(path);
@@ -362,7 +362,10 @@ test("the next month is billed by itself, and nobody has to press anything", asy
   const next = page.getByRole("region", { name: "Next run" });
   await expect(next.getByRole("heading", { name: /^Next run: / })).toBeVisible();
   await expect(next.getByText("Automatic. The amounts are worked out again at that hour.")).toBeVisible();
-  for (const says of ["Payers", "Total", "Difference to last month", "Needs attention"]) await expect(next.getByText(says, { exact: true })).toBeVisible();
+  // Where credit pays a part, the page says what is billed and what is charged.
+  const ready = (await runs(page)).find((r) => r.by_itself && r.state === "ready")!;
+  const sums = ready.charged_minor === ready.total_minor ? ["Total"] : ["Billed", "Charged"];
+  for (const says of ["Payers", ...sums, "Difference to last month", "Needs attention"]) await expect(next.getByText(says, { exact: true })).toBeVisible();
   await expect(next.getByText("Not yet known")).toHaveCount(0);
   const table = page.getByRole("table", { name: "Runs" });
   await expect(table.getByRole("cell", { name: /^Starts [A-Z][a-z]+ \d+, 6:00.AM ?Automatic$/ })).toBeVisible();
@@ -381,7 +384,7 @@ test("the next month is billed by itself, and nobody has to press anything", asy
 
   // The page of the run says it as well, and has no button to start it.
   await next.getByRole("link").first().click();
-  await expect(page.getByText(/^[A-Z][a-z]+ \d{4} at Tidewater Harbour\. Billed automatically on [A-Z][a-z]+ \d+, 6:00.AM\.$/)).toBeVisible();
+  await expect(page.getByText(/^[A-Z][a-z]+ \d{4} at Tidewater Harbour\. \$[\d,.]+ is charged to cards and bank accounts\. Billed automatically on [A-Z][a-z]+ \d+, 6:00.AM\.$/)).toBeVisible();
   await expect(page.getByRole("button", { name: "More", exact: true })).toBeVisible();
   for (const name of ["Run now", "Start billing", "Switch it on"]) await expect(page.getByRole("button", { name })).toHaveCount(0);
   await sound(page, "a run that is billed by itself");
@@ -390,7 +393,10 @@ test("the next month is billed by itself, and nobody has to press anything", asy
   await next.getByRole("button", { name: "More" }).click();
   await page.getByRole("menuitem", { name: "Run now" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("button", { name: /^Bill / })).toBeVisible();
+  // Whoever waits for an answer is named, and is not in the sum on the button.
+  const waits = (await runs(page)).find((r) => r.by_itself && r.state === "ready")!;
+  await expect(dialog.getByRole("button", { name: `Bill ${(waits.total_minor / 100).toLocaleString("en-US", { style: "currency", currency: "USD" })}`, exact: true })).toBeVisible();
+  await expect(dialog.getByText(/^Not billed in this run: /)).toHaveCount(waits.not_billed_payers > 0 ? 1 : 0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
 
   await page.goto("/billing-setup");
@@ -402,6 +408,32 @@ test("the next month is billed by itself, and nobody has to press anything", asy
   await expect(dialog.getByText(/^On the 5th at 6:00/)).toBeVisible();
   await page.screenshot({ path: "shots/billing-by-itself-choice.png" });
   await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
+test("after one question is answered the other one is still named", async ({ page }) => {
+  await chooseClub(page);
+  const run = (await runs(page)).find((r) => r.by_itself && r.state === "ready")!, about = crypto.randomUUID();
+  const price = { kind: "plan", about_id: about, name: "Off Peak", price_minor: 79000, was_minor: 7100, was_most_minor: 7900, was_prices: 2, first_day: run.period_start, members: 8, waits_with: 2, changed_by: "Petra Holm", changed_at: null, wrong_by: null };
+  let answered = false;
+  const now = (body: object) => ({ ...body, prices: answered ? [] : [price], asked_one_by_one: { payers: 1, first: [{ id: about, payer: "Ada Fenwick" }] } });
+  await page.route(`**/v1/billing/runs/${run.id}`, async (route) => { const answer = await route.fetch(); await route.fulfill({ response: answer, json: now(await answer.json()) }); });
+  await page.route(`**/v1/billing/runs/${run.id}/prices`, async (route) => {
+    answered = true;
+    await route.fulfill({ json: now(await get(page, `/v1/billing/runs/${run.id}`)) });
+  });
+  for (const at of ["/billing", `/billing/${run.id}`]) {
+    answered = false;
+    await page.goto(at);
+    await expect(page.getByRole("heading", { name: "Off Peak went from $71.00 or $79.00 to $790.00 at 8 members. Is that right?" })).toBeVisible();
+    await expect(page.getByText("These 8 are not billed until somebody answers. 2 payers who share a membership with them wait too.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "1 more question: is the amount right for Ada Fenwick?" })).toBeVisible();
+    await page.getByRole("button", { name: "Yes", exact: true }).click();
+    await expect(page.getByRole("heading", { name: /^Off Peak went from/ })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "1 question: is the amount right for Ada Fenwick?" })).toBeVisible();
+    await page.getByRole("link", { name: "See the question", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/billing/${run.id}\\?waits=1#payers$`));
+    await expect(page.getByRole("heading", { name: "Waits for an answer" })).toBeVisible();
+  }
 });
 
 test("a run says what it waits for when Harbor does not start it by itself", async ({ page }) => {
