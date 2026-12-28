@@ -7,6 +7,10 @@ mod town;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
+macro_rules! measured {
+    ($($a:tt)*) => { std::io::Write::write_all(&mut std::io::stderr(), format!("MEASURED {}\n", format!($($a)*)).as_bytes()).unwrap() };
+}
+
 use chrono::Duration;
 use common::{Browser, with_key, with_person};
 use serde_json::{Value, json};
@@ -444,7 +448,7 @@ async fn a_big_club_does_not_wait_and_every_suggestion_can_be_taken(pool: PgPool
             took.push(began.elapsed().as_millis());
         }
         took.sort();
-        println!("{what}: {} ms, {took:?}", took[2]);
+        measured!("{what}: {} ms, {took:?}", took[2]);
     }
 
     // The first choice for every class at once, without giving a reason.
@@ -460,7 +464,7 @@ async fn a_big_club_does_not_wait_and_every_suggestion_can_be_taken(pool: PgPool
     assert!(classes.len() > 40, "{}", classes.len());
     let began = Instant::now();
     let said = settle(&t, json!(classes)).await;
-    println!("{} classes settled in {} ms", said.len(), began.elapsed().as_millis());
+    measured!("{} classes settled in {} ms", said.len(), began.elapsed().as_millis());
     let refused: Vec<&Value> = said.iter().filter(|c| c["done"] != true).collect();
     assert!(refused.is_empty(), "{refused:?}");
 }
@@ -477,7 +481,7 @@ async fn of_two_hundred_settled_in_parts_each_is_whole_or_untouched(pool: PgPool
     }
     let (mut busy, mut classes) = (HashSet::new(), Vec::new());
     let left = t.get(&format!("{SETTLE}?club_id={}&to={}", t.club, day(20))).await;
-    println!("{} of {} classes on the list", left["classes"].as_array().unwrap().len(), left["total"]);
+    measured!("{} of {} classes on the list", left["classes"].as_array().unwrap().len(), left["total"]);
     for c in left["classes"].as_array().unwrap() {
         let free = c["coaches"].as_array().unwrap().iter().find(|w| busy.insert(format!("{} {}", w["id"], c["starts_local"])));
         if let Some(coach) = free {
@@ -501,7 +505,7 @@ async fn of_two_hundred_settled_in_parts_each_is_whole_or_untouched(pool: PgPool
     for part in classes.chunks(50) {
         let began = Instant::now();
         let r = t.made(SETTLE, json!({ "classes": part })).await;
-        println!("50 classes, half of them refused: {} ms", began.elapsed().as_millis());
+        measured!("50 classes, half of them refused: {} ms", began.elapsed().as_millis());
         assert_eq!((&r["done"], &r["refused"]), (&json!(25), &json!(25)));
         said.extend(r["classes"].as_array().unwrap().clone());
     }
@@ -523,7 +527,7 @@ async fn of_two_hundred_settled_in_parts_each_is_whole_or_untouched(pool: PgPool
     for part in again.chunks(50) {
         let began = Instant::now();
         assert_eq!(t.made(SETTLE, json!({ "classes": part })).await["done"], 50);
-        println!("50 classes settled: {} ms", began.elapsed().as_millis());
+        measured!("50 classes settled: {} ms", began.elapsed().as_millis());
     }
 }
 
@@ -667,7 +671,7 @@ async fn a_year_away_at_a_big_club_is_looked_at_in_one_go(pool: PgPool) {
     }
     let classes = seen["classes"].as_array().unwrap();
     took.sort();
-    println!("preview of a year, {} classes: {} ms, {took:?}", classes.len(), took[1]);
+    measured!("preview of a year, {} classes: {} ms, {took:?}", classes.len(), took[1]);
     assert!(classes.len() > 200, "{}", classes.len());
     assert!(classes.iter().all(|c| c["coaches"][0].is_object()));
 }
