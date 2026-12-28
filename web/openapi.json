@@ -80960,6 +80960,14 @@
             "format": "int64",
             "description": "What is billed, with tax."
           },
+          "tries_again_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When Harbor tries it again after something went wrong. `resume` tries it at once."
+          },
           "version": {
             "type": "integer",
             "format": "int32"

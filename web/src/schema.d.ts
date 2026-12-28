@@ -19805,6 +19805,11 @@ export interface components {
              * @description What is billed, with tax.
              */
             total_minor: number;
+            /**
+             * Format: date-time
+             * @description When Harbor tries it again after something went wrong. `resume` tries it at once.
+             */
+            tries_again_at?: string | null;
             /** Format: int32 */
             version: number;
             /** @description Whoever worked it out, or made the key that did. They cannot approve it. */
