@@ -24,6 +24,8 @@ export function TakeDialog({ club, total, payers, sell, noDrawer, onDrawer, onTa
   const onCard = (its.card?.left_minor ?? 0) - parts.reduce((sum, { pay }) => sum + (its.gift && pay.code === its.code ? pay.amount_minor : 0), 0), unread = its.gift && !its.card;
   const most = method?.code === "credit" ? Math.min(left, payer?.credit_minor ?? 0) : its.gift ? Math.max(0, Math.min(left, onCard)) : left, due = some ? some.amount ?? 0 : most;
   const given = method?.code === "cash" ? way.given : null, short = given !== null && given < due, held = parts.length > 0;
+  /** There is more to pay after this. A way that gives nothing adds nothing. */
+  const adds = due > 0 && due < left && !unread;
   const sum = (minor: number) => money(minor, club.currency);
   const wrong = (field: string) => (field === "reference" && missing ? "Write this down first." : held ? undefined : sell.wrong(field));
   // What was given so far lies on the counter and is written down nowhere yet.
@@ -71,10 +73,10 @@ export function TakeDialog({ club, total, payers, sell, noDrawer, onDrawer, onTa
         {some && <MoneyField label="How much this way" currency={club.currency} value={some.amount} onChange={(amount) => setSome({ amount })} error={due <= most ? undefined : most < left ? its.gift ? `Only ${sum(most)} is left on this card.` : `Only ${sum(most)} of credit is left.` : `Only ${sum(left)} is left to pay.`} />}
         {short && given > 0 && !some ? <TextButton onClick={() => next(given)}>Pay the rest another way</TextButton>
           : some ? <TextButton onClick={() => setSome(undefined)}>All of it this way</TextButton>
-          : its.ways.length > 0 && !unread && <TextButton onClick={() => setSome({ amount: null })}>Pay only a part this way</TextButton>}
+          : its.ways.length > 0 && !unread && most > 0 && <TextButton onClick={() => setSome({ amount: null })}>Pay only a part this way</TextButton>}
         {sell.error && (held || (!sell.wrong("reference") && !sell.wrong("code"))) && <Failed error={sell.error} />}
         {noDrawer && <TextButton onClick={onDrawer}>Open the drawer</TextButton>}
-        <footer><Button onClick={close}>Cancel</Button><Button kind={due < left && !unread ? "main" : "blue"} disabled={!method || due <= 0 || due > most || short} busy={sell.busy} onClick={() => next(due)}>{due < left && !unread ? "Add" : "Take"} {sum(unread ? left : due)}</Button></footer>
+        <footer><Button onClick={close}>Cancel</Button><Button kind={adds ? "main" : "blue"} disabled={!method || due <= 0 || due > most || short} busy={sell.busy} onClick={() => next(due)}>{adds ? "Add" : "Take"} {sum(adds || due > left ? due : left)}</Button></footer>
       </form>
     </Dialog>
   );

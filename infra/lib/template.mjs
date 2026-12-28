@@ -17,12 +17,13 @@
  * bucket. The directory, reader, relay, payments, courier, helper and updater functions sit
  * outside it and cannot reach the database.
  */
+import { createHash } from "node:crypto";
 import { allow, arn, assumedBy, att, bucketName, iam, NAME, policy, ref, s3, signInName, sub, tags, when } from "./names.mjs";
 import { conditions, metadata, parameters, rules } from "./parameters.mjs";
 import { alarms, GATEWAY } from "./alarms.mjs";
 import { dashboard } from "./dashboard.mjs";
 import { waitFor } from "./order.mjs";
-import { access, ifMany, isKeeper, makesPools, PEOPLE } from "./access.mjs";
+import { access, ifMany, isKeeper, makesPools, PEOPLE, updateRole } from "./access.mjs";
 
 const POSTGRES = "16.8";
 const DAY = 86400;
@@ -344,7 +345,10 @@ export function template({ version, files, source, helper, updater, mailer }) {
   custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo"), Hosting: ref("Hosting") }, { DependsOn: ["DatabaseWriter", "HelperSecret"] });
   // Before anything that takes long, costs money or holds data, see lib/order.mjs. For another Stage the helper has another
   // name as well, and AWS itself refuses an update that names another function here.
-  custom("Enough", { Kind: "enough", ...Object.fromEntries(["Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot"].map((name) => [name, ref(name)])) }, { DependsOn: "HelperRole" });
+  // It also stops a change of the update role that the role itself would have to make, which AWS refuses and cannot put back.
+  // Not one of the Boundary: the helper's own role carries that, so it comes first. Only the updater and a person look at it.
+  const rights = createHash("sha256").update(JSON.stringify(access().DeployRole)).digest("hex");
+  custom("Enough", { Kind: "enough", ...Object.fromEntries(["Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot"].map((name) => [name, ref(name)])), Rights: [rights, ref("Hostname"), ref("HostedZone"), ref("Demo")], UpdateRole: when("UpdatesItself", sub(iam("role/harbor-update/${Stage}/")), "") }, { DependsOn: "HelperRole" });
   // RDS makes the database's log by itself and keeps it for ever, so CloudFormation cannot. Before the database, and gone after it.
   custom("DatabaseLogDays", { Kind: "log-days", Log: sub(`/aws/rds/cluster/${NAME}/postgresql`), Days: 90 }, { DependsOn: "HelperRole" });
   // How many requests fit the database and the account. Looked at again with each release and each day.
@@ -495,7 +499,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   });
   fn("Updater", "updater", {
     ...python(updater, {
-      NAME: sub(NAME), STACK: ref("AWS::StackId"), VERSION: version, FILES: sub(bucketName("files")), RELEASE: sub(bucketName("release")), DEPLOY_ROLE: when("UpdatesItself", att("DeployRole"), ""),
+      NAME: sub(NAME), STACK: ref("AWS::StackId"), VERSION: version, FILES: sub(bucketName("files")), RELEASE: sub(bucketName("release")), DEPLOY_ROLE: when("UpdatesItself", updateRole, ""),
       AUTO: ref("AutoUpdate"), DAY: ref("UpdateDay"), HOUR: ref("UpdateHour"), TIMEZONE: ref("UpdateTimezone"), HOST: withAddress("${Address}"), TARGET: when("PointsItself", att("Edge", "DomainName")), ALERTS: ref("Alerts"),
     }),
     Timeout: 900, MemorySize: 512,
@@ -510,7 +514,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     toUpdate: [
       allow(["cloudformation:DescribeStacks", "cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
       allow("cloudformation:GetTemplateSummary", "*"),
-      allow("iam:PassRole", att("DeployRole"), { Condition: { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } } }),
+      allow("iam:PassRole", updateRole, { Condition: { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } } }),
     ],
   });
   const feed = (id, target, from, size, most, rest = {}, more = {}) => add(id, "AWS::Lambda::EventSourceMapping", { FunctionName: ref(target), EventSourceArn: att(from), BatchSize: size, ...more, ...(most ? { ScalingConfig: { MaximumConcurrency: most } } : {}) }, rest);
