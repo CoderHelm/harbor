@@ -23,7 +23,7 @@ export const QUEUES = {
   Hosted: { name: "hosted", late: 1800, what: "Making organizations or copies" },
   Outgoing: { name: "outgoing", late: 1800, what: "Messages to members, and webhooks" },
   Mail: { name: "mail", late: 900, what: "Emails with sign-in links and invitations" },
-  Payments: { name: "payments", late: 900, what: "Charges and refunds on their way to the payment provider" },
+  Payments: { name: "payments", late: 900, what: "Charges, refunds and questions about payouts on their way to the payment provider" },
   DirectoryRequests: { name: "directory-requests", late: 300, what: "Questions to the directory staff sign in with" },
   ReaderRequests: { name: "reader-requests", late: 1800, what: "Reads of your current system's database" },
 };

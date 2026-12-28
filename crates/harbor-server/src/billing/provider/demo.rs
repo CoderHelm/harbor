@@ -213,7 +213,7 @@ impl Provider for Demo<'_> {
     async fn pay_page_close(&self, page: &PayPage) -> Answer {
         told(self.files.put(&closed(page), Vec::new()).await.map(|()| Answer::PageNow(PageNow::Closed)))
     }
-    async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer {
+    async fn payouts(&self, since: NaiveDate, until: NaiveDate, _: Option<&str>) -> Answer {
         match self.paid_out(since, until).await {
             Ok(payouts) => Answer::Payouts(payouts),
             Err(e) => Answer::Unknown { why: format!("{e:#}") },

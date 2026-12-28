@@ -7,6 +7,7 @@ use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer};
 
 use crate::app::App;
+use crate::billing::payout_parts;
 use crate::error::Result;
 use crate::{memberships, zones};
 
@@ -29,8 +30,7 @@ pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
         // One that waits for an answer of the payment provider may take days, so only what Harbor has to do itself counts.
         (
             "billing_stopped",
-            "SELECT (SELECT count(*) FROM billing.payout_report WHERE read_at IS NULL AND arrived_at < now() - interval '2 hours') + count(*)
-             FROM billing.run r WHERE (r.by_itself AND r.told_at IS NOT NULL AND r.state IN ('ready', 'paused'))
+            "SELECT count(*) FROM billing.run r WHERE (r.by_itself AND r.told_at IS NOT NULL AND r.state IN ('ready', 'paused'))
                OR r.updated_at < now() - interval '2 hours' AND (r.state = 'previewing' OR (r.state = 'running'
                AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state IN ('new', 'invoiced'))
                AND NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND updated_at > now() - interval '2 hours')))"
@@ -41,6 +41,15 @@ pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
             "charging_refused",
             "SELECT count(DISTINCT o.club_id) FROM billing.provider_refusal r JOIN billing.provider_account o ON o.id = r.provider_account_id WHERE r.ended_at IS NULL AND o.state = 'on'"
                 .to_owned(),
+        ),
+        // The provider paid out, or may have, and nobody can see it in the books.
+        (
+            "payouts_missing",
+            format!(
+                "SELECT (SELECT count(*) FROM billing.payout_report r WHERE {}) + count(*) FROM billing.provider_account v JOIN platform.club c ON c.id = v.club_id WHERE c.state <> 'closed' AND {}",
+                payout_parts::LATE,
+                payout_parts::NOT_READ
+            ),
         ),
         (
             "memberships_late",

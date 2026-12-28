@@ -92,10 +92,15 @@ pub enum What {
     PayPageState(PayPage),
     /// Closes such a page, and then asks what became of it.
     PayPageClose(PayPage),
+    /// Which payouts there were. Begins behind the payout named in `after`.
     Payouts {
         since: NaiveDate,
         until: NaiveDate,
+        #[serde(default)]
+        after: Option<String>,
     },
+    /// The next lines of one payout.
+    PayoutLines(LinesOf),
     /// Asks whether the provider can still stop a charge nobody heard back about.
     Cancel(Charge),
     /// Which ways to pay the provider holds for some payers. Charges nothing.
@@ -113,6 +118,18 @@ pub enum What {
         /// The exact bytes, in base64.
         body: String,
     },
+}
+
+/// Which lines of a payout are asked for.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct LinesOf {
+    /// The report the lines are kept for, and which reading of it. What an earlier reading asked for counts no more.
+    pub report: Uuid,
+    pub reading: Uuid,
+    /// The payout, by the provider's name for it.
+    pub payout: String,
+    /// The last line that was read. Empty for the first ones.
+    pub after: String,
 }
 
 /// What is looked for in a provider's own list of news.
@@ -246,7 +263,22 @@ pub enum Answer {
         provider_ref: String,
     },
     Payouts(Vec<Payout>),
+    /// Payouts without their lines. The next question begins behind `next`, and there is none after the last.
+    PayoutList {
+        payouts: Vec<Paid>,
+        next: Option<String>,
+    },
+    /// Some lines of one payout, in the order the provider has them.
+    PayoutLines {
+        lines: Vec<PayoutLine>,
+        next: Option<String>,
+    },
     Notices(Vec<Notice>),
+    /// A notice is the provider's, and the payout report it names could not be read.
+    NoReport {
+        notice: String,
+        why: String,
+    },
     /// News from the provider's own list.
     Missed {
         news: Vec<Notice>,
@@ -483,6 +515,15 @@ pub struct Payout {
     pub lines: Vec<PayoutLine>,
 }
 
+/// A payout whose lines have not been read.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Paid {
+    pub provider_ref: String,
+    pub arrived_on: NaiveDate,
+    pub net_minor: i64,
+    pub currency: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PayoutLine {
     pub line_ref: String,
@@ -526,7 +567,7 @@ pub(crate) trait Provider {
     async fn pay_page(&self, page: &PayPage) -> Answer;
     async fn pay_page_state(&self, page: &PayPage) -> Answer;
     async fn pay_page_close(&self, page: &PayPage) -> Answer;
-    async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer;
+    async fn payouts(&self, since: NaiveDate, until: NaiveDate, after: Option<&str>) -> Answer;
     /// Checks the signature, then reads the notice. `Refused` when the signature is not right.
     async fn notice(&self, headers: &HashMap<String, String>, body: &[u8]) -> Answer;
 
@@ -550,6 +591,9 @@ pub(crate) trait Provider {
     async fn missed(&self, _: &Missed) -> Answer {
         cannot()
     }
+    async fn payout_lines(&self, _: &LinesOf) -> Answer {
+        cannot()
+    }
     async fn desk_charge(&self, _: &AtDesk) -> Answer {
         cannot()
     }
@@ -569,7 +613,8 @@ pub(crate) trait Provider {
             What::PayPage(p) => self.pay_page(p).await,
             What::PayPageState(p) => self.pay_page_state(p).await,
             What::PayPageClose(p) => self.pay_page_close(p).await,
-            What::Payouts { since, until } => self.payouts(*since, *until).await,
+            What::Payouts { since, until, after } => self.payouts(*since, *until, after.as_deref()).await,
+            What::PayoutLines(of) => self.payout_lines(of).await,
             What::Cancel(c) => self.cancel(c).await,
             What::Look(l) => self.look(l).await,
             What::Works => self.works().await,
@@ -633,6 +678,7 @@ impl What {
             | What::Works
             | What::Missed(_)
             | What::Payouts { .. }
+            | What::PayoutLines(_)
             | What::Notice { .. } => Moves::Nothing,
             // Only the person in front of the page or the reader pays there. A reader is asked once, minutes after the checks at most.
             What::StorePage(_) | What::PayPage(_) | What::PayPageState(_) | What::PayPageClose(_) | What::DeskCharge(_) | What::DeskState(_) => Moves::Nothing,

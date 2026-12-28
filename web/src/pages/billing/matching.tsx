@@ -40,13 +40,16 @@ function Those({ club }: { club: Schemas["Club"] }) {
   const q = useQuery({ queryKey: ["billing", "matching", club.id], queryFn: () => ask(api.GET("/v1/billing/matching", { params: { query: { club_id: club.id } } })) });
   if (q.error) return <Page title="Payouts"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Payouts"><Loading rows={8} /></Page>;
-  const m = q.data, bring = toBring(m), waiting = m.deposits.filter((d) => d.state === "waiting"), open = m.problems.length + m.late.length + waiting.length + m.reading.filter((r) => r.late).length;
+  const m = q.data, bring = toBring(m), waiting = m.deposits.filter((d) => d.state === "waiting"), open = m.problems.length + m.late.length + waiting.length + m.reading.filter((r) => r.late).length + m.not_read.length;
+  const late = m.reading.filter((r) => r.late), being = m.reading.filter((r) => !r.late);
   return (
     <Page title="Payouts" about={open ? `${many(open, "thing")} to look at.` : m.reading.length ? "Harbor is still reading what reached the bank." : "Everything the bank got is accounted for."} actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Record a deposit</Button>}>
       <WhoCan to={open ? "settle these or record a deposit" : "record a deposit"} needs={["billing.write"]} club={club.id} />
-      {m.reading.length > 0 && <Section title="Payout reports">{m.reading.map((r) => (r.late
-        ? <p key={r.id}><Problem>A payout report from {date(dayIn(r.arrived_at, club.time_zone))} was not read to its end.</Problem> Payouts of it may be missing below. Whoever runs Harbor finds the reason in the log.</p>
-        : <p key={r.id} className="quiet">A payout report from {date(dayIn(r.arrived_at, club.time_zone))} is still being read.</p>))}</Section>}
+      {m.reading.length + m.not_read.length > 0 && <Section title="Payout reports">
+        {m.not_read.map((n, i) => <p key={i}><Problem>{n.read_to ? `No payouts could be read from ${n.provider} since ${date(n.read_to)}.` : `No payouts could be read from ${n.provider} yet.`}</Problem> Some may be missing below. {n.why ? `It answered: ${n.why}` : "It gave no answer."}</p>)}
+        {late.map((r) => <p key={r.id}><Problem>A payout report from {date(dayIn(r.arrived_at, club.time_zone))} was not read to its end.</Problem> Payouts of it may be missing below. {r.why ?? "Whoever runs Harbor finds the reason in the log."}</p>)}
+        {being.length > 0 && <p className="quiet">{being.length === 1 ? `A payout report from ${date(dayIn(being[0]!.arrived_at, club.time_zone))} is still being read.` : `${being.length} payout reports are still being read, the first from ${date(dayIn(being[0]!.arrived_at, club.time_zone))}.`}</p>}
+      </Section>}
       {m.problems.length > 0 && (
         <Section title="Does not match">
           <List label="Does not match" rows={m.problems} id={(l) => l.id} name={(l) => problem[l.problem ?? ""] ?? "To look at"} sub={(l) => `${what[l.kind] ?? l.kind}${l.provider_ref ? `, ${l.provider_ref}` : ""}`} open={writes ? setLine : undefined} columns={[

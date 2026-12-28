@@ -249,7 +249,7 @@ async fn a_report_without_time_left_is_handed_to_the_next_run(pool: PgPool) {
     assert_eq!(harbor::watch::overdue(&app).await.unwrap(), []);
     sqlx::query("UPDATE billing.payout_report SET arrived_at = now() - interval '3 hours'").execute(&w.pool).await.unwrap();
     assert_eq!(reading(&w).await[0]["late"], true);
-    assert_eq!(harbor::watch::overdue(&app).await.unwrap(), [("billing_stopped", 1)]);
+    assert_eq!(harbor::watch::overdue(&app).await.unwrap(), [("payouts_missing", 1)]);
 
     w.app.files.remove(&jobs[0]).await.unwrap();
     app.run(next, Some(Duration::from_secs(600))).await.unwrap();

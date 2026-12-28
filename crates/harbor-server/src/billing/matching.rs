@@ -19,10 +19,10 @@ use uuid::Uuid;
 
 use super::invoices::hold;
 use super::ledger::{PAYER, Post, post};
-use super::payments::{self, ByHand, ProviderAccount, Until, by_hand, question, send};
-use super::provider::{About, MISSING, NOT_COLLECTED, Payout as Sent, PayoutLine as SentLine, RefundOutcome, What};
+use super::payments::{self, ByHand, Until, by_hand};
+use super::provider::{self, About, MISSING, NOT_COLLECTED, Payout as Sent, PayoutLine as SentLine, RefundOutcome};
 use super::settings::{self, Club};
-use super::{harbor, shared_payouts, stops};
+use super::{harbor, payout_parts, shared_payouts, stops};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
@@ -46,6 +46,11 @@ const MEETS: &str = "hashtext('payout ' || $1::text), hashtext(regexp_replace(r.
 
 /// Asks each provider of a club for the payouts since the last time.
 pub async fn ask_payouts(app: &App, club: Uuid) -> Result<()> {
+    look_for_payouts(app, club, None).await
+}
+
+/// The same after a provider has told the address of one account that there is a payout.
+pub(super) async fn look_for_payouts(app: &App, club: Uuid, told: Option<Uuid>) -> Result<()> {
     let c = settings::club(&mut *app.pool.acquire().await?, club).await?;
     let old: Vec<Uuid> = sqlx::query_scalar(fixed(format!(
         "SELECT l.id FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account p ON p.id = o.provider_account_id
@@ -62,29 +67,7 @@ pub async fn ask_payouts(app: &App, club: Uuid) -> Result<()> {
         tx.commit().await?;
     }
     shared_payouts::look_again(app, club).await?;
-    let mut asks = Vec::new();
-    {
-        let mut tx = app.pool.begin().await?;
-        let accounts: Vec<(Uuid, Option<DateTime<Utc>>)> = sqlx::query_as(
-            "SELECT id, payouts_to FROM billing.provider_account WHERE club_id = $1 AND provider <> 'adyen' AND (state = 'on' OR updated_at > now() - interval '90 days') ORDER BY id",
-        )
-        .bind(club)
-        .fetch_all(&mut *tx)
-        .await?;
-        for (id, to) in accounts {
-            // Adyen sends its report by itself.
-            // One that was switched off still pays out what it took before.
-            // A few days again each time, since a payout can be reported late.
-            let since = to.map_or(c.today - Days::new(30), |t| t.date_naive() - Days::new(5));
-            let account: ProviderAccount = payments::provider_account(&mut tx, id).await?;
-            asks.push(question(&mut tx, &account, "payouts", id, What::Payouts { since, until: c.today }).await?);
-        }
-        tx.commit().await?;
-    }
-    for ask in asks {
-        send(app, ask).await?;
-    }
-    Ok(())
+    payout_parts::ask(app, &c, told).await
 }
 
 #[derive(Clone, Default)]
@@ -615,31 +598,41 @@ pub(super) async fn book(app: &App, report: Uuid, account: Uuid, payouts: &[&Sen
     Ok(true)
 }
 
+/// Holds all accounts that are one place at the provider, in one order, and says which they are.
+pub(super) async fn hold_place(tx: &mut PgConnection, account: Uuid) -> Result<Vec<Uuid>> {
+    let mut same = payments::same_place(tx, account).await?;
+    same.sort_unstable();
+    sqlx::query("SELECT 1 FROM billing.provider_account WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE").bind(&same).execute(tx).await?;
+    Ok(same)
+}
+
+/// Which of these payouts are in the books already, for a place that is held.
+pub(super) async fn in_the_books(tx: &mut PgConnection, account: Uuid, same: &[Uuid], refs: Vec<&String>) -> Result<HashSet<String>> {
+    let read: Vec<String> = sqlx::query_scalar(
+        "SELECT provider_ref FROM billing.payout WHERE provider_account_id = ANY($1) AND provider_ref = ANY($2)
+         UNION SELECT s.provider_ref FROM billing.shared_payout s JOIN billing.provider_account v ON v.id = $3 WHERE s.provider_ref = ANY($2)
+           AND (s.accounts && $1 OR (s.provider = v.provider AND s.key_name = v.key_name AND s.merchant_account IS NOT DISTINCT FROM v.settings ->> 'merchant_account'))",
+    )
+    .bind(same)
+    .bind(refs)
+    .bind(account)
+    .fetch_all(tx)
+    .await?;
+    Ok(read.into_iter().collect())
+}
+
 /// Records payouts once each, and posts what they are made of. One that comes from an account which several clubs share is
 /// split among them.
 ///
 /// It holds the provider accounts, then the payers, then what is said about their payments. The lock of `MEETS` comes last of
 /// all, once every line is written, and is held until the end. `learned` waits for it, so nothing slow may come after it.
 pub async fn arrived(tx: &mut PgConnection, account: Uuid, payouts: &[Sent], until: Option<NaiveDate>) -> Result<()> {
-    let mut same = payments::same_place(tx, account).await?;
-    same.sort_unstable();
     // One report at a time, since two can name the same payments in another order.
-    sqlx::query("SELECT 1 FROM billing.provider_account WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE").bind(&same).execute(&mut *tx).await?;
+    let same = hold_place(tx, account).await?;
     let clubs: i64 =
         sqlx::query_scalar("SELECT count(DISTINCT club_id) FROM billing.provider_account WHERE id = ANY($1)").bind(&same).fetch_one(&mut *tx).await?;
-    let refs: Vec<&String> = payouts.iter().map(|p| &p.provider_ref).collect();
-    let read: Vec<String> = sqlx::query_scalar(
-        "SELECT provider_ref FROM billing.payout WHERE provider_account_id = ANY($1) AND provider_ref = ANY($2)
-         UNION SELECT s.provider_ref FROM billing.shared_payout s JOIN billing.provider_account v ON v.id = $3 WHERE s.provider_ref = ANY($2)
-           AND (s.accounts && $1 OR (s.provider = v.provider AND s.key_name = v.key_name AND s.merchant_account IS NOT DISTINCT FROM v.settings ->> 'merchant_account'))",
-    )
-    .bind(&same)
-    .bind(refs)
-    .bind(account)
-    .fetch_all(&mut *tx)
-    .await?;
     // A payout that was read before says nothing new.
-    let mut read: HashSet<String> = read.into_iter().collect();
+    let mut read = in_the_books(tx, account, &same, payouts.iter().map(|p| &p.provider_ref).collect()).await?;
     let mut named = Named::default();
     payouts.iter().filter(|p| !read.contains(&p.provider_ref)).flat_map(|p| &p.lines).for_each(|l| named.add(l));
     for payer in named.payers(tx, account).await? {
@@ -675,7 +668,7 @@ pub async fn arrived(tx: &mut PgConnection, account: Uuid, payouts: &[Sent], unt
         }
     }
     if let Some(until) = until {
-        sqlx::query("UPDATE billing.provider_account SET payouts_to = greatest(payouts_to, $2::date::timestamptz) WHERE id = $1")
+        sqlx::query("UPDATE billing.provider_account SET payouts_to = greatest(payouts_to, $2::date::timestamptz), payouts_trouble = NULL WHERE id = $1")
             .bind(account)
             .bind(until)
             .execute(&mut *tx)
@@ -896,6 +889,19 @@ pub struct PayoutReport {
     pub payouts: i32,
     /// It should have been read long ago, so somebody has to look why it was not.
     pub late: bool,
+    /// Why the provider did not give it, the last time.
+    pub why: Option<String>,
+}
+
+/// An account whose payouts nobody could read to their end for two days.
+#[derive(Serialize, ToSchema)]
+pub struct PayoutsNotRead {
+    /// The name of the provider, such as `Stripe`.
+    pub provider: String,
+    /// Up to when they were read. Empty when they never were.
+    pub read_to: Option<NaiveDate>,
+    /// What the provider said, the last time it was asked. Empty when it gave no answer.
+    pub why: Option<String>,
 }
 
 /// Money taken and not in the bank yet.
@@ -945,6 +951,8 @@ pub struct Matching {
     pub payouts: Vec<PayoutRow>,
     /// Payout reports that are not in the books to their end yet.
     pub reading: Vec<PayoutReport>,
+    /// Accounts whose payouts could not be read for two days, so some can be missing.
+    pub not_read: Vec<PayoutsNotRead>,
     pub problems: Vec<PayoutLine>,
     /// Whether the provider has reported a payout with a payment in it. Until then nobody can say what is `late`.
     pub reports: bool,
@@ -1011,14 +1019,20 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
     let sql = format!("{DEPOSITS} WHERE d.club_id = $1 ORDER BY d.state DESC, d.received_on DESC, d.id DESC LIMIT 60");
     let deposits = sqlx::query_as(fixed(sql)).bind(q.club_id).fetch_all(&app.pool).await?;
     let desk = till::waiting(&mut *app.pool.acquire().await?, q.club_id).await?;
-    let reading = sqlx::query_as(
-        "SELECT r.id, v.provider, r.arrived_at, r.payouts, r.arrived_at < now() - interval '2 hours' AS late FROM billing.payout_report r JOIN billing.provider_account v ON v.id = r.provider_account_id
-         WHERE v.club_id = $1 AND r.read_at IS NULL ORDER BY r.arrived_at, r.id",
-    )
-    .bind(q.club_id)
-    .fetch_all(&app.pool)
-    .await?;
-    Ok(Json(Matching { payouts, reading, problems, reports, late, by_hand, desk, deposits }))
+    let sql = format!(
+        "SELECT r.id, v.provider, r.arrived_at, r.payouts, {} AS late, r.trouble AS why FROM billing.payout_report r JOIN billing.provider_account v ON v.id = r.provider_account_id
+         WHERE r.read_at IS NULL AND EXISTS (SELECT 1 FROM billing.provider_account o WHERE o.club_id = $1 AND (o.id = v.id OR (r.provider_ref IS NOT NULL
+           AND o.provider = r.provider AND o.key_name = r.key_name AND o.settings ->> 'merchant_account' IS NOT DISTINCT FROM r.merchant_account))) ORDER BY r.arrived_at, r.id",
+        payout_parts::LATE
+    );
+    let reading = sqlx::query_as(fixed(sql)).bind(q.club_id).fetch_all(&app.pool).await?;
+    let sql = format!(
+        "SELECT v.provider, v.payouts_to::date AS read_to, v.payouts_trouble AS why FROM billing.provider_account v WHERE v.club_id = $1 AND {} ORDER BY v.id",
+        payout_parts::NOT_READ
+    );
+    let not_read: Vec<(String, Option<NaiveDate>, Option<String>)> = sqlx::query_as(fixed(sql)).bind(q.club_id).fetch_all(&app.pool).await?;
+    let not_read = not_read.into_iter().map(|(p, read_to, why)| PayoutsNotRead { provider: provider::name(&p).into(), read_to, why }).collect();
+    Ok(Json(Matching { payouts, reading, not_read, problems, reports, late, by_hand, desk, deposits }))
 }
 
 const DEPOSITS: &str =

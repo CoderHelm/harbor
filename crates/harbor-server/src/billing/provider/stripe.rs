@@ -10,8 +10,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    About, Answer, BY_LOOKING, Charge, Keys, Lists, Missed, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply,
-    StorePage, Whom, hmac_sha256, same, send, text,
+    About, Answer, BY_LOOKING, Charge, Keys, LinesOf, Lists, Missed, Notice, Outcome, PageNow, Paid, PayPage, PayoutLine, Provider, Refund, RefundOutcome,
+    Reply, StorePage, Whom, hmac_sha256, same, send, text,
 };
 use crate::files::Files;
 
@@ -40,6 +40,9 @@ const LOOKED_FOR: &[&str] = &[
 
 /// One look reads for this long and leaves the rest to the next one, so that it ends before the function that asks does.
 const ONE_LOOK: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// As many items of a long list are given back at once, so that a large payout never has to fit in one answer.
+pub const ONE_PART: usize = 5_000;
 
 /// What Harbor reads, by Stripe's names. An address at Stripe is told only what was chosen for it.
 pub const EVENTS: &[&str] = &[
@@ -375,26 +378,67 @@ impl Stripe<'_> {
         Err(Answer::refused(format!("This was asked at the Stripe account {there}, and the key in Harbor may belong to another one. Nothing was asked again.")))
     }
 
+    /// The next page of a list, and whether there are more.
+    async fn page(&self, path: &str, query: &[(&str, String)], after: Option<&str>) -> Result<(Vec<Value>, bool), Answer> {
+        let mut query = query.to_vec();
+        query.push(("limit", "100".into()));
+        if let Some(after) = after.filter(|a| !a.is_empty()) {
+            query.push(("starting_after", after.into()));
+        }
+        let mut reply = self.get(path, &query).await?;
+        if reply.status != 200 {
+            return Err(trouble(&reply));
+        }
+        let more = reply.body.get("has_more").and_then(Value::as_bool) == Some(true);
+        match reply.body.get_mut("data").map(Value::take) {
+            Some(Value::Array(items)) => Ok((items, more)),
+            _ => Err(Answer::Unknown { why: "Stripe's list could not be read.".into() }),
+        }
+    }
+
     /// Every item of a list, page after page.
     async fn all(&self, path: &str, query: &[(&str, String)]) -> Result<Vec<Value>, Answer> {
-        let mut out: Vec<Value> = Vec::new();
+        self.all_but(path, query, &[]).await
+    }
+
+    /// The same without the items that are known by their ids.
+    async fn all_but(&self, path: &str, query: &[(&str, String)], known: &[String]) -> Result<Vec<Value>, Answer> {
+        let (mut out, mut last): (Vec<Value>, Option<String>) = (Vec::new(), None);
         loop {
-            let mut query = query.to_vec();
-            query.push(("limit", "100".into()));
-            if let Some(last) = out.last().and_then(|v| text(v, "/id")) {
-                query.push(("starting_after", last));
-            }
-            let reply = self.get(path, &query).await?;
-            if reply.status != 200 {
-                return Err(trouble(&reply));
-            }
-            let Some(items) = reply.body.get("data").and_then(Value::as_array) else {
-                return Err(Answer::Unknown { why: "Stripe's list could not be read.".into() });
-            };
-            out.extend(items.iter().cloned());
-            if items.is_empty() || reply.body.get("has_more").and_then(Value::as_bool) != Some(true) {
+            let (items, more) = self.page(path, query, last.as_deref()).await?;
+            let end = items.is_empty() || !more;
+            last = items.last().and_then(|v| text(v, "/id")).or(last);
+            out.extend(items.into_iter().filter(|v| known.is_empty() || !text(v, "/id").is_some_and(|id| known.contains(&id))));
+            if end {
                 return Ok(out);
             }
+        }
+    }
+
+    /// Reads a long list for as long as one question may take, and keeps nothing of a page but what `keep` takes from it.
+    /// Gives back behind which item the next question goes on.
+    async fn part(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        after: Option<&str>,
+        mut keep: impl FnMut(&Value) -> Result<(), Answer>,
+    ) -> Result<Option<String>, Answer> {
+        let (begun, mut read, mut last) = (std::time::Instant::now(), 0, after.map(String::from));
+        loop {
+            let (items, more) = self.page(path, query, last.as_deref()).await?;
+            items.iter().try_for_each(&mut keep)?;
+            read += items.len();
+            if items.is_empty() || !more {
+                return Ok(None);
+            }
+            let Some(id) = items.last().and_then(|v| text(v, "/id")) else {
+                return Err(Answer::Unknown { why: "Stripe's list could not be read.".into() });
+            };
+            if read >= ONE_PART || begun.elapsed() > ONE_LOOK {
+                return Ok(Some(id));
+            }
+            last = Some(id);
         }
     }
 
@@ -424,23 +468,37 @@ impl Stripe<'_> {
         or(self.post("/refunds", &refund_form(r), r.reference.to_string()).await, |r| read_refund(&r))
     }
 
-    async fn find_payouts(&self, since: NaiveDate, until: NaiveDate) -> Result<Vec<Payout>, Answer> {
+    async fn find_payouts(&self, since: NaiveDate, until: NaiveDate, after: Option<&str>) -> Result<Answer, Answer> {
         let at = |d: NaiveDate| d.and_time(chrono::NaiveTime::MIN).and_utc().timestamp().to_string();
         let query = [("status", "paid".to_string()), ("arrival_date[gte]", at(since)), ("arrival_date[lte]", at(until))];
         let mut payouts = Vec::new();
-        for p in self.all("/payouts", &query).await? {
-            let unread = || Answer::Unknown { why: "A payout from Stripe could not be read.".into() };
-            let provider_ref = text(&p, "/id").ok_or_else(unread)?;
-            let lines = self.all("/balance_transactions", &[("payout", provider_ref.clone()), ("expand[]", "data.source".into())]).await?;
-            payouts.push(Payout {
-                arrived_on: day(&p, "/arrival_date").ok_or_else(unread)?,
-                net_minor: p.get("amount").and_then(Value::as_i64).ok_or_else(unread)?,
-                currency: text(&p, "/currency").ok_or_else(unread)?.to_uppercase(),
-                lines: lines.iter().filter_map(payout_line).collect(),
-                provider_ref,
-            });
-        }
-        Ok(payouts)
+        let next = self
+            .part("/payouts", &query, after, |p| {
+                let paid = || {
+                    Some(Paid {
+                        provider_ref: text(p, "/id")?,
+                        arrived_on: day(p, "/arrival_date")?,
+                        net_minor: p.get("amount")?.as_i64()?,
+                        currency: text(p, "/currency")?.to_uppercase(),
+                    })
+                };
+                payouts.push(paid().ok_or_else(|| Answer::Unknown { why: "A payout from Stripe could not be read.".into() })?);
+                Ok(())
+            })
+            .await?;
+        Ok(Answer::PayoutList { payouts, next })
+    }
+
+    async fn find_lines(&self, of: &LinesOf) -> Result<Answer, Answer> {
+        let mut lines = Vec::new();
+        let query = [("payout", of.payout.clone()), ("expand[]", "data.source".into())];
+        let next = self
+            .part("/balance_transactions", &query, Some(&of.after), |v| {
+                lines.extend(payout_line(v));
+                Ok(())
+            })
+            .await?;
+        Ok(Answer::PayoutLines { lines, next })
     }
 
     /// A finished page says only that something was stored. What it was is asked for.
@@ -694,8 +752,12 @@ impl Provider for Stripe<'_> {
         self.pay_page_state(p).await
     }
 
-    async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer {
-        or(self.find_payouts(since, until).await, Answer::Payouts)
+    async fn payouts(&self, since: NaiveDate, until: NaiveDate, after: Option<&str>) -> Answer {
+        self.find_payouts(since, until, after).await.unwrap_or_else(|e| e)
+    }
+
+    async fn payout_lines(&self, of: &LinesOf) -> Answer {
+        self.find_lines(of).await.unwrap_or_else(|e| e)
     }
 
     async fn missed(&self, m: &Missed) -> Answer {
@@ -703,14 +765,11 @@ impl Provider for Stripe<'_> {
         let (mut news, mut more, mut failed) = (Vec::new(), false, None);
         let mut query = vec![("created[gte]", m.since.timestamp().to_string())];
         query.extend(LOOKED_FOR.iter().map(|kind| ("types[]", (*kind).to_string())));
-        match self.all("/events", &query).await {
+        match self.all_but("/events", &query, &m.known).await {
             // The newest stands first, and what came first is read first.
             Ok(events) => {
                 for v in events.iter().rev() {
                     let (Some(id), Some(kind)) = (text(v, "/id"), text(v, "/type")) else { continue };
-                    if m.known.contains(&id) {
-                        continue;
-                    }
                     if begun.elapsed() > ONE_LOOK {
                         more = true;
                         break;

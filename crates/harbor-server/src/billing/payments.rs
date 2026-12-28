@@ -31,7 +31,7 @@ use super::provider::{
 };
 use super::refusals::{self, REFUSED};
 use super::settings::{self, Club};
-use super::{accounts, debts, failures, harbor, matching, pay_links, provider_said, stops, terminals};
+use super::{accounts, debts, failures, harbor, matching, pay_links, payout_parts, provider_said, stops, terminals};
 use crate::app::{App, Job, Work};
 use crate::asking;
 use crate::auth::Caller;
@@ -546,7 +546,10 @@ async fn heard_file_until(app: &App, answer: Uuid, until: Until, deadline: Optio
     if !book_payouts(app, &h, until, deadline).await? {
         return Ok(false);
     }
-    heard_until(app, &h, until).await?;
+    take_in(app, &h, until).await?;
+    if !payout_parts::after(app, &h, until, deadline).await? {
+        return Ok(false);
+    }
     let about = provider::settled(&h.ask.what, &h.said);
     sqlx::query(
         "UPDATE billing.payment SET look = nullif(btrim(replace(look, $2, '')), ''), version = version + 1
@@ -627,12 +630,23 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
 }
 
 async fn heard_until(app: &App, h: &Heard, until: Until) -> Result<Taken> {
+    let taken = take_in(app, h, until).await?;
+    payout_parts::after(app, h, until, None).await?;
+    Ok(taken)
+}
+
+async fn take_in(app: &App, h: &Heard, until: Until) -> Result<Taken> {
     book_payouts(app, h, until, None).await?;
     if let What::Notice { .. } = h.ask.what {
         let notices = match &h.said {
             Said::Notices(notices) => notices,
             Said::Refused { why, .. } => {
                 tracing::warn!(account = %h.ask.provider_account, why, "a payment notice was refused");
+                return Ok(Taken::Refused);
+            }
+            Said::NoReport { notice, why } => {
+                tracing::warn!(account = %h.ask.provider_account, why, "a payout report could not be read");
+                payout_parts::no_report(app, h.ask.provider_account, notice, why).await?;
                 return Ok(Taken::Refused);
             }
             _ => return Ok(Taken::Later),
@@ -702,6 +716,13 @@ async fn write_answer(app: &App, h: &Heard, wait: Duration) -> Result<Uuid> {
         (What::PayPage(_) | What::PayPageState(_) | What::PayPageClose(_), said) => Box::pin(pay_links::heard(&mut tx, subject, said)).await?,
         (What::DeskCharge(_) | What::DeskState(_), said) => Box::pin(charge_said(&mut tx, subject, said)).await?,
         (What::Look(look), said) => proving::heard(&mut tx, subject, h.ask.id, look, said).await?,
+        (What::Payouts { until, .. }, Said::PayoutList { payouts, next }) => {
+            payout_parts::listed(&mut tx, h.ask.provider_account, payouts, next.is_none().then_some(*until)).await?;
+        }
+        (What::PayoutLines(of), Said::PayoutLines { lines, next }) => payout_parts::part(&mut tx, of, lines, next.as_deref()).await?,
+        (What::Payouts { .. } | What::PayoutLines(_), said @ (Said::Refused { .. } | Said::Unknown { .. })) => {
+            payout_parts::not_given(&mut tx, h.ask.provider_account, &h.ask.what, said).await?;
+        }
         (What::Payouts { until, .. }, Said::Payouts(payouts)) => matching::arrived(&mut tx, h.ask.provider_account, payouts, Some(*until)).await?,
         _ => {}
     }
@@ -724,7 +745,9 @@ async fn write_answer(app: &App, h: &Heard, wait: Duration) -> Result<Uuid> {
         Said::PageNow(PageNow::Done) => "page_done",
         Said::PageNow(PageNow::Closed) => "page_closed",
         Said::PageNow(PageNow::Ended) => "page_ended",
-        Said::Payouts(_) => "payouts",
+        Said::Payouts(_) | Said::PayoutList { .. } => "payouts",
+        Said::PayoutLines { .. } => "payout_lines",
+        Said::NoReport { .. } => "no_report",
         Said::Notices(_) => "notices",
         Said::Missed { .. } => "missed",
         Said::Held(_) => "held",
@@ -1968,7 +1991,7 @@ pub(super) async fn take_notice(app: &App, account: Uuid, notice: &Notice, found
     app.publish().await;
     if notice.about == About::PayoutReady {
         let club = provider_account(&mut *app.pool.acquire().await?, account).await?.club_id;
-        matching::ask_payouts(app, club).await?;
+        matching::look_for_payouts(app, club, Some(account)).await?;
     }
     Ok(())
 }
@@ -2267,7 +2290,10 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
         About::NewDetails { payment_ref, payer, code } => return new_details(tx, &same, payment_ref.as_deref(), payer.as_deref(), code).await,
         // Its rows were taken one by one.
         About::Disputes(_) => return Ok("taken"),
-        About::Payouts(payouts) => matching::arrived(tx, account, payouts, payouts.iter().map(|p| p.arrived_on).max()).await?,
+        About::Payouts(payouts) => {
+            matching::arrived(tx, account, payouts, payouts.iter().map(|p| p.arrived_on).max()).await?;
+            payout_parts::report_read(tx, account, &notice.id).await?;
+        }
         About::PayoutReady | About::Other => return Ok("not_needed"),
         About::Unknown => return Ok("unknown"),
     }

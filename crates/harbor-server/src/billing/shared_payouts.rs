@@ -67,34 +67,39 @@ pub(super) async fn split(tx: &mut PgConnection, account: Uuid, same: &[Uuid], p
             parts.entry(to).or_default().push((l, placed));
         }
     }
-    for (l, to) in noted {
-        let line = Uuid::now_v7();
-        if to.is_none() && (l.provider_ref.is_some() || l.payment_ref.is_some()) {
-            new.shared.push(line);
-        }
-        sqlx::query(
-            "INSERT INTO billing.shared_line (id, shared_payout_id, line_ref, kind, what, provider_ref, payment_ref, gross_minor, fee_minor, provider_account_id, placed_at, placed_by, placed_note)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CASE WHEN $10::uuid IS NOT NULL THEN now() END, CASE WHEN $10::uuid IS NOT NULL THEN $11::jsonb END, CASE WHEN $10::uuid IS NOT NULL THEN $12 END)",
-        )
-        .bind(line)
-        .bind(id)
-        .bind(l.line_ref)
-        .bind(l.kind)
-        .bind(l.what)
-        .bind(l.provider_ref)
-        .bind(l.payment_ref)
-        .bind(l.gross_minor)
-        .bind(l.fee_minor)
-        .bind(to)
-        .bind(harbor())
-        .bind(BY_CHOICE)
-        .execute(&mut *tx)
-        .await?;
-    }
+    keep(tx, id, noted, new).await?;
     for (account, lines) in parts {
         let net = lines.iter().map(|(l, _)| l.gross_minor - l.fee_minor).sum();
         new.lines.extend(part(tx, account, p, net, lines, Some(id)).await?);
     }
+    Ok(())
+}
+
+/// Keeps the lines that nothing here is known of, each with the account that somebody chose for such fees.
+async fn keep(tx: &mut PgConnection, payout: Uuid, lines: Vec<(SentLine, Option<Uuid>)>, new: &mut NotKnown) -> Result<()> {
+    let ids: Vec<Uuid> = lines.iter().map(|_| Uuid::now_v7()).collect();
+    let waits = |(l, to): &(SentLine, Option<Uuid>)| to.is_none() && (l.provider_ref.is_some() || l.payment_ref.is_some());
+    new.shared.extend(ids.iter().zip(&lines).filter(|(_, line)| waits(line)).map(|(id, _)| *id));
+    sqlx::query(
+        "INSERT INTO billing.shared_line (id, shared_payout_id, line_ref, kind, what, provider_ref, payment_ref, gross_minor, fee_minor, provider_account_id, placed_at, placed_by, placed_note)
+         SELECT x.id, $1, x.line_ref, x.kind, x.what, x.provider_ref, x.payment_ref, x.gross, x.fee, x.account, CASE WHEN x.account IS NOT NULL THEN now() END,
+           CASE WHEN x.account IS NOT NULL THEN $11::jsonb END, CASE WHEN x.account IS NOT NULL THEN $12 END
+         FROM UNNEST($2::uuid[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::bigint[], $9::bigint[], $10::uuid[]) x (id, line_ref, kind, what, provider_ref, payment_ref, gross, fee, account)",
+    )
+    .bind(payout)
+    .bind(ids)
+    .bind(lines.iter().map(|(l, _)| &l.line_ref).collect::<Vec<_>>())
+    .bind(lines.iter().map(|(l, _)| &l.kind).collect::<Vec<_>>())
+    .bind(lines.iter().map(|(l, _)| &l.what).collect::<Vec<_>>())
+    .bind(lines.iter().map(|(l, _)| &l.provider_ref).collect::<Vec<_>>())
+    .bind(lines.iter().map(|(l, _)| &l.payment_ref).collect::<Vec<_>>())
+    .bind(lines.iter().map(|(l, _)| l.gross_minor).collect::<Vec<_>>())
+    .bind(lines.iter().map(|(l, _)| l.fee_minor).collect::<Vec<_>>())
+    .bind(lines.iter().map(|(_, to)| *to).collect::<Vec<_>>())
+    .bind(harbor())
+    .bind(BY_CHOICE)
+    .execute(tx)
+    .await?;
     Ok(())
 }
 

@@ -386,6 +386,9 @@ fn cell(row: &csv::StringRecord, at: &HashMap<String, usize>, name: &str) -> Str
     at.get(name).and_then(|n| row.get(*n)).unwrap_or_default().trim().to_string()
 }
 
+/// The name of every report of payouts begins with this.
+const SETTLEMENTS: &str = "settlement_detail_report";
+
 /// The kind of a notice that brought a dispute report.
 const DISPUTE_REPORT: &str = "DISPUTE_REPORT";
 
@@ -610,7 +613,7 @@ impl Adyen {
         let Some(named) = named else { return Err(Answer::refused("The report is not at Adyen's address for this account.")) };
         let read: fn(&[u8], &str) -> Result<About, String> = match named {
             _ if !named.ends_with(".csv") => return Ok(About::Other),
-            _ if named.starts_with("settlement_detail_report") => |bytes, account| settlement(bytes, account).map(About::Payouts),
+            _ if named.starts_with(SETTLEMENTS) => |bytes, account| settlement(bytes, account).map(About::Payouts),
             _ if named.starts_with("dispute_report") => |bytes, account| disputes(bytes, account).map(About::Disputes),
             _ => return Ok(About::Other),
         };
@@ -636,7 +639,14 @@ impl Adyen {
             item.get("success").map(|v| v.to_string().replace('"', "")).unwrap_or_default()
         );
         let about = match kind.as_str() {
-            "REPORT_AVAILABLE" => self.report(&text(item, "/reason").unwrap_or_default()).await?,
+            "REPORT_AVAILABLE" => {
+                let url = text(item, "/reason").unwrap_or_default();
+                match self.report(&url).await {
+                    // Adyen does not send it again by itself, so somebody has to hear of it.
+                    Err(Answer::Refused { why, .. }) if url.contains(SETTLEMENTS) => return Err(Answer::NoReport { notice: id, why }),
+                    said => said?,
+                }
+            }
             _ => about(item),
         };
         // Without the details in the notice, what was stored is asked for.
@@ -817,7 +827,7 @@ impl Provider for Adyen {
         self.pay_page_state(p).await
     }
 
-    async fn payouts(&self, _: NaiveDate, _: NaiveDate) -> Answer {
+    async fn payouts(&self, _: NaiveDate, _: NaiveDate, _: Option<&str>) -> Answer {
         Answer::refused("Adyen sends its settlement report by itself. Switch the report and its notice on in Adyen.")
     }
 
