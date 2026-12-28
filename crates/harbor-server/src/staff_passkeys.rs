@@ -174,7 +174,7 @@ async fn taken(app: &App, session: Uuid) -> Result<Value> {
 }
 
 fn did_not_work() -> Error {
-    Error::because(403, "refused", "That passkey did not work. Try again.")
+    Error::because(403, "refused", "That passkey didn't work. Try again.")
 }
 
 /// Ask the browser for a passkey: to add one, or to show who you are.
@@ -204,7 +204,7 @@ pub async fn ask(State(app): State<App>, Someone(caller): Someone, Json(body): J
             }
             passkeys::ask_for_new(&address, *id, email, name, &these)?
         }
-        PasskeyFor::Prove if these.is_empty() => return Err(Error::conflict("You have no passkey for this address that counts yet.")),
+        PasskeyFor::Prove if these.is_empty() => return Err(Error::conflict("You don't have a passkey you can use at this address yet.")),
         PasskeyFor::Prove => passkeys::ask_for_one_of(&address, &these)?,
     };
     sqlx::query("UPDATE platform.staff_session SET passkey_question = $2 WHERE id = $1").bind(session).bind(question).execute(&mut *db).await?;
@@ -237,7 +237,7 @@ pub async fn add(State(app): State<App>, Someone(caller): Someone, headers: Head
     .execute(&mut *tx)
     .await?;
     if kept.rows_affected() == 0 {
-        return Err(Error::conflict("This passkey was added already."));
+        return Err(Error::conflict("This passkey has already been added."));
     }
     let after = json!({ "device": device, "waits": !wait.is_zero() });
     audit(&mut tx, &caller.actor(), "staff.passkey_added", ("staff_user", staff), None, None, Some(after)).await?;
@@ -327,7 +327,7 @@ pub async fn allow(State(app): State<App>, caller: Caller, Path((id, passkey)): 
     };
     staff::looked_after(&mut c.tx, &caller, id, true).await?;
     if id == me {
-        return Err(Error::conflict("Someone else has to do this for you, after making sure it is you."));
+        return Err(Error::conflict("You can't allow your own passkey. Ask another administrator."));
     }
     let device: Option<String> = sqlx::query_scalar(
         "UPDATE platform.staff_passkey SET counts_from = LEAST(counts_from, now()), allowed_by = COALESCE(allowed_by, $3) WHERE id = $1 AND staff_user_id = $2 RETURNING device",

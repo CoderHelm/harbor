@@ -42,12 +42,12 @@ function Prove({ session, onDone, onClose }: { session: Session; onDone: () => v
   const by = session.proves_by ?? ["sign_in"], here = hasPasskeys();
   const none = !by.length && session.way, wait = session.passkey_from, name = session.way?.name;
   return (
-    <Dialog title={none ? "A passkey is needed to continue" : by.includes("sign_in") ? "Sign in again to continue" : "Show that it is you"} onClose={onClose}>
+    <Dialog title={none ? (wait ? "You can't use your passkey yet" : "Add a passkey to continue") : by.includes("sign_in") ? "Sign in again to continue" : "Confirm it's you"} onClose={onClose}>
       <div className="stack">
-        {!none ? <p>{by.includes("sign_in") ? "This needs a sign in from the last ten minutes." : "Use your passkey. For the next ten minutes you are not asked again."}</p>
-          : wait ? <p>Your passkey counts from {moment(wait)}. Another administrator can allow it sooner under Settings, Staff.</p>
-            : <p>{name} does not tell Harbor when you last signed in there, so a serious action needs a passkey: your finger, your face or the PIN of this device. The first one counts after a day, or as soon as another administrator allows it.</p>}
-        {by.includes("passkey") && !here && <p>This browser has no passkeys. Open Harbor where you added yours.</p>}
+        {!none ? <p>{by.includes("sign_in") ? "This needs a sign in from the last ten minutes." : "Use your passkey. You won't be asked again for 10 minutes."}</p>
+          : wait ? <p>You can use your passkey from {moment(wait)}. Another administrator can allow it sooner in Settings, Staff.</p>
+            : <p>{name} doesn't tell Harbor when you last signed in, so you need a passkey for this. You use your finger, your face or this device's PIN. You can use your first passkey after a day, or as soon as another administrator allows it.</p>}
+        {by.includes("passkey") && !here && <p>This browser can't use passkeys. Open Harbor on the device where you added yours.</p>}
         {(error ?? add.error) != null && <Failed error={error ?? add.error} />}
         <footer>
           <Button onClick={onClose}>{none && wait ? "Close" : "Cancel"}</Button>

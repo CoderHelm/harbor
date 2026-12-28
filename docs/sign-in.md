@@ -152,28 +152,28 @@ A role is a list of things someone can do. It is given for every club or for the
 
 Everyone can see where they are signed in under their own name, and end it there.
 
-### Show that it is still you
+### Confirm it's you
 
-Before a serious action, such as changing roles or making a copy of everything, Harbor wants to know that it is still the same person. It asks the provider for a real sign in and not a remembered one, and goes on where you were. That lasts ten minutes.
+Before a serious action, such as changing roles or making a copy of everything, Harbor checks that it's still you. You sign in with your provider again and carry on where you were. You won't be asked again for 10 minutes.
 
-| How somebody signs in | What shows that it is them |
+| How you sign in | How you confirm it's you |
 | --- | --- |
-| Password and authenticator app, or Okta | Signing in again |
-| A one time link | A new link |
-| Microsoft | Signing in again, if you added the optional claim `auth_time`. Otherwise a passkey |
-| Another OpenID Connect provider | Signing in again, if it says when that happened. Otherwise a passkey |
-| Google | A passkey, because Google cannot be made to ask for a password again |
+| Password and authenticator app, or Okta | Sign in again |
+| A one time link | Use a new link |
+| Microsoft | Sign in again, if you added the optional claim `auth_time`. If not, use a passkey |
+| Another OpenID Connect provider | Sign in again, if the provider says when you last signed in. If not, use a passkey |
+| Google | Use a passkey, because Google can't be made to ask for a password again |
 
-Everything else in Harbor works without it, also with a sign in that the provider remembered.
+You don't need this for anything else in Harbor.
 
-**Add a passkey.** Open your own account and press **Add a passkey**. It is your finger, your face or the PIN of the device. Add one on each device you use.
+**Add a passkey.** Open your account and press **Add a passkey**. You use your finger, your face or the device's PIN. Add a passkey on each device you use.
 
-- One added within ten minutes of showing who you are counts at once.
-- For somebody whose provider cannot show it, the first one counts after a day, or as soon as another administrator allows it. They open **Settings**, **Staff** and your name, make sure that it was you, and press **Allow now**.
-- Until it counts, you and every administrator of all clubs read about it above every page, and can remove it. If it was not yours, press **Remove it** and tell an administrator.
-- Lost the device? Use another passkey of yours, or add a new one, which waits in the same way. Remove the old one in your account, or ask an administrator to.
+- If you confirmed it's you in the last 10 minutes, you can use a new passkey right away.
+- If your provider can't confirm it's you, you can use your first passkey after a day, or as soon as another administrator allows it. They open **Settings**, **Staff** and your name, check with you that you added it, and press **Allow now**.
+- Until then, you and every administrator of all clubs see a notice about the passkey at the top of every page. If you didn't add it, press **Remove passkey** and tell an administrator.
+- If you lose a device, use a passkey on another device or add a new one, which has the same wait. Remove the old passkey in your account, or ask an administrator to remove it.
 
-Passkeys need an address with a name, such as `https://harbor.example.com`, and not one of only numbers. A passkey lets nobody into Harbor.
+Passkeys need an address with a name, such as `https://harbor.example.com`, not an address of only numbers. You can't sign in to Harbor with a passkey.
 
 ## API keys
 

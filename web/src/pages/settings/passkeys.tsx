@@ -30,8 +30,8 @@ async function question(purpose: "add" | "prove") {
 
 /** A person who closes the browser's window has not made a mistake, and there may be no passkey on this device. */
 async function fromBrowser(what: Promise<Credential | null>): Promise<PublicKeyCredential> {
-  const found = await what.catch((e: unknown) => { throw new Failure(e instanceof DOMException && e.name === "InvalidStateError" ? "This device has a passkey for Harbor already." : "The passkey was not used. Try again.", 0); });
-  if (!found) throw new Failure("The passkey was not used. Try again.", 0);
+  const found = await what.catch((e: unknown) => { throw new Failure(e instanceof DOMException && e.name === "InvalidStateError" ? "This device already has a passkey for Harbor." : "The passkey wasn't used. Try again.", 0); });
+  if (!found) throw new Failure("The passkey wasn't used. Try again.", 0);
   return found as PublicKeyCredential;
 }
 
@@ -53,7 +53,7 @@ export function useAddPasskey() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: addPasskey,
-    onSuccess: (k) => { toast(k.counts ? "Passkey added." : `Passkey added. It counts from ${moment(k.counts_from)}.`); },
+    onSuccess: (k) => { toast(k.counts ? "Passkey added." : `Passkey added. You can use it from ${moment(k.counts_from)}.`); },
     onSettled: () => { for (const key of ["profile", "session"]) client.invalidateQueries({ queryKey: [key] }); },
   });
 }
@@ -67,7 +67,7 @@ function useRemoveOwn(done?: () => void) {
   });
 }
 
-const state = (k: Passkey) => (k.counts ? k.last_used_at ? `Last used: ${when(k.last_used_at)}` : "Not used yet" : `Counts from ${moment(k.counts_from)}`);
+const state = (k: Passkey) => (k.counts ? k.last_used_at ? `Last used: ${when(k.last_used_at)}` : "Not used yet" : `Can be used from ${moment(k.counts_from)}`);
 const added = (k: Passkey) => `Added: ${when(k.added_at)}${k.allowed_by ? `, allowed by ${k.allowed_by}` : ""}`;
 
 function Passkeys({ rows, more, end }: { rows: Passkey[]; more?: (k: Passkey) => React.ReactNode; end: (k: Passkey) => void }) {
@@ -81,7 +81,7 @@ function Removing({ k, busy, error, onClose, onYes }: { k: Passkey; busy: boolea
   return (
     <Dialog title="Remove this passkey?" onClose={onClose}>
       <div className="stack">
-        <p>The passkey added on {k.device} no longer works in Harbor. Everybody stays signed in.</p>
+        <p>The passkey added on {k.device} will stop working in Harbor. No one is signed out.</p>
         {error !== null && <Failed error={error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button kind="main" busy={busy} onClick={onYes}>Remove</Button></footer>
       </div>
@@ -97,10 +97,10 @@ export function OwnPasskeys({ rows, session }: { rows: Passkey[]; session?: Sess
   if (!rows.length && !needs) return null;
   return (
     <Section title="Passkeys">
-      <p className="quiet">For serious actions, such as changing roles, a passkey shows that it is still you: with your finger, your face or the PIN of this device.</p>
+      <p className="quiet">Harbor asks for a passkey before serious actions, such as changing roles. You use your finger, your face or this device's PIN.</p>
       {rows.length > 0 && <Passkeys rows={rows} end={(k) => { end.reset(); setEnding(k); }} />}
       {add.error && <Failed error={add.error} />}
-      {hasPasskeys() ? <p className="actions"><Button busy={add.isPending} onClick={() => add.mutate()}>Add a passkey</Button></p> : <p>This browser has no passkeys. Open Harbor in another one to add yours.</p>}
+      {hasPasskeys() ? <p className="actions"><Button busy={add.isPending} onClick={() => add.mutate()}>Add a passkey</Button></p> : <p>This browser can't use passkeys. Open Harbor in another browser to add one.</p>}
       {ending && <Removing k={ending} busy={end.isPending} error={end.error} onClose={() => setEnding(undefined)} onYes={() => end.mutate(ending.id)} />}
     </Section>
   );
@@ -124,7 +124,7 @@ export function StaffPasskeys({ id, name, me }: { id: string; name: string; me: 
       {allowing && (
         <Dialog title={`Allow this passkey of ${name} now?`} onClose={() => setAllowing(undefined)}>
           <div className="stack">
-            <p>Ask {name} first, in person or by phone, whether they added it on {allowing.device}. From then on it opens everything their role allows.</p>
+            <p>Ask {name} first, in person or by phone, whether they added this passkey on {allowing.device}. Once you allow it, they can use it for everything their role can do.</p>
             {allow.error && <Failed error={allow.error} />}
             <footer><Button onClick={() => setAllowing(undefined)}>Cancel</Button><Button kind="main" busy={allow.isPending} onClick={() => allow.mutate(allowing)}>Allow now</Button></footer>
           </div>
@@ -150,15 +150,15 @@ export function PasskeysWait({ session }: { session: Session }) {
     <div className="told-bar" role="region" aria-label="About a new passkey">
       {asked && (
         <div className="wide">
-          <p><b>You added a passkey on {asked.device}.</b> It counts from {moment(asked.counts_from)}. Was it you?{end.error && <> {end.error.message}</>}</p>
-          <span className="actions"><Button onClick={itWasMe}>It was me</Button><Button busy={end.isPending} onClick={() => end.mutate(asked.id)}>Remove it</Button></span>
+          <p><b>You added a passkey on {asked.device}.</b> You can use it from {moment(asked.counts_from)}. Was this you?{end.error && <> {end.error.message}</>}</p>
+          <span className="actions"><Button onClick={itWasMe}>It was me</Button><Button busy={end.isPending} onClick={() => end.mutate(asked.id)}>Remove passkey</Button></span>
         </div>
       )}
       {other && (
         <div className="wide">
-          {others > 1 ? <p><b>{others} new passkeys of staff do not count yet.</b></p>
-            : <p><b>{other.name} added a passkey on {other.device}.</b> It counts from {moment(other.counts_from)}. If {other.name} did not do this, remove it.</p>}
-          <span className="actions">{others > 1 ? <LinkButton to="/settings/staff/passkeys">See them</LinkButton> : <LinkButton to={`/settings/staff/${other.staff_id}`}>Look at it</LinkButton>}</span>
+          {others > 1 ? <p><b>{others} new staff passkeys can't be used yet.</b></p>
+            : <p><b>{other.name} added a passkey on {other.device}.</b> They can use it from {moment(other.counts_from)}. If {other.name} didn't add it, remove it.</p>}
+          <span className="actions">{others > 1 ? <LinkButton to="/settings/staff/passkeys">View passkeys</LinkButton> : <LinkButton to={`/settings/staff/${other.staff_id}`}>View passkey</LinkButton>}</span>
         </div>
       )}
     </div>
@@ -171,11 +171,11 @@ export function NewPasskeys() {
   if (list.error) return <Page title="New passkeys"><Failed error={list.error} again={() => list.refetch()} /></Page>;
   if (!list.data) return <Page title="New passkeys"><Loading /></Page>;
   return (
-    <Page title="New passkeys" about="These do not count yet. Open one to allow it now, after you asked the person, or to remove it.">
+    <Page title="New passkeys" about="These passkeys can't be used yet. Check with the staff member, then allow or remove theirs.">
       {list.data.length ? (
         <List label="New passkeys" rows={list.data} id={(k) => k.id} name={(k) => k.name} sub={(k) => k.device} to={(k) => `/settings/staff/${k.staff_id}`}
-          columns={[{ name: "Added", cell: (k) => when(k.added_at) }, { name: "Counts from", right: true, phone: true, cell: (k) => moment(k.counts_from) }]} />
-      ) : <Empty title="No passkey waits" action={<LinkButton to="/settings/staff">See all staff</LinkButton>} />}
+          columns={[{ name: "Added", cell: (k) => when(k.added_at) }, { name: "Can be used from", right: true, phone: true, cell: (k) => moment(k.counts_from) }]} />
+      ) : <Empty title="No new passkeys" action={<LinkButton to="/settings/staff">See all staff</LinkButton>} />}
     </Page>
   );
 }

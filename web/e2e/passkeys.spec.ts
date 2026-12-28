@@ -81,11 +81,11 @@ test("somebody whose directory does not say when they signed in adds a passkey, 
 
   await iris.goto("/account");
   await iris.getByRole("button", { name: "Add a passkey" }).click();
-  await expect(iris.getByText(/^Passkey added\. It counts from /)).toBeVisible();
+  await expect(iris.getByText(/^Passkey added\. You can use it from /)).toBeVisible();
   await expect(bar(iris)).toContainText("You added a passkey on");
   await works(iris, "waits");
   // One that was somebody else's goes with one press, and nothing is asked before.
-  await bar(iris).getByRole("button", { name: "Remove it" }).click();
+  await bar(iris).getByRole("button", { name: "Remove passkey" }).click();
   await expect(iris.getByText("Passkey removed.")).toBeVisible();
   await expect(bar(iris)).toHaveCount(0);
   await iris.getByRole("button", { name: "Add a passkey" }).click();
@@ -101,9 +101,9 @@ test("somebody whose directory does not say when they signed in adds a passkey, 
   sql(`WITH u AS (INSERT INTO platform.staff_user (id, email, name) SELECT gen_random_uuid(), 'person' || n || '@tidewater.example.com', 'Person ' || n FROM generate_series(1, 30) n RETURNING id)
     INSERT INTO platform.staff_passkey (id, staff_user_id, credential_id, passkey, address, device, counts_from) SELECT gen_random_uuid(), id, id::text, '{}', '${base}', 'Safari on Mac', now() + interval '1 day' FROM u`);
   await grace.reload();
-  await expect(bar(grace)).toContainText("31 new passkeys of staff do not count yet.");
+  await expect(bar(grace)).toContainText("31 new staff passkeys can't be used yet.");
   await works(grace, "many");
-  await bar(grace).getByRole("link", { name: "See them" }).click();
+  await bar(grace).getByRole("link", { name: "View passkeys" }).click();
   await expect(grace.getByRole("heading", { name: "New passkeys" })).toBeVisible();
   await works(grace, "list");
   await grace.getByRole("link", { name: "Iris Vale" }).click();
@@ -116,7 +116,7 @@ test("somebody whose directory does not say when they signed in adds a passkey, 
   await iris.reload();
   await iris.getByRole("button", { name: /^Remove the passkey of / }).click();
   await iris.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
-  await expect(iris.getByRole("heading", { name: "Show that it is you" })).toBeVisible();
+  await expect(iris.getByRole("heading", { name: "Confirm it's you" })).toBeVisible();
   await iris.getByRole("button", { name: "Use a passkey" }).click();
   await expect(iris.getByText("Passkey removed.")).toBeVisible();
 });
