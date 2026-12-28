@@ -183,19 +183,47 @@ pub fn described() -> Vec<Described> {
     all
 }
 
+/// What belongs to members and to other websites. Written here once more, so that nothing opens because the program's own
+/// list lost a line.
+const NOT_FOR_ANYONE: &[&str] = &["/v1/me", "/v1/oauth", "/v1/public", "/v1/apps", "/v1/member-sign-in", "/v1/email-changes"];
+/// The pages a member goes through to sign in. The description leaves them out.
+const SIGN_IN_PAGES: &[(&str, &str)] = &[
+    ("POST", "email"),
+    ("POST", "code"),
+    ("POST", "person"),
+    ("POST", "password"),
+    ("POST", "passkey"),
+    ("POST", "passkey/ask"),
+    ("POST", "go-on"),
+    ("GET", "provider"),
+    ("GET", "back"),
+    ("GET", "my-sign-in"),
+    ("POST", "my-sign-in"),
+    ("POST", "my-sign-in/ask"),
+    ("GET", "not-me"),
+    ("POST", "not-me"),
+];
+
 /// Every address of members and of other websites, with every method and the question a browser asks first.
 pub fn closed(club: uuid::Uuid) -> Vec<(String, String)> {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut all: Vec<(String, String)> = ["email", "code", "person"].map(|p| ("POST".into(), format!("/v1/oauth/{p}"))).into();
-    for (path, methods) in spec["paths"].as_object().unwrap().iter().filter(|(path, _)| open::is_closed(path)) {
+    let mut all: Vec<(String, String)> = SIGN_IN_PAGES.iter().map(|(method, page)| (method.to_string(), format!("/v1/oauth/{page}"))).collect();
+    let mut found = std::collections::BTreeSet::new();
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        let area = NOT_FOR_ANYONE.iter().find(|area| path.strip_prefix(**area).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
+        // Also one that a member's token or a website's key opens, wherever it stands.
+        let ways = methods.as_object().unwrap().values().filter_map(|o| o["security"].as_array()).flatten();
+        let theirs = ways.filter_map(Value::as_object).any(|way| way.contains_key("member") || way.contains_key("publishable_key"));
+        if area.is_none() && !theirs && !open::is_closed(path) {
+            continue;
+        }
+        found.extend(area);
         let path = path.replace("{id}", &uuid::Uuid::nil().to_string());
+        assert!(!path.contains('{'), "{path}");
         // Also with a method it does not have.
-        assert!(!methods.as_object().unwrap().is_empty(), "{path}");
         all.extend(["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map(|m| (m.into(), path.clone())));
     }
-    for area in ["/v1/me", "/v1/oauth/", "/v1/public/", "/v1/apps"] {
-        assert!(all.iter().any(|(_, path)| path.starts_with(area)), "{area}");
-    }
+    assert_eq!(found.len(), NOT_FOR_ANYONE.len(), "{found:?}");
     all.extend(["/elements/harbor.js", "/.well-known/oauth-authorization-server", "/v1/me/", "/v1/public"].map(|p| ("GET".into(), p.into())));
     all.into_iter().map(|(method, path)| (method, format!("{path}?club_id={club}"))).collect()
 }
