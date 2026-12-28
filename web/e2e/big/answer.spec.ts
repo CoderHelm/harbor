@@ -47,9 +47,9 @@ test("each answer has its word, its colour and its sound, on every screen", asyn
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
-  for (const [name, number, word, notes] of shown) {
+  for (const [name, number, text, notes] of shown) {
     await scan(page, number);
-    await expect(said(page)).toHaveText(word);
+    await expect(said(page)).toHaveText(text);
     expect(await heard(page), `${name} sounds once`).toEqual(notes);
     await still(page);
     const colours: string[] = [];
@@ -57,10 +57,15 @@ test("each answer has its word, its colour and its sound, on every screen", asyn
       await page.emulateMedia({ colorScheme });
       for (const [width, height] of [[1440, 900], [1024, 768], [1920, 1080], [2560, 1300], [820, 1180], [390, 844]] as const) {
         await page.setViewportSize({ width, height });
-        const box = (await band(page).boundingBox())!, middle = (await page.locator(".desk-now").boundingBox())!, letters = (await said(page).boundingBox())!;
+        await still(page);
+        // Taken in one look, since the page still moves a little after the window has changed.
+        const [box, middle, letters, shape] = await page.evaluate(() => [".answer", ".desk-now", ".answer-said", ".answer > svg"].map((x) => document.querySelector(x)!.getBoundingClientRect().toJSON() as DOMRect)) as [DOMRect, DOMRect, DOMRect, DOMRect];
+        const word = (await said(page).boundingBox())!;
         expect([Math.round(box.x), Math.round(box.width)], `${name} fills its column at ${width}`).toEqual([Math.round(middle.x), Math.round(middle.width)]);
         expect(box.y - middle.y, `${name} is the first thing at ${width}`).toBeLessThanOrEqual(1);
-        expect(letters.height, `${name} is one line at ${width}`).toBeLessThanOrEqual(64);
+        expect(letters.x - shape.right, `${name}: the word stands beside its shape at ${width}`).toBeLessThanOrEqual(30);
+        expect(word.height, `${name} is one line at ${width}`).toBeLessThanOrEqual(64);
+        expect((await page.getByRole("combobox").first().boundingBox())!.width, `a name fits the search at ${width}`).toBeGreaterThanOrEqual(200);
         expect(await said(page).evaluate((e) => Number.parseFloat(getComputedStyle(e).fontSize)), `${name} at ${width}`).toBeGreaterThanOrEqual(40);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${name} moves sideways at ${width}`).toBeLessThanOrEqual(0);
         await page.screenshot({ path: `shots/answer-${name}-${width}-${colorScheme}.png` });
@@ -96,7 +101,7 @@ test("the answers are told apart 160 pixels wide, in grey and without red or gre
   for (const [how, m] of Object.entries(eyes)) {
     const apart = await page.evaluate(async ([pictures, m]) => {
       const small = await Promise.all(pictures.map(async (p) => {
-        const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${p}`)).blob()), pen = new OffscreenCanvas(160, 36).getContext("2d")!;
+        const image = await createImageBitmap(new Blob([Uint8Array.from(atob(p), (c) => c.charCodeAt(0))])), pen = new OffscreenCanvas(160, 36).getContext("2d")!;
         pen.drawImage(image, 0, 0, 160, 36);
         const { data } = pen.getImageData(0, 0, 160, 36), light: number[] = [];
         for (let i = 0; i < data.length; i += 4) { const [r, g, b] = [data[i]!, data[i + 1]!, data[i + 2]!]; light.push(0.213 * (m[0]! * r + m[1]! * g + m[2]! * b) + 0.715 * (m[3]! * r + m[4]! * g + m[5]! * b) + 0.072 * (m[6]! * r + m[7]! * g + m[8]! * b)); }
