@@ -176,6 +176,12 @@ async fn one_charged(app: &App, name: &str) -> (World, Uuid) {
         assert!(stops::run(n, runs::bill(&crate::common::program(app).await, run, None)).await.is_none(), "nobody was charged at any place");
         w.nobody_at_a_run().await;
         if w.provider_took().await > 0 {
+            // A charge without an answer is asked about once more after ten minutes.
+            sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '11 minutes' WHERE club_id = $1")
+                .bind(w.club)
+                .execute(&w.pool)
+                .await
+                .unwrap();
             return (w, run);
         }
     }
@@ -232,6 +238,8 @@ async fn an_error_that_always_comes_back_ends_with_a_person_and_not_in_a_circle(
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn small_troubles_in_a_large_run_do_not_add_up(pool: PgPool) {
+    // What goes wrong at a payer is only logged.
+    let _ = tracing_subscriber::fmt().with_test_writer().with_max_level(tracing::Level::ERROR).try_init();
     let app = app(pool);
     let w = world(app.clone(), &["good"; 8]).await;
     let run = w.started().await;
@@ -242,7 +250,13 @@ async fn small_troubles_in_a_large_run_do_not_add_up(pool: PgPool) {
         breaks(&w, "billing.invoice", 0, &format!("END IF; IF NEW.account_id IN ({left}) THEN RAISE EXCEPTION 'broken';")).await;
         works(&queue, Job::Bill(run)).await;
         assert_eq!(waits(&queue, run).await, Some((Job::Bill(run), 1)), "after {done}");
-        assert_eq!((seen(&w, run).await["state"].as_str(), w.provider_took().await), (Some("running"), PRICE * done as i64));
+        let page = seen(&w, run).await;
+        assert_eq!(
+            (page["state"].as_str(), w.provider_took().await),
+            (Some("running"), PRICE * done as i64),
+            "after {done}: {:?} {page}",
+            items(&w, run).await
+        );
         sqlx::query("UPDATE billing.run_item SET tries = 0 WHERE run_id = $1").bind(run).execute(&w.pool).await.unwrap();
         time_goes_by(&w, run).await;
     }
