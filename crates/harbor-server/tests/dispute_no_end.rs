@@ -58,6 +58,7 @@ async fn once_the_time_to_answer_is_long_over_a_person_says_how_it_ended(pool: P
     }
     sqlx::query("UPDATE billing.payment_failure SET answer_by = answer_by - interval '2 days'").execute(&w.pool).await.unwrap();
     let shown = entry(&w, payment).await;
+    assert!(shown["to_say"].as_str().unwrap_or_default().contains("is looking into"), "nobody has said how it ended");
     assert_eq!((&shown["no_end"], &shown["held"]), (&json!("ended"), &json!(true)));
     assert!(alarm(&w).await);
     assert_eq!(w.owes(0).await, 0, "Harbor decides nothing by itself");
@@ -91,6 +92,8 @@ async fn what_the_provider_says_later_counts_once_and_is_listed(pool: PgPool) {
         let case = format!("{recorded} here, then {news:?}");
         w.done("POST", &format!("/v1/billing/failures/{payment}"), say(recorded)).await;
         assert_eq!((w.owes(0).await, w.credit(0).await), (if recorded == "won" { 0 } else { PRICE }, 0), "{case}");
+        let told = w.get(&format!("/v1/billing/failures?payment_id={payment}")).await[0]["to_say"].as_str().unwrap_or_default().to_owned();
+        assert!(told.contains(if recorded == "won" { "it stays paid" } else { "gave this payment back to you" }), "{case}: {told}");
         for state in news {
             told(&w, dispute(payment, PRICE, state)).await;
         }

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, sure, type Schemas } from "../../api";
 import { date, dayOf, many, moment, money } from "../../format";
@@ -43,7 +43,7 @@ export function ToDecide({ club }: { club?: string }) {
   return (
     <>
       {!q.data.length ? <p className="quiet">No payment waits for a decision.</p> : (
-        <List label="Payments to decide on" first="Payer" rows={q.data} id={(f) => f.payment_id} name={(f) => f.payer ?? "Unknown"} sub={(f) => f.method} open={(f) => setOpen(f.payment_id)} current={open} columns={[
+        <List label="Payments to decide on" first="Payer" rows={q.data} id={(f) => f.payment_id} name={(f) => f.payer ?? "Unknown"} sub={(f) => f.method} short={(f) => f.no_end ? <Problem>{silent(f)}</Problem> : <>{happened(f)}{f.answer_by && <>, <Problem>answer by {date(dayOf(f.answer_by))}</Problem></>}</>} open={(f) => setOpen(f.payment_id)} current={open} columns={[
           { name: "What happened", wraps: true, cell: (f) => <>{happened(f)}<small>{f.no_end ? <Problem>{silent(f)}</Problem> : f.missing_since ? <Problem>It can still arrive</Problem> : due(f) ? <Problem>The time is over, ask the provider</Problem> : f.collects_until ? `It still can until ${date(dayOf(f.collects_until))}` : f.cause === "disputed" && f.kind === "dispute" ? null : cause(f)}</small></> },
           { name: "Answer by", cell: (f) => f.no_end ? null : f.answer_by ? <Problem>{date(dayOf(f.answer_by))}</Problem> : f.to_answer && <Problem>{noDay}</Problem> },
           { name: "Since", right: true, cell: (f) => <>{date(dayOf(f.happened_at))}{f.waits_long && <small><Problem>Over a week</Problem></small>}</> },
@@ -167,7 +167,7 @@ export function Decision({ payment }: { payment: string }) {
     <div className="part">
       <h3>{f.held ? "Waits for a decision" : "What went wrong"}</h3>
       {f.no_end && <Problem>{silent(f)} Look there and say how it ended.</Problem>}
-      <Facts rows={[["What happened", happened(f)], ["Why", !f.collects_until && cause(f)], ["Answer by", f.no_end ? null : f.answer_by ? <Problem>{moment(f.answer_by)}</Problem> : f.to_answer && <Problem>{noDay}</Problem>], ["Missing since", f.missing_since && moment(f.missing_since)], [due(f) ? "Could be collected until" : "Can still be collected until", !f.missing_since && f.collects_until && moment(f.collects_until)], ["What to tell them", f.to_say]]} />
+      <Facts rows={[["What happened", happened(f)], ["Why", !f.collects_until && cause(f) !== happened(f) && cause(f)], ["Answer by", f.no_end ? null : f.answer_by ? <Problem>{moment(f.answer_by)}</Problem> : f.to_answer && <Problem>{noDay}</Problem>], ["Missing since", f.missing_since && moment(f.missing_since)], [due(f) ? "Could be collected until" : "Can still be collected until", !f.missing_since && f.collects_until && moment(f.collects_until)], ["What to tell them", f.to_say]]} />
       {f.held && f.kind === "refused" && <p className="quiet settles">The bank was never asked. {!kindOff(f) && "Usually the stored card is gone at the provider, and a new one settles it. "}Nothing is sent to the payer until you decide.</p>}
       {f.held && decides && <p className="actions">{f.no_end ? <><Button small onClick={() => setAsking("won")}>The club won</Button><Button small onClick={() => setAsking("lost")}>The club lost</Button></> : f.collects_until ? <><Button small onClick={() => setAsking("collected")}>It was collected</Button><Button small onClick={() => setAsking("not_collected")}>It was not collected</Button></> : f.kind === "refused" ? <><Button small onClick={() => setAsking("ask_for_card")}>Ask for another card</Button><Button small onClick={() => setAsking("again")}>Try again</Button></> : <Button small onClick={() => setAsking("allow")}>Allow charging again</Button>}</p>}
       {f.held && <WhoCan to="decide about this" needs={["billing.refund"]} club={f.club_id} />}
@@ -180,9 +180,9 @@ const titles: Record<Action, string> = { allow: "Allow charging again?", collect
 const presses: Record<Action, string> = { allow: "Allow it", collected: "It was collected", not_collected: "It was not collected", again: "Try again", ask_for_card: "Ask for a card", won: "The club won", lost: "The club lost" };
 
 function Decide({ failure: f, action, onClose }: { failure: PaymentFailure; action: Action; onClose: () => void }) {
-  const [reason, setReason] = useState(""), [final, setFinal] = useState(false), allow = action === "allow";
+  const client = useQueryClient(), [reason, setReason] = useState(""), [final, setFinal] = useState(false), allow = action === "allow";
   const early = action === "not_collected" && !due(f), amount = money(f.amount_minor, f.currency);
-  const does = useDo((_: void, key) => sure(() => api.POST("/v1/billing/failures/{id}", { params: { path: { id: f.payment_id } }, headers: key, body: { action, reason, provider_says_final: final } })), () => { toast("Saved."); onClose(); });
+  const does = useDo((_: void, key) => sure(() => api.POST("/v1/billing/failures/{id}", { params: { path: { id: f.payment_id } }, headers: key, body: { action, reason, provider_says_final: final } })), () => { toast("Saved."); onClose(); }, () => void client.invalidateQueries({ queryKey: ["billing"] }));
   return (
     <Dialog title={titles[action]} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending) does.mutate(); }}>

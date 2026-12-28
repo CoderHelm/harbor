@@ -36,5 +36,5 @@ fieldset { min-width: 0; padding: 0; border: 0; } legend { padding: 0; color: va
 .next-run dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 20px 32px; margin-top: 24px; } .next-run dt { color: var(--mute); } .next-run dd { margin-top: 2px; font-size: 1.25rem; line-height: 1.75rem; font-variant-numeric: tabular-nums; } .next-run dd .quiet { font-size: .9375rem; }
 @media (max-width: 820px) { .next-run > header { flex-direction: column; } .next-run dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
-.settles { margin: 14px 0 12px; }
+.settles { margin: 14px 0 12px; } .part > .facts + p { margin-top: 14px; }
 .top + .unbilled-sum { margin: 12px 0; }

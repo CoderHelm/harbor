@@ -394,6 +394,9 @@ pub struct Failure {
     pub said: Option<String>,
     #[serde(skip)]
     pub how: String,
+    /// How a dispute about it ended, once none is open.
+    #[serde(skip)]
+    pub ended: Option<String>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -422,11 +425,14 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Failur
         None => "billing.read",
     };
     let clubs = caller.clubs(right)?;
+    const ENDED: &str =
+        "(SELECT CASE WHEN bool_or(d.state = 'open') THEN NULL WHEN bool_or(d.state = 'lost') THEN 'lost' WHEN bool_or(d.state = 'won') THEN 'won' END
+       FROM billing.dispute d WHERE d.payment_id = p.id AND f.cause = 'disputed')";
     const HELD: &str = "((f.lifted_at IS NULL AND f.next IN ('person', 'stop')) OR e.payment_id IS NOT NULL)";
     let sql = format!(
         "SELECT f.payment_id, p.club_id, f.account_id, a.person_id, {PAYER} AS payer, m.label AS method, p.amount_minor, p.currency::text AS currency, f.kind, f.code, f.cause, f.next,
            CASE WHEN {TO_ANSWER} THEN f.answer_by END AS answer_by, {TO_ANSWER} AS to_answer,
-           f.updated_at AS happened_at, {HELD} AS held, CASE WHEN f.kind = 'refused' THEN p.decline_text END AS said, {WAITS_LONG} AS waits_long, p.how, e.about AS no_end, e.since AS no_end_since,
+           f.updated_at AS happened_at, {HELD} AS held, CASE WHEN f.kind = 'refused' THEN p.decline_text END AS said, {WAITS_LONG} AS waits_long, p.how, e.about AS no_end, {ENDED} AS ended, e.since AS no_end_since,
            {COLLECTS_UNTIL} AS collects_until, {MISSING_SINCE} AS missing_since
          FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id JOIN billing.account a ON a.id = f.account_id LEFT JOIN billing.payment_method m ON m.id = f.method_id LEFT JOIN {NO_END} e ON e.payment_id = p.id
          WHERE ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) AND ($3::uuid IS NULL OR f.account_id = $3)
@@ -447,6 +453,10 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Failur
             "We could not find out whether this payment was taken. Please see whether it is on your statement before you pay again.".into()
         } else if f.kind == "news" {
             "We have to look at this payment with our payment provider first.".into()
+        } else if f.ended.as_deref() == Some("lost") {
+            "Your bank gave this payment back to you. Please pay it another way, or talk to us.".into()
+        } else if f.ended.is_some() {
+            "Your bank has looked into this payment, and it stays paid. You do not have to do anything.".into()
         } else {
             Cause::named(&f.cause).unwrap_or(Cause::Unknown).told(f.how == "bank").into()
         };
