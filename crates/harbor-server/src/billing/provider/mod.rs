@@ -1034,48 +1034,58 @@ fn print_of(keys: Option<&Keys>) -> String {
     hex::encode(hmac_sha256(k.notice_secret.as_bytes(), &[b"harbor notices ".as_slice(), k.token_secret.as_bytes()].concat()))[..16].into()
 }
 
-/// Where notices wait that could not be read with the keys there were: `<name of the keys>/<account>/<print of the keys>-<question>.json`.
+/// Where notices wait that could not be read with the keys there were: `<account>/<name of the keys>/<print of the keys>-<question>.json`.
 pub(super) const UNREAD: &str = "notices/unread";
+
+/// How many of them are kept for one account. Whoever knows the address of an account can send any number that is made up.
+pub(super) const KEEPS: usize = 20_000;
+
+/// How long somebody looks for notices to read again after a question was answered.
+pub(super) const LOOKS_FOR: Duration = Duration::from_secs(20);
+
+fn this_hour() -> i64 {
+    Utc::now().timestamp() / 3600
+}
 
 /// Keeps a notice that was refused. Its provider was told that Harbor has it and does not send it again, and the reason can be
 /// that Harbor had the wrong key. Anybody can send one that is made up, so it is read again only once the keys have changed.
+/// When there is no more room the first ones stay, and whether there is room again is looked at once an hour.
 pub(super) async fn keep_unread(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> anyhow::Result<()> {
+    let (account, hour) = (ask.provider_account, this_hour().to_string());
+    let full = format!("notices/full/{account}");
+    if files.get(&full).await?.is_some_and(|at| at == hour.as_bytes()) {
+        return Ok(());
+    }
+    if files.list_up_to(&format!("{UNREAD}/{account}"), KEEPS).await?.len() >= KEEPS {
+        tracing::error!(%account, most = KEEPS, "too many notices fit no key, and from now on none is kept");
+        return files.put(&full, hour.into_bytes()).await;
+    }
     let with = print_of(keys_of(keys, ask).as_ref());
-    files.put(&format!("{UNREAD}/{}/{}/{with}-{}.json", ask.key_name, ask.provider_account, ask.id), serde_json::to_vec(ask)?).await
+    files.put(&format!("{UNREAD}/{account}/{}/{with}-{}.json", ask.key_name, ask.id), serde_json::to_vec(ask)?).await
 }
 
-/// Puts the notices back that were refused with other keys than there are now: those for the same name of keys, and those of this
-/// account from when it had another name. Whatever is left when time runs short is put back with the next question.
-pub(super) async fn read_again(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask, until: tokio::time::Instant) -> anyhow::Result<()> {
+/// Puts the notices of an account back that were refused with other keys than there are now. Whatever is left when time runs out
+/// is put back with the next question.
+pub(super) async fn read_again(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> anyhow::Result<()> {
     let (now, seen) = (print_of(keys_of(keys, ask).as_ref()), format!("notices/keys/{}", ask.provider_account));
     // One that was being refused while the keys changed is stored a moment later, so it is looked for once more in the next hour.
-    let looked = format!("{} {now} {}", ask.key_name, Utc::now().timestamp() / 3600);
+    let looked = format!("{} {now} {}", ask.key_name, this_hour());
     if files.get(&seen).await?.is_some_and(|before| before == looked.as_bytes()) {
         return Ok(());
     }
-    let unread = files.list(UNREAD).await?;
+    // Several can be stored at the same moment, so there may be a few more than are kept.
+    let unread = files.list_up_to(&format!("{UNREAD}/{}", ask.provider_account), 2 * KEEPS).await?;
     if unread.is_empty() {
         return Ok(());
     }
-    let account = ask.provider_account.to_string();
-    for file in unread {
-        let parts: Vec<&str> = file.split('/').skip(2).collect();
-        let [name, of, kept] = parts[..] else { continue };
-        if (name != ask.key_name && of != account) || kept.starts_with(&now) {
-            continue;
-        }
-        if until.saturating_duration_since(tokio::time::Instant::now()) < Duration::from_secs(20) {
-            return Ok(());
-        }
-        let Some(bytes) = files.get(&file).await? else { continue };
+    for file in unread.iter().filter(|file| file.rsplit('/').next().is_some_and(|name| !name.starts_with(&now))) {
+        let Some(bytes) = files.get(file).await? else { continue };
         let Ok(mut notice) = serde_json::from_slice::<Ask>(&bytes) else { continue };
-        if of == account {
-            notice.key_name.clone_from(&ask.key_name);
-            notice.settings.clone_from(&ask.settings);
-        }
+        notice.key_name.clone_from(&ask.key_name);
+        notice.settings.clone_from(&ask.settings);
         // Stored first, so that one that is stopped here comes twice and not never.
         files.put(&question_file(notice.id), serde_json::to_vec(&notice)?).await?;
-        files.remove(&file).await?;
+        files.remove(file).await?;
     }
     files.put(&seen, looked.into_bytes()).await
 }

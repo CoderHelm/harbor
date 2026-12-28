@@ -4254,9 +4254,6 @@ pub async fn tell_until(
     if let (What::Notice { .. }, Said::Refused { .. }) = (&ask.what, &said) {
         provider::keep_unread(files, keys, &ask).await?;
     }
-    if let Err(e) = provider::read_again(files, keys, &ask, until).await {
-        tracing::error!(error = %e, "notices from before the keys changed could not be put back yet");
-    }
     // What a notice says was read. It can hold the number of an account, which goes no further.
     if let What::Notice { headers, body } = &mut ask.what {
         headers.clear();
@@ -4268,7 +4265,15 @@ pub async fn tell_until(
     files.put(&provider::answer_file(answer), serde_json::to_vec(&heard)?).await?;
     files.put(&format!("jobs/{answer}.json"), serde_json::to_vec(&Job::Heard(answer))?).await?;
     gate.waits(&heard.ask.what, &heard.said, answer).await?;
-    files.remove(key).await
+    files.remove(key).await?;
+    // The question is over, and nothing about the notices of others changes that.
+    let soon = (tokio::time::Instant::now() + provider::LOOKS_FOR).min(until - Duration::from_secs(5));
+    match tokio::time::timeout_at(soon, provider::read_again(files, keys, &heard.ask)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::error!(error = %e, "notices from before the keys changed could not be put back yet"),
+        Err(_) => tracing::warn!("time ran out before all notices from before the keys changed were put back"),
+    }
+    Ok(())
 }
 
 /// The same with all the time there is.

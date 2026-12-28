@@ -193,6 +193,20 @@ fn save_names(folder: Option<&Path>) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "aws")]
+async fn listed(client: &aws_sdk_s3::Client, bucket: &str, prefix: &str, most: usize) -> anyhow::Result<Vec<String>> {
+    let mut pages = client.list_objects_v2().bucket(bucket).prefix(format!("{}/", prefix.trim_end_matches('/'))).into_paginator().send();
+    let mut out = Vec::new();
+    while out.len() < most
+        && let Some(page) = pages.next().await
+    {
+        // Some programs make an empty file for a folder.
+        out.extend(page.context("could not list files")?.contents().iter().filter_map(|o| o.key()).filter(|k| !k.ends_with('/')).map(String::from));
+    }
+    out.truncate(most);
+    Ok(out)
+}
+
 impl Files {
     /// The bucket a file is in.
     #[cfg(feature = "aws")]
@@ -483,17 +497,19 @@ impl Files {
                 Ok(out)
             }
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket, .. } => {
-                let mut pages = client.list_objects_v2().bucket(bucket).prefix(format!("{}/", prefix.trim_end_matches('/'))).into_paginator().send();
-                let mut out = Vec::new();
-                while let Some(page) = pages.next().await {
-                    out.extend(page.context("could not list files")?.contents().iter().filter_map(|o| o.key().map(String::from)));
-                }
-                // Some programs make an empty file for a folder.
-                out.retain(|k| !k.ends_with('/'));
-                Ok(out)
-            }
+            Files::Bucket { client, bucket, .. } => listed(client, bucket, prefix, usize::MAX).await,
         }
+    }
+
+    /// The first so many of them, for a folder that others can fill.
+    pub async fn list_up_to(&self, prefix: &str, most: usize) -> anyhow::Result<Vec<String>> {
+        #[cfg(feature = "aws")]
+        if let Files::Bucket { client, bucket, .. } = self {
+            return listed(client, bucket, prefix, most).await;
+        }
+        let mut all = self.list(prefix).await?;
+        all.truncate(most);
+        Ok(all)
     }
 
     /// Clears away what programs that died left unfinished. After a day nobody is at it any more.
