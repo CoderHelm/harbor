@@ -375,7 +375,7 @@ mod tests {
         let echo = Failure::Said { at: "Signing in".into(), said: format!("no user reader with {typed}") };
         let told = said(echo, &to(&typed));
         assert!(told.text.contains("(hidden)") && !told.text.contains(&typed), "{}", told.text);
-        assert!(!said(Failure::NoTime, &to("")).text.contains("(hidden)"));
+        assert!(!said(Failure::NoTime, &to(&String::new())).text.contains("(hidden)"));
     }
 
     #[tokio::test]
