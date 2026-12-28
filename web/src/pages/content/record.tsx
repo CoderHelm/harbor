@@ -4,7 +4,7 @@ import { Navigate, Link, useLocation, useNavigate, useParams } from "react-route
 import api, { ask, Failure, type Schemas } from "../../api";
 import { placeOf } from "../../areas";
 import { useClub } from "../../club";
-import { ago, date, local, many } from "../../format";
+import { ago, date, dayOf, local, many } from "../../format";
 import { useGoAfter } from "../../kept";
 import { useSession } from "../../session";
 import { type Action, Button, Empty, Failed, LinkButton, List, Loading, Menu, Now, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
@@ -132,7 +132,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
       {draft?.retires && <Now label="Taken away" title="This draft takes it away" action={item.may.write && <Button onClick={() => void d.save({ retires: false })}>Keep offering it</Button>}><p>Once published, nobody can buy or see it. People who have it keep it.</p></Now>}
       {item.not_applied && !draft && (
         <Now label="Not applied yet" title="Harbor does not follow this rule yet" action={(kind.needs_review ? item.may.write : item.may.publish) && <Button kind="main" busy={begin.isPending} onClick={() => begin.mutate()}>{kind.needs_review ? "Send for review" : "Publish"}</Button>}>
-          <p>It was published on {date(item.not_applied.published_at.slice(0, 10))}, before rules like this were followed. Look it over, then {kind.needs_review ? "send it for review and publish it" : "publish it"}. Nothing starts by itself.</p>
+          <p>It was published on {date(dayOf(item.not_applied.published_at))}, before rules like this were followed. Look it over, then {kind.needs_review ? "send it for review and publish it" : "publish it"}. Nothing starts by itself.</p>
           {begin.error && <p className="wrong" role="alert">{begin.error.message}</p>}
         </Now>
       )}
