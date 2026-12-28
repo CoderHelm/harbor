@@ -2297,8 +2297,11 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     {
         return Err(Error::conflict(why));
     }
-    if done == "billing_run.started" && by_itself::set_aside(tx, &settings::club(tx, club).await?, id).await? {
-        return Err(Error::conflict("Everybody in this run waits for an answer about their amount. Answer first, and then start it."));
+    if done == "billing_run.started" {
+        let of = settings::club(tx, club).await?;
+        if by_itself::set_aside(tx, &of, id).await? {
+            return Err(Error::conflict("Everybody in this run waits for an answer about their amount. Answer first, and then start it."));
+        }
     }
     if few {
         let marked = sqlx::query(
