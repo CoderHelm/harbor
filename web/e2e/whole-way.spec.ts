@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
-import { harbor, link } from "./sign-in";
+import { harbor, link, needsTheInventedApp } from "./sign-in";
 
 // One club from its key to the switch and back. The system it comes from is invented, and runs beside Harbor.
 const other = process.env.OLD_SYSTEM_BIN ?? "../target/debug/examples/old_system";
@@ -89,6 +89,7 @@ test.beforeAll(async ({ browser }) => {
   context = await browser.newContext({ reducedMotion: "reduce" });
   page = await context.newPage();
   await signIn();
+  await needsTheInventedApp(page);
   club = (await get<{ id: string; name: string }[]>("/v1/clubs")).find((c) => c.name === "Tidewater West")!.id;
   await page.addInitScript((id) => localStorage.setItem("harbor-club", id), club);
   for (const [id, first, last] of people) ids[id] = (await get<{ people: { id: string }[] }>(`/v1/people?search=${first}%20${last}`)).people[0]!.id;

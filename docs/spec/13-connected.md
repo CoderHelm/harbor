@@ -156,10 +156,10 @@ A person is standing at the door, so it never waits for the other system longer 
 
 1. **An answer asked ahead.** Harbor asks when a member opens their card and before a class they booked. A fresh one, 10 minutes at first, decides, whether yes or no.
 2. **Asking now**, where Harbor can call out by itself.
-3. **The copy.** The same rules Harbor uses for itself, on the copied membership.
-4. **The desk**, for what the copy cannot answer, such as a person it does not know, or a copy that is older than the club allows.
+3. **The desk.** While the other system does not answer, nobody is let in by Harbor alone, and staff look at the person there.
+4. **The copy**, only at a club that chose it: the same rules Harbor uses for itself, on the copied membership. What the copy cannot answer goes to the desk, such as a person it does not know, or a copy that is older than the club allows.
 
-A block always counts, however old the copy is. A club can choose that 3 is left out, so that everybody goes to the desk while the other system does not answer.
+A block always counts, however old the copy is.
 
 **Harbor also asks about the card itself,** wherever the other system knows its cards. When it says that nobody has this card, the card does not open the door, also when its holder may come in. Staff read that the card has ended there. Harbor remembers it, so that the copy does not let it in later. The next complete read takes ended cards away.
 
@@ -317,7 +317,7 @@ The last column is the test that proves it.
 | A question about the wrong door? | Each door is asked about by the ID it has there, and a yes counts for that door | `a_door_is_asked_about_by_the_id_it_has_there`, `a_yes_for_one_door_opens_no_other`, `a_door_without_an_id_is_never_opened_by_the_copy_unless_the_club_chose_it` |
 | A made-up phone code? | The name in a code proves nothing. Only the other system can check the code, and without its answer the desk decides | `a_code_of_a_phone_is_good_only_when_the_other_system_says_so` |
 | A phone code in a log or on a list of cards? | It is refused as a card and saved nowhere | `a_code_of_a_phone_is_no_card_and_is_kept_nowhere` |
-| A member locked out? | A timeout is never a no. The copy decides, then the desk | `no_answer_is_never_a_no`, `after_three_silences_nobody_waits_for_a_while`, `doors_go_on_through_a_switch` |
+| A member locked out? | A timeout is never a yes or a no. The desk decides, or the copy where the club chose that | `no_answer_is_never_a_no`, `after_three_silences_nobody_waits_for_a_while`, `doors_go_on_through_a_switch` |
 | A wrong person let in? | An ended card, a second use of a code and two systems that name different people never open a door | `a_wrong_person_never_comes_in`, `a_code_from_a_phone_opens_one_door_once` |
 | A phone that signed out, or a child's code after a right ended? | The sign-in, the right and the age are looked at each time a code is used | `signing_out_ends_the_codes_also_at_a_door_without_its_link`, `a_right_taken_back_ends_the_code_of_that_child_and_no_other`, `a_childs_code_ends_on_the_18th_birthday_in_the_club` |
 | A stop in the middle? | Everything that was `sent` when Harbor stopped becomes `not_known` and is looked up | `what_stopped_halfway_goes_on` |

@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
-import { link } from "./sign-in";
+import { link, needsTheInventedApp } from "./sign-in";
 
 // The server runs with the invented app in its list. It answers from the program itself, so nothing is called.
 let context: BrowserContext;
@@ -13,6 +13,7 @@ test.beforeAll(async ({ browser }) => {
   page = await context.newPage();
   await page.goto(link());
   await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
+  await needsTheInventedApp(page);
   await page.goto("/move");
   await page.getByRole("button", { name: "Start a move" }).click();
   const dialog = page.getByRole("dialog");

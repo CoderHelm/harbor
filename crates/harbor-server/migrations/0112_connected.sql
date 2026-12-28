@@ -13,7 +13,7 @@ CREATE TABLE platform.connected (
   -- a copy older than this opens no door
   copy_hours     int NOT NULL DEFAULT 48 CHECK (copy_hours BETWEEN 1 AND 336),
   -- who decides when the other system does not answer
-  without_answer text NOT NULL DEFAULT 'copy' CHECK (without_answer IN ('copy', 'desk')),
+  without_answer text NOT NULL DEFAULT 'desk' CHECK (without_answer IN ('copy', 'desk')),
   -- where that system answers only for doors it knows, whether a gate it does not know opens by the copy
   gates_without_id boolean NOT NULL DEFAULT false,
   -- a switch is waiting for the last answers, and new actions are held until then

@@ -13,6 +13,12 @@ export async function signIn(page: Page, email?: string, name?: string) {
   await expect(page).not.toHaveURL((url) => url.pathname === "/sign-in");
 }
 
+/** Stops a story that needs the invented app, with the reason, when Harbor was started without it. */
+export async function needsTheInventedApp(page: Page) {
+  const all: { code: string }[] = await (await page.request.get("/v1/connectors")).json();
+  if (!all.some((c) => c.code === "harbour-cloud")) throw new Error("Harbor was started without the invented app. Start it from the top folder with HARBOR_CONNECTORS=crates/harbor-core/src/connectors/pretend, as .github/workflows/ci.yml does.");
+}
+
 /** Goes to a page as somebody does with the mouse: opens its part of the menu, and presses its name. */
 export async function goTo(page: Page, area: string, name: string) {
   const menu = page.getByRole("navigation", { name: "Menu" }), its = menu.getByRole("link", { name, exact: true });

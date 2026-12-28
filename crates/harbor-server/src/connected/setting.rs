@@ -121,8 +121,8 @@ pub struct FrontDoors {
     /// A copy older than this opens no door.
     #[schema(minimum = 1, maximum = 336, example = 48)]
     pub copy_hours: i32,
-    /// Who decides when the other system does not answer: `copy` or `desk`.
-    #[schema(example = "copy")]
+    /// Who decides when the other system does not answer: `desk`, where nobody is let in without somebody looking, or `copy`.
+    #[schema(example = "desk")]
     pub without_answer: String,
     /// Whether a gate that nobody watches opens by the data in Harbor when it has no id in the current system.
     #[serde(default)]
@@ -131,7 +131,7 @@ pub struct FrontDoors {
 
 impl Default for FrontDoors {
     fn default() -> Self {
-        Self { door_ms: 1200, fresh_minutes: 10, copy_hours: 48, without_answer: "copy".into(), gates_without_id: false }
+        Self { door_ms: 1200, fresh_minutes: 10, copy_hours: 48, without_answer: "desk".into(), gates_without_id: false }
     }
 }
 

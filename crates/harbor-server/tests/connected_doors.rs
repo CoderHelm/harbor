@@ -194,6 +194,13 @@ async fn no_answer_is_never_a_no(pool: PgPool) {
         let no = at_door(&door, "TW0007").await;
         assert!(no["reason"] == "copy_old" || no["reason"] == "ask_desk", "{no}");
     }
+    sqlx::query("UPDATE platform.import_batch SET finished_at = now()").execute(&f.pool).await.unwrap();
+    for fault in [Fault::Down, Fault::LostOnTheWay, Fault::Nonsense, Fault::BadGateway, Fault::WrongKey] {
+        sqlx::query("UPDATE platform.connected SET missed = 0, quiet_until = NULL").execute(&f.pool).await.unwrap();
+        f.next(&[fault; 6]).await;
+        let got = scan(&f, "TW0007").await;
+        assert_eq!((&got["entry"]["let_in"], &got["entry"]["reason"]), (&json!(false), &json!("ask_desk")), "{fault:?}: {got}");
+    }
 }
 
 #[sqlx::test]

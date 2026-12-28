@@ -88,6 +88,7 @@ async fn a_club_chooses_what_is_passed_on(pool: PgPool) {
     let before = f.boss.get(&format!("/v1/clubs/{}/front", f.club)).await;
     assert_eq!(before.status, 200, "{}", before.body);
     assert!(before.body["areas"].as_array().unwrap().iter().all(|a| a["state"] == "followed"), "{}", before.body);
+    assert_eq!(before.body["doors"]["without_answer"], "desk", "nobody is let in without an answer, unless the club chose it");
 
     let refused = f.save(0, &["documents"]).await;
     assert_eq!(refused.status, 422);
