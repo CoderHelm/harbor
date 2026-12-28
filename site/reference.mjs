@@ -311,7 +311,7 @@ export const REFERENCE = [
     ] },
     { slug: "debts", name: "Debts", object: "DebtNow", about: "What is due and not paid, and the steps taken to collect it.", routes: [
       ["findDebts", "List debts", "Lists every account with something that is not paid, and why nothing is done about it yet when Harbor does not collect it."],
-      ["pageUnpaid", "List who owes by page", "Returns one page of the people who owe, with how long, why, and what was done. The first page adds up what the rows owe."],
+      ["pageUnpaid", "List who owes by page", "Returns one page of the people and companies who owe, with how long, why, and what was done. The first page adds up what the rows owe."],
       ["markUnpaid", "Get places in the list of who owes", "Returns about a hundred places spread over the list of who owes, to jump to."],
       ["chargeDebt", "Charge a debt", "Charges what is due now to the usual payment method."],
       ["promiseToPay", "Record a promise to pay", "Records that the payer promised to pay. No step is taken until that day has passed. On an account that is charged automatically, a key can only give more time."],
@@ -937,6 +937,7 @@ export const SAMPLES = {
   "LongJob.name": "Members", "LongJob.kind": "export", "LongJob.state": "done", "LongJob.done": 1256, "LongJob.total": 1256, "LongJob.problem": null, "LongJob.file": "/v1/jobs/0190a000-0000-7000-8000-000000000001/file", "LongJob.fetched": false,
   "ListMark.value": "lena marsh", "ListMark.position": 420,
   "MemberRow.name": "June Harrow", "MemberRow.number": "20417", "MemberRow.status": "active", "MemberRow.plan": "One Club", "MemberRow.club": "Tidewater North", "MemberRow.owes_minor": 0, "MemberRow.age": 34, "MemberRow.needs": null, "MemberRow.company": null, joined: "2028-03-04",
+  "UnpaidRow.kind": "person", "Attention.code": "no_payment_method", "Attention.list": "people", "Attention.filters": ["needs:any:way_to_pay"], "Attention.filter": "needs:any:way_to_pay",
   "UnpaidRow.name": "June Harrow", "UnpaidRow.number": "20417", "UnpaidRow.status": "active", "UnpaidRow.plan": "One Club", "UnpaidRow.club": "Tidewater North", "UnpaidRow.owes_minor": 12900, "UnpaidRow.age": 34, "UnpaidRow.needs": null, "UnpaidRow.company": null,
   late_days: 12, "UnpaidRow.why": "funds", tries: 2, told_on: "2030-01-08", "UnpaidRow.card": "Visa ending in 4242", "UnpaidRow.invoices": 1,
   "ClubBillingRow.name": "Tidewater Harbour", "ClubBillingRow.waits": 3, "ClubBillingRow.needs_person": 2, "ClubBillingRow.write_offs": 0, "ClubBillingRow.unanswered": 0, "ClubBillingRow.look": 0, "ClubBillingRow.decide": 0, "ClubBillingRow.unmatched": 1, "ClubBillingRow.late": 0,

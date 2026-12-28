@@ -117,7 +117,7 @@ test("the balances stand beside the day, only for whoever sees the billing", asy
   await expect(views.getByRole("link")).toHaveText(["Yesterday", "Balances"]);
   await expect(tile(page, "Joined")).toBeVisible();
   await views.getByRole("link", { name: "Balances" }).click();
-  for (const name of [/^Overdue/, "People who owe", "No payment method", "Active", "Frozen", "Memberships a month"]) await expect(table.getByRole("columnheader", { name })).toBeVisible();
+  for (const name of [/^Overdue/, "Payers who owe", "No payment method", "Active", "Frozen", "Memberships a month"]) await expect(table.getByRole("columnheader", { name })).toBeVisible();
   await expect(tile(page, "Joined")).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Needs attention" })).toHaveCount(1);
   // A club opens in the same view, and there the way back to the day is still beside it.
@@ -140,7 +140,7 @@ test("who may not see billing gets no balances, also not by the address", async 
   await expect(tile(page, "Joined")).toBeVisible();
   await expect(page.getByRole("link", { name: "Balances" })).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Balances" })).toHaveCount(0);
-  await expect(page.getByRole("main").getByText(/overdue|people who owe|people owe|payment method|memberships a month|\$/i)).toHaveCount(0);
+  await expect(page.getByRole("main").getByText(/overdue|payers who owe|payers? owes?|payment method|memberships a month|\$/i)).toHaveCount(0);
   await page.goto("/?view=balances&club=club-0-6");
   await expect(tile(page, "Joined")).toBeVisible();
   await expect(page.getByRole("list", { name: "Balances" })).toHaveCount(0);

@@ -68,7 +68,7 @@ const CLUBS: List = List {
             .is("coalesce(f.n, 0)")
             .sort(&["coalesce(f.n, 0)"]),
         Field::new("owing", Holds::Number)
-            .join("LEFT JOIN (SELECT club_id, count(DISTINCT person_id) AS n FROM billing.owing WHERE open_minor > 0 AND ({at}::uuid[] IS NULL OR club_id = ANY({at})) GROUP BY club_id) o ON o.club_id = r.id")
+            .join("LEFT JOIN (SELECT club_id, count(*) AS n FROM (SELECT DISTINCT club_id, person_id, company_id FROM billing.owing WHERE open_minor > 0 AND ({at}::uuid[] IS NULL OR club_id = ANY({at}))) y GROUP BY club_id) o ON o.club_id = r.id")
             .is("coalesce(o.n, 0)")
             .last("coalesce(o.n, 0) = 0 AND h.billed_by IN ('other_system', 'nobody_said')")
             .sort(&["coalesce(o.n, 0)"]),
@@ -107,11 +107,11 @@ pub struct ClubRow {
     /// planned, or `nobody_said`. With the last two, what is billed each month is null, and so is what is owed unless something is
     /// still open in Harbor. Null, as the four after it, for whoever does not see the billing of the club.
     pub billed_by: Option<String>,
-    /// People who owe the club something.
+    /// People and companies who owe the club something.
     pub owing: Option<i64>,
     /// What should have been paid by now and is not, by people and companies.
     pub overdue_minor: Option<i64>,
-    /// Its members who have chosen no way to pay, and need one.
+    /// Members at home there who have chosen no way to pay, and need one.
     pub no_way_to_pay: Option<i64>,
     /// What active memberships are billed each month. A yearly price counts for a twelfth.
     pub monthly_minor: Option<i64>,
@@ -153,7 +153,7 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
          JOIN platform.club r ON r.id = x.id
          LEFT JOIN (SELECT club_id, count(*) FILTER (WHERE state = 'active') AS active, count(*) FILTER (WHERE state = 'frozen') AS frozen
            FROM memberships.membership WHERE club_id = ANY($1) GROUP BY club_id) m ON m.club_id = r.id
-         LEFT JOIN (SELECT club_id, count(DISTINCT person_id) AS n FROM billing.owing WHERE open_minor > 0 AND club_id = ANY($1) GROUP BY club_id) o ON o.club_id = r.id
+         LEFT JOIN (SELECT club_id, count(*) AS n FROM (SELECT DISTINCT club_id, person_id, company_id FROM billing.owing WHERE open_minor > 0 AND club_id = ANY($1)) y GROUP BY club_id) o ON o.club_id = r.id
          LEFT JOIN ", late!("$4", " AND w.club_id = ANY($1)"), " d ON d.club_id = r.id
          LEFT JOIN (SELECT home_club_id, count(*) AS n FROM people.listed WHERE lacks_way AND home_club_id = ANY($1) GROUP BY home_club_id) w ON w.home_club_id = r.id
          LEFT JOIN ", billed_monthly!("$4"), " b ON b.club_id = r.id AND b.currency = r.currency
