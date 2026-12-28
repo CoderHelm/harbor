@@ -4,8 +4,8 @@ use axum::Json;
 use axum::extract::{Query, State};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
 use sqlx::types::Json as Stored;
+use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -23,7 +23,7 @@ macro_rules! in_directory {
     };
 }
 
-const STAFF: List = List {
+pub(crate) static STAFF: List = List {
     name: "staff",
     from: "platform.staff_user r
       JOIN LATERAL (SELECT CASE WHEN r.disabled_at IS NOT NULL THEN 'off' WHEN r.invited_to IS NOT NULL AND r.last_sign_in_at IS NULL THEN 'invited'
@@ -124,14 +124,8 @@ pub struct StaffPage {
     pub place: ListPlace,
 }
 
-/// A page of the staff list.
-#[utoipa::path(get, path = "/v1/staff/page", operation_id = "pageStaff", tag = "Administration", params(Ask),
-    responses((status = 200, body = StaffPage), (status = 422, body = Problem)))]
-pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<StaffPage>> {
-    let mine = caller.clubs("staff.manage")?;
-    let asked = STAFF.read(&mut *app.pool.acquire().await?, &ask, mine).await?;
-    let (ids, place) = asked.page(&app.pool).await?;
-    staff::settle(&app, Some(&ids)).await?;
+/// These rows of the staff list, in this order.
+pub(crate) async fn rows(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<StaffRow>> {
     let sql = format!(
         "SELECT r.id, r.name, r.email, r.number, s.state AS status, s.last_seen_at, s.two_step, r.problem, r.version,
            coalesce((SELECT jsonb_agg(jsonb_build_object('id', ro.id, 'name', ro.name, 'by_group', h.by_group,
@@ -146,8 +140,18 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
         in_directory!(),
         STAFF.from
     );
-    let rows = sqlx::query_as(crate::db::fixed(sql)).bind(ids).fetch_all(&app.pool).await?;
-    Ok(Json(StaffPage { rows, place }))
+    Ok(sqlx::query_as(crate::db::fixed(sql)).bind(ids).fetch_all(db).await?)
+}
+
+/// A page of the staff list.
+#[utoipa::path(get, path = "/v1/staff/page", operation_id = "pageStaff", tag = "Administration", params(Ask),
+    responses((status = 200, body = StaffPage), (status = 422, body = Problem)))]
+pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<StaffPage>> {
+    let mine = caller.clubs("staff.manage")?;
+    let asked = STAFF.read(&mut *app.pool.acquire().await?, &ask, mine).await?;
+    let (ids, place) = asked.page(&app.pool).await?;
+    staff::settle(&app, Some(&ids)).await?;
+    Ok(Json(StaffPage { rows: rows(&mut *app.pool.acquire().await?, &ids).await?, place }))
 }
 
 /// Places spread over the staff list, for moving through it quickly.

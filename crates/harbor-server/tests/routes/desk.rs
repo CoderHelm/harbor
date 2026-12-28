@@ -127,7 +127,7 @@ fn documents() -> Vec<Route> {
         ("askToForgetPapers", Both("documents.write", "settings.manage"), json!({ "why": "x" })),
         ("agreeToForgetPapers", person(Both("documents.write", "settings.manage")), none()),
         ("stopForgettingPapers", Both("documents.write", "settings.manage"), none()),
-        ("exportPerson", Both("export.read", "health.read"), none()),
+        ("exportPerson", person(Both("export.read", "health.read")), none()),
         ("readAuditSeals", May("audit.read", Every), none()),
         ("readSigningRule", May("documents.read", Named), at(NOBODY)),
         (
