@@ -66,19 +66,19 @@ export function MovingPayments() {
   );
 }
 
-type Moving = { id: string; name: string; state: "there" | "asks" | "here"; since: string };
+type Moving = { id: string; name: string; state: "there" | "asks" | "here"; since: string; zone: string };
 const charges: Record<Moving["state"], string> = { there: "The old system", asks: "Nobody", here: "Harbor" };
 const moves: Col<Moving>[] = [
   { key: "state", name: "Who charges", width: 180, sort: "state", cell: (m) => (m.state === "asks" ? <Problem>Nobody</Problem> : m.state === "here" ? <span className="quiet">Harbor</span> : charges[m.state]), phone: "right" },
   { key: "next", name: "What is next", width: 380, cell: (m) => (m.state === "asks" ? "Confirm that the old system has stopped" : m.state === "there" ? "See what is left before the switch" : null), phone: "below" },
-  { key: "since", name: "Since", width: 140, sort: "since", cell: (m) => date(m.since.slice(0, 10)) },
+  { key: "since", name: "Since", width: 140, sort: "since", cell: (m) => date(dayIn(m.since, m.zone)) },
 ];
 const order = { name: (m: Moving) => m.name, state: (m: Moving) => ["asks", "there", "here"].indexOf(m.state), since: (m: Moving) => m.since };
 
 /** With all clubs chosen: those whose payments came or are to come from another system, first where nobody charges. */
 function Moves({ clubs }: { clubs: Club[] }) {
   const q = useQuery({ queryKey: ["run-by", "payments"], queryFn: () => ask(api.GET("/v1/run-by")) });
-  const rows = useMemo(() => (q.data ?? []).filter((r) => r.area === "payments" && !r.activity_id).flatMap((r): Moving[] => { const c = clubs.find((x) => x.id === r.club_id); return c ? [{ id: c.id, name: c.name, state: r.runner === "there" ? "there" : r.waits_to_charge ? "asks" : "here", since: r.since }] : []; }), [q.data, clubs]);
+  const rows = useMemo(() => (q.data ?? []).filter((r) => r.area === "payments" && !r.activity_id).flatMap((r): Moving[] => { const c = clubs.find((x) => x.id === r.club_id); return c ? [{ id: c.id, name: c.name, state: r.runner === "there" ? "there" : r.waits_to_charge ? "asks" : "here", since: r.since, zone: c.time_zone }] : []; }), [q.data, clubs]);
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={6} />;
   if (!rows.length) return <Empty title="Harbor charges every club">Nothing was brought in from another system. When memberships or cards are, the clubs stand here with what is left to do.</Empty>;

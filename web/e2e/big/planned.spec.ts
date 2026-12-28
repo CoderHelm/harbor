@@ -95,6 +95,36 @@ test("price changes stand in the same table, and one opens its page", async ({ p
   await expect(page).toHaveURL(/\/price-increases\/rise-\d+$/);
 });
 
+test.describe("on a device where it is already the next day", () => {
+  test.use({ timezoneId: "Pacific/Auckland" });
+
+  test("what was done in the evening stands under the day it was at the club", async ({ page }) => {
+    await world(page);
+    // Eight in the evening of March 4 in New York.
+    const at = "2026-03-05T01:00:00Z";
+    const rise = (id: string, club: string | null) => ({ id, version: 1, state: "draft", status: "draft", plan: "One Club", cadence: "monthly", club, effective_on: "2026-12-01", how: "percent", amount: 450, own_prices: false, reason: "Yearly review", by: "Jo Ek", created_at: at, currency: "USD", waiting: 40, left_out: 0, done: 0, refused: 0, more_minor: 16_000 });
+    const rises = [rise("rise-here", "Tidewater Harbour"), rise("rise-all", null)];
+    await page.route("**/v1/price-increases/page?*", (r) => r.fulfill({ json: { rows: rises, next: null, total: { count: 2, exact: true } } }));
+    await page.route(/\/v1\/price-increases\/rise-[a-z]+$/, (r) => r.fulfill({ json: { ...rises.find((x) => r.request().url().endsWith(x.id)), steps: [], left_out_because: [] } }));
+    await page.route(/\/v1\/price-increases\/rise-[a-z]+\/members/, (r) => r.fulfill({ json: [] }));
+    await page.goto("/price-increases");
+    await expect(row(page, 2)).toBeVisible();
+    await page.getByRole("button", { name: "Columns" }).click();
+    await page.getByRole("dialog", { name: "Columns" }).getByRole("checkbox", { name: "Made on" }).check();
+    await page.keyboard.press("Escape");
+    await expect(page.locator('.row [data-col="created"]')).toHaveText(["Mar 4, 2026", "Mar 4, 2026"]);
+    for (const { id } of rises) {
+      await page.goto(`/price-increases/${id}`);
+      await expect(page.getByText("Jo Ek, Mar 4, 2026")).toBeVisible();
+    }
+
+    await page.route("**/v1/membership-changes/page?*", (r) => r.fulfill({ json: { rows: [{ id: "change-here", membership_id: "m-1", version: 4, kind: "cancel", title: "Leaving", text: "Asked for at the desk.", on: "2026-12-31", at, by: "Jo Ek", state: "scheduled", can_undo: false, waived: false, plan: "One Club", club: "Tidewater Harbour", person: "Ada Moss" }], next: null, total: { count: 1, exact: true } } }));
+    await page.goto("/coming");
+    await row(page, 1).click();
+    await expect(panel(page)).toContainText("Jo Ek, Mar 4, 2026");
+  });
+});
+
 for (const at of ["/coming", "/price-increases"]) test(`${at} fits a phone`, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await world(page);

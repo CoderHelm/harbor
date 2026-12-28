@@ -3,7 +3,7 @@ import type { Schemas } from "../../api";
 import { count, date, every, money } from "../../format";
 import { useMay } from "../../session";
 import { Button, type Col, type FilterField, ListPage, type View } from "../../ui";
-import { how, New, standings } from "../memberships/increases";
+import { how, MadeOn, New, standings } from "../memberships/increases";
 import { club, options, plan, useColumns } from "./shared";
 
 type Increase = Schemas["ListedIncrease"];
@@ -17,7 +17,7 @@ const all: Col<Increase>[] = [
   { key: "more", name: "More in all", width: 150, right: true, spare: 3, cell: (r) => r.currency && `${money(r.more_minor, r.currency)} ${every[r.cadence] ?? ""}`.trim() },
   { key: "reason", name: "Reason", width: 180, spare: 1, cell: (r) => r.reason },
   { key: "by", name: "By", width: 140, spare: 2, cell: (r) => r.by },
-  { key: "created", name: "Made on", width: 120, off: true, sort: "created", cell: (r) => date(r.created_at.slice(0, 10)) },
+  { key: "created", name: "Made on", width: 120, off: true, sort: "created", cell: (r) => <MadeOn of={r} /> },
 ];
 const views: View[] = [
   { id: "all", name: "All" }, { id: "draft", name: "Not decided", where: ["status:any:draft"] },

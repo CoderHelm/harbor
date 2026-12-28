@@ -1,4 +1,5 @@
 import type { Schemas } from "../../api";
+import { dayAt, useClub } from "../../club";
 import { date, local } from "../../format";
 import { find } from "../../lists";
 import { may, useSession } from "../../session";
@@ -31,7 +32,7 @@ const fields: FilterField[] = [{ key: "kind", name: "Change", kind: "choice", op
 
 /** Every change that was planned and has not happened yet, soonest first. */
 export function Coming() {
-  const session = useSession().data, [takeBack, sure] = useTakeBack(), columns = useColumns(all);
+  const session = useSession().data, [takeBack, sure] = useTakeBack(), columns = useColumns(all), { clubs } = useClub();
   const undoes = (e: Change) => e.can_undo && may(session, [rightToUndo(e.kind)]), page = (e: Change) => (e.person_id ? `/members/${e.person_id}` : "/coming");
   return (
     <>
@@ -41,7 +42,7 @@ export function Coming() {
       empty={{ title: "Nothing is planned", children: "A freeze, a new plan or a last day that is still ahead shows here." }}
       panel={(e, close) => (
         <Panel key={e.id} title={e.person ?? "Nobody"} about={[e.plan, e.club].filter(Boolean).join(", ")} to={e.person_id ? page(e) : undefined} follows onClose={close} foot={undoes(e) && <Button onClick={() => takeBack(e, close)}>Undo this change</Button>}>
-          <Facts rows={[["Change", nameOf(e)], ["Details", said(e.text)], ["On", date(e.on)], ["Will not happen", e.why_not && <span className="late">{said(e.why_not)}</span>], ["By", `${e.by}, ${date(e.at.slice(0, 10))}`], ["Reason", e.reason]]} />
+          <Facts rows={[["Change", nameOf(e)], ["Details", said(e.text)], ["On", date(e.on)], ["Will not happen", e.why_not && <span className="late">{said(e.why_not)}</span>], ["By", `${e.by}, ${date(dayAt(e.at, clubs, clubs.find((c) => c.name === e.club)))}`], ["Reason", e.reason]]} />
         </Panel>
       )}
     />

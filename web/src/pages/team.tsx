@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ask, sure } from "../api";
 import { fetch } from "../release";
+import { useDay } from "../club";
 import { date } from "../format";
 import { frontDoor, HOSTED } from "../hosting";
 import { may, useSession } from "../session";
@@ -86,7 +87,7 @@ export function FirstDayOf({ clubs }: { clubs: number }) {
 
 /** What this team is, and how it leaves. */
 export function YourTeam() {
-  const team = useTeam();
+  const team = useTeam(), day = useDay();
   const [closing, setClosing] = useState(false);
   if (team.error) return <Page title="Your organization"><Failed error={team.error} again={() => team.refetch()} /></Page>;
   if (!team.data) return <Page title="Your organization"><Loading rows={3} /></Page>;
@@ -94,7 +95,7 @@ export function YourTeam() {
   return (
     <Page title="Your organization">
       <div className="narrow your-team">
-        <Facts rows={[["Name", name], ["Address", address.replace("https://", "")], ["Since", opened_at && date(opened_at.slice(0, 10))]]} />
+        <Facts rows={[["Name", name], ["Address", address.replace("https://", "")], ["Since", opened_at && date(day(opened_at))]]} />
         <Section title="Take everything with you">
           <p>Download all of it in files that every Harbor reads. Use them to move to a Harbor in your own AWS account.</p>
           <p className="actions"><LinkButton to="/move">Make a copy</LinkButton></p>
