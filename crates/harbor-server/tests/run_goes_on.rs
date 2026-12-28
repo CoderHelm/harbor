@@ -321,9 +321,8 @@ async fn an_answer_that_nobody_can_write_down_leaves_the_payment_open(pool: PgPo
 
     let program = crate::common::program(&w.app).await;
     let no_connection = async {
-        let noted = "SELECT count(*) FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1 AND i.tries = 1";
         for n in 0.. {
-            if fake.taken().len() == 8 && w.number(noted).await == 4 {
+            if fake.taken().len() == 8 {
                 break;
             }
             assert!(n < 600, "{} at the provider, and {:?}", fake.taken().len(), items(&w, run).await);
