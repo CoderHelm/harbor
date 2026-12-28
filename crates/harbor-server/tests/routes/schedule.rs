@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::Asks::{Any, May};
 use super::Where::{Every, Its, Named};
-use super::{NOBODY, Route, none};
+use super::{NOBODY, Route, none, person};
 
 pub fn routes() -> Vec<Route> {
     let query = |q: &str| Value::from(q);
@@ -64,7 +64,7 @@ pub fn routes() -> Vec<Route> {
         ("addLevel", May("schedule.write", Every), json!({ "group_id": NOBODY, "name": "x" })),
         ("readMyDay", Any(&["schedule.own", "schedule.read"]), none()),
         ("readPayroll", May("schedule.write", Named), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
-        ("readPayrollFile", May("schedule.write", Named), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
+        ("readPayrollFile", person(May("schedule.write", Named)), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
         ("listPersonBookings", May("schedule.read", Its), none()),
         ("addProgram", May("schedule.write", Its), json!({ "season_id": NOBODY, "activity_id": NOBODY, "name": "x", "capacity": 30 })),
         ("readProgram", May("schedule.read", Its), none()),

@@ -543,7 +543,8 @@ pub async fn scanned(tx: &mut PgConnection, actor: &Value, body: &Scan, sells: b
             .bind(now - chrono::Duration::seconds(SAME_VISIT_SECONDS))
             .fetch_optional(&mut *tx)
             .await?;
-            let (entry, again) = match recent {
+            // Whoever is blocked since then is not let in a second time, however short the while.
+            let (entry, again) = match recent.filter(|_| card.decision.reason != "blocked") {
                 Some((id, _)) => (entry(tx, id).await?, true),
                 None => {
                     let d = card.decision.clone();

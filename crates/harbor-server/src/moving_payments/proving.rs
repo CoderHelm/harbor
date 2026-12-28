@@ -22,7 +22,7 @@ use crate::billing::owed::month_of;
 use crate::billing::payments::{provider_account, question, send};
 use crate::billing::provider::{Answer as Said, Look, What};
 use crate::billing::settings;
-use crate::change::{Answer, audit, begin_change, event};
+use crate::change::{Answer, audit, begin_change, event, fetched};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result, Sent};
 
@@ -425,10 +425,12 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
 }
 
 /// The same list as a file, to work through in the old system or at the provider.
+/// Only for a person who signed in within the last ten minutes.
 #[utoipa::path(get, path = "/v1/clubs/{id}/proving/methods.csv", operation_id = "downloadProvedMethods", tag = "Moving payments", params(("id" = Uuid, Path), MethodFind),
-    responses((status = 200, content_type = "text/csv", body = String)))]
+    responses((status = 200, content_type = "text/csv", body = String), (status = 403, body = Problem)))]
 pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<MethodFind>) -> Result<axum::response::Response> {
     caller.need_at("billing.read", id)?;
+    caller.proved_person()?;
     let rows: Vec<ProvedMethod> = sqlx::query_as(fixed(methods(""))).bind(id).bind(&q.finding).bind(None::<String>).fetch_all(&app.pool).await?;
     let keys: HashMap<Uuid, String> = sqlx::query_as("SELECT target_id, min(source_key) FROM platform.import_record WHERE file = 'payment_methods' GROUP BY 1")
         .fetch_all(&app.pool)
@@ -439,6 +441,7 @@ pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let broken = |e: csv::Error| Error::Broken(e.into());
     csv.write_record(["id", "payer", "kind", "label", "finding", "payer_ref", "token_ref", "provider_token_ref", "provider_label", "expires_on"])
         .map_err(broken)?;
+    let count = rows.len();
     for r in rows {
         let fits = r.fits.as_ref();
         csv.write_record([
@@ -455,7 +458,9 @@ pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         ])
         .map_err(broken)?;
     }
-    super::history::file("stored-methods.csv", csv)
+    let file = super::history::file("stored-methods.csv", csv)?;
+    fetched(&app, &caller, "payment_methods.fetched", id, json!({ "count": count, "finding": q.finding })).await?;
+    Ok(file)
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

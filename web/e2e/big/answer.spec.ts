@@ -126,11 +126,12 @@ test("what speaks for somebody stands with the reason, and the button that puts 
   await scan(page, "10000006");
   await expect(said(page)).toHaveText("Don’t let in");
   await expect(band(page)).not.toContainText("Booked for");
+  await expect(band(page).getByRole("button")).toHaveCount(0);
   // Their plan does not open the club now, and the class does.
   await scan(page, "10000010");
   await expect(said(page)).toHaveText("Let in");
   await expect(band(page).getByRole("status")).toContainText("Checked in at 5:52 PM. Booked for Strength Hour at 6:00 PM.");
-  await expect(band(page).getByRole("button")).toHaveCount(0);
+  await expect(page.getByText("Member since March 2024", { exact: true })).toBeVisible();
   // The second scan of one visit is a yes with the time of the first.
   await scan(page, "10000007");
   await expect(said(page)).toHaveText("Let in");
