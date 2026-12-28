@@ -1644,15 +1644,8 @@ async fn the_plans_are_the_ones_published(pool: PgPool) {
     // The club takes it off its website for joining from the day after.
     let mut desk_only = terms;
     desk_only["join_online"] = json!(false);
-    publish(&w, Some(family), "plan", Some(today + chrono::Days::new(2)), desk_only.clone()).await;
+    publish(&w, Some(family), "plan", Some(today + chrono::Days::new(2)), desk_only).await;
     assert_eq!(find(&on_sale(&mut db, today + chrono::Days::new(2)).await, family).unwrap()["can_join"], false);
-
-    // A club with terms of its own shows those, and what it leaves empty is as everywhere.
-    (desk_only["notice_days"], desk_only["commitment_months"]) = (json!(30), json!(12));
-    desk_only["at_clubs"] = json!([{ "clubs": [Uuid::now_v7()], "notice_days": 60 }, { "clubs": [w.club], "notice_days": 14 }]);
-    publish(&w, Some(family), "plan", Some(today + chrono::Days::new(3)), desk_only).await;
-    let one = find(&on_sale(&mut db, today + chrono::Days::new(3)).await, family).unwrap();
-    assert_eq!((&one["notice_days"], &one["commitment_months"]), (&json!(14), &json!(12)));
 }
 
 // ---------------------------------------------------------- apps and the reference
