@@ -27,7 +27,7 @@ test.afterAll(async () => { await ada.context().close(); await ben?.context().cl
 /** Looks at the page on every screen, and keeps a picture of it. */
 async function works(name: string) {
   await expect(ada.locator("h1")).toBeVisible();
-  await expect(ada.locator(".loading")).toHaveCount(0);
+  await expect(ada.locator('.loading, .bone, [aria-busy="true"]')).toHaveCount(0);
   for (const colorScheme of ["light", "dark"] as const) {
     await ada.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     for (const width of [1728, 1024, 390]) {
@@ -316,4 +316,29 @@ test("a second club needs a price of its own", async () => {
   await publish(await approved("price", { product: items[0]!.id, clubs: [south.id], amount: { amount_minor: 9900, currency: "USD" } }));
   await ada.goto("/set-up/plans");
   await expect(inside()).toContainText("One plan can be sold.");
+});
+
+test("with more than one club the billing day is chosen for all of them at once", async () => {
+  await ada.goto("/set-up/billing");
+  await expect(inside()).toContainText("Nobody has decided who bills Tidewater South.");
+  await ada.getByRole("link", { name: "Choose the billing day" }).click();
+  await expect(ada.getByRole("heading", { level: 1, name: "Monthly billing" })).toBeVisible();
+  await ada.getByLabel("Day of the month").fill("8");
+  const left = ada.getByRole("list", { name: "Left out" }), will = ada.getByRole("table", { name: "Clubs that will change" }).locator("tbody tr");
+  // One was decided about before, and the other has no payment account yet. Each needs a tick of its own.
+  await expect(left).toContainText("Decided otherwise already");
+  await expect(ada.getByText("Nothing changes at these clubs.")).toBeVisible();
+  await expect(ada.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await ada.getByRole("checkbox", { name: "No payment account is on: change these as well" }).check();
+  await expect(will).toHaveCount(1);
+  await expect(will).toContainText(/Tidewater South.*Not decided.*The 8th at /);
+  await ada.getByRole("checkbox", { name: "Decided otherwise already: change these as well" }).check();
+  await expect(will).toHaveCount(2);
+  await expect(will.first()).toContainText(/Tidewater North.*The 5th.*The 8th/);
+  await works("many-clubs");
+  await ada.getByRole("button", { name: "Save for 2 clubs" }).click();
+  await expect(ada.getByText("Saved for 2 clubs.")).toBeVisible();
+  await expect(ada.getByText("Nothing changes at these clubs.")).toBeVisible();
+  await ada.goto("/set-up/billing");
+  await expect(inside()).toContainText("Harbor bills 2 clubs by itself on day 8 of each month.");
 });
