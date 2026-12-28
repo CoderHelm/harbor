@@ -27083,6 +27083,194 @@
         ]
       }
     },
+    "/v1/machine/screen": {
+      "get": {
+        "tags": [
+          "Machines"
+        ],
+        "summary": "Whether the key of a screen still works. The screen asks twice a minute, so that one that was switched off does not go on looking alive.",
+        "operationId": "readEntrance",
+        "parameters": [
+          {
+            "name": "X-Harbor-Machine",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "machine": []
+          }
+        ]
+      }
+    },
+    "/v1/machine/screen/pair": {
+      "post": {
+        "tags": [
+          "Machines"
+        ],
+        "summary": "Pair a screen at the entrance with the code from the back office. The code works once.",
+        "operationId": "pairScreen",
+        "parameters": [
+          {
+            "name": "X-Harbor-Pair",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairedScreen"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pairing_code": []
+          }
+        ]
+      }
+    },
+    "/v1/machine/screen/scan": {
+      "post": {
+        "tags": [
+          "Machines"
+        ],
+        "summary": "Read a code or a card at a screen that nobody is signed in at. The visit is written down as at the desk, and whoever is refused\nstands in line there. The answer never says why.",
+        "operationId": "scanAtEntrance",
+        "parameters": [
+          {
+            "name": "X-Harbor-Machine",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntranceScan"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntranceAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "machine": []
+          }
+        ]
+      }
+    },
     "/v1/me": {
       "get": {
         "tags": [
@@ -63544,6 +63732,40 @@
           }
         }
       },
+      "EntranceAnswer": {
+        "type": "object",
+        "description": "All that a screen nobody is signed in at may know.",
+        "required": [
+          "answer"
+        ],
+        "properties": {
+          "answer": {
+            "$ref": "#/components/schemas/AtScreen"
+          },
+          "first_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "EntranceScan": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "again": {
+            "type": "boolean",
+            "description": "The same was read here a moment ago and nobody was found, so it is the whole number."
+          },
+          "text": {
+            "type": "string",
+            "description": "What the scanner typed, or the camera read."
+          }
+        }
+      },
       "EntriesTaken": {
         "type": "object",
         "required": [
@@ -64714,7 +64936,7 @@
           "machines": {
             "type": "integer",
             "format": "int64",
-            "description": "How many machines of this club are paired and in use."
+            "description": "How many machines of this club are paired and in use. Screens at the entrance are not counted."
           },
           "not_working": {
             "type": "array",
@@ -69781,7 +70003,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`desk`, `door` or `gate`."
+            "description": "`desk`, `door`, `gate` or `screen`."
           },
           "kind_name": {
             "type": "string"
@@ -74093,7 +74315,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "`desk`, `door` or `gate`."
+            "description": "`desk`, `door`, `gate`, or `screen` for one that shows whether somebody may come in and can do nothing else."
           },
           "name": {
             "type": "string"
@@ -77429,6 +77651,45 @@
             "type": "integer",
             "format": "int64",
             "description": "The last number taken from it. A machine that is paired again counts on from here."
+          }
+        }
+      },
+      "PairedScreen": {
+        "type": "object",
+        "description": "What a screen at the entrance is given once, when it is paired.",
+        "required": [
+          "machine_id",
+          "name",
+          "club",
+          "time_zone",
+          "key",
+          "card_lengths"
+        ],
+        "properties": {
+          "card_lengths": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "How many letters and digits a card of this club has, when the club said so."
+          },
+          "club": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "description": "Its own key. It sends a scan at this club and does nothing else."
+          },
+          "machine_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string"
           }
         }
       },

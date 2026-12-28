@@ -4964,6 +4964,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/machine/screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the key of a screen still works. The screen asks twice a minute, so that one that was switched off does not go on looking alive. */
+        get: operations["readEntrance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machine/screen/pair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pair a screen at the entrance with the code from the back office. The code works once. */
+        post: operations["pairScreen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machine/screen/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read a code or a card at a screen that nobody is signed in at. The visit is written down as at the desk, and whoever is refused
+         *     stands in line there. The answer never says why.
+         */
+        post: operations["scanAtEntrance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -13267,6 +13321,17 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description All that a screen nobody is signed in at may know. */
+        EntranceAnswer: {
+            answer: components["schemas"]["AtScreen"];
+            first_name?: string | null;
+        };
+        EntranceScan: {
+            /** @description The same was read here a moment ago and nobody was found, so it is the whole number. */
+            again?: boolean;
+            /** @description What the scanner typed, or the camera read. */
+            text: string;
+        };
         EntriesTaken: {
             /**
              * Format: int64
@@ -13716,7 +13781,7 @@ export interface components {
             in_today: number;
             /**
              * Format: int64
-             * @description How many machines of this club are paired and in use.
+             * @description How many machines of this club are paired and in use. Screens at the entrance are not counted.
              */
             machines: number;
             /** @description What of them does not work now, machines that are quiet first. */
@@ -15442,7 +15507,7 @@ export interface components {
             devices: components["schemas"]["Device"][];
             /** Format: uuid */
             id: string;
-            /** @description `desk`, `door` or `gate`. */
+            /** @description `desk`, `door`, `gate` or `screen`. */
             kind: string;
             kind_name: string;
             /** Format: date-time */
@@ -16914,7 +16979,7 @@ export interface components {
             person_id: string;
         };
         NewMachine: {
-            /** @description `desk`, `door` or `gate`. */
+            /** @description `desk`, `door`, `gate`, or `screen` for one that shows whether somebody may come in and can do nothing else. */
             kind: string;
             name: string;
             /** Format: uuid */
@@ -18087,6 +18152,18 @@ export interface components {
              * @description The last number taken from it. A machine that is paired again counts on from here.
              */
             sequence: number;
+        };
+        /** @description What a screen at the entrance is given once, when it is paired. */
+        PairedScreen: {
+            /** @description How many letters and digits a card of this club has, when the club said so. */
+            card_lengths: number[];
+            club: string;
+            /** @description Its own key. It sends a scan at this club and does nothing else. */
+            key: string;
+            /** Format: uuid */
+            machine_id: string;
+            name: string;
+            time_zone: string;
         };
         /** @description A document that still has to be signed. */
         Paper: {
@@ -41257,6 +41334,139 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readEntrance: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Harbor-Machine": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreenRule"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pairScreen: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Harbor-Pair": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairedScreen"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    scanAtEntrance: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Harbor-Machine": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntranceScan"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntranceAnswer"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
