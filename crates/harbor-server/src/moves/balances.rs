@@ -77,8 +77,8 @@ pub(crate) async fn keep(db: &mut PgConnection, batch: Uuid, source: &str, all: 
     Ok(keys.iter().enumerate().filter(|(_, key)| !kept.contains(*key)).map(|(n, _)| n).collect())
 }
 
-/// What a person has to know about each balance that did not come in and that nothing waits for.
-pub(crate) async fn told(db: &mut PgConnection, source: &str, lost: &[&Lost]) -> Result<Vec<String>> {
+/// What a person has to know about each balance that did not come in and that nothing waits for, and the same without the name.
+pub(crate) async fn told(db: &mut PgConnection, source: &str, lost: &[&Lost]) -> Result<Vec<(String, &'static str)>> {
     let of = |n: usize| lost.iter().map(|l| l.it.payer.as_ref().map(|p| if n == 0 { p.file.clone() } else { p.key.clone() })).collect::<Vec<_>>();
     let names: Vec<Option<String>> = sqlx::query_scalar(
         "SELECT coalesce(p.first_name || ' ' || p.last_name, c.name, 'Number ' || nullif(l.key, ''))
@@ -95,16 +95,23 @@ pub(crate) async fn told(db: &mut PgConnection, source: &str, lost: &[&Lost]) ->
         let (currency, here) = (&l.it.currency, "Harbor charges them already, so nothing waits for this.");
         match l.it.amount_minor {
             Some(n) if n > 0 => {
-                format!("{name}: {} {currency} owed did not come in. {here} If it is still owed, bill it in Harbor.", money::format(n, currency))
+                let owed = money::format(n, currency);
+                let text = format!("{name}: {owed} {currency} owed did not come in. {here} If it is still owed, bill it in Harbor.");
+                (text, "What this payer owes did not come in. Harbor charges them already, so nothing waits for this.")
             }
             Some(n) => {
                 let credit = money::format(-n, currency);
-                format!("{name}: {credit} {currency} in credit did not come in. {here} Give it to them in Harbor as a credit, or they pay too much.")
+                let text =
+                    format!("{name}: {credit} {currency} in credit did not come in. {here} Give it to them in Harbor as a credit, or they pay too much.");
+                (text, "What this payer has in credit did not come in. Harbor charges them already, so nothing waits for this.")
             }
-            None => format!(
-                "{name}: the balance \"{}\" cannot be read, and it may be credit. {here} Look it up in your current system. If it is credit, give it to them in Harbor.",
-                l.it.amount
-            ),
+            None => {
+                let text = format!(
+                    "{name}: the balance \"{}\" cannot be read, and it may be credit. {here} Look it up in your current system. If it is credit, give it to them in Harbor.",
+                    l.it.amount
+                );
+                (text, "The balance of this payer cannot be read, and it may be credit. Harbor charges them already, so nothing waits for this.")
+            }
         }
     };
     Ok(lost.iter().zip(names).map(text).collect())
@@ -116,7 +123,7 @@ pub struct BalanceOut {
     pub id: Uuid,
     /// The number of the row in the current system. Empty when it has none.
     pub old_id: String,
-    /// Whoever the row names, by name when Harbor has them.
+    /// Whoever the row names, by name when Harbor has them. Empty for a key.
     pub payer: String,
     pub person_id: Option<Uuid>,
     pub company_id: Option<Uuid>,
@@ -145,6 +152,18 @@ pub struct BalanceOut {
     pub decided_by: Option<String>,
     /// It holds the switch, and nobody charges its payer when it may be credit.
     pub open: bool,
+}
+
+impl BalanceOut {
+    /// For a key. The row can say anything, so only what Harbor could read of it is left.
+    fn without_names(mut self) -> Self {
+        self.payer.clear();
+        self.why.clone_from(&self.cause);
+        if self.amount_minor.is_none() {
+            self.amount_text.clear();
+        }
+        self
+    }
 }
 
 const LIST: &str = "SELECT w.id, w.old_id, coalesce(p.first_name || ' ' || p.last_name, co.name, 'Number ' || nullif(w.payer_key, ''), 'Nobody it names') AS payer, w.person_id, w.company_id,
@@ -229,7 +248,8 @@ pub(super) async fn settled(db: &mut PgConnection, about: &MoveRow, people: Opti
 #[utoipa::path(get, path = "/v1/imports/{id}/balances", operation_id = "listBalancesOut", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = [BalanceOut])))]
 pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<BalanceOut>>> {
     caller.need("imports.run")?;
-    Ok(Json(of_import(&mut *app.pool.acquire().await?, id).await?))
+    let all = of_import(&mut *app.pool.acquire().await?, id).await?;
+    Ok(Json(if caller.is_key() { all.into_iter().map(BalanceOut::without_names).collect() } else { all }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

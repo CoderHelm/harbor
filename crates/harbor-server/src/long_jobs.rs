@@ -18,18 +18,19 @@ use uuid::Uuid;
 
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
+use crate::bulk;
 use crate::change::{Answer, audit, begin_change};
 use crate::db;
 use crate::error::{Error, Problem, Result};
 use crate::export::FileLink;
 use crate::list_export::{self, ListExportAsk};
-use crate::list_kinds::{covers, kind};
+use crate::list_kinds::{all_of, covers, kind};
 
 /// One that was cut off is begun again this often.
 const TRIES: i32 = 3;
 const PIECE: usize = 64 * 1024;
 /// A row, with whether its file can still be had. A file is kept for a day.
-const ROWS: &str = "SELECT id, kind, name, state, done, total, problem, clubs_left_out, created_at, started_at, finished_at, fetched_at IS NOT NULL AS fetched,
+const ROWS: &str = "SELECT id, kind, name, state, done, failed, total, problem, clubs_left_out, created_at, started_at, finished_at, fetched_at IS NOT NULL AS fetched,
     state = 'done' AND object_key IS NOT NULL AND file_removed_at IS NULL AND finished_at > now() - interval '1 day' AS has_file
   FROM platform.long_job WHERE asked_by = $1 AND put_away_at IS NULL AND (finished_at IS NULL OR finished_at > now() - interval '1 day') AND ($2::uuid IS NULL OR id = $2)
   ORDER BY created_at DESC, id DESC LIMIT 100";
@@ -37,13 +38,15 @@ const ROWS: &str = "SELECT id, kind, name, state, done, total, problem, clubs_le
 #[derive(Serialize, ToSchema)]
 pub struct LongJob {
     pub id: Uuid,
-    /// `export` for a list that is written to a file.
+    /// `export` for a list that is written to a file, `bulk` for one thing done to many rows.
     pub kind: String,
     pub name: String,
     /// `waiting`, `running`, `done` or `failed`.
     pub state: String,
     /// How many rows are done.
     pub done: i64,
+    /// How many rows could not be done. `/v1/jobs/{id}/problems` says which, and why.
+    pub failed: i64,
     /// How many there are. About so many until it is done.
     pub total: Option<i64>,
     /// What went wrong, when it failed.
@@ -66,6 +69,7 @@ struct Row {
     name: String,
     state: String,
     done: i64,
+    failed: i64,
     total: Option<i64>,
     problem: Option<String>,
     clubs_left_out: i64,
@@ -78,9 +82,9 @@ struct Row {
 
 impl From<Row> for LongJob {
     fn from(r: Row) -> Self {
-        let Row { id, kind, name, state, done, total, problem, clubs_left_out, created_at, started_at, finished_at, fetched, has_file } = r;
+        let Row { id, kind, name, state, done, failed, total, problem, clubs_left_out, created_at, started_at, finished_at, fetched, has_file } = r;
         let file = has_file.then(|| format!("/v1/jobs/{id}/file"));
-        Self { id, kind, name, state, done, total, problem, clubs_left_out, created_at, started_at, finished_at, file, fetched }
+        Self { id, kind, name, state, done, failed, total, problem, clubs_left_out, created_at, started_at, finished_at, file, fetched }
     }
 }
 
@@ -88,15 +92,23 @@ impl From<Row> for LongJob {
 #[derive(FromRow)]
 pub struct Held {
     pub id: Uuid,
+    kind: String,
     pub ask: Value,
     pub tries: i32,
     asked_by: Uuid,
     identity_id: Option<Uuid>,
 }
 
+const GAVE_UP: &str = "gave_up";
+
 /// Ends a job with these words for whoever asked for it.
 pub fn went_wrong(words: &str) -> Error {
-    Error::because(409, "gave_up", words)
+    Error::because(409, GAVE_UP, words)
+}
+
+/// Whether this ends the whole job, and is not about one of its rows.
+pub fn ends_it(e: &Error) -> bool {
+    matches!(e, Error::Told(p) if p.kind == GAVE_UP || p.kind == TAKEN_OVER)
 }
 
 impl Held {
@@ -117,11 +129,21 @@ impl Held {
     }
 }
 
+const TAKEN_OVER: &str = "taken_over";
+
+/// Somebody else goes on with this job.
+pub fn taken_over() -> Error {
+    Error::because(409, TAKEN_OVER, "Somebody else goes on with this.")
+}
+pub fn lost(e: &Error) -> bool {
+    matches!(e, Error::Told(p) if p.kind == TAKEN_OVER)
+}
+
 /// Does a job, unless it is done or somebody is at it.
 pub async fn run(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<()> {
     let held: Option<Held> = sqlx::query_as(
-        "UPDATE platform.long_job SET state = 'running', tries = tries + 1, done = 0, beat_at = now(), started_at = coalesce(started_at, now())
-         WHERE id = $1 AND (state = 'waiting' OR (state = 'running' AND beat_at < now() - interval '5 minutes')) RETURNING id, ask, tries, asked_by, identity_id",
+        "UPDATE platform.long_job SET state = 'running', tries = tries + 1, done = CASE kind WHEN 'export' THEN 0 ELSE done END, beat_at = now(), started_at = coalesce(started_at, now())
+         WHERE id = $1 AND (state = 'waiting' OR (state = 'running' AND beat_at < now() - interval '5 minutes')) RETURNING id, kind, ask, tries, asked_by, identity_id",
     )
     .bind(id)
     .fetch_optional(&app.pool)
@@ -129,11 +151,20 @@ pub async fn run(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<()> {
     let Some(held) = held else { return Ok(()) };
     let done = if held.tries > TRIES {
         Err(went_wrong("Harbor was interrupted several times. Ask for it again."))
+    } else if held.kind == "bulk" {
+        Box::pin(bulk::work(app, &held, deadline)).await
     } else {
-        Box::pin(list_export::write(app, &held, deadline)).await
+        Box::pin(list_export::write(app, &held, deadline)).await.map(|()| true)
     };
     let words = match done {
-        Ok(()) => return Ok(()),
+        Ok(true) => return Ok(()),
+        // The time was not enough. It goes on where it stopped, and that is no interruption.
+        Ok(false) => {
+            let left = "UPDATE platform.long_job SET state = 'waiting', tries = tries - 1, beat_at = now() WHERE id = $1 AND tries = $2 AND state = 'running'";
+            sqlx::query(left).bind(id).bind(held.tries).execute(&app.pool).await?;
+            return app.start(Job::Long(id)).await;
+        }
+        Err(e) if lost(&e) => return Ok(()),
         Err(Error::Told(p)) => p.detail,
         Err(e) => {
             tracing::error!(error = %e, job = %id, "longer work failed");
@@ -180,6 +211,7 @@ async fn clear(app: &App) -> Result<()> {
 /// Forgets after a month what else is known of the work.
 pub async fn tidy(app: &App) -> Result<()> {
     clear(app).await?;
+    sqlx::query("DELETE FROM platform.bulk_look WHERE created_at < now() - interval '1 hour'").execute(&app.pool).await?;
     sqlx::query("DELETE FROM platform.long_job WHERE finished_at < now() - interval '30 days' AND (object_key IS NULL OR file_removed_at IS NOT NULL)")
         .execute(&app.pool)
         .await?;
@@ -210,11 +242,12 @@ async fn theirs(app: &App, caller: &Caller, id: Uuid) -> Result<(String, String)
     .fetch_optional(&app.pool)
     .await?;
     let (key, ask, clubs, rights) = known.ok_or_else(|| Error::not_found("file"))?;
-    if !rights.iter().all(|right| covers(caller, right, clubs.as_deref())) {
-        return Err(Error::forbidden("Your role no longer covers all that is in this file."));
-    }
     let ask: ListExportAsk = serde_json::from_value(ask)?;
     let kind = kind(&ask.list)?;
+    let sees = kind.mine(caller).is_ok_and(|mine| all_of(mine.as_deref(), clubs.as_deref()));
+    if !sees || !rights.iter().all(|right| covers(caller, right, clubs.as_deref())) {
+        return Err(Error::forbidden("Your role no longer covers all that is in this file."));
+    }
     if kind.personal {
         caller.proved_person()?;
     }
@@ -258,6 +291,27 @@ pub async fn file(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     };
     fetched(&app, id).await?;
     Ok(answer)
+}
+
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct LongJobProblem {
+    /// The row it could not be done to.
+    pub id: Uuid,
+    pub name: String,
+    pub why: String,
+}
+
+/// The rows a job could not do, and why. The first 1,000.
+#[utoipa::path(get, path = "/v1/jobs/{id}/problems", operation_id = "listJobProblems", tag = "Lists", params(("id" = Uuid, Path)),
+    responses((status = 200, body = Vec<LongJobProblem>), (status = 404, body = Problem)))]
+pub async fn problems(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<LongJobProblem>>> {
+    let known: Option<Row> = sqlx::query_as(ROWS).bind(caller.person()?).bind(id).fetch_optional(&app.pool).await?;
+    known.ok_or_else(|| Error::not_found("job"))?;
+    let rows = sqlx::query_as("SELECT row_id AS id, name, why FROM platform.long_job_row WHERE job_id = $1 AND state = 'failed' ORDER BY n LIMIT 1000")
+        .bind(id)
+        .fetch_all(&app.pool)
+        .await?;
+    Ok(Json(rows))
 }
 
 /// Take something that is done off the list, and its file with it.
