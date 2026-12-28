@@ -15,7 +15,7 @@ use common::{app, with_person};
 use harbor::db::{MIGRATIONS, migrate};
 use harbor::{billing::runs, schedule::time, watch, zones};
 use harbor_core::zone;
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 use uuid::Uuid;
@@ -111,7 +111,15 @@ async fn nothing_is_billed_while_the_clock_is_not_certain(pool: PgPool) {
     .await;
     assert!(told().await);
     assert_eq!(page().await["unsure"].as_array().unwrap().len(), 1);
-    assert!(runs::bill(&program, run, None).await.unwrap());
+    // However often it looks, the run waits with the reason and does not pause.
+    for _ in 0..7 {
+        assert!(!runs::bill(&program, run, None).await.unwrap(), "both are left, and it says so");
+    }
+    let waits = w.get(&format!("/v1/billing/runs/{run}")).await;
+    let why = "2 payers are not done yet. Harbor and its database do not agree on the clock of this club, so nothing is billed until they do.";
+    assert_eq!((waits["state"].as_str(), waits["failure"].as_str()), (Some("running"), Some(why)));
+    let again = waits["tries_again_at"].as_str().unwrap().parse::<DateTime<Utc>>().unwrap() - Utc::now();
+    assert!(again <= Duration::minutes(1), "{again}");
     assert_eq!((w.provider_took().await, w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await), (0, 0));
     let r = w.ask("POST", "/v1/billing/runs", json!({ "club_id": w.club, "month": month().0 })).await;
     assert_eq!((r.status, r.body["type"].as_str()), (StatusCode::CONFLICT, Some("zone_rules")), "{}", r.body);
@@ -120,6 +128,8 @@ async fn nothing_is_billed_while_the_clock_is_not_certain(pool: PgPool) {
     migrate(&pool).await.unwrap();
     assert!(!told().await);
     assert!(runs::bill(&program, run, None).await.unwrap());
+    let done = w.get(&format!("/v1/billing/runs/{run}")).await;
+    assert_eq!((done["state"].as_str(), &done["failure"]), (Some("done"), &Value::Null));
     assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, 2);
 }
 
