@@ -25,7 +25,8 @@ pub struct Converted {
     /// The same rows, to count them and to see which were paid for.
     pub skipped: Vec<Skipped>,
     /// Rows that say something else about a person than the first one, which is the one kept.
-    pub differing: Vec<(Place, String)>,
+    /// The second sentence names nobody and no value.
+    pub differing: Vec<(Place, String, String)>,
 }
 
 /// A row that was left behind, because of a word somebody said to leave out.
@@ -73,7 +74,7 @@ struct Making<'a> {
     emails: HashMap<String, Vec<String>>,
     left: Vec<(Place, String)>,
     skipped: Vec<Skipped>,
-    differing: Vec<(Place, String)>,
+    differing: Vec<(Place, String, String)>,
 }
 
 /// One of their rows, read through the recipe.
@@ -263,15 +264,16 @@ impl Making<'_> {
         let Some(first) = line("people", person) else { return };
         let shown =
             |column: &str, v: &str| if column == "home_club_id" { line("clubs", v).map_or(v, |c| c["name"].as_str()).to_string() } else { v.to_string() };
-        let other: Vec<String> = said
+        let (other, what): (Vec<String>, Vec<&str>) = said
             .iter()
             .filter(|(_, column, v)| !v.is_empty() && !first[*column].eq_ignore_ascii_case(v))
-            .map(|(name, column, v)| format!("the {name} {} and not {}", shown(column, v), shown(column, &first[*column])))
-            .collect();
+            .map(|(name, column, v)| (format!("the {name} {} and not {}", shown(column, v), shown(column, &first[*column])), *name))
+            .unzip();
         if !other.is_empty() {
             let name = format!("{} {}", first["first_name"], first["last_name"]);
             let why = format!("{} is on an earlier row too, and that one is kept. This row has {}.", name.trim(), other.join(", "));
-            self.differing.push((place.clone(), why));
+            let plain = format!("This person is on an earlier row too, and that one is kept. This row has another {}.", what.join(", "));
+            self.differing.push((place.clone(), why, plain));
         }
     }
 

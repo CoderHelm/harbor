@@ -34,6 +34,7 @@ pub struct Arrival {
     /// The number of one that covers the same person on the same plan and the same days, which may be this one.
     /// Its id in Harbor when it has no number there.
     pub other: Option<String>,
+    /// Whom it covers. Empty for a key.
     pub person: String,
     pub plan: String,
     /// What Harbor would charge.
@@ -47,7 +48,7 @@ pub struct Arrival {
     pub other_starts_on: Option<NaiveDate>,
     /// The other one, when it is in Harbor already.
     pub membership_id: Option<Uuid>,
-    /// Who pays.
+    /// Who pays. Empty for a key, which has the number in `numbers`.
     #[serde(default)]
     pub payer: String,
     #[serde(default)]
@@ -102,6 +103,22 @@ pub struct ArrivalChange {
 }
 
 impl Arrival {
+    /// For a key: numbers, and nobody's name.
+    pub(super) fn without_names(&mut self) {
+        self.person.clear();
+        self.payer.clear();
+        for c in self.changed.iter_mut().filter(|c| c.what == "payer") {
+            for who in [&mut c.before, &mut c.now] {
+                *who = who.rsplit_once(" (").map(|(_, number)| number.trim_end_matches(')').to_string()).unwrap_or_default();
+            }
+        }
+        // These hold a name alone, which may have brackets of its own.
+        for c in self.differs.iter_mut().filter(|c| c.what == "payer") {
+            c.before.clear();
+            c.now.clone_from(&self.numbers.payer);
+        }
+    }
+
     /// What is different from the one somebody answered for.
     pub(super) fn since(&self, was: &Arrival) -> Vec<ArrivalChange> {
         let day = |d: Option<NaiveDate>| d.map_or("none".into(), |d| d.to_string());
@@ -222,8 +239,8 @@ pub(super) struct Found {
     /// The last billed day to write, where the row names an earlier one and a person said it is the same membership.
     pub billed: HashMap<String, NaiveDate>,
     pub waiting: Vec<Arrival>,
-    /// What a row changes where Harbor does not charge.
-    pub told: HashMap<String, String>,
+    /// What a row changes where Harbor does not charge, and the same without names.
+    pub told: HashMap<String, (String, Option<&'static str>)>,
 }
 
 fn day(row: &Row, column: &str) -> Option<NaiveDate> {
