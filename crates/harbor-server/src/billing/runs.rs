@@ -6,6 +6,7 @@
 //! Starting again goes on with whoever is left.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::pin::Pin;
 use std::sync::LazyLock;
 use std::time::Instant;
 
@@ -809,7 +810,9 @@ pub async fn go_on(app: &App, id: Uuid, deadline: Option<Instant>) -> Pass {
     let soon = || Pass::Again(Utc::now() + tries::SOON);
     let went = match tries::take(app, id).await {
         Ok(Some(mut mine)) => {
-            let went = Box::pin(bill_alone(app, id, deadline, &mut mine)).await;
+            // Named by its type, or the compiler gives up on how deep everything below goes.
+            let going: Pin<Box<dyn Future<Output = Result<Pass>> + Send + '_>> = Box::pin(bill_alone(app, id, deadline, &mut mine));
+            let went = going.await;
             mine.let_go().await;
             went
         }
