@@ -659,7 +659,7 @@ async fn club_exists(db: &mut PgConnection, club: Option<Uuid>) -> Result<()> {
     responses((status = 201, body = Profile), (status = 202, description = "The club's current system was asked, and its answer is not here yet", body = SentRequest), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewPerson>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
-    let Json(body) = body?;
+    let Json(mut body) = body?;
     match body.home_club_id {
         Some(club) => caller.need_at("people.write", club)?,
         None if mine.is_some() => return Err(Error::invalid("home_club_id", "Choose their home club.")),

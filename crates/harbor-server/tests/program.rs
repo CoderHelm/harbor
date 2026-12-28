@@ -50,6 +50,8 @@ async fn the_program_by_itself_answers_for_its_api(pool: PgPool) {
     let mut harbor = Started::new(&pool, files.path()).await;
     // Asked first, as by somebody who comes from a link.
     let (status, page) = harbor.get("/v1/reference").await;
+    assert!(status == 200 && page.contains("Start here"), "{status}");
+    let (status, page) = harbor.get("/v1/reference?part=clubs").await;
     assert!(status == 200 && page.contains("id=\"listClubs\""), "{status}");
     let (status, spec) = harbor.get("/v1/openapi.json").await;
     let spec: serde_json::Value = serde_json::from_str(&spec).unwrap();

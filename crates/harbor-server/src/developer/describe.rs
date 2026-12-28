@@ -6,8 +6,10 @@ use std::fmt::Write;
 use std::sync::Arc;
 
 use axum::body::Bytes;
+use axum::extract::Query;
 use axum::http::header;
 use axum::response::IntoResponse;
+use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::OnceCell;
 use utoipa::openapi::path::{Operation, PathItem};
@@ -169,10 +171,11 @@ fn words(code: &str) -> &'static str {
 
 // ------------------------------------------------------------ the reference
 
-/// The description as it is sent, and the page made from it.
+/// The description as it is sent, and the pages made from it.
 struct Finished {
     file: Bytes,
-    page: Bytes,
+    /// By the name of the part. The first page has no name.
+    pages: HashMap<String, Bytes>,
 }
 
 /// Made when somebody first asks, away from the threads that answer: it is far too much work for one of those, and every
@@ -182,7 +185,8 @@ async fn finished(spec: Arc<OpenApi>) -> Result<&'static Finished> {
     let make = || async {
         let made = tokio::task::spawn_blocking(move || -> serde_json::Result<Finished> {
             let spec = super::open::shown(Arc::unwrap_or_clone(spec))?;
-            Ok(Finished { file: serde_json::to_vec(&spec)?.into(), page: render(&serde_json::to_value(&spec)?).into() })
+            let pages = render(&serde_json::to_value(&spec)?).into_iter().map(|(name, page)| (name, page.into())).collect();
+            Ok(Finished { file: serde_json::to_vec(&spec)?.into(), pages })
         });
         made.await.map_err(|e| Error::Broken(e.into()))?.map_err(|e| Error::Broken(e.into()))
     };
@@ -194,9 +198,16 @@ pub async fn file(spec: Arc<OpenApi>) -> Result<impl IntoResponse> {
     Ok(([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"), (header::CONTENT_TYPE, "application/json")], finished(spec).await?.file.clone()))
 }
 
-/// The reference as a page: no script, nothing from anywhere else.
-pub async fn reference(spec: Arc<OpenApi>) -> Result<impl IntoResponse> {
-    Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=300")], finished(spec).await?.page.clone()))
+#[derive(Deserialize)]
+pub struct Part {
+    #[serde(default)]
+    part: String,
+}
+
+/// The reference as pages: no script, nothing from anywhere else.
+pub async fn reference(Query(asked): Query<Part>, spec: Arc<OpenApi>) -> Result<impl IntoResponse> {
+    let page = finished(spec).await?.pages.get(&asked.part).ok_or_else(|| Error::not_found("page"))?;
+    Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=300")], page.clone()))
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -255,6 +266,7 @@ fn render(spec: &Value) -> HashMap<String, String> {
     }
     groups[TAGS.len()..].sort_by(|a, b| a.0.cmp(&b.0));
     let office = groups.split_off(TAGS.len());
+    groups.retain(|g| !g.1.is_empty());
     let mut first = format!("<section id=\"start\"><h2>Start here</h2><p>{}</p></section>", prose(text(&spec["info"], "description")));
     for group in &groups {
         section(&mut first, spec, group);

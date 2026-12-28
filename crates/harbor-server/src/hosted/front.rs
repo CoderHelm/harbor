@@ -24,7 +24,7 @@ use crate::address::Address;
 use crate::app::{App, NOBODYS, dress, on, routes};
 use crate::auth::{self, Cookie, SAME_SITE_HEADER};
 use crate::error::{Error, Result};
-use crate::{db, demo, demo_desk, signin, web};
+use crate::{connectors, db, demo, demo_desk, signin, web};
 
 /// How long the first request waits for a sleeping database before it says so.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -41,6 +41,9 @@ pub struct Demo {
 
 impl Demo {
     pub fn new(main: App, limits: Limits, connections: u32, open: usize) -> Arc<Self> {
+        if let Err(e) = connectors::add_the_pretend_one() {
+            tracing::error!(error = %e, "the invented app is not in the list");
+        }
         let places = Places::new(main.clone(), connections, open);
         Arc::new(Self { outside: outside(main.clone()), main, places, routes: routes(), limits, sound: OnceCell::new(), ready: Default::default() })
     }

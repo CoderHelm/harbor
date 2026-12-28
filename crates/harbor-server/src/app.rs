@@ -164,6 +164,9 @@ impl App {
             }
             Err(e) => tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet"),
         }
+        if let Err(e) = Box::pin(developer::notice::tell(self)).await {
+            tracing::error!(error = %e, "somebody could not be told that their email was changed");
+        }
     }
 
     async fn pass_on(&self) -> Result<()> {
@@ -192,7 +195,8 @@ impl App {
     /// Asks the reader something. The answer is found under this id.
     pub async fn read(&self, id: Uuid, question: outside::Question) -> Result<()> {
         if self.place.is_some() {
-            return Err(Error::conflict("The demo reads no other system."));
+            let read = outside::act_in_the_demo(&self.files, id, question).await?;
+            return if read { Ok(()) } else { Err(Error::conflict("The demo reads no other system.")) };
         }
         let Some(reader) = self.reader.clone() else { return Ok(outside::send(&self.files, id, &question).await?) };
         if self.work == Work::Caller {

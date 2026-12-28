@@ -1,6 +1,7 @@
 //! Memberships that the club's current system keeps. It decides about prices, notice and dues, so Harbor only asks for
 //! what can be said to it exactly, and refuses the rest in words. All of it is about money.
 
+use chrono::NaiveDate;
 use harbor_core::acting::Act;
 use serde_json::Value;
 use sqlx::PgConnection;
