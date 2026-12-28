@@ -598,7 +598,7 @@ async fn ask_reader(app: &App, id: Uuid) -> Result<Option<String>> {
     }
 }
 
-/// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.
+/// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and without that wait when a card reader says that it does not know the payment. In every case five minutes have to pass after the last question to the provider, or two hours at most when a question waits to be asked again. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.
 #[utoipa::path(post, path = "/v1/payments/{id}/let-go", operation_id = "letGoOfPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = LetGo,
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<LetGo>) -> Result<Json<Payment>> {
@@ -662,7 +662,7 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         }
         if payments::stop_unless_asked(&app, id).await? {
             return Err(Error::conflict(
-                "Harbor is asking the provider about this at this moment, or waits for a question that stopped halfway, so it can have been taken. Try again in five minutes, or in two hours if it still says this. Look at the provider again before that.",
+                "Harbor asked the provider about this less than five minutes ago, or is about to ask again, so it can still be taken. Try again in five minutes. If it still says this then, a question waits to be asked again, and that ends after two hours at most. Look at the provider again before you let go.",
             ));
         }
         let club = settings::club(&mut tx, pay.club_id).await?;

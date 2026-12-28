@@ -6693,7 +6693,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it. */
+        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and without that wait when a card reader says that it does not know the payment. In every case five minutes have to pass after the last question to the provider, or two hours at most when a question waits to be asked again. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it. */
         post: operations["letGoOfPayment"];
         delete?: never;
         options?: never;
