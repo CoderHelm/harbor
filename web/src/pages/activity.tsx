@@ -34,6 +34,9 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "import.balance_to_correct": return `Said that a balance is to be loaded again: ${owing(after)}`;
     case "export.started": return "Made a copy of everything";
     case "export.fetched": return "Downloaded a copy of everything";
+    case "payment_methods.fetched": return `Downloaded the cards and bank accounts on file at ${after.name}: ${count(Number(after.count ?? 0))} rows`;
+    case "cards_to_move.fetched": return `Downloaded the list of cards to move from ${after.name}: ${count(Number(after.count ?? 0))} rows`;
+    case "payroll.fetched": return `Downloaded the payroll of ${after.name}, ${date(String(after.from))} to ${date(String(after.to))}: ${count(Number(after.count ?? 0))} rows`;
     case "list.exported": return `Exported ${after.name}: ${count(Number(after.count ?? 0))} rows`;
     case "move.list_fetched": {
       const files: Record<string, string> = {

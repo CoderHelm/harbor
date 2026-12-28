@@ -76,7 +76,7 @@ pub struct Refused {
     pub everywhere: i64,
     /// Some of the lines, to find them in the file.
     pub lines: Vec<i64>,
-    /// Some of the values that are wrong, when the rows differ.
+    /// Some of the values that are wrong, when the rows differ. Empty for a key.
     pub values: Vec<String>,
     pub reason: Option<String>,
     pub reason_by: Option<String>,
@@ -609,7 +609,12 @@ pub async fn refused(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "imports.run", id).await?;
     let apart = payers::all(&mut db, &about, None).await?;
-    Ok(Json(refused_groups(&mut db, &about, &apart).await?))
+    let mut groups = refused_groups(&mut db, &about, &apart).await?;
+    // A value can be somebody's email. A key has the lines to find it in the file.
+    if caller.is_key() {
+        groups.iter_mut().for_each(|g| g.values.clear());
+    }
+    Ok(Json(groups))
 }
 
 /// Every active payer of the club, and whether Harbor can charge them after the switch.

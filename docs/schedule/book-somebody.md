@@ -31,6 +31,7 @@ Where the desk may decide, there is a field **Let them in anyway because**. What
 | What it says | What it means |
 | --- | --- |
 | Has no membership or pack that covers this on that day | The membership has ended, is frozen on the day of the class, or is for something else |
+| One Club is good from 10:00 AM to 4:00 PM that day. | The plan does not open the club when the class begins. Once you book them with a reason, they are let in for the class |
 | Booking opens on Dec 28 at 6:00 AM | The class is too far ahead for its booking rule |
 | Booking for this class has closed. | It is about to start |
 | This class is for ages 5 to 9. | The person is too old or too young that day |

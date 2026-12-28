@@ -22,6 +22,7 @@ use crate::auth::{self, Caller, Came, Cookie, PROOF_LASTS, Someone, hash, secret
 use crate::change::audit;
 use crate::directory::{self, Answer, PASSWORD, Question, TroubleKind, Who};
 use crate::error::{Error, Problem, Result, Sent};
+use crate::list_kinds::KINDS;
 use crate::providers;
 use crate::setup;
 use crate::sign_in_rule::{self, EMERGENCY_HOURS, EmergencyNotice, Entry};
@@ -1013,6 +1014,8 @@ pub struct Session {
     pub coach: bool,
     /// What this server can do that an older one cannot: `bulk` for work on many rows of a list, `views` for saved views.
     pub has: Vec<String>,
+    /// The lists a view can be saved of, and that can be written to a file, among those this person sees.
+    pub lists: Vec<String>,
 }
 
 /// Who is signed in, and what they may do.
@@ -1027,6 +1030,8 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
     };
     let team = app.team.as_ref().map(|t| t.name.clone());
     let has = ["bulk", "views"].map(String::from).to_vec();
+    let kept = KINDS.iter().filter(|k| caller.person().is_ok() && k.mine(&caller).is_ok());
+    let lists = kept.map(|k| (k.list)().name.to_string()).collect();
     match caller {
         Caller::Key { id, name, .. } => Ok(Json(Session {
             id,
@@ -1045,6 +1050,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
             setup: None,
             coach: false,
             has,
+            lists,
         })),
         Caller::Staff { id, name, email, session, proved_at, .. } => {
             type More = (i32, DateTime<Utc>, bool, Option<Uuid>, Option<String>, Option<String>, bool);
@@ -1083,6 +1089,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 setup,
                 coach,
                 has,
+                lists,
             }))
         }
     }
