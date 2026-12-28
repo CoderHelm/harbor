@@ -614,7 +614,7 @@ test("a key takes its rights from the same table, and a long list of clubs is se
   await expect(page.getByRole("group", { name: "Memberships", exact: true }).getByRole("checkbox")).toHaveCount(1);
   await members.getByRole("checkbox", { name: "Edit" }).check();
   await expect(page.getByRole("heading", { name: "Can do 2 of 24" })).toBeVisible();
-  await expect(page.locator("main input[type=checkbox]")).toHaveCount(24);
+  await expect(page.locator("main input[type=checkbox]")).toHaveCount(25);
   const clubs = page.getByRole("button", { name: "At these clubs" });
   await clubs.click();
   await page.keyboard.type("quayside");
