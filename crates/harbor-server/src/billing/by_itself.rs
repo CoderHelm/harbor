@@ -359,6 +359,7 @@ pub async fn set(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     for permission in caller.bills_a_club() {
         caller.need_at(permission, id)?;
     }
+    caller.need_at("settings.manage", id)?;
     caller.proved_person()?;
     let Json(body) = body?;
     let expected = expected_version(&headers)?;
