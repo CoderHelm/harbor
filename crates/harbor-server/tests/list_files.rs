@@ -398,7 +398,15 @@ async fn a_file_of_who_owes_holds_the_companies_too(pool: PgPool) {
         .execute(&t.app.pool)
         .await
         .unwrap();
-        sqlx::query("UPDATE billing.owing SET open_minor = $2 WHERE account_id = $1").bind(account).bind(owes).execute(&t.app.pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO billing.owing (account_id, club_id, currency, person_id, company_id, open_minor)
+             SELECT id, club_id, currency, person_id, company_id, $2 FROM billing.account WHERE id = $1",
+        )
+        .bind(account)
+        .bind(owes)
+        .execute(&t.app.pool)
+        .await
+        .unwrap();
     }
 
     let said = async |who: &Browser, more: Value| {
@@ -426,6 +434,7 @@ async fn a_file_of_who_owes_holds_the_companies_too(pool: PgPool) {
         });
         let in_file = rows[1..].iter().map(|r| ["Name", "Payer", "Owes", "Currency"].map(|title| r[at(title)].to_string()));
         assert_eq!(in_file.collect::<Vec<_>>(), on_page.collect::<Vec<_>>(), "{sort}");
+        assert_eq!(rows.len(), 5, "{sort}");
         let company = rows.iter().find(|r| &r[at("Payer")] == "Company").unwrap();
         assert_eq!(["Name", "Owes", "Currency", "Email"].map(|title| &company[at(title)]), ["Quayside Books", "35.00", "USD", "bills@quayside.example.com"]);
         assert_eq!(["Number", "Phone", "Membership"].map(|title| &company[at(title)]), [""; 3]);
