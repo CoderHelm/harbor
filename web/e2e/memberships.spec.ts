@@ -233,10 +233,10 @@ const asks = {
     await page.getByRole("combobox", { name: "Scan a card or type a name" }).fill(person.last_name);
     await page.getByRole("option", { name: person.last_name }).click();
     const card = page.getByRole("article", { name: `Wren ${person.last_name}` });
-    await expect(card.getByText(blocked ? "Don’t let in" : /^Don’t let in( yet)?$/)).toBeVisible();
+    await expect(card.getByText(blocked ? "Can’t check in" : /^(Can’t check in|Not checked in yet)$/)).toBeVisible();
     await expect(card.getByText("Unpaid damage")).toHaveCount(blocked ? 1 : 0);
     // Whoever is blocked is not let in with a reason either.
-    await expect(card.getByRole("button", { name: "Let in anyway" })).toHaveCount(blocked ? 0 : 1);
+    await expect(card.getByRole("button", { name: "Check in anyway" })).toHaveCount(blocked ? 0 : 1);
     await page.evaluate(() => localStorage.removeItem("harbor-club"));
   },
   async Booking(page: Page, person: Row, blocked: boolean) {

@@ -105,10 +105,11 @@ const PHONE: Column = words("phone", "Phone");
 const EMAIL: Column = words("email", "Email");
 const CHANGED_AT: Column = words("changed_at", "Last change");
 const CHANGED_BY: Column = words("changed_by", "Changed by");
-const ANSWER: Holds = Holds::Says(&[("in", "Came in"), ("anyway", "Let in anyway"), ("refused", "Not let in"), ("not_read", "Not read"), ("undone", "Undone")]);
+const ANSWER: Holds =
+    Holds::Says(&[("in", "Checked in"), ("anyway", "Checked in anyway"), ("refused", "Not checked in"), ("not_read", "Not read"), ("undone", "Undone")]);
 const REASON: Holds = Holds::Says(&[
     ("ok", ""),
-    ("booked", "Booked in a class"),
+    ("booked", "Booked for a class"),
     ("not_read", ""),
     ("owes", "Overdue"),
     ("unsigned", "Not signed"),
@@ -118,14 +119,14 @@ const REASON: Holds = Holds::Says(&[
     ("other_club", "Not at this club"),
     ("not_started", "Not started yet"),
     ("outside_hours", "Outside plan hours"),
-    ("blocked", "Blocked"),
+    ("blocked", "Restricted"),
     ("closed", "Record closed"),
-    ("card_ended", "Card switched off"),
-    ("code_old", "Code out of date"),
-    ("not_on_list", "Not on the list"),
-    ("turned_away", "Turned away"),
+    ("card_ended", "Card turned off"),
+    ("code_old", "Code expired"),
+    ("not_on_list", "Not on the door's list"),
+    ("turned_away", "Declined at the desk"),
     ("guest", "Guest"),
-    ("unknown", "Not known"),
+    ("unknown", "Not recognized"),
 ]);
 const WITH: Holds = Holds::Says(&[("code", "Code on a phone"), ("card", "Card"), ("no_card", "Without a card"), ("guest", "Guest")]);
 const EVERY: Holds = Holds::Says(&[("monthly", "Monthly"), ("yearly", "Yearly"), ("once", "Once")]);

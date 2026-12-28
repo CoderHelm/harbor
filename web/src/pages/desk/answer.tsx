@@ -1,19 +1,21 @@
 import type { ReactNode } from "react";
 
-/** `yes` and `no` are about the person, `again` is about the code, and with `wait` nobody knows yet. */
-export type Look = "yes" | "no" | "again" | "wait";
-const shapes: Record<Exclude<Look, "wait">, [path: string, wide: number]> = {
-  yes: ["M8 54 38 84 93 18", 15], no: ["M10 10 90 90M90 10 10 90", 22], again: ["M84 50a34 34 0 1 1-10-24M78 6v24H54", 10],
-};
+/** `yes`, `yet` and `no` are about the person: with `yet` the desk can put it right. `again` is about the code, and with `wait` nobody knows yet. */
+export type Look = "yes" | "yet" | "no" | "again" | "wait";
+/** The sign in its disc: a check, a pause, the bar of a closed way, and an arrow back to the start. */
+const shapes: Record<Exclude<Look, "wait">, string> = { yes: "M17 29.500 25 37 40 20", yet: "M22 18v20M34 18v20", no: "M16 28h24", again: "M39 28a11 11 0 1 1-3.500-8M36 12v9h-9" };
 
-/** The answer to one question, large enough to read across the room. Word, shape and layout each say it without the colour. */
-export function AnswerBand({ look, word, why, aside, children }: { look: Look; word: string; why?: ReactNode; aside?: ReactNode; /** What puts it right, the first thing first. */ children?: ReactNode }) {
-  const shape = look !== "wait" && shapes[look];
+/** The answer to one question, seen from two metres away. Word and sign each say it without the colour. `face` and `who` are whom it is about. */
+export function AnswerBand({ look, word, why, aside, face, who, children }: { look: Look; word: string; why?: ReactNode; aside?: ReactNode; face?: ReactNode; who?: ReactNode; /** What puts it right, the first thing first. */ children?: ReactNode }) {
   return (
-    <div className={`answer ${look}`}>
-      {shape && <svg viewBox="0 0 100 100" fill="none" stroke="currentColor" strokeWidth={shape[1]} aria-hidden="true"><path d={shape[0]} /></svg>}
-      <div className="answer-said" role="status"><strong>{word}</strong>{why && <span>{why}</span>}</div>
-      {aside}
+    <div className={face ? `answer ${look} faced` : `answer ${look}`}>
+      {face}
+      <div className="answer-top">
+        {look !== "wait" && <svg viewBox="0 0 56 56" fill="none" strokeWidth={6} aria-hidden="true"><circle cx="28" cy="28" r="28" /><path d={shapes[look]} /></svg>}
+        <div className="answer-said" role="status"><strong>{word}</strong>{why && <span>{why}</span>}</div>
+        {aside}
+      </div>
+      {who && <div className="answer-who">{who}</div>}
       {children && <div className="desk-acts">{children}</div>}
     </div>
   );

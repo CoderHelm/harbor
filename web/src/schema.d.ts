@@ -12851,6 +12851,11 @@ export interface components {
              * @description Changes when the photo does. Empty when there is none.
              */
             photo?: number | null;
+            /**
+             * Format: date
+             * @description The day the photo was saved.
+             */
+            photo_from?: string | null;
             todos: components["schemas"]["Todo"][];
             /** Format: int64 */
             visits_this_month: number;
