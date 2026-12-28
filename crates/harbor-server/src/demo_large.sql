@@ -266,7 +266,7 @@ SELECT billing.keep_owing(array_agg(id)) FROM billing.account;
 ANALYZE billing.owing;
 INSERT INTO billing.open_invoice TABLE billing.to_open;
 ANALYZE billing.open_invoice;
-INSERT INTO billing.unpaid SELECT * FROM billing.to_unpaid;
+INSERT INTO billing.unpaid SELECT * FROM billing.to_unpaid WHERE person_id IS NOT NULL;
 INSERT INTO billing.not_banked SELECT * FROM billing.not_banked_now;
 ANALYZE billing.not_banked;
 SELECT catalog.keep_plan_counts(platform.today(NULL));

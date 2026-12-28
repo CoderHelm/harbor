@@ -60,8 +60,8 @@ for (const [path, name, status, says] of lists) test(`the list ${name} opens by 
 test("the overview opens while the server does not say how people are found", async ({ page }) => {
   await world(page, { role: "administrator" });
   await before(page, "**/v1/overview*", (address) => {
-    const said = answer("GET", address, null, "administrator").body as { attention: { filter: string }[] };
-    return { ...said, attention: said.attention.map(({ filter: _, ...a }) => a) };
+    const said = answer("GET", address, null, "administrator").body as { attention: { filter: string; filters: string[]; list: string }[] };
+    return { ...said, attention: said.attention.map(({ filter: _, filters: _f, list: _l, ...a }) => a) };
   });
   await page.goto("/");
   const needs = page.getByRole("list", { name: "Needs attention" });
