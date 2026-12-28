@@ -48,7 +48,7 @@ const Key = ({ k, children, ...rest }: React.ComponentProps<typeof Button> & { k
 function verdict(card: Card, entry: Visit | null | undefined, again: boolean, zone: string): [word: string, why: string, look: "yes" | "no"] {
   const { allowed, reason, plan, words } = card.decision, soon = card.classes.find((c) => c.state !== "waiting"), last = card.last_in;
   const today = last && dayThere(last, zone) === todayThere(zone) && (!entry || last < entry.happened_at) ? clockThere(last, zone) : undefined;
-  const place = soon && `${soon.name} at ${clockOf(soon.starts_local)}${soon.space ? `, ${soon.space}` : ""}.`;
+  const place = reason === "booked" ? inWords(words) : soon && `${soon.name} at ${clockOf(soon.starts_local)}${soon.space ? `, ${soon.space}` : ""}.`;
   if (entry?.let_in) {
     const at = clockThere(entry.happened_at, zone);
     return ["Let in", [again ? `Came in at ${at}.` : `Checked in at ${at}.`, today && `Before that at ${today}.`, entry.overruled && entry.note ? `${entry.note}.` : place].filter(Boolean).join(" "), "yes"];
