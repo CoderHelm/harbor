@@ -103,6 +103,8 @@ A key never decides anything about money, and it cannot answer a question of Har
 
 An answer about a membership counts from the next delivery on.
 
+`GET /v1/imports/{id}/problems` tells your program which rows were refused: the file, the line, the number of the row and the reason. It names nobody. A person who opens the import sees the names as well.
+
 ## Troubleshooting
 
 | What happens | What to do |

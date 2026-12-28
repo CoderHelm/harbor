@@ -196,6 +196,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 #[utoipa::path(post, path = "/v1/moves/{id}/sample", operation_id = "pickSample", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = [SampleMember]), (status = 409, body = Problem)))]
 pub async fn pick(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("imports.run")?;
+    caller.need("people.read")?;
     let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/moves/{id}/sample"));
     let tx = &mut change.tx;
     let about = hold(tx, &caller, "imports.run", id).await?;
