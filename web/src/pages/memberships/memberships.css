@@ -23,6 +23,7 @@ form:has(.outcome) > footer > .link { flex: 0 1 auto; align-self: center; margin
   dialog:has(.outcome) { scroll-padding-bottom: 136px; } form:has(.outcome) > footer { margin: 8px -20px -20px; padding: 14px 20px 20px; }
   .section .log.headed > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .log.headed, .log.headed tbody { display: block; }
   .log.headed tbody tr { position: relative; display: block; padding: 14px 0; border-bottom: 1px solid var(--line); } .log.headed tbody :is(th, td) { display: block; padding: 0; border: 0; }
+  .log.headed tbody td[data-name]::before { content: attr(data-name); content: attr(data-name) / ""; display: inline-block; width: 100px; color: var(--mute); }
   .log.headed tbody :is(th, td) + td { margin-top: 4px; } .log.headed tbody tr > :first-child { padding-right: 88px; } .log.headed tbody td.right { position: absolute; top: 14px; right: 0; margin: 0; }
   .compare tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); } .compare thead tr { border-color: var(--ink); }
   .compare :is(th, td) { width: auto; min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; } .compare tr > :first-child { grid-column: 1 / -1; width: auto; } .compare thead tr > :first-child { display: none; }
