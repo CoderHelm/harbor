@@ -998,26 +998,80 @@ async fn asked(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask, gate: &Ga
 
 /// Each provider is boxed, so that what waits for an answer is no larger for having several.
 async fn once(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
-    let with_keys = |name: &str| keys.get(name).filter(|k| !k.api_key.is_empty()).cloned();
     match ask.provider.as_str() {
         "demo" => {
             let key = ask.settings.get(PRETEND_KEY).and_then(Value::as_str).unwrap_or_default();
             Box::pin(demo::Demo { files, key }.ask(&ask.what)).await
         }
-        "adyen" => match (with_keys(&ask.key_name).or_else(|| pretend_keys(&ask.settings)), adyen::Place::read(&ask.settings)) {
+        "adyen" => match (keys_of(keys, ask), adyen::Place::read(&ask.settings)) {
             (Some(keys), Some(place)) => Box::pin(adyen::Adyen { keys, http: http(), place }.ask(&ask.what)).await,
             (None, _) => no_keys(&ask.key_name),
             (_, None) => Answer::refused_club("The merchant account is missing, or the prefix of the live address is not right."),
         },
-        "stripe" => match with_keys(&ask.key_name).or_else(|| pretend_keys(&ask.settings)) {
+        "stripe" => match keys_of(keys, ask) {
             Some(keys) => {
                 let host = pretend_host(&ask.settings).unwrap_or_else(|| stripe::HOST.into());
-                Box::pin(stripe::Stripe { keys, http: http(), host, files }.ask(&ask.what)).await
+                Box::pin(stripe::Stripe { keys, http: http(), host, files, came_at: came_at(ask) }.ask(&ask.what)).await
             }
             None => no_keys(&ask.key_name),
         },
         other => Answer::refused_club(format!("There is no payment provider called {other}.")),
     }
+}
+
+fn keys_of(keys: &HashMap<String, Keys>, ask: &Ask) -> Option<Keys> {
+    keys.get(&ask.key_name).filter(|k| !k.api_key.is_empty()).cloned().or_else(|| pretend_keys(&ask.settings))
+}
+
+/// When Harbor was given a notice, in seconds. Its id is made in that moment. It can be read much later, and is no older for that.
+fn came_at(ask: &Ask) -> i64 {
+    ask.id.get_timestamp().map_or_else(|| Utc::now().timestamp(), |t| i64::try_from(t.to_unix().0).unwrap_or(i64::MAX))
+}
+
+/// Tells one set of notice keys from another and gives none of them away.
+fn print_of(keys: Option<&Keys>) -> String {
+    let Some(k) = keys else { return "none".into() };
+    hex::encode(hmac_sha256(k.notice_secret.as_bytes(), &[b"harbor notices ".as_slice(), k.token_secret.as_bytes()].concat()))[..16].into()
+}
+
+/// Where the notices of an account wait that could not be read with the keys there were.
+fn unread(ask: &Ask) -> String {
+    format!("notices/unread/{}", ask.key_name)
+}
+
+/// Keeps a notice that was refused. Its provider was told that Harbor has it and does not send it again, and the reason can be
+/// that Harbor had the wrong key. Anybody can send one that is made up, so it is read again only once the keys have changed.
+pub(super) async fn keep_unread(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> anyhow::Result<()> {
+    let name = format!("{}/{}-{}.json", unread(ask), print_of(keys_of(keys, ask).as_ref()), ask.id);
+    files.put(&name, serde_json::to_vec(ask)?).await
+}
+
+/// Puts the notices back that were refused with other keys than there are now. Whatever is left when time runs short
+/// is put back with the next question.
+pub(super) async fn read_again(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask, until: tokio::time::Instant) -> anyhow::Result<()> {
+    let (now, seen) = (print_of(keys_of(keys, ask).as_ref()), format!("notices/keys/{}", ask.key_name));
+    let hour = Utc::now().timestamp() / 3600;
+    // One that was being refused while the keys changed is stored a moment later, so it is looked for once more in the next hour.
+    let looked = format!("{now} {hour}");
+    if files.get(&seen).await?.is_some_and(|before| before == looked.as_bytes()) {
+        return Ok(());
+    }
+    let folder = unread(ask);
+    for file in files.list(&folder).await? {
+        let Some((with, _)) = file[folder.len()..].trim_start_matches('/').split_once('-') else { continue };
+        if with == now {
+            continue;
+        }
+        if until.saturating_duration_since(tokio::time::Instant::now()) < Duration::from_secs(20) {
+            return Ok(());
+        }
+        // Stored first, so that one that is stopped here comes twice and not never.
+        let Some(kept) = files.get(&file).await? else { continue };
+        let id = serde_json::from_slice::<Ask>(&kept)?.id;
+        files.put(&question_file(id), kept).await?;
+        files.remove(&file).await?;
+    }
+    files.put(&seen, looked.into_bytes()).await
 }
 
 fn no_keys(name: &str) -> Answer {

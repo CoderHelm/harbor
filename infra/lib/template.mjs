@@ -80,7 +80,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   add("Files", "AWS::S3::Bucket", {
     BucketName: sub(bucketName("files")), ...locked,
     LifecycleConfiguration: { Rules: [
-      expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("demo", "hosted/", 2), expire("payments", "payments/", 15), expire("outgoing", "outgoing/", 15), expire("sent", "sent/", 30),
+      expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("demo", "hosted/", 2), expire("payments", "payments/", 15), expire("notices", "notices/", 30), expire("outgoing", "outgoing/", 15), expire("sent", "sent/", 30),
       expire("directory-requests", "directory/requests/", 1), expire("directory-answers", "directory/answers/", 1),
       // Deliveries nobody took hold people's data, and the other system still has it.
       expire("reading-requests", "reading/requests/", 1), expire("reading-answers", "reading/answers/", 1), expire("incoming", "incoming/", 15),
@@ -469,7 +469,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     ...rust("payments", { HARBOR_PAYMENT_SECRET: ref("PaymentKeys") }), ...clubOnly, Timeout: 240, MemorySize: 256, DependsOn: "Release",
     statements: [
       inQueue("Payments"), canTellMissing, allow("secretsmanager:GetSecretValue", ref("PaymentKeys")), pretends,
-      allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/asks/*")),
+      allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], [s3("files", "/payments/asks/*"), s3("files", "/notices/*")]),
       // What it wrote down before it asked, so that a question that comes twice is known as one.
       allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/begun/*")), allow("s3:GetObject", s3("files", "/payments/stopped/*")),
       allow(["s3:PutObject", "s3:DeleteObject"], s3("files", "/payments/asking/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),

@@ -4251,6 +4251,12 @@ pub async fn tell_until(
     if let (What::Notice { .. }, Said::Unknown { why }) = (&ask.what, &said) {
         anyhow::bail!("a notice could not be read yet: {why}");
     }
+    if let (What::Notice { .. }, Said::Refused { .. }) = (&ask.what, &said) {
+        provider::keep_unread(files, keys, &ask).await?;
+    }
+    if let Err(e) = provider::read_again(files, keys, &ask, until).await {
+        tracing::error!(error = %e, "notices from before the keys changed could not be put back yet");
+    }
     // What a notice says was read. It can hold the number of an account, which goes no further.
     if let What::Notice { headers, body } = &mut ask.what {
         headers.clear();
