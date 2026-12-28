@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import api, { ask, once } from "../../api";
+import api, { ask } from "../../api";
+import { useKept } from "../../kept";
 import { Button, Facts, Failed, List, Loading, Page, Section, TextButton, toast } from "../../ui";
 import { Language } from "../desk/message-text";
 import { Email } from "./email";
@@ -14,8 +15,9 @@ export function Profile() {
   const me = useQuery({ queryKey: ["profile"], queryFn: () => ask(api.GET("/v1/session/profile")), refetchOnMount: "always" });
   const settle = () => client.invalidateQueries({ queryKey: ["profile"] });
   useArrival(settle);
+  const shown = () => client.invalidateQueries({ queryKey: ["own-language"] });
   const reads = useQuery({ queryKey: ["own-language"], queryFn: () => ask(api.GET("/v1/session/language")) });
-  const read = useMutation({ mutationFn: (language: string) => ask(api.PUT("/v1/session/language", { headers: once(), body: { language: language || undefined } })), onSuccess: () => toast("Saved."), onSettled: () => client.invalidateQueries({ queryKey: ["own-language"] }) });
+  const read = useKept((language: string, key) => ask(api.PUT("/v1/session/language", { headers: key, body: { language: language || undefined } })), () => { toast("Saved."); return shown(); }, shown);
   const end = useMutation({ mutationFn: (id: string) => ask(api.DELETE("/v1/session/open/{id}", { params: { path: { id } } })), onSuccess: () => toast("Signed out there."), onSettled: settle });
   if (me.error) return <Page title="Your account"><Failed error={me.error} again={() => me.refetch()} /></Page>;
   if (!me.data) return <Page title="Your account"><Loading /></Page>;
