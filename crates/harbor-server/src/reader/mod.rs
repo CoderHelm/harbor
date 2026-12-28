@@ -446,16 +446,17 @@ mod tests {
 
     #[test]
     fn a_secret_is_never_written_out() {
+        let typed = uuid::Uuid::new_v4().to_string();
         let to = Connection {
             host: "db.tidewater.example".into(),
             port: 5432,
             database: "desk".into(),
             user: "reader".into(),
-            password: Secret::new("plain-words".into()),
+            password: Secret::new(typed.clone()),
             trust: None,
             public_only: false,
         };
-        assert!(!format!("{to:?} {to:#?}").contains("plain-words"));
+        assert!(!format!("{to:?} {to:#?}").contains(&typed));
     }
 
     #[test]

@@ -359,6 +359,7 @@ pub async fn set(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     for permission in caller.bills_a_club() {
         caller.need_at(permission, id)?;
     }
+    caller.need_at("settings.manage", id)?;
     caller.proved_person()?;
     let Json(body) = body?;
     let expected = expected_version(&headers)?;
@@ -811,7 +812,7 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
         runs::goes_to(tx, run.id, "dropped", "billing_run.dropped", &harbor(), Some(json!({ "reason": ONLY_LOOKED }))).await?;
         return in_the_way(tx, club, plan, run.period_start, None, FIRST).await;
     }
-    let sums = sums(tx, club, run.id, run.approved).await?;
+    let sums = sums(tx, club, run.id).await?;
     if run.rest_of.is_some() && sums.payers == 0 {
         runs::goes_to(tx, run.id, "dropped", "billing_run.dropped", &harbor(), None).await?;
         return Ok(Does::default());
@@ -879,13 +880,7 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
         sqlx::query(sql).bind(run.id).bind(words).execute(&mut *tx).await?;
         return Ok(Does::default());
     }
-    // Nobody has looked at what is far above the usual, so those payers wait, and the others are billed.
-    if !run.approved {
-        let sql = format!(
-            "UPDATE billing.run_item SET state = 'held', note = CASE WHEN odd && {SLIPS} THEN $2 ELSE $3 END, updated_at = now() WHERE run_id = $1 AND {ASIDE}"
-        );
-        sqlx::query(crate::db::fixed(sql)).bind(run.id).bind(NOTE).bind(SHARES).execute(&mut *tx).await?;
-    }
+    set_aside(tx, run.id).await?;
     if nothing {
         sqlx::query("UPDATE billing.run SET needs_approval = needs_approval AND approved_by IS NOT NULL, first_only = $2 WHERE id = $1")
             .bind(run.id)
@@ -918,6 +913,20 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
         }
     }
     Ok(Does { job: Some(Job::Bill(run.id)), say })
+}
+
+/// Nobody has answered for what is far above the usual, so those payers wait, and the others are billed. Neither a start nor an
+/// approval by a person is an answer. True when somebody waits and nobody is left to bill.
+pub(super) async fn set_aside(tx: &mut PgConnection, run: Uuid) -> Result<bool> {
+    let sql = format!(
+        "UPDATE billing.run_item SET state = 'held', note = CASE WHEN odd && {SLIPS} THEN $2 ELSE $3 END, credit_used_minor = 0, updated_at = now() WHERE run_id = $1 AND state = 'new' AND {ASIDE}"
+    );
+    let wait = sqlx::query(crate::db::fixed(sql)).bind(run).bind(NOTE).bind(SHARES).execute(&mut *tx).await?.rows_affected();
+    let nobody: bool = sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = $1 AND state = 'new' AND total_minor > 0)")
+        .bind(run)
+        .fetch_one(tx)
+        .await?;
+    Ok(wait > 0 && nobody)
 }
 
 const STOOD_STILL: &str = "The database was put back to an earlier state, and Harbor has billed since. Whoever paid since then would be charged again. Compare the payments with your payment provider, and then let it go on.";
@@ -1000,9 +1009,9 @@ struct Sums {
 const ASIDE: &str =
     "group_no > 0 AND group_no IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND odd && '{large,raised}' AND confirmed_at IS NULL)";
 
-async fn sums(db: &mut PgConnection, club: &Club, run: Uuid, approved: bool) -> Result<Sums> {
-    // An approved run bills everybody in it. Otherwise whoever is set aside does not count.
-    let mine = if approved { "true".to_owned() } else { format!("NOT ({ASIDE})") };
+async fn sums(db: &mut PgConnection, club: &Club, run: Uuid) -> Result<Sums> {
+    // Whoever is set aside does not count.
+    let mine = format!("NOT ({ASIDE})");
     let sql = format!(
         "SELECT count(*) FILTER (WHERE i.total_minor > 0 AND i.mine), count(*) FILTER (WHERE i.previous_minor + r.why <> n.lines),
            coalesce(sum(i.previous_minor) FILTER (WHERE i.mine), 0)::bigint, count(*) FILTER (WHERE i.previous_minor > 0 AND i.mine)

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect as soon, type Page, test } from "@playwright/test";
 import { problems } from "../readable";
 import { world } from "./open";
-import { answer } from "./world";
+import { answer, clubs, regionRows } from "./world";
 
 // The app with an organization of 250 clubs and a million members. The answers are invented, so only the pages are tried here.
 test.setTimeout(150_000);
@@ -50,6 +50,27 @@ test("rows are chosen one by one, by a range and all that match", async ({ page 
   await dialog.getByRole("button", { name: /Reminded in the last 3 days/ }).click();
   await expect(dialog.getByRole("list", { name: "Left out" }).locator(".who-of li")).not.toHaveCount(0);
   await expect(dialog.getByText("No email, and no phone")).toBeVisible();
+});
+
+test("a reminder says how many companies are left out before it goes to people", async ({ page }) => {
+  await world(page);
+  const dialog = page.getByRole("dialog", { name: "Send a reminder" });
+  const left = dialog.getByRole("button", { name: /^A company, and this goes to people/ });
+  // With companies alone there is nobody to send it to.
+  await page.goto("/owed?own=1&where=kind:any:company");
+  await expect(page.locator(".how-many")).toHaveText(/^\d+ payers$/);
+  const companies = (await page.locator(".how-many").textContent())!.split(" ")[0]!;
+  await row(page, 1).locator(".pick").click();
+  await page.getByRole("button", { name: "Send a reminder" }).first().click();
+  await expect(left).toContainText("1 left out");
+  await expect(dialog.getByRole("button", { name: /^Send/ })).toBeDisabled();
+  // Among everybody who owes, all of them are left out and counted.
+  await page.goto("/owed?view=all");
+  await row(page, 1).locator(".pick").click();
+  await page.getByRole("button", { name: /^Choose all/ }).click();
+  await page.getByRole("button", { name: "Send a reminder" }).first().click();
+  await expect(left).toContainText(`people${companies} left out`);
+  await expect(dialog.getByRole("button", { name: /^Send to [\d,]+$/ })).toBeEnabled();
 });
 
 test("a press after a lost answer reminds nobody twice", async ({ page }) => {
@@ -298,7 +319,7 @@ test("the panel says what is owed at which club, and takes the payment", async (
 test("those to call come by the hundreds as one looks further", async ({ page }) => {
   await world(page);
   await page.goto("/owed?filter=person");
-  await expect(page.getByRole("status").filter({ hasText: /^[\d,]+ people$/ })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /^[\d,]+ people/ })).toBeVisible();
   await page.locator(".row .lead a").first().click();
   await expect(panel(page).locator('a[href^="tel:"]')).toBeVisible();
   await page.keyboard.press("Escape");
@@ -429,15 +450,15 @@ test("every line of the overview leads to the list with its filter on, and to as
   for (const at of [undefined, "club-0-3"]) {
     await world(page, { role: "administrator", at });
     await page.goto("/");
-    const lines = page.getByRole("list", { name: "Needs attention" }).locator('a[href^="/members"]');
-    await expect(lines.first()).toContainText(at ? /(person owes|people owe) money/ : "people owe money");
+    const lines = page.getByRole("list", { name: "Needs attention" }).locator('a:is([href^="/members"], [href^="/owed"])');
+    await expect(lines.first()).toContainText(at ? /payers? owes? money/ : "payers owe money");
     await page.getByRole("button", { name: /^Show all \d+$/ }).click();
     const said = await lines.evaluateAll((all) => all.map((a) => ({ to: a.getAttribute("href")!, n: a.querySelector("b")!.textContent! })));
     expect(said.length).toBeGreaterThan(at ? 2 : 5);
     for (const { to, n } of said) {
       expect(n).not.toBe("0");
       await page.goto(to);
-      await expect(page.locator(".how-many"), to).toHaveText(new RegExp(`^${n} (person|people)$`));
+      await expect(page.locator(".how-many"), to).toHaveText(new RegExp(`^${n} (person|people|payers?)$`));
     }
   }
 });
@@ -499,7 +520,7 @@ test("the overview says what is overdue at each club, and each row opens that cl
   // One club has its numbers and no table, and each number opens exactly those it counts.
   await expect(page.getByRole("list", { name: "Balances" }).locator("li")).toHaveCount(6);
   await expect(table).toHaveCount(0);
-  for (const name of ["People who owe", "No payment method", "Frozen"]) {
+  for (const name of ["Payers who owe", "No payment method", "Frozen"]) {
     await page.goto("/?view=balances");
     const its = page.getByRole("list", { name: "Balances" }).getByRole("link", { name }), n = (await its.locator("b").textContent())!;
     await its.click();
@@ -537,6 +558,42 @@ test("a sum that takes long comes after the rows, and is never shown as nothing"
   await row(page, 1).locator(".lead a").click();
   await expect(panel(page)).toBeVisible();
   expect((await foot.boundingBox())!.height).toBe(tall);
+});
+
+const shown = (page: Page) => page.getByRole("button", { name: /^Shown: / });
+for (const width of [1440, 390]) test(`a region is chosen at the top and holds for the overview and the lists, ${width} wide`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await world(page, { role: "administrator" });
+  // The Northeast lies in the East, which has one club of its own.
+  await page.route("**/v1/regions", (r) => r.fulfill({ json: [{ id: "region-0", name: "Northeast", inside: "region-9", clubs: regionRows[0]!.clubs.slice(1) }, { id: "region-9", name: "East", inside: null, clubs: regionRows[0]!.clubs.slice(0, 1) }] }));
+  const asked: string[] = [];
+  page.on("request", (r) => { const u = new URL(r.url()); if (/\/(overview|unusual|clubs\/page|people\/page)$/.test(u.pathname)) asked.push(u.searchParams.get("scope") ?? "every club"); });
+  await page.goto("/");
+  await shown(page).click();
+  await expect(page.getByRole("option", { name: /^Northeast/ })).toContainText(`${regionRows[0]!.clubs.length - 1} clubs, in East`);
+  await expect(page.getByRole("option", { name: /^East/ })).toContainText(`${regionRows[0]!.clubs.length} clubs`);
+  expect(await problems(page)).toEqual([]);
+  asked.length = 0;
+  await page.getByRole("option", { name: /^Northeast/ }).click();
+  await expect(shown(page)).toHaveAccessibleName("Shown: Northeast. Change");
+  await expect(page.locator(".how-many").first()).toHaveText(`${regionRows[0]!.clubs.length} clubs`);
+  await page.goto("/members");
+  await expect(row(page, 0)).toBeVisible();
+  await expect(shown(page)).toHaveAccessibleName("Shown: Northeast. Change");
+  // Nothing asks about every club while the regions are on their way.
+  expect([...new Set(asked)]).toEqual(["region:region-0"]);
+});
+
+test("a page that cannot show a region says so and offers none", async ({ page }) => {
+  await world(page, { role: "administrator", at: "region-0" });
+  await page.goto("/coaches/cover");
+  await expect(shown(page)).toHaveAccessibleName(`Shown: All ${clubs.length} clubs. Change`);
+  await shown(page).click();
+  await expect(page.getByRole("option").first()).toBeVisible();
+  await expect(page.getByRole("option", { name: /^Northeast/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.goto("/members");
+  await expect(shown(page)).toHaveAccessibleName("Shown: Northeast. Change");
 });
 
 test("an overdue invoice says for how long, and the foot what is not paid", async ({ page }) => {
@@ -589,7 +646,7 @@ test("who owes stands by currency, with the sums in one line below", async ({ pa
   await page.goto("/owed");
   await expect(page.getByRole("columnheader", { name: "Owes" })).toContainText("USD first");
   const foot = page.locator(".table-foot"), many = page.locator(".how-many");
-  await expect(foot).toContainText(/^[\d,]+ people owe:\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
+  await expect(foot).toContainText(/^[\d,]+ payers owe:\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
   // The same number above and below.
   expect(await many.textContent()).toBe((await foot.textContent())!.split(" owe:")[0]);
   expect((await foot.boundingBox())!.height).toBeLessThan(48);
@@ -635,6 +692,18 @@ test("a key takes its rights from the same table, and a long list of clubs is se
   await page.getByRole("button", { name: "Done" }).click();
   await expect(clubs).toHaveText("Tidewater Harbour, Tidewater Quayside");
   expect(await problems(page)).toEqual([]);
+});
+
+test("the switch says how to see the clubs it leaves out", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/");
+  await page.getByRole("button", { name: /^Shown: / }).click();
+  const foot = page.locator(".finder footer"), find = page.getByRole("combobox", { name: /^Find: / });
+  await expect(foot).toHaveText("Type to see others");
+  await find.fill("tidewater");
+  await expect(foot).toHaveText("Type more to see others");
+  await find.fill("quayside");
+  await expect(foot).toHaveCount(0);
 });
 
 test("a tick stands on the middle of the first line of its words", async ({ page }) => {

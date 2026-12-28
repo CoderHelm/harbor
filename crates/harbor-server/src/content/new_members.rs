@@ -20,6 +20,7 @@ use super::publish::{alone, go};
 use super::{STORED, Status, Stored, by_code, covers, drafts, hold, ids_in, kind_of, names, reach, said, sees, stored, title};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::bulk::actions::Part;
 use crate::change::{self, Answer, Begin, audit};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result, Sent};
@@ -97,11 +98,12 @@ struct Pays {
 async fn pays(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<Vec<Pays>> {
     // Somebody who pays nothing is no example for a price, so only those who pay are counted off.
     Ok(sqlx::query_as(
-        "WITH paid AS (
+        "WITH priced AS MATERIALIZED (SELECT * FROM memberships.prices_on($1, NULL)),
+         paid AS (
            SELECT m.id, m.plan_id, m.club_id, m.starts_on, a.currency::text AS currency, p.usual_minor AS amount_minor, c.today
            FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
            JOIN (SELECT id, platform.today(id) AS today FROM platform.club) c ON c.id = m.club_id
-           JOIN memberships.prices_on($1, NULL) p ON p.membership_id = m.id AND p.usual_minor IS NOT NULL
+           JOIN priced p ON p.membership_id = m.id AND p.usual_minor IS NOT NULL
            WHERE m.state <> 'ended' AND m.void_from IS NULL AND ($1::uuid[] IS NULL OR m.club_id = ANY($1))),
          placed AS (SELECT *, row_number() OVER (PARTITION BY plan_id, club_id, currency, amount_minor > 0 ORDER BY starts_on DESC, id DESC) AS place FROM paid)
          SELECT plan_id, club_id, currency, amount_minor, count(*) AS members, count(*) FILTER (WHERE place <= $2 AND starts_on > today - $3) AS newest, min(place) AS place
@@ -490,7 +492,7 @@ pub async fn publish_new_member_prices(State(app): State<App>, caller: Caller, h
         set.push(draft);
     }
     let together = Uuid::now_v7();
-    go(tx, &caller, &set, None, None, Some(together)).await?;
+    go(tx, &caller, &set, None, None, Some(Part { of: together, count: set.len() as i64 })).await?;
     audit(tx, &actor, "prices.published_together", ("prices", together), None, None, Some(json!({ "part_of": together, "count": set.len() }))).await?;
     let made = view(tx, &caller, sees(&caller).as_deref()).await?;
     let answer = Answer::unversioned(StatusCode::OK, &made)?;

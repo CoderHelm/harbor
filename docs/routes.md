@@ -6,6 +6,8 @@ Every route says which permission it takes, and at which clubs. The server check
 
 A handler has `#[utoipa::path(...)]` with an `operation_id` and is added with `.routes(routes!(...))`. That puts it in the description of the API, and from there into the test below. A route added with `.route(...)` is in neither, and a test refuses it unless it is listed with the reason.
 
+A route that needs nobody signed in says `security(())` in there. Its line in `tests/routes` is then `Nothing`, and a test compares the two. Describe every part of the path with its real type, because the tests fill it in from that.
+
 ## 2. Check the permission first
 
 The handler takes a `Caller` and asks before it reads the body for mistakes or looks anything up. Otherwise a refusal tells someone what exists.
@@ -47,7 +49,7 @@ Each area has a file in `crates/harbor-server/tests/routes`. A new area adds its
 ("addLevel", May("schedule.write", Every), json!({ "group_id": NOBODY, "name": "x" })),
 ```
 
-`Any` takes one of several permissions, `Both` takes two, and `Bills` is for a change about the billing of a whole club, for which a person also needs to see it. What only a person may do is written `person(...)`:
+`Any` takes one of several permissions, `Both` takes two, and `Bills` is for a change about the billing of a whole club, for which a person also needs to see it. `BillsAndSets` takes `settings.manage` as well. What only a person may do is written `person(...)`:
 
 ```rust
 ("changeBillingRun", person(May("billing.write", Its)), json!({ "action": "start" })),

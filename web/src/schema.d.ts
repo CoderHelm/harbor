@@ -469,7 +469,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Pay with a gift card. Only a person can.
+         * Pay with a gift card. It pays what they owe now, and what is left stays on the card. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["useGiftCard"];
@@ -1546,10 +1546,31 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The names of what you may do to many rows. `export` is writing a list to a file. */
+        /** What you may do to many rows of a list at once. `export` is writing them to a file, and the others are sent to `/v1/bulk/{action}`. */
         get: operations["listBulkActions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bulk/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Do one thing to many rows.
+         * @description First with `dry_run`: nothing changes, and the answer says what would happen, to whom, and who is left out and why. Then the same
+         *     with the `mark` of that answer. When something has changed since, the answer is `409`, and you look again.
+         */
+        post: operations["doToMany"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4689,6 +4710,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/jobs/{id}/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The rows a job could not do, and why. The first 1,000. */
+        get: operations["listJobProblems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/keys": {
         parameters: {
             query?: never;
@@ -6903,9 +6941,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays the next
-         *     bills from then on, and the payment is no longer
-         *     among those to look at. Only a person who signed in can do this.
+         * Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays what they owe
+         *     first, and then the next bills, and the payment is no longer among those to look at. Only a person who signed in can do this.
          */
         post: operations["keepPaymentAsCredit"];
         delete?: never;
@@ -9530,7 +9567,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A page of the people who owe, with why. What a company owes is not in it. */
+        /** A page of the people and companies who owe, with why. */
         get: operations["pageUnpaid"];
         put?: never;
         post?: never;
@@ -10241,6 +10278,12 @@ export interface components {
             /** @description Such as "Asked by email on 4 May". It stays in the audit log, so nothing about what is deleted. */
             why: string;
         };
+        AskedOneByOne: {
+            /** @description The three with the largest amounts. */
+            first: components["schemas"]["WaitsFor"][];
+            /** Format: int64 */
+            payers: number;
+        };
         Asks: {
             asks: components["schemas"]["AskNow"][];
             /** @description What no provider can hand over, and why. */
@@ -10297,15 +10340,19 @@ export interface components {
             size_bytes: number;
         };
         Attention: {
-            /** @description The `standing` that finds these people. */
+            /** @description What they are called. `/v1/people` knows it as a `standing`. */
             code: string;
             /**
              * Format: int64
-             * @description How many people it finds.
+             * @description How many the list finds.
              */
             count: number;
-            /** @description The `where` that finds them in `/v1/people/page`. */
+            /** @description One `where` for `/v1/people/page`, as a page of an earlier version reads it. Read `list` and `filters` instead. */
             filter: string;
+            /** @description Each `where` that finds them in that list. Without one, it is the whole list. */
+            filters: string[];
+            /** @description The list that shows them: `people` for `/v1/people/page`, `unpaid` for `/v1/unpaid/page`. */
+            list: string;
         };
         AuditEntry: {
             action: string;
@@ -10609,6 +10656,11 @@ export interface components {
             /** @description The provider that new ways to pay are stored with. Empty when none is switched on, or without `billing.read` at the club. */
             provider?: string | null;
             splits: components["schemas"]["SplitRow"][];
+            /**
+             * Format: int64
+             * @description What is still to pay once their credit is used. Credit from money that came twice is kept apart and pays nothing by itself.
+             */
+            still_owed_minor: number;
             /** Format: int32 */
             terms_days?: number | null;
             /** Format: int32 */
@@ -10695,9 +10747,14 @@ export interface components {
             sums: components["schemas"]["Sums"];
         };
         BillingRun: components["schemas"]["RunRow"] & {
+            /** @description Payers with an amount far above the usual that only they have. `confirmBillingRunItem` answers one. */
+            asked_one_by_one: components["schemas"]["AskedOneByOne"];
             /** @description Why it is not what it was last month. These come to the whole difference without tax. */
             by_change: components["schemas"]["Tally"][];
-            /** @description How it will be collected: `card`, `bank`, `invoice` or `none`. */
+            /**
+             * @description How it will be collected, after credit: `card`, `bank`, `invoice` or `none`, and `credit` for what account credit pays. A payer
+             *     can be in two of them. They come to `total_minor`.
+             */
             by_how: components["schemas"]["Tally"][];
             /** @description By the words on the lines, without tax. All corrections are together under `Corrections`. */
             by_line: components["schemas"]["Tally"][];
@@ -10713,7 +10770,7 @@ export interface components {
             odd: components["schemas"]["Tally"][];
             /**
              * Format: int64
-             * @description What the same payers owed last month, without tax.
+             * @description What the same payers owed last month, without tax. Whoever is not billed is left out of this and of all sums but `by_state` and `odd`.
              */
             previous_minor: number;
             /** @description Prices of a plan or an extra far above what it cost before. `answerBillingRunPrice` answers one for everybody who pays it. */
@@ -10820,6 +10877,75 @@ export interface components {
              * @description Send it as `after` for more. Null at the end.
              */
             next?: string | null;
+        };
+        BulkAsk: {
+            /** @description Only look. Nothing changes. */
+            dry_run?: boolean;
+            /** @description How many rows the look shows, 5 when it is left out and 200 at most. */
+            limit?: number | null;
+            /**
+             * Format: uuid
+             * @description The `mark` of the look. Needed to do it.
+             */
+            mark?: string | null;
+            select: components["schemas"]["BulkSelect"];
+            /** @description What to do, as the action takes it. */
+            set?: Record<string, never>;
+            /** @description Which rows the look shows: `can`, or the `key` of a reason. `can` when it is left out. */
+            show?: string | null;
+        };
+        BulkEffect: {
+            name: string;
+            value: string;
+        };
+        /** @description What would happen. `can` and the counts of `cannot` add up to `count`. */
+        BulkLook: {
+            can: number;
+            /** @description Why some are left out. Each row counts for one reason, the first that holds. */
+            cannot: components["schemas"]["BulkReason"][];
+            count: number;
+            effect: components["schemas"]["BulkEffect"][];
+            /**
+             * Format: uuid
+             * @description Send this to do it. It lasts an hour. Null when there is nothing to do, or when the look shows the rows of a reason.
+             */
+            mark?: string | null;
+            rows: components["schemas"]["BulkRow"][];
+        };
+        BulkReason: {
+            count: number;
+            key: string;
+            why: string;
+        };
+        BulkRow: {
+            detail?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            note?: string | null;
+            /** @description How it will be. */
+            value?: string | null;
+            /** @description How it is now. */
+            was?: string | null;
+        };
+        /** @description Which rows: by their ids, or all that a question finds. */
+        BulkSelect: {
+            /** @description Rows of the question that are not meant. */
+            except?: string[];
+            ids?: string[] | null;
+            /** @description The name of the list, with `scope`, `search`, `where` and `sort` as its page takes them. */
+            list?: string | null;
+            scope?: string | null;
+            search?: string | null;
+            sort?: string | null;
+            where?: string[];
+        };
+        BulkStart: {
+            /**
+             * Format: uuid
+             * @description The work, to be followed at `/v1/jobs/{id}`. Up to 100 rows are done already.
+             */
+            job_id: string;
         };
         /** @description Time an instructor cannot be given: away, or teaching at another club. */
         Busy: {
@@ -11485,7 +11611,7 @@ export interface components {
             name: string;
             /**
              * Format: int64
-             * @description Its members who have chosen no way to pay, and need one.
+             * @description Members at home there who have chosen no way to pay, and need one.
              */
             no_way_to_pay?: number | null;
             /**
@@ -11495,7 +11621,7 @@ export interface components {
             overdue_minor?: number | null;
             /**
              * Format: int64
-             * @description People who owe the club something.
+             * @description People and companies who owe the club something.
              */
             owing?: number | null;
             /** @description `planned`, `open` or `closed`. */
@@ -13745,6 +13871,18 @@ export interface components {
             /** @description False until the bill for it is paid. */
             usable: boolean;
         };
+        GiftCardUsed: components["schemas"]["BillingAccount"] & {
+            /**
+             * Format: int64
+             * @description What is still on the gift card.
+             */
+            left_minor: number;
+            /**
+             * Format: int64
+             * @description How much of the gift card was used.
+             */
+            used_minor: number;
+        };
         GiveCredit: {
             /** Format: int64 */
             amount_minor: number;
@@ -14467,6 +14605,11 @@ export interface components {
             session: components["schemas"]["ClassSession"];
         };
         ItemPage: {
+            /**
+             * Format: int64
+             * @description What cards and bank accounts are charged of it after credit. Empty as in the run.
+             */
+            charged_minor?: number | null;
             /** Format: int64 */
             count: number;
             items: components["schemas"]["RunItem"][];
@@ -15274,6 +15417,11 @@ export interface components {
              * @description How many rows are done.
              */
             done: number;
+            /**
+             * Format: int64
+             * @description How many rows could not be done. `/v1/jobs/{id}/problems` says which, and why.
+             */
+            failed: number;
             /** @description Whether you have opened the file. */
             fetched: boolean;
             /** @description Where to get the file, for a day after it was written. */
@@ -15282,7 +15430,7 @@ export interface components {
             finished_at?: string | null;
             /** Format: uuid */
             id: string;
-            /** @description `export` for a list that is written to a file. */
+            /** @description `export` for a list that is written to a file, `bulk` for one thing done to many rows. */
             kind: string;
             name: string;
             /** @description What went wrong, when it failed. */
@@ -15296,6 +15444,15 @@ export interface components {
              * @description How many there are. About so many until it is done.
              */
             total?: number | null;
+        };
+        LongJobProblem: {
+            /**
+             * Format: uuid
+             * @description The row it could not be done to.
+             */
+            id: string;
+            name: string;
+            why: string;
         };
         Machine: {
             club: string;
@@ -18918,9 +19075,24 @@ export interface components {
             price_minor: number;
             /**
              * Format: int64
-             * @description What it cost before.
+             * @description How many other payers wait because of it. They share a membership with one of these members, and are billed together with them.
+             */
+            waits_with: number;
+            /**
+             * Format: int64
+             * @description What it cost before. The least of it, when these members paid different prices.
              */
             was_minor?: number | null;
+            /**
+             * Format: int64
+             * @description The most any of them paid before.
+             */
+            was_most_minor?: number | null;
+            /**
+             * Format: int64
+             * @description How many different prices they paid before.
+             */
+            was_prices: number;
             /** @description Who said that it is wrong. Its members are billed once it is corrected. */
             wrong_by?: string | null;
         };
@@ -20715,6 +20887,11 @@ export interface components {
             /** Format: uuid */
             account_id: string;
             changes: components["schemas"]["BillChange"][];
+            /**
+             * Format: int64
+             * @description What is left of `total_minor` after the credit, when `how` is a card or a bank account. 0 for everybody else.
+             */
+            charged_minor?: number | null;
             /** Format: date-time */
             confirmed_at?: string | null;
             /** @description Who said that the amount is right, when it was far above the usual one. */
@@ -20726,6 +20903,12 @@ export interface components {
             credit_minor: number;
             /** Format: uuid */
             credit_note_id?: string | null;
+            /**
+             * Format: int64
+             * @description How much of the bill is paid from account credit, or from what was paid ahead. Before the run it is what Harbor expects, and it is
+             *     worked out again when they are billed. Empty as in the run.
+             */
+            credit_used_minor?: number | null;
             currency: string;
             how: string;
             /** Format: uuid */
@@ -20753,6 +20936,16 @@ export interface components {
             tax_minor: number;
             /** Format: int64 */
             total_minor: number;
+            /**
+             * @description Who has to be answered for before this payer is billed: themselves, or somebody they share a membership with. Empty when they do
+             *     not wait.
+             */
+            waits_for: components["schemas"]["WaitsFor"][];
+            /**
+             * Format: int64
+             * @description Credit of theirs that waits for a decision, so it pays nothing here.
+             */
+            waits_minor: number;
         };
         RunLine: {
             /**
@@ -20789,11 +20982,23 @@ export interface components {
             approved_by?: string | null;
             /** @description Harbor made it, and starts it at `due_at` when nothing speaks against it. */
             by_itself: boolean;
+            /**
+             * Format: int64
+             * @description What cards and bank accounts are charged after the credit. Whoever is sent an invoice or has no way to pay is not in it, and is
+             *     counted apart in `by_how`.
+             */
+            charged_minor?: number | null;
             club: string;
             /** Format: uuid */
             club_id: string;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: int64
+             * @description How much of it is paid from account credit, or from what was paid ahead. Empty in a run that is only compared, and in one that
+             *     was made before this was written down.
+             */
+            credit_used_minor?: number | null;
             currency: string;
             /** @description Who decided that Harbor bills this club by itself, when Harbor started it. */
             decided_by?: string | null;
@@ -20818,6 +21023,20 @@ export interface components {
             left_over?: number | null;
             /** @description Somebody else has to approve it before it can start. */
             needs_approval: boolean;
+            /**
+             * Format: int64
+             * @description What is worked out and not billed in this run, with tax, and for how many payers. `total_minor` does not have it. Somebody set them
+             *     aside, or nothing is owed any more. Before the start it is whoever waits for an answer
+             *     about an amount far above the usual. Neither starting nor approving the run is an answer.
+             */
+            not_billed_minor: number;
+            /** Format: int64 */
+            not_billed_payers: number;
+            /**
+             * Format: int64
+             * @description Who is in the run and has nothing to pay this month. With `payers` and `not_billed_payers` they are everybody in it.
+             */
+            nothing_to_pay: number;
             /** Format: int64 */
             payers: number;
             /** Format: date */
@@ -20838,7 +21057,10 @@ export interface components {
             state: string;
             /** @description Why Harbor did not start it at its hour, a line for each reason. A person decides. */
             stopped?: string | null;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description What is billed, with tax.
+             */
             total_minor: number;
             /** Format: int32 */
             version: number;
@@ -22865,6 +23087,8 @@ export interface components {
             card?: string | null;
             /** Format: int64 */
             invoices: number;
+            /** @description `person`, or `company`. A company has its name, the first of the clubs it owes, the email of its contact and what is said about the debt. Its `status` is `none`. */
+            kind: string;
             /**
              * Format: int64
              * @description How long the oldest part has been due. 0 when nothing is due yet.
@@ -22992,12 +23216,14 @@ export interface components {
             again?: boolean;
             /**
              * Format: int64
-             * @description All that is on it when empty. What is more than they owe becomes account credit.
+             * @description What they owe now when empty, at most what is on the card. The rest stays on it. With `more_than_owed` all that is on the card.
              */
             amount_minor?: number | null;
             code: string;
             /** @description Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. */
             even_if_open?: boolean;
+            /** @description Use more than they owe. The rest becomes account credit. Without it, more than they owe is refused with `422`, and so is any use while they owe nothing. */
+            more_than_owed?: boolean;
             /** @description Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in. */
             open_reason?: string | null;
         };
@@ -23152,6 +23378,15 @@ export interface components {
             waits_long: number;
             /** Format: int64 */
             write_offs: number;
+        };
+        /** @description A payer whose amount is asked about. */
+        WaitsFor: {
+            /**
+             * Format: uuid
+             * @description The payer in the run.
+             */
+            id: string;
+            payer?: string | null;
         };
         WaiveFee: {
             reason: string;
@@ -25134,7 +25369,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BillingAccount"];
+                    "application/json": components["schemas"]["GiftCardUsed"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -27093,7 +27328,7 @@ export interface operations {
             query?: {
                 /** @description A state, as in `by_state`. */
                 state?: string;
-                /** @description How it is collected, as in `by_how`. */
+                /** @description How it is collected, as in `by_how`. With `how`, `change` or `line` only those who are billed are found, as in the sums. */
                 how?: string;
                 /** @description A kind of change, as in `by_change`. `none` for the ones that did not change. */
                 change?: string;
@@ -27103,6 +27338,8 @@ export interface operations {
                 about?: string;
                 /** @description Words on a line, as in `by_line`. */
                 line?: string;
+                /** @description `true` for whoever waits for an answer and is not billed until somebody gives it. */
+                waits?: boolean;
                 search?: string;
                 offset?: number;
                 limit?: number;
@@ -28535,6 +28772,77 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    doToMany: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                action: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkAsk"];
+            };
+        };
+        responses: {
+            /** @description A look, with `dry_run` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkLook"];
+                };
+            };
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkStart"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -40154,6 +40462,55 @@ export interface operations {
             };
         };
     };
+    listJobProblems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LongJobProblem"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listKeys: {
         parameters: {
             query?: never;
@@ -47319,6 +47676,8 @@ export interface operations {
             query?: {
                 /** @description Counts what needs someone at this club only. The rest stays about every club. */
                 club_id?: string;
+                /** @description Everything only about these clubs: `region:<id>`, `club:<id>` or `set:<id>`. */
+                scope?: string;
             };
             header?: never;
             path?: never;
@@ -47346,6 +47705,15 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -52681,7 +53049,7 @@ export interface operations {
     readReportAttendance: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
                 /** @description The first day. Left out it follows from `days`. */
                 from?: string;
@@ -52745,7 +53113,7 @@ export interface operations {
     readReportCoaches: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club where you may see reports or change the schedule. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club where you may see reports or change the schedule. */
                 scope?: string;
                 /** @description The first day. Left out it is as many days as `days` says. */
                 from?: string;
@@ -52809,7 +53177,7 @@ export interface operations {
     readReportMembers: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
                 /** @description The first day. Left out it follows from `days`. */
                 from?: string;
@@ -52873,7 +53241,7 @@ export interface operations {
     readReportOverview: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
                 /** @description The day to look at, at each club by its own clock. Left out is the last day that is over at all of them. */
                 day?: string;
@@ -52935,7 +53303,7 @@ export interface operations {
                 /** @description Only what one row of a report counts, with the id of that row in `key`. For classes `class`, `coach`, `room`, `hour`, `weekday` or `club`, and for people `plan` or `club`. */
                 by?: string;
                 key?: string;
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
                 /** @description What `next` said on the page before. */
                 after?: string;
@@ -52988,7 +53356,7 @@ export interface operations {
     readReportStaying: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
             };
             header?: never;
@@ -53038,7 +53406,7 @@ export interface operations {
     listReportUnusual: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
                 /** @description The day to look at. Left out is the last day that is over at all of them. */
                 day?: string;

@@ -1105,6 +1105,37 @@ async fn a_club_nobody_charges_is_said_from_the_first_day(pool: PgPool) {
     assert_eq!(club["monthly_minor"], json!(PRICE * 3), "{club}");
 }
 
+/// The front page asks for this on every visit, and it is one question for all the clubs.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn clubs_nobody_charges_are_found_at_once_among_many_members(pool: PgPool) {
+    let m = moved(app(pool), files(3), 3).await;
+    sqlx::raw_sql(
+        "INSERT INTO platform.club (id, name, time_zone, currency, country) SELECT gen_random_uuid(), 'Tidewater ' || n, 'America/New_York', 'USD', 'US' FROM generate_series(1, 6) n;
+         INSERT INTO platform.run_by (id, club_id, area, runner) SELECT gen_random_uuid(), id, 'payments', 'there' FROM platform.club ON CONFLICT DO NOTHING;
+         BEGIN; SET LOCAL session_replication_role = replica;
+         WITH one AS (SELECT m.plan_id, m.starts_on, l.amount_minor FROM memberships.membership m JOIN memberships.membership_price_line l ON l.membership_id = m.id LIMIT 1),
+           n AS MATERIALIZED (SELECT gen_random_uuid() AS person, gen_random_uuid() AS account, gen_random_uuid() AS membership, id AS club_id FROM platform.club, generate_series(1, 300) WHERE name LIKE 'Tidewater _'),
+           p AS (INSERT INTO people.person (id, first_name, last_name) SELECT person, 'Ada', 'Moss' FROM n),
+           a AS (INSERT INTO billing.account (id, person_id, club_id, currency) SELECT account, person, club_id, 'USD' FROM n),
+           m AS (INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on) SELECT membership, account, plan_id, club_id, 'active', starts_on FROM n, one)
+         INSERT INTO memberships.membership_price_line (id, membership_id, amount_minor, currency, reason, starts_on) SELECT gen_random_uuid(), membership, amount_minor, 'USD', 'imported', starts_on FROM n, one;
+         COMMIT;",
+    )
+    .execute(&m.pool)
+    .await
+    .unwrap();
+    for analyzed in [false, true] {
+        if analyzed {
+            sqlx::raw_sql("ANALYZE memberships.membership, memberships.membership_price_line, billing.account").execute(&m.pool).await.unwrap();
+        }
+        // It takes far less than a second. Worked out again for every member it takes half a minute.
+        let found = tokio::time::timeout(std::time::Duration::from_secs(5), m.get("/v1/billing/nobody-charges")).await;
+        let found = found.unwrap_or_else(|_| panic!("no answer after five seconds, analyzed: {analyzed}"));
+        let many: Vec<_> = found.as_array().unwrap().iter().filter(|c| c["memberships"] == json!(300) && c["monthly_minor"] == json!(PRICE * 300)).collect();
+        assert_eq!((found.as_array().unwrap().len(), many.len()), (7, 6), "{found}");
+    }
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_card_or_account_that_changed_stays_the_same_way_to_pay(pool: PgPool) {
     let m = moved(app(pool), files(2), 2).await;

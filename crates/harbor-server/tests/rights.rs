@@ -113,7 +113,7 @@ const USED: &str = r"
       done AS (
         SELECT at, sql, m[1] AS does, m[2] AS name FROM part,
           regexp_matches(sql, '\m(DELETE\s+FROM|INSERT\s+INTO|MERGE\s+INTO|UPDATE|TRUNCATE)\s+(?:ONLY\s+)?([\w.{}]+)', 'g') m
-        WHERE m[2] <> ALL('{SET,OF,SKIP,ON,OR}')),
+        WHERE m[2] <> ALL('{SET,OF,SKIP,NOWAIT,ON,OR}')),
       held AS (SELECT at, regexp_replace(btrim(sql, E' \n'), '\s+', ' ', 'g') AS sql FROM part WHERE sql ~ '\mFOR (NO KEY UPDATE|UPDATE|SHARE|KEY SHARE)\M'),
       named AS (SELECT at, sql, m[1] AS name FROM held LEFT JOIN LATERAL regexp_matches(sql, '\m(?:FROM|JOIN) (\w+\.\w+)\M(?!\()', 'g') m ON true)
     SELECT at, CASE left(does, 6) WHEN 'TRUNCA' THEN 'TRUNCATE' ELSE left(does, 6) END, name FROM done

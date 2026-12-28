@@ -80,10 +80,12 @@ A field in bold can also be used in `sort`.
 
 ### Who owes
 
-One row for each person who owes. What a company owes is at `/v1/billing/debts`. The list has the fields of the members, and these.
+One row for each person and each company that owes. `kind` says which it is. A company has a name, the email of its contact and what is said about the debt, and nothing that only a person has. `scope` asks where the money is owed. The list has the fields of the members, and these.
 
 | Field | Operators |
 | --- | --- |
+| **`kind`** | `any`, `none`: `person`, `company` |
+| **`club_id`** | `any`, `none`: where a person is at home, or where a company owes |
 | **`late_days`** | `over`, `under`: days since the oldest open part was due |
 | **`why`** | `any`, `none`, `empty`: `no_method`, `closed`, `expired`, `funds`, `declined`, `invoice` |
 | **`tries`** | `over`, `under`: how often a card or bank account was tried |
@@ -176,7 +178,7 @@ One row for each club that is not closed.
 | **`name`**, **`country`** | Only to sort by |
 | `state` | `any`, `none`: `planned`, `open`, `closed` |
 | **`active`**, **`frozen`** | `over`, `under`: memberships. They need the permission `people.read` |
-| **`owing`**, **`no_way_to_pay`** | `over`, `under`: people who owe, and those without a payment method. They need the permission `billing.read` |
+| **`owing`**, **`no_way_to_pay`** | `over`, `under`: people and companies who owe, and the members at home there without a payment method. They need the permission `billing.read` |
 | **`overdue`**, **`monthly`** | Only to sort by: what should have been paid by now, and what is billed a month. They need the permission `billing.read` |
 
 `sort=-overdue` begins with the clubs of the currency most clubs use, then come those of the next. Clubs where Harbor bills nobody and has nothing open come last. `billed_by` says who bills there. It is `some_members` where Harbor bills only some, and then the amounts are what Harbor itself bills and is owed.
@@ -300,7 +302,24 @@ The answer is `202` with a `job_id`. Read `/v1/jobs/{job_id}` until its `state` 
 - A file about people needs a sign in within the last ten minutes, once to ask for it and once to open it. Without one the answer is `403` with the type `prove_again`. `content`, `prices`, `club-hours` and `stock` need none.
 - `/v1/jobs/{job_id}/link` gives an address that a browser can download the file from. It is good for one minute.
 
-Views, exports and jobs belong to a person who signed in. An API key is answered with `403`.
+## Do one thing to many rows
+
+`GET /v1/bulk` names what you may do. `club-hours.day` gives clubs other hours on one day. First look, and nothing changes:
+
+```http
+POST /v1/bulk/club-hours.day
+{ "select": { "ids": ["0190a000-0000-7000-8000-000000000001"] }, "set": { "on": "2030-12-24", "closed": true, "why": "Christmas Eve" }, "dry_run": true }
+```
+
+The answer says how many rows were chosen (`count`), for how many it can be done (`can`), and why the others are left out (`cannot`). `rows` shows the first ones as they are and as they will be. Send `show` with the `key` of a reason to see the rows it holds for.
+
+Then send the same without `dry_run`, with the `mark` of that answer. Harbor does exactly what it showed. If anything has changed since, the answer is `409` with `look_again`, and nothing was done. A mark lasts an hour and works once.
+
+Up to 100 rows are done before the answer. More go on as a job in parts of 100, and 10,000 is the most. `/v1/jobs/{id}/problems` lists the rows that could not be done, and why.
+
+For `club-hours.day`, `set` has `on`, and either `closed` or both `opens` and `closes`. `why` is what members read. You need `content.write` and `content.publish` at each club.
+
+Views, exports, jobs and work on many rows belong to a person who signed in. An API key is answered with `403`.
 
 | List | Columns |
 | --- | --- |
@@ -314,7 +333,7 @@ Views, exports and jobs belong to a person who signed in. An API key is answered
 | Check-ins | `happened_at`, `name`, `number`, `answer`, `reason`, `note`, `point`, `how`, `club`, `by` |
 | Stock | `name`, `category`, `club`, `barcode`, `price`, `on_hand`, `low_at`, `missing` |
 
-`name` brings the number of the person with it, and a column with an amount brings its currency.
+`name` brings the number of the person with it, and a column with an amount brings its currency. In the list of who owes it also says whether the payer is a person or a company. A company has no number, phone or membership there.
 
 ## Find one while somebody types
 

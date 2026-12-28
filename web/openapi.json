@@ -2474,7 +2474,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Pay with a gift card. Only a person can.",
+        "summary": "Pay with a gift card. It pays what they owe now, and what is left stays on the card. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "useGiftCard",
         "parameters": [
@@ -2504,7 +2504,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BillingAccount"
+                  "$ref": "#/components/schemas/GiftCardUsed"
                 }
               }
             }
@@ -5620,7 +5620,7 @@
           {
             "name": "how",
             "in": "query",
-            "description": "How it is collected, as in `by_how`.",
+            "description": "How it is collected, as in `by_how`. With `how`, `change` or `line` only those who are billed are found, as in the sums.",
             "required": false,
             "schema": {
               "type": "string"
@@ -5661,6 +5661,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "waits",
+            "in": "query",
+            "description": "`true` for whoever waits for an answer and is not billed until somebody gives it.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -7729,7 +7738,7 @@
         "tags": [
           "Lists"
         ],
-        "summary": "The names of what you may do to many rows. `export` is writing a list to a file.",
+        "summary": "What you may do to many rows of a list at once. `export` is writing them to a file, and the others are sent to `/v1/bulk/{action}`.",
         "operationId": "listBulkActions",
         "responses": {
           "200": {
@@ -7757,6 +7766,106 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/bulk/{action}": {
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Do one thing to many rows.",
+        "description": "First with `dry_run`: nothing changes, and the answer says what would happen, to whom, and who is left out and why. Then the same\nwith the `mark` of that answer. When something has changed since, the answer is `409`, and you look again.",
+        "operationId": "doToMany",
+        "parameters": [
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A look, with `dry_run`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkLook"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted, and still to be done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkStart"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25898,6 +26007,79 @@
         ]
       }
     },
+    "/v1/jobs/{id}/problems": {
+      "get": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "The rows a job could not do, and why. The first 1,000.",
+        "operationId": "listJobProblems",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LongJobProblem"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/keys": {
       "get": {
         "tags": [
@@ -32537,7 +32719,8 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           }
         ],
@@ -36483,6 +36666,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "Everything only about these clubs: `region:<id>`, `club:<id>` or `set:<id>`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -36508,6 +36700,16 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -37325,7 +37527,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays the next\nbills from then on, and the payment is no longer\namong those to look at. Only a person who signed in can do this.",
+        "summary": "Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays what they owe\nfirst, and then the next bills, and the payment is no longer among those to look at. Only a person who signed in can do this.",
         "operationId": "keepPaymentAsCredit",
         "parameters": [
           {
@@ -44782,7 +44984,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "description": "`club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.",
             "required": false,
             "schema": {
               "type": "string"
@@ -44918,7 +45120,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>` for one club. Left out is every club where you may see reports or change the schedule.",
+            "description": "`club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club where you may see reports or change the schedule.",
             "required": false,
             "schema": {
               "type": "string"
@@ -45054,7 +45256,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "description": "`club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.",
             "required": false,
             "schema": {
               "type": "string"
@@ -45190,7 +45392,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "description": "`club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.",
             "required": false,
             "schema": {
               "type": "string"
@@ -45324,7 +45526,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "description": "`club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.",
             "required": false,
             "schema": {
               "type": "string"
@@ -45412,7 +45614,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "description": "`club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.",
             "required": false,
             "schema": {
               "type": "string"
@@ -45482,7 +45684,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "description": "`club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.",
             "required": false,
             "schema": {
               "type": "string"
@@ -52041,7 +52243,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "A page of the people who owe, with why. What a company owes is not in it.",
+        "summary": "A page of the people and companies who owe, with why.",
         "operationId": "pageUnpaid",
         "parameters": [
           {
@@ -54767,6 +54969,26 @@
           }
         }
       },
+      "AskedOneByOne": {
+        "type": "object",
+        "required": [
+          "payers",
+          "first"
+        ],
+        "properties": {
+          "first": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitsFor"
+            },
+            "description": "The three with the largest amounts."
+          },
+          "payers": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Asks": {
         "type": "object",
         "required": [
@@ -54938,22 +55160,35 @@
         "type": "object",
         "required": [
           "code",
+          "list",
+          "filters",
           "filter",
           "count"
         ],
         "properties": {
           "code": {
             "type": "string",
-            "description": "The `standing` that finds these people."
+            "description": "What they are called. `/v1/people` knows it as a `standing`."
           },
           "count": {
             "type": "integer",
             "format": "int64",
-            "description": "How many people it finds."
+            "description": "How many the list finds."
           },
           "filter": {
             "type": "string",
-            "description": "The `where` that finds them in `/v1/people/page`."
+            "description": "One `where` for `/v1/people/page`, as a page of an earlier version reads it. Read `list` and `filters` instead."
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Each `where` that finds them in that list. Without one, it is the whole list."
+          },
+          "list": {
+            "type": "string",
+            "description": "The list that shows them: `people` for `/v1/people/page`, `unpaid` for `/v1/unpaid/page`."
           }
         }
       },
@@ -55669,6 +55904,7 @@
           "collect",
           "owes_minor",
           "credit_minor",
+          "still_owed_minor",
           "methods",
           "way_to_pay",
           "splits",
@@ -55779,6 +56015,11 @@
             "items": {
               "$ref": "#/components/schemas/SplitRow"
             }
+          },
+          "still_owed_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What is still to pay once their credit is used. Credit from money that came twice is kept apart and pays nothing by itself."
           },
           "terms_days": {
             "type": [
@@ -56044,9 +56285,14 @@
               "by_line",
               "corrections",
               "prices",
+              "asked_one_by_one",
               "refused"
             ],
             "properties": {
+              "asked_one_by_one": {
+                "$ref": "#/components/schemas/AskedOneByOne",
+                "description": "Payers with an amount far above the usual that only they have. `confirmBillingRunItem` answers one."
+              },
               "by_change": {
                 "type": "array",
                 "items": {
@@ -56059,7 +56305,7 @@
                 "items": {
                   "$ref": "#/components/schemas/Tally"
                 },
-                "description": "How it will be collected: `card`, `bank`, `invoice` or `none`."
+                "description": "How it will be collected, after credit: `card`, `bank`, `invoice` or `none`, and `credit` for what account credit pays. A payer\ncan be in two of them. They come to `total_minor`."
               },
               "by_line": {
                 "type": "array",
@@ -56097,7 +56343,7 @@
               "previous_minor": {
                 "type": "integer",
                 "format": "int64",
-                "description": "What the same payers owed last month, without tax."
+                "description": "What the same payers owed last month, without tax. Whoever is not billed is left out of this and of all sums but `by_state` and `odd`."
               },
               "prices": {
                 "type": "array",
@@ -56374,6 +56620,241 @@
             ],
             "format": "uuid",
             "description": "Send it as `after` for more. Null at the end."
+          }
+        }
+      },
+      "BulkAsk": {
+        "type": "object",
+        "required": [
+          "select"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "Only look. Nothing changes."
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How many rows the look shows, 5 when it is left out and 200 at most.",
+            "minimum": 0
+          },
+          "mark": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The `mark` of the look. Needed to do it."
+          },
+          "select": {
+            "$ref": "#/components/schemas/BulkSelect"
+          },
+          "set": {
+            "type": "object",
+            "description": "What to do, as the action takes it."
+          },
+          "show": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which rows the look shows: `can`, or the `key` of a reason. `can` when it is left out."
+          }
+        }
+      },
+      "BulkEffect": {
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "BulkLook": {
+        "type": "object",
+        "description": "What would happen. `can` and the counts of `cannot` add up to `count`.",
+        "required": [
+          "count",
+          "can",
+          "cannot",
+          "effect",
+          "rows"
+        ],
+        "properties": {
+          "can": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cannot": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkReason"
+            },
+            "description": "Why some are left out. Each row counts for one reason, the first that holds."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "effect": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkEffect"
+            }
+          },
+          "mark": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Send this to do it. It lasts an hour. Null when there is nothing to do, or when the look shows the rows of a reason."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkRow"
+            }
+          }
+        }
+      },
+      "BulkReason": {
+        "type": "object",
+        "required": [
+          "key",
+          "why",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      },
+      "BulkRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How it will be."
+          },
+          "was": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How it is now."
+          }
+        }
+      },
+      "BulkSelect": {
+        "type": "object",
+        "description": "Which rows: by their ids, or all that a question finds.",
+        "properties": {
+          "except": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Rows of the question that are not meant."
+          },
+          "ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "list": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the list, with `scope`, `search`, `where` and `sort` as its page takes them."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "where": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "BulkStart": {
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The work, to be followed at `/v1/jobs/{id}`. Up to 100 rows are done already."
           }
         }
       },
@@ -58229,7 +58710,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Its members who have chosen no way to pay, and need one."
+            "description": "Members at home there who have chosen no way to pay, and need one."
           },
           "overdue_minor": {
             "type": [
@@ -58245,7 +58726,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "People who owe the club something."
+            "description": "People and companies who owe the club something."
           },
           "state": {
             "type": "string",
@@ -64707,6 +65188,32 @@
           }
         }
       },
+      "GiftCardUsed": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BillingAccount"
+          },
+          {
+            "type": "object",
+            "required": [
+              "used_minor",
+              "left_minor"
+            ],
+            "properties": {
+              "left_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "What is still on the gift card."
+              },
+              "used_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How much of the gift card was used."
+              }
+            }
+          }
+        ]
+      },
       "GiveCredit": {
         "type": "object",
         "required": [
@@ -66947,6 +67454,14 @@
           "total_minor"
         ],
         "properties": {
+          "charged_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What cards and bank accounts are charged of it after credit. Empty as in the run."
+          },
           "count": {
             "type": "integer",
             "format": "int64"
@@ -69172,6 +69687,7 @@
           "name",
           "state",
           "done",
+          "failed",
           "clubs_left_out",
           "created_at",
           "fetched"
@@ -69190,6 +69706,11 @@
             "type": "integer",
             "format": "int64",
             "description": "How many rows are done."
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many rows could not be done. `/v1/jobs/{id}/problems` says which, and why."
           },
           "fetched": {
             "type": "boolean",
@@ -69215,7 +69736,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`export` for a list that is written to a file."
+            "description": "`export` for a list that is written to a file, `bulk` for one thing done to many rows."
           },
           "name": {
             "type": "string"
@@ -69245,6 +69766,27 @@
             ],
             "format": "int64",
             "description": "How many there are. About so many until it is done."
+          }
+        }
+      },
+      "LongJobProblem": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "why"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The row it could not be done to."
+          },
+          "name": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
           }
         }
       },
@@ -79761,7 +80303,9 @@
           "about_id",
           "name",
           "price_minor",
-          "members"
+          "was_prices",
+          "members",
+          "waits_with"
         ],
         "properties": {
           "about_id": {
@@ -79804,13 +80348,31 @@
             "type": "integer",
             "format": "int64"
           },
+          "waits_with": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many other payers wait because of it. They share a membership with one of these members, and are billed together with them."
+          },
           "was_minor": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int64",
-            "description": "What it cost before."
+            "description": "What it cost before. The least of it, when these members paid different prices."
+          },
+          "was_most_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The most any of them paid before."
+          },
+          "was_prices": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many different prices they paid before."
           },
           "wrong_by": {
             "type": [
@@ -84630,12 +85192,14 @@
           "tax_minor",
           "total_minor",
           "credit_minor",
+          "waits_minor",
           "previous_minor",
           "currency",
           "how",
           "lines",
           "changes",
           "odd",
+          "waits_for",
           "raised"
         ],
         "properties": {
@@ -84648,6 +85212,14 @@
             "items": {
               "$ref": "#/components/schemas/BillChange"
             }
+          },
+          "charged_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What is left of `total_minor` after the credit, when `how` is a card or a bank account. 0 for everybody else."
           },
           "confirmed_at": {
             "type": [
@@ -84674,6 +85246,14 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "credit_used_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How much of the bill is paid from account credit, or from what was paid ahead. Before the run it is what Harbor expects, and it is\nworked out again when they are billed. Empty as in the run."
           },
           "currency": {
             "type": "string"
@@ -84767,6 +85347,18 @@
           "total_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "waits_for": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitsFor"
+            },
+            "description": "Who has to be answered for before this payer is billed: themselves, or somebody they share a membership with. Empty when they do\nnot wait."
+          },
+          "waits_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Credit of theirs that waits for a decision, so it pays nothing here."
           }
         }
       },
@@ -84861,6 +85453,9 @@
           "currency",
           "total_minor",
           "payers",
+          "not_billed_minor",
+          "not_billed_payers",
+          "nothing_to_pay",
           "needs_approval",
           "first_only",
           "by_itself",
@@ -84878,6 +85473,14 @@
             "type": "boolean",
             "description": "Harbor made it, and starts it at `due_at` when nothing speaks against it."
           },
+          "charged_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What cards and bank accounts are charged after the credit. Whoever is sent an invoice or has no way to pay is not in it, and is\ncounted apart in `by_how`."
+          },
           "club": {
             "type": "string"
           },
@@ -84888,6 +85491,14 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "credit_used_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How much of it is paid from account credit, or from what was paid ahead. Empty in a run that is only compared, and in one that\nwas made before this was written down."
           },
           "currency": {
             "type": "string"
@@ -84951,6 +85562,20 @@
             "type": "boolean",
             "description": "Somebody else has to approve it before it can start."
           },
+          "not_billed_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What is worked out and not billed in this run, with tax, and for how many payers. `total_minor` does not have it. Somebody set them\naside, or nothing is owed any more. Before the start it is whoever waits for an answer\nabout an amount far above the usual. Neither starting nor approving the run is an answer."
+          },
+          "not_billed_payers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "nothing_to_pay": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Who is in the run and has nothing to pay this month. With `payers` and `not_billed_payers` they are everybody in it."
+          },
           "payers": {
             "type": "integer",
             "format": "int64"
@@ -85004,7 +85629,8 @@
           },
           "total_minor": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "What is billed, with tax."
           },
           "version": {
             "type": "integer",
@@ -91107,6 +91733,7 @@
           {
             "type": "object",
             "required": [
+              "kind",
               "late_days",
               "tries",
               "invoices"
@@ -91122,6 +91749,10 @@
               "invoices": {
                 "type": "integer",
                 "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "description": "`person`, or `company`. A company has its name, the first of the clubs it owes, the email of its contact and what is said about the debt. Its `status` is `none`."
               },
               "late_days": {
                 "type": "integer",
@@ -91489,7 +92120,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "All that is on it when empty. What is more than they owe becomes account credit."
+            "description": "What they owe now when empty, at most what is on the card. The rest stays on it. With `more_than_owed` all that is on the card."
           },
           "code": {
             "type": "string"
@@ -91497,6 +92128,10 @@
           "even_if_open": {
             "type": "boolean",
             "description": "Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment."
+          },
+          "more_than_owed": {
+            "type": "boolean",
+            "description": "Use more than they owe. The rest becomes account credit. Without it, more than they owe is refused with `422`, and so is any use while they owe nothing."
           },
           "open_reason": {
             "type": [
@@ -91811,6 +92446,26 @@
           "write_offs": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "WaitsFor": {
+        "type": "object",
+        "description": "A payer whose amount is asked about.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The payer in the run."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
