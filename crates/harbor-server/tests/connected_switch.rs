@@ -40,7 +40,7 @@ async fn club(pool: PgPool) -> Club {
         made_at: Default::default(),
     };
     system.memberships.insert("M1".into(), one);
-    system.sessions.insert("S1".into(), Session { places: 1, line: 0, starts_at: starts });
+    system.sessions.insert("S1".into(), Session { places: 1, line: 0, starts_at: starts, opens_at: None });
     f.faults(system, &[]).await;
     let class = sqlx::query_scalar("SELECT id FROM bookings.session").fetch_one(&f.pool).await.unwrap();
     let staff = with_key(&f.app, &["bookings.write", "schedule.read", "people.read", "desk.use"]).await;

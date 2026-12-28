@@ -220,7 +220,9 @@ pub async fn check(State(app): State<App>, caller: Caller, Query(q): Query<Check
     // The other system has the rules, and says no itself when it comes to it.
     let passed_on = matches!(connected::way_now(&mut db, about(&s, person)).await, Ok(Way::There(_)));
     if passed_on {
-        asked = Asked { refusals: Vec::new(), cover: None };
+        let not_open = classes::not_open(&mut db, s.club_id, s.id).await?;
+        let refusals = not_open.map(|text| Refusal { code: "booking_not_open".into(), text, staff_may: false }).into_iter().collect();
+        asked = Asked { refusals, cover: None };
     }
     let covered_by = asked.cover.map(|c| match c {
         Cover::Open => "Nothing needed".into(),

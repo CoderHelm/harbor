@@ -47,7 +47,7 @@ async fn club(pool: PgPool) -> Club {
         made_at: Default::default(),
     };
     system.memberships.insert("M1".into(), one);
-    system.sessions.insert("S1".into(), Session { places: 1, line: 0, starts_at: starts });
+    system.sessions.insert("S1".into(), Session { places: 1, line: 0, starts_at: starts, opens_at: None });
     let far = far::stand(system).await;
     let connection = sqlx::query_scalar("UPDATE platform.app_connection SET connector = $1, settings = $2 RETURNING id")
         .bind(far::CODE)
@@ -435,7 +435,7 @@ async fn a_slow_system_holds_up_only_its_own_clubs(pool: PgPool) {
 async fn no_answer_in_its_time_is_being_checked_and_found_later(pool: PgPool) {
     let c = club(pool).await;
     // Slower than one call may take. It is done there all the same.
-    c.far.system.lock().unwrap().sessions.insert("S1 SLOW".into(), Session { places: 1, line: 0, starts_at: Utc::now() + TimeDelta::days(2) });
+    c.far.system.lock().unwrap().sessions.insert("S1 SLOW".into(), Session { places: 1, line: 0, starts_at: Utc::now() + TimeDelta::days(2), opens_at: None });
     let act = Act::Book { person: "P1".into(), session: "S1 SLOW".into(), or_wait: false };
     let short = Errand { until: Utc::now() + TimeDelta::milliseconds(700), ..errand(c.connection, far::CODE, What::Act(act)) };
     let said = c.f.app.reader.clone().unwrap().carry(&short).await;

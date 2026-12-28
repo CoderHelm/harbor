@@ -52,7 +52,7 @@ async fn class(pool: PgPool) -> Class {
         };
         system.memberships.insert(format!("M{p}"), one);
     }
-    system.sessions.insert("S1".into(), Session { places: 1, line: 1, starts_at: starts });
+    system.sessions.insert("S1".into(), Session { places: 1, line: 1, starts_at: starts, opens_at: None });
     f.faults(system, &[]).await;
     let id = async |file: &str, key: &str| -> Uuid {
         sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE file = $1 AND source_key = $2")
@@ -86,6 +86,16 @@ impl Class {
         let files: Vec<(&str, &str)> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
         let done = run_folder(&self.f.app, &folder(&files), "export", false, &actor()).await.unwrap();
         assert_eq!(done.state, "done", "{:?}", done.failure);
+    }
+    /// The times of a request do not change, so the test goes around the rule.
+    async fn decided(&self, at: &'static str) {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "ALTER TABLE platform.command DISABLE TRIGGER command_goes_forward; UPDATE platform.command SET decided_at = {at};
+             ALTER TABLE platform.command ENABLE TRIGGER command_goes_forward;"
+        )))
+        .execute(&self.f.pool)
+        .await
+        .unwrap();
     }
     /// Who has what here, as `Ada booked`.
     async fn here(&self) -> Vec<String> {
@@ -166,12 +176,43 @@ async fn a_booking_that_an_update_did_not_bring_or_could_not_read_stays(pool: Pg
 async fn an_older_update_cancels_no_new_booking(pool: PgPool) {
     let c = class(pool).await;
     assert_eq!(c.book(c.f.ada).await.status, 201);
-    sqlx::query("UPDATE platform.command SET decided_at = now() + interval '1 hour'").execute(&c.f.pool).await.unwrap();
+    c.decided("now() + interval '1 hour'").await;
     c.load_all("").await;
     assert_eq!(c.here().await, ["Ada booked"]);
-    sqlx::query("UPDATE platform.command SET decided_at = now() - interval '1 hour'").execute(&c.f.pool).await.unwrap();
+    c.decided("now() - interval '1 hour'").await;
     c.load_all("").await;
     assert_eq!(c.here().await, ["Ada cancelled"]);
+}
+
+/// The other system does not say when booking opens. What it refused as too early counts for the class until the next full hour.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_class_that_is_not_open_yet_is_not_asked_about_at_each_look(pool: PgPool) {
+    let c = class(pool).await;
+    let opens = async |at: Option<DateTime<Utc>>| {
+        let mut system = c.f.system().await.other;
+        system.sessions.get_mut("S1").unwrap().opens_at = at;
+        c.f.faults(system, &[]).await;
+    };
+    let look = async || c.staff.get(&format!("/v1/bookings/check?session_id={}&person_id={}", c.id, c.ben)).await.body["refusals"].clone();
+    let asked = async || -> i64 { sqlx::query_scalar("SELECT count(*) FROM platform.command").fetch_one(&c.f.pool).await.unwrap() };
+    opens(Some(Utc::now() + Duration::days(1))).await;
+    assert_eq!(look().await, json!([]), "nobody has asked yet");
+    let no = c.book(c.f.ada).await;
+    assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("booking_not_open")), "{}", no.body);
+    // The clock may pass a full hour while this runs, so the refusal is put at now.
+    c.decided("now()").await;
+    let said = look().await;
+    assert_eq!((&said[0]["code"], &said[0]["staff_may"]), (&json!("booking_not_open"), &json!(false)), "{said}");
+    assert!(said[0]["text"].as_str().unwrap().starts_with("Booking for this class is not open yet."), "{said}");
+    let no = c.book(c.ben).await;
+    assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("booking_not_open")), "{}", no.body);
+    assert_eq!(asked().await, 1, "the second one was not asked there");
+
+    opens(None).await;
+    c.decided("now() - interval '1 hour'").await;
+    assert_eq!(look().await, json!([]), "the hour is over");
+    assert_eq!(c.book(c.ben).await.status, 201);
+    assert_eq!(look().await, json!([]));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

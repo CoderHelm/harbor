@@ -78,6 +78,9 @@ pub struct Session {
     pub places: usize,
     pub line: usize,
     pub starts_at: DateTime<Utc>,
+    /// Nobody can book before.
+    #[serde(default)]
+    pub opens_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -229,6 +232,9 @@ impl System {
                 }
                 if class.starts_at <= now {
                     return Err(no("started", "The class has started."));
+                }
+                if class.opens_at.is_some_and(|at| now < at) {
+                    return Err(no("too_early", "Booking has not opened."));
                 }
                 if !self.covered(&person, class.starts_at.date_naive()) {
                     return Err(no("no_plan", "No membership covers this class."));
@@ -493,6 +499,7 @@ fn reason(why: &str) -> Reason {
         "full" => Reason::ClassFull,
         "double" => Reason::AlreadyBooked,
         "started" => Reason::BookingClosed,
+        "too_early" => Reason::BookingNotOpen,
         "no_plan" => Reason::PlanNeeded,
         "blocked" => Reason::Blocked,
         "cancelled" => Reason::AlreadyCancelled,
@@ -717,7 +724,7 @@ mod tests {
             s.payments.push(Payment { person: "cy".into(), amount_minor: 500, state: "on_its_way".into(), by: "run".into(), ..Default::default() });
             let days = ("2026-03-01".parse().unwrap(), "2026-03-31".parse().unwrap());
             s.memberships = [("m-ada".to_string(), covered("ada", None)), ("m-ben".to_string(), covered("ben", Some(days)))].into();
-            let class = |places, line| Session { places, line, starts_at: now() + Duration::hours(5) };
+            let class = |places, line| Session { places, line, starts_at: now() + Duration::hours(5), opens_at: None };
             s.sessions = [("ride".to_string(), class(5, 0)), ("small".to_string(), class(0, 3)), ("full".to_string(), class(0, 0))].into();
             s.bookings.insert("b-ada".into(), Booking { person: "ada".into(), session: "swim".into(), state: "booked".into() });
             Box::new(s)

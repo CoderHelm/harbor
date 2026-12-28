@@ -135,7 +135,7 @@ async fn phone(pool: PgPool) -> Phone {
         };
         system.memberships.insert(format!("M{p}"), one);
     }
-    system.sessions.insert("S1".into(), Session { places: 1, line: 1, starts_at: starts });
+    system.sessions.insert("S1".into(), Session { places: 1, line: 1, starts_at: starts, opens_at: None });
     f.faults(system, &[]).await;
     sqlx::query("UPDATE members.setting SET address = $1").bind(HOME).execute(&f.pool).await.unwrap();
     let mut w = World { app: f.app.clone(), key: String::new(), id: Uuid::nil(), old: None };

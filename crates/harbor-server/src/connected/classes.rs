@@ -1,7 +1,7 @@
 //! Bookings that the club's current system decides about: what Harbor asks for there, and what it writes here once it
 //! is done. Who gets the last place is decided there, and Harbor never counts places for it.
 
-use chrono::Utc;
+use chrono::{NaiveDateTime, Utc};
 use harbor_core::acting::{Act, Made};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -56,6 +56,23 @@ async fn compared(tx: &mut PgConnection, command: Uuid, would: impl AsyncFnOnce(
     }
 }
 
+/// The other system says that a class is not open yet only when somebody tries to book it. Its refusal counts for the class
+/// until the next full hour on the club's clock, so that it is not asked at each look. Gives the words for it.
+pub async fn not_open(db: &mut PgConnection, club: Uuid, session: Uuid) -> Result<Option<String>> {
+    let again: Option<NaiveDateTime> = sqlx::query_scalar(
+        "SELECT date_trunc('hour', x.now) + interval '1 hour' FROM platform.club k
+         CROSS JOIN LATERAL (SELECT c.reason, c.decided_at FROM platform.command c
+           WHERE c.kind = 'book' AND c.asked ->> 'session_id' = $2::text AND c.club_id = k.id AND c.decided_at > now() - interval '1 hour' ORDER BY c.decided_at DESC LIMIT 1) c
+         CROSS JOIN LATERAL (SELECT platform.local(now(), k.zone_moments, k.zone_offsets) AS now, platform.local(c.decided_at, k.zone_moments, k.zone_offsets) AS said) x
+         WHERE k.id = $1 AND c.reason = 'booking_not_open' AND x.said >= date_trunc('hour', x.now)",
+    )
+    .bind(club)
+    .bind(session)
+    .fetch_optional(db)
+    .await?;
+    Ok(again.map(|at| format!("Booking for this class is not open yet. Try again after {}.", at.format("%H:%M"))))
+}
+
 /// Asks for a place. The other system's rules and prices count, not Harbor's.
 pub async fn book(tx: &mut PgConnection, link: &Link, s: &Session, b: &NewBooking, actor: &Value, member: Option<Uuid>) -> Result<Command> {
     if let Some(holder) = b.booked_by_id
@@ -70,6 +87,9 @@ pub async fn book(tx: &mut PgConnection, link: &Link, s: &Session, b: &NewBookin
         return Err(not_there("Harbor cannot choose the spot in your current system. Choose it there."));
     }
     let (session, person) = both(tx, link, s, b.person_id).await?;
+    if let Some(words) = not_open(tx, s.club_id, s.id).await? {
+        return Err(Error::because(409, "booking_not_open", words));
+    }
     let act = Act::Book { person, session, or_wait: b.or_wait };
     let new = New {
         about: about(s, b.person_id),

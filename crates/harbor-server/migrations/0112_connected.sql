@@ -128,6 +128,7 @@ CREATE UNIQUE INDEX command_one_for_a_payer ON platform.command (club_id, payer_
 CREATE INDEX command_open ON platform.command (club_id, asked_at) WHERE state IN ('held', 'saved', 'sent', 'not_known');
 CREATE INDEX command_to_end ON platform.command (club_id) WHERE to_end_there;
 CREATE INDEX command_to_arrive ON platform.command (club_id) WHERE copy_problem IS NOT NULL AND arrived_at IS NULL;
+CREATE INDEX command_class ON platform.command ((asked ->> 'session_id'), decided_at DESC) WHERE kind = 'book';
 CREATE INDEX command_club ON platform.command (club_id, asked_at DESC);
 CREATE INDEX command_member ON platform.command (member_id, asked_at DESC) WHERE member_id IS NOT NULL;
 
