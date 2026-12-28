@@ -760,7 +760,7 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let mut tx = app.pool.begin().await?;
     let mut p = prepare(&mut tx, &caller, "memberships.read", id, &body).await?;
     let mut current_system = None;
-    if let Some((link, row, payer)) = passed_on(&mut tx, &caller, body.change.right(), id).await? {
+    if let Some((link, row, payer)) = passed_on(&mut tx, &caller, "memberships.read", id).await? {
         // What cannot be asked for there is said now. Its terms count, and nobody here knows them for certain.
         connected::members::change(&mut tx, &link, &row, payer, &body, &caller.actor(), None).await?;
         current_system = Some(connected::members::may_charge(&link, &body));

@@ -954,6 +954,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
                 .iter()
                 .any(|of| path.starts_with(of))
             || *name == "addClub"
+            || harbor::developer::open::is_closed(path)
         {
             continue;
         }

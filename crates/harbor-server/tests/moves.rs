@@ -4381,11 +4381,7 @@ async fn nobody_is_billed_while_their_last_payment_there_is_open(pool: PgPool) {
     let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     let ends = (month(0) - chrono::Days::new(1)).to_string();
-    let files = clubs(&[
-        ("payment_methods", "tok_fay,card", "tok_fay,bank"),
-        ("memberships", "starts_on,amount", "starts_on,billed_through,amount"),
-        ("memberships", "2020-01-01,", &format!("2020-01-01,{ends},")),
-    ]);
+    let files = clubs(&[("payment_methods", "tok_fay,card", "tok_fay,bank"), ("memberships", "2020-01-31", &ends)]);
     load(&app, &files).await;
     pass(&boss, &north).await;
     let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;

@@ -2327,6 +2327,9 @@ async fn the_app_a_team_connects_is_read_for_that_team_alone(pool: PgPool) {
     let here: Vec<Uuid> = sqlx::query_scalar(came).fetch_all(&of_a.pool).await.unwrap();
     assert_eq!((here.len(), sqlx::query(came).fetch_all(&of_b.pool).await.unwrap().len()), (1, 0));
     of_a.run(Job::Check(here[0]), None).await.unwrap();
+    // Nobody has said yet who charges there, so somebody of the team looks at it first.
+    let sum = a.get(&format!("/v1/imports/{}", here[0])).await.body["files_sum"].clone();
+    assert_eq!(a.post(&format!("/v1/imports/{}/load", here[0]), json!({ "files_sum": sum })).await.status, 202);
     of_a.run(Job::Load(here[0]), None).await.unwrap();
     assert!(!a.people("").await.is_empty() && b.people("").await.is_empty());
     // It is taken once.
