@@ -44,6 +44,18 @@ impl Address {
         one(EDGE_SAW).filter(|_| ran).and_then(|v| v.parse::<IpAddr>().ok()).map_or_else(|| Address(UNKNOWN.into()), Self::at)
     }
 
+    /// What a limit counts. A home or a building with long addresses is given a whole network of them, so there it is
+    /// the network.
+    pub fn network(&self) -> String {
+        match self.0.parse() {
+            Ok(IpAddr::V6(ip)) => {
+                let [a, b, c, d, ..] = ip.segments();
+                format!("{a:x}:{b:x}:{c:x}:{d:x}::/64")
+            }
+            _ => self.0.clone(),
+        }
+    }
+
     /// The address to write down beside what somebody signed or agreed to. Nothing when nobody knows it.
     pub fn known(&self) -> Option<&str> {
         Some(self.0.as_str()).filter(|a| *a != UNKNOWN)
