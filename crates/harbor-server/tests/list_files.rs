@@ -488,7 +488,7 @@ async fn what_is_sold_and_when_clubs_are_open_can_be_taken_out_too(pool: PgPool)
         its.iter().map(|r| r.iter().map(String::from).collect::<Vec<_>>()).collect::<Vec<_>>()
     };
     let plans = file(json!({ "list": "content", "where": ["kind:any:plan"], "columns": ["name", "kind", "price", "club"] })).await;
-    assert_eq!(plans, [["Name", "Type", "Price", "Currency", "Billed", "Clubs"], ["One Club", "Plan", "129.00", "USD", "Monthly", "Every club"]]);
+    assert_eq!(plans, [["Name", "Type", "Price", "Currency", "Billed", "Clubs"], ["One Club", "Plan", "129.00", "USD", "Monthly", "All clubs"]]);
     let prices = file(json!({ "list": "prices", "columns": ["name", "highest", "missing"] })).await;
     assert_eq!(prices, [["Product", "Highest price", "Currency", "Clubs without a price"], ["One Club", "129.00", "USD", "0"]]);
     let hours = file(json!({ "list": "club-hours", "columns": ["name", "today", "phone"] })).await;
