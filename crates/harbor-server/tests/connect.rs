@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use common::{Browser, Client, app};
 use harbor::app::{App, Job, Work, router};
@@ -21,7 +21,16 @@ use tokio_rustls::rustls::pki_types::PrivateKeyDer;
 use tokio_rustls::rustls::{ServerConfig, crypto::aws_lc_rs};
 
 const RECIPE: &str = include_str!("connect/desk.toml");
-const PASSWORD: &str = "seven-green-boats";
+
+/// The password there, another one each time the tests run.
+fn password() -> &'static str {
+    static MADE: LazyLock<String> = LazyLock::new(made_up);
+    &MADE
+}
+
+fn made_up() -> String {
+    format!("boats-{}", uuid::Uuid::new_v4().simple())
+}
 
 /// The other system's server: the test database behind an encrypted door.
 struct Desk {
@@ -100,8 +109,9 @@ async fn place(pool: PgPool) -> Place {
     sql(
         &pool,
         format!(
-            "DROP ROLE IF EXISTS {user}; CREATE ROLE {user} LOGIN PASSWORD '{PASSWORD}'; GRANT USAGE ON SCHEMA frontdesk TO {user};
-             GRANT SELECT ON frontdesk.refreshes, frontdesk.sites, frontdesk.folk, frontdesk.products, frontdesk.agreements, frontdesk.entries, frontdesk.firms, frontdesk.sharing TO {user}"
+            "DROP ROLE IF EXISTS {user}; CREATE ROLE {user} LOGIN PASSWORD '{}'; GRANT USAGE ON SCHEMA frontdesk TO {user};
+             GRANT SELECT ON frontdesk.refreshes, frontdesk.sites, frontdesk.folk, frontdesk.products, frontdesk.agreements, frontdesk.entries, frontdesk.firms, frontdesk.sharing TO {user}",
+            password()
         ),
     )
     .await;
@@ -139,7 +149,7 @@ impl Place {
             ("HARBOR_SOURCE_PORT", &self.desk.port.to_string()),
             ("HARBOR_SOURCE_DATABASE", &self.database),
             ("HARBOR_SOURCE_USER", &self.user),
-            ("HARBOR_SOURCE_PASSWORD", PASSWORD),
+            ("HARBOR_SOURCE_PASSWORD", password()),
             ("HARBOR_SOURCE_CERTIFICATES", "ca.pem"),
             ("HARBOR_URL", &format!("http://{}", self.harbor)),
             ("HARBOR_KEY", &self.key),
@@ -165,7 +175,7 @@ impl Place {
             panic!("it did not end within a minute. The imports: {states:?}\n{said}");
         };
         let good = ended.unwrap().success();
-        for secret in [PASSWORD, &self.key] {
+        for secret in [password(), &self.key] {
             assert!(!said.contains(secret), "{said}");
         }
         // The smallest lines of the log can still come after it.
@@ -347,7 +357,7 @@ async fn every_failure_says_what_to_do(pool: PgPool) {
     let p = place(pool).await;
     p.fails(|c| c.env("HARBOR_SOURCE_HOST", "db.tidewater.invalid"), "There is no server called db.tidewater.invalid").await;
     p.fails(|c| c.env("HARBOR_SOURCE_PORT", "1"), "refused the connection").await;
-    p.fails(|c| c.env("HARBOR_SOURCE_PASSWORD", "not-it"), "The name or the password is wrong").await;
+    p.fails(|c| c.env("HARBOR_SOURCE_PASSWORD", made_up()), "The name or the password is wrong").await;
     p.fails(|c| c.env("HARBOR_SOURCE_DATABASE", "elsewhere"), "There is no database called elsewhere").await;
     p.fails(|c| c.env_remove("HARBOR_SOURCE_CERTIFICATES"), "It is not from a public authority").await;
     p.fails(|c| c.env("HARBOR_SOURCE_HOST", "127.0.0.1"), "It is for another name").await;
@@ -463,8 +473,9 @@ async fn courts(pool: PgPool) -> (Place, sqlx::MySqlPool) {
     let name = format!("courts_{}", &harbor::auth::hash(pool.connect_options().get_database().unwrap())[..12]);
     let admin = sqlx::MySqlPool::connect_with(root.clone()).await.unwrap();
     let made = format!(
-        "DROP DATABASE IF EXISTS {name}; CREATE DATABASE {name} CHARACTER SET utf8mb4; DROP USER IF EXISTS {name}; CREATE USER {name} IDENTIFIED BY '{PASSWORD}';
-         GRANT SELECT ON {name}.* TO {name}"
+        "DROP DATABASE IF EXISTS {name}; CREATE DATABASE {name} CHARACTER SET utf8mb4; DROP USER IF EXISTS {name}; CREATE USER {name} IDENTIFIED BY '{}';
+         GRANT SELECT ON {name}.* TO {name}",
+        password()
     );
     sqlx::raw_sql(AssertSqlSafe(made)).execute(&admin).await.unwrap();
     let theirs = sqlx::MySqlPool::connect_with(root.database(&name)).await.unwrap();
@@ -491,7 +502,7 @@ async fn mariadb_and_mysql_are_read_the_same_way(pool: PgPool) {
     let part = &p.staff.get("/v1/feeds/court-book/deliveries").await.body[0];
     assert_eq!((&part["whole"], &counts(part, "people")["rows"]), (&json!(false), &json!(1)));
 
-    p.fails(|c| c.env("HARBOR_SOURCE_PASSWORD", "not-it"), "The name or the password is wrong").await;
+    p.fails(|c| c.env("HARBOR_SOURCE_PASSWORD", made_up()), "The name or the password is wrong").await;
     p.fails(|c| c.env("HARBOR_SOURCE_DATABASE", "elsewhere"), "There is no database called elsewhere").await;
     p.fails(|c| c.env_remove("HARBOR_SOURCE_CERTIFICATES"), "It is not from a public authority").await;
 
@@ -527,7 +538,7 @@ const THERE: &str = "/v1/feeds/harbour-desk/connection";
 impl Place {
     /// What a person types into the form.
     fn typed(&self) -> Value {
-        json!({ "engine": "postgres", "host": "localhost", "port": self.desk.port, "database": self.database, "user": self.user, "password": PASSWORD,
+        json!({ "engine": "postgres", "host": "localhost", "port": self.desk.port, "database": self.database, "user": self.user, "password": password(),
             "certificates": self.desk.certificate, "recipe": RECIPE, "time_zone": "America/New_York" })
     }
 
@@ -649,17 +660,18 @@ async fn a_saved_password_is_never_seen_again(pool: PgPool) {
     // Neither is a wrong one, nor one that was typed in the wrong place or as a number.
     let version = |r: &common::Reply| r.body[0]["version"].as_i64();
     let now = version(&ada.get("/v1/connections").await);
-    typed["password"] = json!("blue-boats-wrong");
+    let (wrong, number) = (made_up(), uuid::Uuid::new_v4().as_fields().0 | 1 << 31);
+    typed["password"] = json!(wrong);
     said.push(ada.send("PUT", THERE, now, Some(typed.clone())).await.bytes);
     let listed = ada.get("/v1/connections").await;
     assert_eq!(listed.body[0]["problem"], "The name or the password is wrong.");
     said.push(listed.bytes);
-    typed["password"] = json!(7_310_442);
+    typed["password"] = json!(number);
     let refused = ada.send("PUT", THERE, now, Some(typed.clone())).await;
     assert_eq!(refused.status, 422);
     said.push(refused.bytes);
-    typed["password"] = json!(PASSWORD);
-    typed["host"] = json!(format!("postgres://reader:{PASSWORD}@localhost"));
+    typed["password"] = json!(password());
+    typed["host"] = json!(format!("postgres://reader:{}@localhost", password()));
     let refused = ada.send("PUT", THERE, now, Some(typed)).await;
     assert_eq!((refused.status.as_u16(), &refused.body["field"]), (422, &json!("host")));
     said.push(refused.bytes);
@@ -695,9 +707,10 @@ async fn a_saved_password_is_never_seen_again(pool: PgPool) {
             }
         }
     }
+    let typed = [password().to_string(), wrong.clone(), number.to_string()];
     for (place, text) in everywhere {
-        for secret in [PASSWORD, "blue-boats-wrong", "7310442"] {
-            assert!(!text.contains(secret), "{secret} is in {place}");
+        for (n, secret) in typed.iter().enumerate() {
+            assert!(!text.contains(secret), "number {n} of the three that were typed is in {place}");
         }
     }
 
@@ -705,7 +718,7 @@ async fn a_saved_password_is_never_seen_again(pool: PgPool) {
     let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM platform.connection").fetch_one(&p.pool).await.unwrap();
     let kept = p.folder().join("secrets/connections").join(id.to_string());
     let text = std::fs::read_to_string(&kept).unwrap();
-    assert!(text.contains(PASSWORD) && !text.contains("blue-boats-wrong"), "a wrong one does not replace it");
+    assert!(text.contains(password()) && !text.contains(&wrong), "a wrong one does not replace it");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -799,7 +812,7 @@ async fn what_goes_wrong_there_is_shown_and_changes_nothing(pool: PgPool) {
     assert_eq!(now["keeps"], true, "it goes on by itself once that is put right");
 
     // Signing in again and again with a wrong password would lock the account there.
-    sql(&p.pool, format!("ALTER ROLE {} PASSWORD 'changed-there'; {later}", p.user)).await;
+    sql(&p.pool, format!("ALTER ROLE {} PASSWORD '{}'; {later}", p.user, made_up())).await;
     p.follow().await;
     let now = look().await;
     assert_eq!((&now["problem"], &now["keeps"]), (&json!("The name or the password is wrong."), &json!(false)));

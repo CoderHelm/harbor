@@ -140,7 +140,8 @@ export function Import() {
   const ending = moves.data?.find((m) => m.state === "preparing" && m.frozen_at && m.source === i.source);
   const steps = i.mapped ? ["Send", "Match", "Check", "Load", "Prove"] : ["Send", "Check", "Load", "Prove"];
   const matching = i.state === "mapping" || (again && i.state === "ready");
-  const at = i.state === "done" ? steps.length : steps.indexOf(matching ? "Match" : i.state === "failed" && i.rows_done > 0 ? "Load" : reached[i.state] ?? "Send");
+  // What was loaded is there to be proved.
+  const at = steps.indexOf(i.state === "done" ? "Prove" : matching ? "Match" : i.state === "failed" && i.rows_done > 0 ? "Load" : reached[i.state] ?? "Send");
   const counts = i.state === "done" || i.rows_done > 0 ? i.counts : i.preview ?? [];
   const refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept"), asks = waits(i).length;
   const writes = fresh + changed + (overwrite ? kept : 0);

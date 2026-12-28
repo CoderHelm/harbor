@@ -2,8 +2,9 @@ import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { age, count, date, local, money } from "../../format";
+import { useOpen } from "../../kept";
 import { useCan } from "../billing/shared";
-import { Button, DateField, Failed, Field, Loading, PersonField, Problem, type Someone } from "../../ui";
+import { Button, DateField, Failed, Field, Loading, PersonField, Problem, type Someone, toast } from "../../ui";
 import { atFirst, price, useSettled } from "../memberships/data";
 import { Face, Sure, todayThere, useChange } from "./common";
 
@@ -12,7 +13,7 @@ const empty = { first_name: "", last_name: "", birth_date: null as string | null
 
 /** Somebody new, on one page: who they are, what they buy, and then what is still missing on the card that opens. */
 export function NewMember({ club, onRead, onGuest, onClose }: { club: Club; onRead: (id: string) => void; onGuest: () => void; onClose: () => void }) {
-  const [who, setWho] = useState(empty);
+  const open = useOpen(), [who, setWho] = useState(empty);
   const [made, setMade] = useState<{ id: string; name: string; first: string; young: boolean }>();
   const sells = useCan(club.id)("memberships.sell");
   const [second, setSecond] = useState(false);
@@ -24,14 +25,14 @@ export function NewMember({ club, onRead, onGuest, onClose }: { club: Club; onRe
   const here = [...all.filter((p) => p.same), ...all].filter((p, n, every) => every.findIndex((x) => x.person_id === p.person_id) === n).slice(0, 3), same = here.filter((p) => p.same);
   const add = useChange((_: null, key) => ask(api.POST("/v1/people", { headers: key, body: { first_name: who.first_name.trim(), last_name: who.last_name.trim(), birth_date: who.birth_date, phone: who.phone.trim() || null, email: who.email.trim() || null, home_club_id: club.id } })), {
     fresh: ["people", "overview"],
-    done: (p) => { if (sells) setMade({ id: p.id, name: `${p.first_name} ${p.last_name}`, first: p.first_name, young: Boolean(p.birth_date && age(p.birth_date) < 18) }); else onRead(p.id); },
+    done: (p) => { if (sells) setMade({ id: p.id, name: `${p.first_name} ${p.last_name}`, first: p.first_name, young: Boolean(p.birth_date && age(p.birth_date) < 18) }); else if (open()) onRead(p.id); if (!open()) toast(`${p.first_name} ${p.last_name} is added.`); },
   });
   const set = (part: Partial<typeof empty>) => { setWho((w) => ({ ...w, ...part })); setSecond(false); add.clear(); };
   const placed = ["first_name", "last_name", "birth_date", "email", "phone"].some(add.wrong);
   return (
     <article className="new-member" aria-label="New member">
       <header><h2 tabIndex={-1}>{made ? made.name : "New member"}</h2><Button onClick={() => (made ? onRead(made.id) : onClose())}>{made ? "Without a membership" : "Cancel"}</Button></header>
-      {made ? <Buys club={club} person={made} onDone={() => onRead(made.id)} /> : (
+      {made ? <Buys club={club} person={made} onDone={() => { if (open()) onRead(made.id); }} /> : (
         <form noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (same.length) setSecond(true); else add.go(null); }}>
           <div className="two">
             <Field label="First name" value={who.first_name} error={add.wrong("first_name")} autoFocus autoComplete="off" onChange={(e) => set({ first_name: e.target.value })} />

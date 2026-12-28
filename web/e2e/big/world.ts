@@ -166,8 +166,8 @@ export const teachers = byName(Array.from({ length: 4200 }, (_, n): Row & { name
   };
 }));
 
-/** What needs somebody, and what finds these people in the list of members. */
-const attention = [["owes", "owes:empty:no"], ["no_payment_method", "needs:any:way_to_pay"], ["nobody_covered", "needs:any:nobody_covered"], ["no_guardian", "needs:any:guardian"], ["endless_freeze", "needs:any:no_end"], ["ending_soon", "status:any:leaving"]] as const;
+/** What needs somebody, and what finds them in the list of members, or in the list of who owes. */
+const attention = [["owes", ""], ["no_payment_method", "needs:any:way_to_pay"], ["nobody_covered", "needs:any:nobody_covered"], ["no_guardian", "needs:any:guardian"], ["endless_freeze", "needs:any:no_end"], ["ending_soon", "status:any:leaving"]] as const;
 /** How each club stands, counted from its members, so that every number is what the list behind it holds. */
 let counted: Map<string, Row & { waits: number[] }> | undefined;
 function standing() {
@@ -181,6 +181,7 @@ function standing() {
     if (waits[1]) add(c, "no_way_to_pay");
     waits.forEach((on, n) => { if (on) c.waits[n]!++; });
   }
+  for (const { club_id, owes_minor } of indebted) { const c = counted.get(club_id)!; add(c, "owing"); add(c, "overdue_minor", owes_minor); c.waits[0]!++; }
   for (const c of counted.values()) c.monthly_minor = Number(c.active) * Number(c.monthly_minor);
   // One club is still billed by its other system, and at one nobody has said who bills. At a third Harbor bills some members, and
   // the fourth went back with money still open here.
@@ -284,10 +285,19 @@ function shelf(i: number): Row {
   return { id: `shelf-${i}`, club: club.name, club_id: club.id, time_zone: club.time_zone, name, category, on_hand: counted ? on_hand : 2 ** 31, amount_minor: price, currency: club.currency, low, missing, counted, item: { id: `item-${Math.floor(i / clubs.length)}`, club_id: club.id, name, category, barcodes: [`08500010${String(10_000 + Math.floor(i / clubs.length) * 17)}`], price_minor: price, currency: club.currency, tax_rate: 0, counted, on_hand, low_at, version: 1, rates: [], sold_lately: 0 } };
 }
 
+/** The companies that owe, after the people. */
+const INDEBTED = 240;
+const indebted = Array.from({ length: INDEBTED }, (_, n) => {
+  const { id, name, contact_email } = companies[n * 12]!, club = clubs[h(n, 161) % clubs.length]!, late_days = h(n, 162) % 5 ? 2 + (h(n, 163) % 80) : 0;
+  return { kind: "company", id, name, number: null, status: "none", plan: null, plan_id: null, club: club.name.replace("Tidewater ", ""), club_id: club.id, region: club.region, phone: null, texts: false, email: contact_email as string | null, owes_minor: Math.round(6000 + ((h(n, 164) % 1000) / 1000) ** 3 * 140_000), currency: club.currency, late_days, why: "invoice", tries: 0, told_on: null, card: null, invoices: 1 + (h(n, 165) % 3), joined: null, visit: null, age: null, needs: null, company: null };
+});
+const payer = (i: number) => (i < PEOPLE ? { kind: "person", ...person(i) } : indebted[i - PEOPLE]!);
+const whose = (p: { kind: string; id: string }) => (p.kind === "company" ? { person_id: null, company_id: p.id } : { person_id: p.id, company_id: null });
+
 /** One list: how many there are, the row of a number, and the words that are looked in. */
 const lists: Record<string, { n: number; row: (i: number) => Row; sorted?: string; words: (r: Row) => string; sums?: string[] }> = {
   people: { n: PEOPLE, row: person, sorted: "name", words: (r) => `${r.name} ${r.number} ${r.phone} ${r.email} ${r.club}` },
-  unpaid: { n: PEOPLE, row: person, sorted: "name", words: (r) => `${r.name} ${r.number} ${r.club}`, sums: ["owes_minor"] },
+  unpaid: { n: PEOPLE + INDEBTED, row: payer, sorted: "name", words: (r) => `${r.name} ${r.number} ${r.club}`, sums: ["owes_minor"] },
   invoices: { n: INVOICES, row: invoice, words: (r) => `${r.payer} ${r.number}`, sums: ["open_minor", "total_minor"] },
   payments: { n: PAYMENTS, row: payment, words: (r) => `${r.payer} ${r.label} ${r.reference} ${r.provider_ref} ${(Number(r.amount_minor) / 100).toFixed(2)} ${r.on}` },
   companies: { n: companies.length, row: (i) => companies[i]!, words: (r) => `${r.name} ${r.contact_name} ${r.contact_email}` },
@@ -312,7 +322,7 @@ const kept = new Map<string, Int32Array>();
 function test(where: string) {
   const [f = "", op = "", ...rest] = where.split(":"), v = rest.join(":"), any = new Set(v.split(",").map(decodeURIComponent)), field = fieldOf[f] ?? f;
   return (r: Row) => {
-    const x = r[field] ?? (f === "plan_id" ? r.plan_ids : f === "club_id" ? (r.club_ids ?? r.clubs) : undefined), all = Array.isArray(x) ? (x as unknown[]) : [x];
+    const x = r[field] ?? (f === "region_id" ? `region-${r.region}` : undefined) ?? (f === "plan_id" ? r.plan_ids : f === "club_id" ? (r.club_ids ?? r.clubs) : undefined), all = Array.isArray(x) ? (x as unknown[]) : [x];
     if (op === "any") return all.some((y) => any.has(String(y)));
     if (op === "none") return !all.some((y) => any.has(String(y)));
     if (op === "over") return Number(x) > Number(v);
@@ -380,21 +390,21 @@ function page(name: string, part: string, q: URLSearchParams, may: Set<string> |
 
 /** What somebody who owes is collected for, as the pages of billing ask for it. */
 function debt(i: number) {
-  const p = person(i), gone = p.why === "no_method" || p.why === "closed", said = { declined: "The bank said no", funds: "Not enough money", expired: "The card has expired", closed: "Closed", no_method: null }[p.why ?? "declined"];
+  const p = payer(i), invoiced = p.why === "invoice", gone = p.why === "no_method" || p.why === "closed", said = { declined: "The bank said no", funds: "Not enough money", expired: "The card has expired", closed: "Closed", no_method: null }[p.why ?? "declined"];
   return {
-    id: `debt-${i}`, club_id: p.club_id, club: clubs.find((c) => c.id === p.club_id)!.name, account_id: `acc-${i}`, person_id: p.id, payer: p.name, open_minor: p.owes_minor, due_minor: p.owes_minor, currency: p.currency, by_invoice: false, opened_on: day(p.late_days), days: p.late_days,
+    id: `debt-${i}`, club_id: p.club_id, club: clubs.find((c) => c.id === p.club_id)!.name, account_id: `acc-${i}`, ...whose(p), payer: p.name, open_minor: p.owes_minor, due_minor: p.owes_minor, currency: p.currency, by_invoice: invoiced, opened_on: day(p.late_days), days: p.late_days,
     promised_on: i % 5 === 2 ? day(-6) : null, promised_minor: null, promise_note: null, promises_broken: i % 7 === 3 ? 1 : 0, blocked_since: p.late_days > 60 ? day(p.late_days - 60) : null, method: p.card, method_expired: p.why === "expired", last_state: p.tries ? "declined" : null, last_text: said, last_at: p.tries ? `${day(3)}T12:00:00Z` : null,
-    in_flight: false, tries: p.tries, needs_person: p.late_days > 45, ask_for_card: gone || p.why === "expired", cause: ({ declined: "bank_said_no", funds: "no_money", expired: "expired", closed: "closed" } as Record<string, string>)[p.why ?? ""] ?? null, to_say: gone ? "Please add a card or another account." : null, cannot_charge: gone ? "No way to pay can be charged" : null, next_action: gone ? null : "retry", waits: null, next_on: gone ? null : day(-4), write_off: null, version: 1,
+    in_flight: false, tries: p.tries, needs_person: p.late_days > 45, ask_for_card: gone || p.why === "expired", cause: ({ declined: "bank_said_no", funds: "no_money", expired: "expired", closed: "closed" } as Record<string, string>)[p.why ?? ""] ?? null, to_say: gone ? "Please add a card or another account." : null, cannot_charge: gone ? "No way to pay can be charged" : null, next_action: gone || invoiced ? null : "retry", waits: null, next_on: gone || invoiced ? null : day(-4), write_off: null, version: 1,
   };
 }
-const account = (i: number) => { const p = person(i); return { id: `acc-${i}`, club_id: p.club_id, club: clubs.find((c) => c.id === p.club_id)!.name, person_id: p.id, currency: p.currency, owes_minor: p.owes_minor, credit_minor: 0, blocked_since: null, collect: "charge", provider: "pretend", way_to_pay: p.card ? "card" : "none", methods: p.card ? [{ id: "pm-1", kind: p.card.startsWith("Bank") ? "bank" : "card", label: p.card, provider: "pretend", is_default: true, expired: p.why === "expired", expires_on: null, finished: null, new_details: false }] : [], entries: p.owes_minor ? [{ kind: "invoice", label: `INV-${10_000 + i}`, memo: null, on: day(p.late_days), amount_minor: p.owes_minor, credit_minor: 0, owes_after_minor: p.owes_minor, source_id: `inv-${i}` }] : [], splits: [], booking_fees: [], debt: p.owes_minor ? debt(i) : null, terms_days: null, version: 1 }; };
+const account = (i: number) => { const p = payer(i); return { id: `acc-${i}`, club_id: p.club_id, club: clubs.find((c) => c.id === p.club_id)!.name, ...whose(p), currency: p.currency, owes_minor: p.owes_minor, credit_minor: 0, blocked_since: null, collect: "charge", provider: "pretend", way_to_pay: p.card ? "card" : "none", methods: p.card ? [{ id: "pm-1", kind: p.card.startsWith("Bank") ? "bank" : "card", label: p.card, provider: "pretend", is_default: true, expired: p.why === "expired", expires_on: null, finished: null, new_details: false }] : [], entries: p.owes_minor ? [{ kind: "invoice", label: `INV-${10_000 + i}`, memo: null, on: day(p.late_days), amount_minor: p.owes_minor, credit_minor: 0, owes_after_minor: p.owes_minor, source_id: `inv-${i}` }] : [], splits: [], booking_fees: [], debt: p.owes_minor ? debt(i) : null, terms_days: null, version: 1 }; };
 function debts(q: URLSearchParams, may: Set<string> | null): Said {
   const asks = new URLSearchParams({ search: q.get("search") ?? "", sort: "-owes" }), at = q.get("club_id");
   if (at) asks.set("scope", `club:${at}`);
   const filter = q.get("filter"), all = Array.from(fits("unpaid", asks, may), debt).filter((d) => (filter === "person" ? d.needs_person : filter === "promised" ? d.promised_on : filter === "blocked" ? d.blocked_since : filter !== "write_off"));
   const total = new Map<string, number>(), from = Number(q.get("offset") ?? 0);
   for (const d of all) total.set(d.currency, (total.get(d.currency) ?? 0) + d.open_minor);
-  return ok({ debts: all.slice(from, from + Number(q.get("limit") ?? 50)), count: all.length, people: all.length, companies: 0, total: [...total].map(([currency, amount_minor]) => ({ currency, amount_minor })) });
+  return ok({ debts: all.slice(from, from + Number(q.get("limit") ?? 50)), count: all.length, people: all.filter((d) => d.person_id).length, companies: all.filter((d) => d.company_id).length, total: [...total].map(([currency, amount_minor]) => ({ currency, amount_minor })) });
 }
 
 /** Everything the page of one person asks for. Whoever has no plan of their own ended it in the autumn. */
@@ -435,6 +445,7 @@ function found(what: string, q: URLSearchParams, seen: typeof clubs, may: Set<st
   if (what === "people") return ok({ rows: Array.from(fits("people", new URLSearchParams({ search: text }), may).slice(0, limit), (i) => { const p = person(i); return { id: p.id, name: p.name, number: p.number, detail: `${p.club}, ${p.plan}` }; }), more: true });
   const all: Found[] = what === "coaches" ? coaches
     : what === "clubs" ? seen.map((c) => ({ id: c.id, name: c.name, detail: regions[c.region]![0] }))
+    : what === "regions" ? regionRows.map(({ id, name }) => ({ id, name }))
     : what === "plans" ? plans.filter((p) => !may || p.clubs.some((c) => may.has(c))).map((p) => ({ id: p.id, name: p.name, number: p.number, detail: p.where }))
     : what === "staff" ? staff.map((s) => ({ id: s.id as string, name: s.name, number: s.number as string | null, detail: s.email as string }))
     : what === "messages" ? ["Unpaid invoice, first reminder", "Unpaid invoice, last reminder", "Welcome", "Your freeze ends soon"].map((name, n) => ({ id: n ? `tmpl-${n}` : "tmpl-reminder", name, detail: "Email and text message" }))
@@ -451,7 +462,7 @@ function bulk(action: string, said: Record<string, unknown>, may: Set<string> | 
   if (pick.search) q.set("search", pick.search);
   if (pick.sort) q.set("sort", pick.sort);
   for (const w of pick.where ?? []) q.append("where", w);
-  const rows = pick.ids ? pick.ids.map((id) => name === "club-hours" ? hours.find((r) => r.id === id)! : list.row(Number(id.split(/p(?:lan-)?/)[1]))) : Array.from(fits(name, q, may), list.row).filter((r) => !pick.except?.includes(r.id));
+  const rows = pick.ids ? pick.ids.map((id) => name === "club-hours" ? hours.find((r) => r.id === id)! : id.startsWith("company-") ? payer(PEOPLE + indebted.findIndex((r) => r.id === id)) as Row : list.row(Number(id.split(/p(?:lan-)?/)[1]))) : Array.from(fits(name, q, may), list.row).filter((r) => !pick.except?.includes(r.id));
   if (!said.dry_run) return ok({ job_id: "j3" }, 202);
   if (name === "club-hours") {
     const set = said.set as { on?: string; closed?: boolean; opens?: string; closes?: string }, can = rows.filter((r) => r.set), none = rows.length - can.length, all = said.show === "missing" ? rows.filter((r) => !r.set) : can;
@@ -461,6 +472,7 @@ function bulk(action: string, said: Record<string, unknown>, may: Set<string> | 
   const total = (its: Row[], of_: (r: Row) => number) => { const by = new Map<string, number>(); for (const r of its) by.set(String(r.currency), (by.get(String(r.currency)) ?? 0) + of_(r)); return [...by].map(([currency, n]) => coins(n, currency)).join(", "); };
   // Everybody is left out for one reason only, the first that holds.
   const reasons: [string, string, (r: Row) => boolean][] = action === "plans.price" ? [["draft", "Not on sale yet", (r) => r.state === "draft"]] : [
+    ["company", "A company, and this goes to people", (r) => r.kind === "company"],
     ...(action === "unpaid.remind" ? [["told", "Reminded in the last 3 days", (r: Row) => r.told_on != null && String(r.told_on) > day(4)] as [string, string, (r: Row) => boolean]] : []),
     ["unreachable", "No email, and no phone that may get text messages", (r) => !r.email && !(r.phone && r.texts)],
   ];
@@ -494,11 +506,11 @@ export function answer(method: string, address: string, body: string | null, rol
   if (method === "GET" && path.startsWith("clubs/") && seen.some((c) => c.id === path.slice(6))) { const { region: _, ...c } = seen.find((x) => x.id === path.slice(6))!; return ok({ ...c, state: "open", country: regions[Number(c.id.split("-")[1])]![1], address: "1 Quay Street\nHarbour Point", version: 3 }); }
   if (path === "regions") return ok(regionRows.map((r) => ({ ...r, clubs: r.clubs.filter((c) => !may || may.has(c)) })).filter((r) => r.clubs.length));
   if (path === "overview") {
-    const known = [...standing().values()], its = known.filter((c) => seen.some((s) => s.id === c.id) && (!q.get("club_id") || c.id === q.get("club_id"))), sum = (f: string) => its.reduce((n, c) => n + Number(c[f]), 0), all = known.filter((c) => seen.some((s) => s.id === c.id)), bills = who.permissions.includes("billing.read");
+    const known = [...standing().values()], at = regionRows.find((r) => `region:${r.id}` === q.get("scope"))?.clubs, here = (c: { id: string }) => seen.some((s) => s.id === c.id) && (!at || at.includes(c.id)), its = known.filter((c) => here(c) && (!q.get("club_id") || c.id === q.get("club_id"))), sum = (f: string) => its.reduce((n, c) => n + Number(c[f]), 0), all = known.filter(here), bills = who.permissions.includes("billing.read");
     return ok({
       totals: { people: sum("active") + sum("frozen"), households: 1, active: sum("active"), frozen: sum("frozen"), pending: 214, ending_soon: 8120 }, clubs: all, nobody_charges: [],
       months: Array.from({ length: 12 }, (_, n) => ({ month: `2026-${String(n + 1).padStart(2, "0")}-01`, started: 21_000 + (h(n, 87) % 9000), ended: 17_000 + (h(n, 88) % 7000) })),
-      attention: attention.map(([code, filter], n) => ({ code, filter, count: its.reduce((sum_, c) => sum_ + c.waits[n]!, 0) })).filter((a, n) => a.count > 0 && (bills || n > 1)),
+      attention: attention.map(([code, filter], n) => ({ code, list: filter ? "people" : "unpaid", filters: filter ? [filter, ...(code !== "no_payment_method" ? [] : q.get("club_id") ? [`club_id:any:${q.get("club_id")}`] : at ? [`region_id:any:${q.get("scope")!.slice(7)}`] : [])] : [], filter: filter || "owes:empty:no", count: its.reduce((sum_, c) => sum_ + c.waits[n]!, 0) })).filter((a, n) => a.count > 0 && (bills || n > 1)),
     });
   }
   if (path === "reports" || path.startsWith("reports/")) return ok(reports(path, q, seen, NOW));
@@ -514,7 +526,7 @@ export function answer(method: string, address: string, body: string | null, rol
     { id: "j2", kind: "export", name: "Unpaid", state: "done", done: 118_204, total: 118_204, problem: null, clubs_left_out: 3, created_at: `${NOW}T20:50:00Z`, finished_at: `${NOW}T20:52:00Z`, file: "/v1/jobs/j2/file", fetched: false },
     { id: "j3", kind: "export", name: "Staff", state: "failed", done: 0, total: 6_000, problem: "Your role no longer lets you export this list.", clubs_left_out: 0, created_at: `${NOW}T19:50:00Z`, finished_at: `${NOW}T19:50:04Z`, file: null, fetched: false },
   ]);
-  if (path === "content/reviews") return ok(desk ? [] : Array.from({ length: 6 }, (_, n) => ({ id: `w${n}`, kind: "price", title: `Price ${n}`, draft: { changes: [] } })));
+  if (path === "content/reviews" && desk) return ok([]);
   const more = method === "GET" ? also(path, q) : undefined;
   if (more) return ok(more);
   if (path === "content/kinds") return ok(kinds);
@@ -526,7 +538,7 @@ export function answer(method: string, address: string, body: string | null, rol
   if (paid_) { const p = payment(Number(paid_)); return !may || may.has(p.club_id as string) ? ok({ ...p, status: undefined, on: undefined, paid: ["paid", "partly_refunded"].includes(String(p.standing)) ? [{ invoice_id: "inv-1", number: "TW-84199", amount_minor: p.taken_minor }] : [], refunds: [], disputes: [], to_credit_minor: 0, in_bank_on: null }) : { status: 404, body: { error: { code: "not_found", message: "There is no such payment." } } }; }
   if (path === "billing/failures") return ok([]);
   if (path === "billing/debts") return debts(q, may);
-  if (path === "billing/accounts") return ok([account(Number(q.get("person_id")!.slice(1)))]);
+  if (path === "billing/accounts") return ok([account(q.has("company_id") ? PEOPLE + indebted.findIndex((c) => c.id === q.get("company_id")) : Number(q.get("person_id")!.slice(1)))]);
   if (path.startsWith("billing/accounts/acc-")) return ok(account(Number(path.slice(21))));
   if (path === "billing/nobody-charges") return ok([]);
   if (path === "run-by") return ok(q.get("person_id") ? [] : seen.filter((c, n) => (n % 9 === 4 || n < 2) && (!q.get("club_id") || q.get("club_id") === c.id)).map((c, n) => ({ club_id: c.id, area: "payments", name: "Payments", runner: n % 5 < 2 ? "there" : "here", activity_id: null, since: `${day(6 + n * 4)}T09:00:00Z`, data_from: null, late: false, waits_to_charge: n % 5 === 2, move_id: null })));

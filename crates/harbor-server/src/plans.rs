@@ -123,8 +123,9 @@ pub async fn plans(State(app): State<App>, caller: Caller, Query(at): Query<AtCl
         clubs = Some(vec![club]);
     }
     let plans = sqlx::query_as(
-        "WITH held AS (
-           SELECT m.plan_id, x.usual_minor AS amount_minor, x.currency FROM memberships.membership m JOIN memberships.prices_on($1, NULL) x ON x.membership_id = m.id
+        "WITH priced AS MATERIALIZED (SELECT * FROM memberships.prices_on($1, NULL)),
+         held AS (
+           SELECT m.plan_id, x.usual_minor AS amount_minor, x.currency FROM memberships.membership m JOIN priced x ON x.membership_id = m.id
            WHERE m.state IN ('active', 'frozen')),
          n AS (SELECT plan_id, count(*) FILTER (WHERE state IN ('active', 'frozen')) AS live, count(*) FILTER (WHERE state = 'frozen') AS frozen,
                  count(*) FILTER (WHERE state = 'ended') AS ended FROM memberships.membership

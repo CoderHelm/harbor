@@ -363,6 +363,101 @@ async fn a_file_says_as_much_about_money_as_the_page(pool: PgPool) {
     assert_eq!(one.get(&format!("/v1/jobs/{file}/file")).await.status, 403);
 }
 
+/// A company that owes stands in the file where it stands on the page, with nothing of what only a person has.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_file_of_who_owes_holds_the_companies_too(pool: PgPool) {
+    let t = town(pool, 3).await;
+    let (east, books) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater East', 'Europe/Madrid', 'EUR', 'ES')")
+        .bind(east)
+        .execute(&t.app.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO people.company (id, name, contact_email) VALUES ($1, 'Quayside Books', 'bills@quayside.example.com')")
+        .bind(books)
+        .execute(&t.app.pool)
+        .await
+        .unwrap();
+    // Moss 3 owes in two currencies.
+    for (person, club, currency, owes) in [
+        (Some("Moss 1"), t.north, "USD", 4500),
+        (None, t.north, "USD", 3500),
+        (Some("Moss 3"), t.north, "USD", 3000),
+        (Some("Moss 3"), east, "EUR", 1000),
+        (Some("Moss 2"), east, "EUR", 2000),
+    ] {
+        let account = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO billing.account (id, person_id, company_id, club_id, currency) VALUES ($1, (SELECT id FROM people.person WHERE last_name = $2), CASE WHEN $2 IS NULL THEN $3 END, $4, $5)",
+        )
+        .bind(account)
+        .bind(person)
+        .bind(books)
+        .bind(club)
+        .bind(currency)
+        .execute(&t.app.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO billing.owing (account_id, club_id, currency, person_id, company_id, open_minor)
+             SELECT id, club_id, currency, person_id, company_id, $2 FROM billing.account WHERE id = $1",
+        )
+        .bind(account)
+        .bind(owes)
+        .execute(&t.app.pool)
+        .await
+        .unwrap();
+    }
+
+    let said = async |who: &Browser, more: Value| {
+        let mut ask = json!({ "list": "unpaid", "dry_run": true });
+        ask.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let look = made(who, "/v1/list-exports", ask.clone(), 200).await;
+        ask["dry_run"] = json!(false);
+        let file = export(&t, who, ask).await;
+        let rows = lines(who, file).await;
+        assert_eq!(look["rows"], json!({ "count": rows.len() - 1, "exact": true }), "as many as were said before");
+        rows
+    };
+    for sort in ["-owes", "owes", "name", "-club"] {
+        let page = t.boss.get(&format!("/v1/unpaid/page?sort={sort}")).await.body;
+        let rows = said(&t.boss, json!({ "sort": sort })).await;
+        let at = |title: &str| rows[0].iter().position(|c| c == title).unwrap();
+        let on_page = page["rows"].as_array().unwrap().iter().map(|r| {
+            let kind = if r["kind"] == "company" { "Company" } else { "Person" };
+            [
+                r["name"].as_str().unwrap().into(),
+                kind.into(),
+                format!("{:.2}", r["owes_minor"].as_i64().unwrap() as f64 / 100.0),
+                r["currency"].as_str().unwrap().to_string(),
+            ]
+        });
+        let in_file = rows[1..].iter().map(|r| ["Name", "Payer", "Owes", "Currency"].map(|title| r[at(title)].to_string()));
+        assert_eq!(in_file.collect::<Vec<_>>(), on_page.collect::<Vec<_>>(), "{sort}");
+        assert_eq!(rows.len(), 5, "{sort}");
+        let company = rows.iter().find(|r| &r[at("Payer")] == "Company").unwrap();
+        assert_eq!(["Name", "Owes", "Currency", "Email"].map(|title| &company[at(title)]), ["Quayside Books", "35.00", "USD", "bills@quayside.example.com"]);
+        assert_eq!(["Number", "Phone", "Membership"].map(|title| &company[at(title)]), [""; 3]);
+    }
+    assert_eq!(
+        said(&t.boss, json!({ "where": ["kind:any:company"], "columns": ["name"] })).await[1..],
+        [csv::StringRecord::from(vec!["Quayside Books", "Company", ""])]
+    );
+
+    // Asked for what only people have, neither the view nor its file holds a company.
+    made(&t.boss, "/v1/views", json!({ "list": "unpaid", "name": "No membership", "query": "where=status:any:none" }), 201).await;
+    let view = t.boss.get("/v1/views?list=unpaid").await.body[0]["query"].as_str().unwrap().to_string();
+    let page = t.boss.get(&format!("/v1/unpaid/page?{view}")).await.body;
+    assert_eq!((&page["total"]["count"], page["rows"].as_array().unwrap().iter().all(|r| r["kind"] == "person")), (&json!(3), true));
+    assert_eq!(said(&t.boss, json!({ "where": ["status:any:none"] })).await.len(), 4);
+
+    // Whoever reads the bills of another club sees the company neither here nor there.
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Bills', ARRAY['billing.read', 'export.read'])").execute(&t.app.pool).await.unwrap();
+    let one = Browser::staff(&t.app, "one@example.com", &[("Bills", Some(vec![east]))]).await;
+    assert_eq!(one.get("/v1/unpaid/page").await.body["total"]["count"], 2);
+    assert!(said(&one, json!({})).await.iter().all(|r| !r.iter().any(|c| c == "Quayside Books")));
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_is_sold_and_when_clubs_are_open_can_be_taken_out_too(pool: PgPool) {
     let t = town(pool, 1).await;

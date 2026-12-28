@@ -10,7 +10,7 @@ import { among, type Found } from "./lists";
 import { Palette } from "./palette";
 import { StepsLeft } from "./pages/set-up";
 import { signOut } from "./pages/sign-in";
-import { useScope } from "./scope";
+import { type Region, useScope, useShowsRegions } from "./scope";
 import { may, type Session } from "./session";
 import { applyTheme, type Theme, theme } from "./theme";
 import { type Action, command, Icon, type IconName, Keys, lettersOf, Menu, PickerButton, Toasts } from "./ui";
@@ -26,7 +26,7 @@ const icons: Record<string, IconName> = { Overview: "overview", "Front desk": "d
 type Area = ReturnType<typeof areasFor>[number];
 
 /** The frame of every page: the menu at the left, one thin bar on top, and room at the right for a panel. */
-export function Frame({ session, above, alone, children }: { session: Session; above?: ReactNode; alone?: boolean; children: ReactNode }) {
+export function Frame({ session, above, alone, still, children }: { session: Session; above?: ReactNode; alone?: boolean; /** Somebody else is about to be signed in here. */ still?: boolean; children: ReactNode }) {
   const { pathname } = useLocation();
   const [finding, setFinding] = useState(false);
   const size = useSyncExternalStore(sizes, sizeNow);
@@ -59,7 +59,7 @@ export function Frame({ session, above, alone, children }: { session: Session; a
     <>
       <a className="skip" href="#main">Skip to content</a>
       <div className="over" ref={top}>{above}</div>
-      {alone ? children : (
+      {still ? <Blank /> : alone ? children : (
         <div className={folded ? "frame folded" : "frame"} data-open={open || undefined}>
           <header className="topbar">
             <button type="button" ref={button} className="icon-button only-small" aria-expanded={open} aria-controls="menu" aria-label={open ? "Close the menu" : "Menu"} onClick={() => setOpen(!open)}><Icon name={open ? "close" : "menu"} /></button>
@@ -84,8 +84,8 @@ export function Frame({ session, above, alone, children }: { session: Session; a
         </div>
       )}
       <Toasts />
-      <Keys />
-      {finding && !session.emergency && <Palette onClose={() => setFinding(false)} />}
+      {!still && <Keys />}
+      {finding && !still && !session.emergency && <Palette onClose={() => setFinding(false)} />}
     </>
   );
 }
@@ -139,23 +139,24 @@ function SettingsMenu({ area, here, back, folded }: { area: Area; here?: Place; 
 }
 
 const LATEST = "harbor-scopes";
+const none: Region[] = [];
 /** What is shown everywhere: every club, a region or one club. The last ones used stand first. A page that can only show one club says its name here, and offers the clubs. */
 function ScopeSwitch() {
   const scope = useScope();
-  const { regions, all: clubs } = scope;
-  const shown = useShown(), only = shown.one ? shown.club : undefined, whole = shown.every !== undefined && scope.kind === "club", everyClub = clubs.length > 1 ? `All ${count(clubs.length)} clubs` : "All clubs", name = only?.name ?? (whole ? everyClub : scope.name);
+  const { all: clubs } = scope, regional = useShowsRegions(), regions = regional ? scope.regions : none, outside = scope.kind === "region" && !regional;
+  const shown = useShown(), only = shown.one ? shown.club : undefined, whole = shown.every !== undefined && scope.kind === "club", everyClub = clubs.length > 1 ? `All ${count(clubs.length)} clubs` : "All clubs", name = only?.name ?? (whole || outside ? everyClub : scope.name);
   const rows = useMemo(() => {
     const zone = (z: string) => z.split("/").at(-1)!.replaceAll("_", " ");
     const all: Found[] = [
       { id: "all", name: everyClub },
-      ...regions.map((r) => ({ id: `region:${r.id}`, name: r.name, detail: many(r.clubs.length, "club"), group: "regions" })),
-      ...clubs.map((c) => ({ id: `club:${c.id}`, name: c.name, detail: [regions.find((r) => r.clubs.includes(c.id))?.name ?? zone(c.time_zone), c.currency].join(", "), group: "clubs" })),
+      ...regions.map((r) => ({ id: `region:${r.id}`, name: r.name, detail: [many(r.clubs.length, "club"), r.inside && `in ${r.inside}`].filter(Boolean).join(", "), group: "regions" })),
+      ...clubs.map((c) => ({ id: `club:${c.id}`, name: c.name, detail: [regions.find((r) => r.own.includes(c.id))?.name ?? zone(c.time_zone), c.currency].join(", "), group: "clubs" })),
     ];
     const last = JSON.parse(localStorage.getItem(LATEST) ?? "[]") as string[];
     const first = clubs.length > 8 ? last.flatMap((id) => all.find((r) => r.id === id) ?? []).map((r) => ({ ...r, group: "recent" })) : [];
     return [...first, ...all.filter((r) => !first.some((f) => f.id === r.id))].filter((r) => !only || r.id.startsWith("club:"));
   }, [clubs, regions, scope.param, only?.id]);
-  const now = only ? `club:${only.id}` : scope.kind === "all" || whole ? "all" : `${scope.kind}:${scope.id}`;
+  const now = only ? `club:${only.id}` : scope.kind === "all" || whole || outside ? "all" : `${scope.kind}:${scope.id}`;
   // Here the bar names a club that nobody chose, because the page cannot show all of them.
   const single = only && scope.kind !== "club" ? "One club at a time" : undefined;
   const words = <span className="scope-name">{name || "\u00a0"}{single && <>{" "}<small>{single}</small></>}</span>;

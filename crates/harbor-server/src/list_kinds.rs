@@ -84,6 +84,7 @@ const WHY: Holds = Holds::Says(&[
     ("no_method", "No payment method"),
     ("invoice", "Pays by invoice"),
 ]);
+const PAYER: Holds = Holds::Says(&[("person", "Person"), ("company", "Company")]);
 const INVOICE: Holds = Holds::Says(&[
     ("open", "Not due yet"),
     ("overdue", "Overdue"),
@@ -177,6 +178,7 @@ pub static KINDS: &[Kind] = &[
         also: &[],
         columns: &[
             NAME,
+            column("name", "Payer", "kind", PAYER),
             NUMBER,
             CLUB,
             OWES,

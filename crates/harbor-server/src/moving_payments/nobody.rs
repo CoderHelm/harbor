@@ -82,18 +82,23 @@ pub struct NobodyCharges {
 
 /// The clubs nobody charges, out of these or of all.
 pub async fn found(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<Vec<NobodyCharges>> {
+    // The prices are worked out first and once. Joined where they are used, they are worked out again for every membership.
     Ok(sqlx::query_as(
-        "SELECT c.id AS club_id, c.name AS club, CASE r.runner WHEN 'there' THEN 'nobody_said' ELSE 'not_confirmed' END AS why, r.since, n.memberships, n.monthly_minor, c.currency::text AS currency
-         FROM platform.run_by r JOIN platform.club c ON c.id = r.club_id
-         CROSS JOIN LATERAL (
-           SELECT count(*) AS memberships, coalesce(sum(CASE p.billing_cadence WHEN 'yearly' THEN round(l.amount_minor / 12.0) ELSE l.amount_minor END), 0)::bigint AS monthly_minor
-           FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id JOIN billing.account a ON a.id = m.account_id
-           JOIN memberships.prices_on(ARRAY[c.id], NULL) l ON l.membership_id = m.id
-           WHERE m.club_id = c.id AND m.state IN ('active', 'frozen') AND p.billing_cadence <> 'once' AND l.currency = c.currency AND l.amount_minor > 0 AND NOT platform.may_charge(c.id, a.person_id)) n
-         WHERE r.area = 'payments' AND c.state <> 'closed' AND n.memberships > 0 AND ($1::uuid[] IS NULL OR c.id = ANY($1))
-           AND ((r.runner = 'here' AND r.charge_from IS NULL AND platform.billed_by_harbor(c.id, NULL))
-             OR (r.runner = 'there' AND NOT EXISTS (SELECT 1 FROM platform.move v WHERE v.club_id = c.id AND v.state IN ('preparing', 'switched'))))
-         ORDER BY c.name, c.id",
+        "WITH told AS MATERIALIZED (
+           SELECT c.id, c.name, c.currency::text AS currency, CASE r.runner WHEN 'there' THEN 'nobody_said' ELSE 'not_confirmed' END AS why, r.since
+           FROM platform.run_by r JOIN platform.club c ON c.id = r.club_id
+           WHERE r.area = 'payments' AND c.state <> 'closed' AND ($1::uuid[] IS NULL OR c.id = ANY($1))
+             AND ((r.runner = 'here' AND r.charge_from IS NULL AND platform.billed_by_harbor(c.id, NULL))
+               OR (r.runner = 'there' AND NOT EXISTS (SELECT 1 FROM platform.move v WHERE v.club_id = c.id AND v.state IN ('preparing', 'switched'))))),
+         priced AS MATERIALIZED (SELECT * FROM memberships.prices_on(ARRAY(SELECT id FROM told), NULL)),
+         unpaid AS MATERIALIZED (
+           SELECT m.club_id, l.currency, count(*) AS memberships,
+             sum(CASE p.billing_cadence WHEN 'yearly' THEN round(l.amount_minor / 12.0) ELSE l.amount_minor END)::bigint AS monthly_minor
+           FROM priced l JOIN memberships.membership m ON m.id = l.membership_id JOIN catalog.plan p ON p.id = m.plan_id JOIN billing.account a ON a.id = m.account_id
+           WHERE m.state IN ('active', 'frozen') AND p.billing_cadence <> 'once' AND l.amount_minor > 0 AND NOT platform.may_charge(m.club_id, a.person_id)
+           GROUP BY m.club_id, l.currency)
+         SELECT t.id AS club_id, t.name AS club, t.why, t.since, n.memberships, n.monthly_minor, t.currency
+         FROM told t JOIN unpaid n ON n.club_id = t.id AND n.currency = t.currency ORDER BY t.name, t.id",
     )
     .bind(clubs)
     .fetch_all(db)

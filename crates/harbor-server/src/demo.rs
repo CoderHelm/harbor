@@ -424,7 +424,9 @@ fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) 
         }
         if live && d.chance(7) {
             let owed = if d.chance(70) { "129.00" } else { "-45.50" };
-            f.add("balances", "B", &[&payer.id, "", club, owed, "USD", &today.to_string()]);
+            // The last club asks at the door about what is overdue, so what is owed there is from a while ago.
+            let as_of = if home == CLUBS.len() - 1 { today - Days::new(40) } else { today };
+            f.add("balances", "B", &[&payer.id, "", club, owed, "USD", &as_of.to_string()]);
         }
         if d.chance(18) {
             let day = today - Days::new(d.roll(300) as u64);
@@ -537,7 +539,7 @@ mod tests {
             days.insert((row["club_id"].clone(), row["as_of"].clone()));
         }
         let days: Vec<_> = days.iter().map(|(club, day)| (&**club, &**day)).collect();
-        assert_eq!(days, [("C-00001", "2030-04-01"), ("C-00002", "2030-04-01"), ("C-00003", "2030-04-01"), ("C-00004", "2030-03-31")]);
+        assert_eq!(days, [("C-00001", "2030-04-01"), ("C-00002", "2030-04-01"), ("C-00003", "2030-04-01"), ("C-00004", "2030-02-19")]);
     }
 
     #[test]

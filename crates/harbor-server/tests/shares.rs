@@ -283,6 +283,8 @@ async fn three_payers_come_in_and_go_out_with_the_same_first_bills(pool: PgPool)
     .execute(&pool)
     .await
     .unwrap();
+    // Another install has other files too. With the old ones Harbor finds a run that the database does not know, and bills nobody.
+    let app = common::app(pool.clone());
     assert!(agrees(&load(&app, &out).await));
     let (again, _) = export::folder(&pool).await.unwrap();
     for (name, bytes) in &out {

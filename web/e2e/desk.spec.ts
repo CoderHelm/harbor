@@ -552,6 +552,64 @@ test("somebody without a card is found by name and let in with the keyboard alon
   await expect(now.getByRole("button", { name: "Sign here" })).toBeVisible();
 });
 
+test("an answer that comes late puts nobody back at the desk who has left it", async () => {
+  await openDesk();
+  const callChild = async () => { await field().fill(nameOf(child)); await page.getByRole("option", { name: new RegExp(nameOf(child)) }).filter({ hasText: "Not signed" }).first().click(); await expect(personAt(nameOf(child))).toBeVisible(); };
+  const held = async (route: string) => {
+    let go = () => {};
+    const wait = new Promise<void>((done) => { go = done; });
+    await page.route(`**${route}`, async (r) => { if (r.request().method() === "POST") await wait; await r.continue(); });
+    return async () => { go(); await page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith(route.replace(/.*\*/, ""))); await page.unroute(`**${route}`); };
+  };
+  const code = await codeOf(member);
+  await callChild();
+  const signs = await held("/v1/people/*/sign-links");
+  await personAt(nameOf(child)).getByRole("button", { name: "Sign here" }).click();
+  await scan(code);
+  await expect(personAt(nameOf(member))).toBeVisible();
+  await signs();
+  await expect(page.getByText(`Nothing was signed for ${nameOf(child)}.`)).toBeVisible();
+  await expect(page).toHaveURL(/\/desk$/);
+  await expect(personAt(nameOf(member))).toBeVisible();
+
+  // The scan let the member in. It is taken back, and the member is checked in by hand while the line is slow.
+  await personAt(nameOf(member)).getByRole("button", { name: "Undo" }).click();
+  await expect(personAt(nameOf(member)).getByText("May come in")).toBeVisible();
+  const enters = await held("/v1/desk/entries");
+  await personAt(nameOf(member)).getByRole("button", { name: /^Check in/ }).click();
+  await callChild();
+  await enters();
+  await expect(page.getByText(`${nameOf(member)} is checked in.`).last()).toBeVisible();
+  await expect(cameIn()).toContainText(nameOf(member));
+  await expect(personAt(nameOf(child))).toBeVisible();
+  await expect(personAt(nameOf(member))).toHaveCount(0);
+  await cameIn().getByRole("button", { name: new RegExp(nameOf(member)) }).first().click();
+  await personAt(nameOf(member)).getByRole("button", { name: "Undo" }).click();
+  await expect(personAt(nameOf(member)).getByText("May come in")).toBeVisible();
+
+  // A payment whose window was closed before the card answered.
+  const id = member.person_id, card = await get<Card & { payers: object[] }>(`/v1/desk/people/${id}?club_id=${club}`);
+  const payer = { person_id: id, name: nameOf(member), owes_minor: 12_900, overdue_minor: 12_900, overdue_since: null, method_id: crypto.randomUUID(), method: "Visa 4417", declined_on: null, declined_why: null, hold: null };
+  await page.route(`**/v1/desk/people/${id}*`, (route) => route.fulfill({ json: { ...card, todos: [], payers: [payer], decision: { ...card.decision, allowed: false, reason: "owes", words: "Overdue: 129.00 USD." } } }));
+  let answers = () => {};
+  const slow = new Promise<void>((done) => { answers = done; });
+  await page.route("**/v1/desk/charges", async (route) => { await slow; await route.fulfill({ status: 201, json: { state: "paid", amount_minor: 12_900 } }); });
+  await callChild();
+  await field().fill(nameOf(member));
+  await page.getByRole("option", { name: new RegExp(nameOf(member)) }).first().click();
+  await personAt(nameOf(member)).getByRole("button", { name: /^Charge Visa 4417/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Charge Visa 4417, $129.00" }).click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await callChild();
+  answers();
+  await expect(page.getByText("$129.00 taken from Visa 4417.")).toBeVisible();
+  await expect(personAt(nameOf(child))).toBeVisible();
+  await expect(personAt(nameOf(member))).toHaveCount(0);
+  await page.unroute("**/v1/desk/charges");
+  await page.unroute(`**/v1/desk/people/${id}*`);
+});
+
 test("somebody another desk has is not taken by accident, and can be taken over", async () => {
   await openDesk();
   const [over] = await refused("ended", 1);
@@ -898,6 +956,7 @@ test("things come back from the desk, the damaged one not to the shelf", async (
   await digits("0850001000061");
   await digits("0850001000078");
   const basket = page.getByRole("region", { name: "Basket" });
+  await expect(basket.getByText("Swim cap", { exact: true })).toBeVisible();
   await basket.getByRole("button", { name: /^Take / }).click();
   await page.getByRole("dialog").getByRole("radio", { name: "Cash" }).check();
   await page.getByRole("dialog").getByRole("button", { name: /^Take / }).click();
@@ -1494,6 +1553,8 @@ async function colleague(browser: Browser) {
 
 test("a paper says who signed it, stops counting when somebody says so, and a hold keeps it", async ({ browser }) => {
   await colleague(browser);
+  // The file with everything about a person is only for whoever signed in within the last ten minutes.
+  await signIn(page);
   await page.goto(`/members/${child.person_id}/documents`);
   await page.getByRole("button", { name: /^Open / }).first().click();
   const dialog = page.getByRole("dialog");
