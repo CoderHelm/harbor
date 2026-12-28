@@ -106,7 +106,7 @@ function Finder({ at, label, find, value, onChange, many, known, typed, onClose,
       {q.error ? <p className="none problem" role="alert">{q.error.message}</p> : q.data && !ordered.length && <p className="none" role="status">Nothing matches "{search}".</p>}
       {many
         ? <footer><span role="status">{value.length} chosen</span>{value.length > 0 && <button type="button" className="link" onClick={() => { onChange([], []); input.current?.focus(); }}>Clear</button>}<button type="button" className="button main small" onClick={() => onClose(true)}>Done</button></footer>
-        : (foot || q.data?.more) && <footer>{foot ?? <span>Type to see others</span>}</footer>}
+        : (foot || q.data?.more) && <footer>{foot ?? <span>{text.trim() ? "Type more to see others" : "Type to see others"}</span>}</footer>}
     </Pop>
   );
 }

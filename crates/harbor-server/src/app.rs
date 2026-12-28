@@ -257,7 +257,10 @@ impl App {
             Job::Word(id) => Box::pin(routing::take_word(self, id)),
             Job::Remind => Box::pin(messages::remind::run(self)),
             Job::Sender(id) => Box::pin(routing::check_sender(self, id)),
-            Job::Preview(id) => Box::pin(billing::runs::preview(self, id)),
+            Job::Preview(id) => Box::pin(async move {
+                billing::runs::preview(self, id).await?;
+                billing::by_itself::worked_out(self, id).await
+            }),
             Job::Bill(id) => Box::pin(async move { self.or_later(job, billing::runs::bill(self, id, deadline).await?).await }),
             Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)),
             Job::Prove(id) => Box::pin(async move { self.or_later(job, moving_payments::proving::go_on(self, id, deadline).await?).await }),
@@ -319,6 +322,9 @@ impl App {
     async fn follow(&self) -> Result<()> {
         if let Err(e) = Box::pin(billing::runs::carry_on(self)).await {
             tracing::error!(error = %e, "billing runs could not be carried on");
+        }
+        if let Err(e) = Box::pin(billing::by_itself::look(self)).await {
+            tracing::error!(error = %e, "the billing that starts by itself could not be looked at");
         }
         if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
             tracing::error!(error = %e, "could not follow the pages payers have open");
@@ -749,6 +755,9 @@ fn ledger_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::ledger::journal))
         .routes(routes!(billing::ledger::journal_file))
         .routes(routes!(billing::settings::read, billing::settings::update, billing::settings::set_part))
+        .routes(routes!(billing::by_itself::read, billing::by_itself::set, billing::by_itself::act))
+        .routes(routes!(billing::slips::confirm))
+        .routes(routes!(billing::slips::answer))
         .routes(routes!(billing::refusals::to_go_on, billing::refusals::works_again))
         .routes(routes!(billing::terminals::list, billing::terminals::add))
         .routes(routes!(billing::terminals::remove))

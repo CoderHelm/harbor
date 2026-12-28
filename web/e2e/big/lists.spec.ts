@@ -637,6 +637,18 @@ test("a key takes its rights from the same table, and a long list of clubs is se
   expect(await problems(page)).toEqual([]);
 });
 
+test("the switch says how to see the clubs it leaves out", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/");
+  await page.getByRole("button", { name: /^Shown: / }).click();
+  const foot = page.locator(".finder footer"), find = page.getByRole("combobox", { name: /^Find: / });
+  await expect(foot).toHaveText("Type to see others");
+  await find.fill("tidewater");
+  await expect(foot).toHaveText("Type more to see others");
+  await find.fill("quayside");
+  await expect(foot).toHaveCount(0);
+});
+
 test("a tick stands on the middle of the first line of its words", async ({ page }) => {
   await world(page, { role: "administrator" });
   for (const width of [1440, 390]) for (const path of ["/settings/roles/role-finance", "/settings/keys/new"]) {

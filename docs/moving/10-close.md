@@ -20,9 +20,11 @@ Check the club for a week, watch the first bills, and close the move when the fi
 ## Check the first billing run
 
 1. Before the run, see that nothing is left under **Days nobody has billed**.
-2. Have a second person look at the run before it is approved.
+2. Have a second person look at the run before it is approved. It begins with a small group.
 3. After it, open ten bills, among them a family, a frozen member and a member with a balance.
 4. Look at your old system. If a payer was billed there too, give it back the same day and find out why.
+
+From the second month on Harbor bills by itself, if you chose that when you confirmed that the old system has stopped. The billing pages say when the next run is. You can change the day, or switch it on later, under **Billing setup**.
 
 ## Close the move
 
