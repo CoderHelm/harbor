@@ -11,7 +11,7 @@ const tile = (page: Page, name: string) => page.locator("button.tile").filter({ 
 const asked = (page: Page) => { const its: string[] = []; page.on("request", (r) => { const u = new URL(r.url()); if (/^\/v1\/reports\/(overview|attendance|members)$/.test(u.pathname)) its.push(u.searchParams.get("scope") ?? "all"); }); return its; };
 const panel = (page: Page) => page.locator("#beside .panel");
 
-async function open(page: Page, { at, path = "/", hold = 0, role = "administrator" }: { at?: string; path?: string; hold?: number; role?: Role } = {}) {
+async function open(page: Page, { at, path = "/", hold = 0, role = "administrator", also }: { at?: string; path?: string; hold?: number; role?: Role; also?: () => Promise<void> } = {}) {
   await world(page, { role, at });
   const may = roles[role].at, seen = clubs.filter((c) => !may || may.includes(c.id));
   await page.route((url) => url.pathname.startsWith("/v1/reports") || url.pathname === "/v1/regions", async (route) => {
@@ -25,6 +25,7 @@ async function open(page: Page, { at, path = "/", hold = 0, role = "administrato
       return route.fulfill({ status: 422, json: { type: "invalid", title: "Invalid", status: 422, field: "scope", detail: "These are too many classes to split this way. Choose one club or a shorter time." } });
     await route.fulfill({ json: reports(url.pathname.slice(4), url.searchParams, seen, NOW) });
   });
+  await also?.();
   await page.goto(path);
 }
 
@@ -190,6 +191,30 @@ test("nothing moves when the numbers arrive", async ({ page }) => {
   await expect(page.locator(".row .number").first()).toBeVisible();
   expect(await where()).toEqual(before);
 });
+
+for (const width of [1024, 1280, 1728])
+  test(`nothing moves when what waits and then the font arrive late, at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const gate = () => { let open = () => {}; const shut = new Promise<void>((done) => { open = done; }); return { open, shut }; };
+    const words = gate(), font = gate();
+    // A page is whole for the browser only when its font is there, so this is not waited for.
+    const going = open(page, { also: async () => {
+      await page.route(/inter-latin-[^/]*\.woff2$/, async (route) => { await font.shut; await route.continue(); });
+      await page.route(/\/v1\/(overview|content\/reviews)(\?|$)/, async (route) => { await words.shut; await route.fallback(); });
+    } });
+    await expect(page.locator(".attention .bone").first()).toBeVisible();
+    await expect(page.locator(".row .number").first()).toBeVisible();
+    const where = () => page.evaluate(() => [".attention", ".tool-row", ".table-head", ".row"].map((s) => Math.round(document.querySelector(s)!.getBoundingClientRect().top)));
+    const before = await where();
+    words.open();
+    await expect(page.locator(".attention").getByRole("link").first()).toBeVisible();
+    expect(await where()).toEqual(before);
+    expect(await page.evaluate(() => [...document.fonts].some((f) => f.family === "Inter" && f.status === "loaded"))).toBe(false);
+    font.open();
+    await going;
+    await expect.poll(() => page.evaluate(() => [...document.fonts].some((f) => f.family === "Inter" && f.status === "loaded"))).toBe(true);
+    expect(await where()).toEqual(before);
+  });
 
 for (const [name, size, scheme] of [["large", { width: 1728, height: 1000 }, "light"], ["large and dark", { width: 1728, height: 1000 }, "dark"], ["phone", { width: 390, height: 844 }, "light"]] as const)
   test(`axe finds nothing, ${name}`, async ({ page }) => {
