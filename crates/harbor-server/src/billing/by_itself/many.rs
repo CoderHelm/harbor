@@ -119,7 +119,7 @@ async fn plan(db: &mut PgConnection, ids: &[Uuid], body: &DecideBillingDays) -> 
     let rows: Vec<Stands> = sqlx::query_as(
         "SELECT c.id, c.name, c.time_zone, c.state = 'closed' AS closed, EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = c.id AND state = 'on') AS account,
            EXISTS (SELECT 1 FROM billing.provider_refusal r JOIN billing.provider_account a ON a.id = r.provider_account_id WHERE a.club_id = c.id AND a.state = 'on' AND r.ended_at IS NULL) AS refused,
-           EXISTS (SELECT 1 FROM platform.run_by WHERE club_id = c.id AND area = 'payments' AND runner = 'there') AS there, billing.first_run_due(c.id) AS first
+           NOT platform.billed_by_harbor(c.id, NULL) AS there, billing.first_run_due(c.id) AS first
          FROM platform.club c WHERE c.id = ANY($1) ORDER BY c.name, c.id",
     )
     .bind(ids)

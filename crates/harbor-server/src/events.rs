@@ -170,6 +170,7 @@ pub const MADE: &[&str] = &[
     "move.off_billing_confirmed",
     "move.rehearsed",
     "move.returned",
+    "move.stands_still",
     "move.started",
     "move.switched",
     "notice.needs_a_person",

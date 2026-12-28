@@ -32,7 +32,7 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Sign in link | Links are in the team's own database | The same test |
 | Token of a directory or of Cognito | Accepted only for the pool or the directory set up in this team, and back at the address where it began | `links_files_jobs_events_and_exports_stay_in_their_team` for links. `one_person_in_two_teams_has_nothing_of_one_at_the_other` for a directory that two teams share |
 | File, up and down | Every name has the team's id in it, put there by the file client, and a file client is made for one team | `links_files_jobs_events_and_exports_stay_in_their_team`, and in `infra/test/template.test.mjs` "on a server with many teams a function reaches a team's files only by becoming that team" |
-| Plans, prices, club hours and images | The records are in the team's own database, and the files under its own name. What anybody may read is given out only at the address of the team that published it | `what_a_team_publishes_is_shown_only_at_its_own_address` |
+| Plans, prices, club hours and images | The records are in the team's own database, and the files under its own name. What anybody may read is given out only at the address of the team that published it | `what_a_team_publishes_is_shown_only_at_its_own_address`, and `sales_and_prices_stay_in_their_team_also_when_the_ids_are_the_same` for prices, plans for sale and what was sold |
 | Job | The team is in the name of its file | `links_files_jobs_events_and_exports_stay_in_their_team`, `a_team_has_so_many_jobs_at_once_and_the_others_wait` |
 | Work of the clock | One job for each open team. What a team publishes for a later day begins in its own database | `what_a_team_publishes_is_shown_only_at_its_own_address` |
 | Regular work that fails | What goes wrong with one part, or at one team, is written down, and the rest goes on | `what_goes_wrong_at_one_team_holds_up_nothing_else` |
@@ -48,7 +48,8 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Word from a program that sends for a club | Signed with the secret of that one way to send, in the team's own database | `papers_messages_doors_and_webhooks_stay_in_their_team` |
 | Webhook to another program | Read from the events of the team alone, and signed with a secret of its own | `papers_messages_doors_and_webhooks_stay_in_their_team` |
 | Event | Written to the team's own table, and says the team when it leaves | `links_files_jobs_events_and_exports_stay_in_their_team` |
-| Moving a club here | The move, the files it brings and the picture of the club from before the switch are in that team's database and files. Deliveries come through the API of the team. The folder `incoming` that an install for one organization has is not looked at | `links_files_jobs_events_and_exports_stay_in_their_team` |
+| Moving a club here | The move, the files it brings and the picture of the club from before the switch are in that team's database and files. Deliveries come through the API of the team, or from the reader. The folder `incoming` that an install for one organization has is not looked through: the reader says which files it left. A check or load that was lost is begun again in the regular work of that team alone | `links_files_jobs_events_and_exports_stay_in_their_team`, `a_lost_import_is_taken_up_in_its_own_team` |
+| Password for the database of another system | Sealed with the team in it, kept with the team's own secrets, and only the reader can open it. The reader knows the team from the place of the question. The password goes when the team goes | `a_password_for_another_system_opens_only_for_its_own_team` |
 | Export and copy | Made from one database, into that team's files | The same test |
 | Direct way into the database | `CONNECT` on a team's database is for its own user only | `the_database_user_of_a_team_can_enter_no_other_database` |
 | A connection used again | Asked which database it is in at every checkout | `a_connection_to_another_database_is_never_handed_out`, in `hosted/teams/mod.rs` |
@@ -95,6 +96,7 @@ Payments and member sign in are switched off on a server with many teams.
 - **On a person's own machine** the walls for files are only in the program. `serve --teams` is for trying it out.
 - **The address check** on the sign up page tells anybody whether a team has an address. Going to that address says the same.
 - **Any function that may ask the directory function a question** can ask it to throw a team's accounts away. It is the same right that lets a team sign in, and the program asks only for a team that is being deleted.
+- **One reader for all.** Every team's database is read by the same function, from the same address. A firewall that lets that address in lets in Harbor, and the password says for which team.
 - **One address for the email of all teams.** Somebody can call a club whatever they like, so a message can carry a name that is not theirs. It always comes from the address of this server, and a team sends at most 5,000 in a day.
 - **One line for what is sent.** Messages and webhooks of all teams go out through the same program, 20 at once. A team with many of them can make another one's wait.
 - **Password accounts** of teams stay when the whole stack is deleted. Delete the user pools in Cognito.

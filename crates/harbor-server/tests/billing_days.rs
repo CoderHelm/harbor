@@ -71,13 +71,19 @@ async fn two_hundred_and_fifty_clubs_are_decided_about_at_once(pool: PgPool) {
     let ada = Browser::staff(&app, "ada@example.com", &[]).await;
     let all = clubs(&app, 250).await;
     // The first few differ from the rest.
-    let [there, without, refused, closed, by_hand, same, paused] = all[..7] else { panic!() };
+    let [there, without, refused, closed, by_hand, same, paused, tried] = all[..8] else { panic!() };
     let sql = async |sql: &'static str, club: Uuid| assert_eq!(sqlx::query(sql).bind(club).execute(&pool).await.unwrap().rows_affected(), 1, "{sql}");
     let first = json!({ "clubs": [by_hand], "bills": false });
     saves(&ada, &first).await;
     saves(&ada, &json!({ "clubs": [same], "bills": true, "day": 1, "hour": 0 })).await;
     saves(&ada, &json!({ "clubs": [paused], "bills": true, "day": 9, "hour": 4 })).await;
     sql("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'payments', 'there')", there).await;
+    // A rehearsal of the move, in which the system before goes on charging.
+    sql("INSERT INTO platform.move (id, name, club_id, size, switch_on, billing_day, state) VALUES (gen_random_uuid(), 'Tidewater', $1, 'small', current_date, 1, 'switched')", tried).await;
+    sqlx::query("INSERT INTO platform.move_turn (id, move_id, what, name, rehearsal, state, snapshot_key, started_by, switched_at) SELECT gen_random_uuid(), id, 'club', name, true, 'switched', 'x', '{}', now() FROM platform.move")
+        .execute(&pool)
+        .await
+        .unwrap();
     sql("UPDATE billing.provider_account SET state = 'off' WHERE club_id = $1", without).await;
     sql("INSERT INTO billing.provider_refusal (id, provider_account_id, said) SELECT gen_random_uuid(), id, 'Unknown key' FROM billing.provider_account WHERE club_id = $1", refused).await;
     sql("UPDATE platform.club SET state = 'closed' WHERE id = $1", closed).await;
@@ -88,18 +94,26 @@ async fn two_hundred_and_fifty_clubs_are_decided_about_at_once(pool: PgPool) {
     let look = asks(&ada, LOOK, &body).await;
     assert_eq!(look.status, 200, "{}", look.body);
     let left = why(&look.body);
-    let expected =
-        [(there, "other_system"), (without, "no_account"), (refused, "refused"), (closed, "closed"), (by_hand, "decided"), (same, "same"), (paused, "decided")];
+    let expected = [
+        (there, "other_system"),
+        (without, "no_account"),
+        (refused, "refused"),
+        (closed, "closed"),
+        (by_hand, "decided"),
+        (same, "same"),
+        (paused, "decided"),
+        (tried, "other_system"),
+    ];
     assert_eq!(left, expected.map(|(id, why)| (id, why.to_owned())).into());
-    assert_eq!(look.body["changes"].as_array().unwrap().len(), 243);
+    assert_eq!(look.body["changes"].as_array().unwrap().len(), 242);
     assert_eq!((number(&pool, DECIDED).await, number(&pool, LINES).await), (3, 3), "a look saves nothing");
 
     // With a tick for each reason they change too, but never where another system charges.
     body["also"] = json!(["decided", "no_account", "refused"]);
     let look = asks(&ada, LOOK, &body).await.body;
-    assert_eq!(why(&look), [(there, "other_system"), (closed, "closed"), (same, "same")].map(|(id, why)| (id, why.to_owned())).into());
+    assert_eq!(why(&look), [(there, "other_system"), (tried, "other_system"), (closed, "closed"), (same, "same")].map(|(id, why)| (id, why.to_owned())).into());
     let changes = look["changes"].as_array().unwrap();
-    assert_eq!(changes.len(), 247);
+    assert_eq!(changes.len(), 246);
     let of = |id: Uuid| changes.iter().find(|c| c["club_id"] == json!(id)).unwrap();
     assert_eq!((&of(paused)["paused"], &of(paused)["before"]["day"], &of(paused)["after"]["day"]), (&json!(true), &json!(9), &json!(1)));
     assert_eq!((&of(by_hand)["before"]["bills"], &of(all[20])["before"]), (&json!(false), &Value::Null));
@@ -135,7 +149,7 @@ async fn two_hundred_and_fifty_clubs_are_decided_about_at_once(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(lines, (247, 247, 1));
+    assert_eq!(lines, (246, 246, 1));
     assert_eq!(number(&pool, "SELECT count(*) FROM billing.run").await, 0);
 
     // Once more there is nothing to do.
@@ -144,18 +158,18 @@ async fn two_hundred_and_fifty_clubs_are_decided_about_at_once(pool: PgPool) {
     assert_eq!(again["changes"], json!([]));
     body["seen"] = again["seen"].clone();
     assert_eq!(asks(&ada, SAVE, &body).await.status, 409);
-    assert_eq!(number(&pool, LINES).await, 250);
+    assert_eq!(number(&pool, LINES).await, 249);
 
     // And back to a person. The time in which Harbor billed ends at every club.
     const OPEN: &str = "SELECT count(*) FROM billing.by_itself_time WHERE until_month IS NULL";
-    assert_eq!(number(&pool, OPEN).await, 248);
+    assert_eq!(number(&pool, OPEN).await, 247);
     let off = saves(&ada, &json!({ "clubs": all, "bills": false, "also": ["decided"] })).await;
-    assert_eq!(off["changes"].as_array().unwrap().len(), 248);
+    assert_eq!(off["changes"].as_array().unwrap().len(), 247);
     assert_eq!(number(&pool, OPEN).await, 0);
-    assert_eq!(number(&pool, "SELECT count(*) FROM platform.audit_log WHERE action = 'billing_by_itself.off'").await, 248);
+    assert_eq!(number(&pool, "SELECT count(*) FROM platform.audit_log WHERE action = 'billing_by_itself.off'").await, 247);
     assert_eq!(
         number(&pool, "SELECT count(*) FROM platform.outbox_event e JOIN billing.by_itself b ON b.club_id = e.subject_id AND b.version = e.sequence WHERE e.type = 'billing_by_itself.off' AND NOT e.actor ? 'name'").await,
-        248
+        247
     );
 }
 

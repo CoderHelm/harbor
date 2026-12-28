@@ -36,7 +36,7 @@ The page lists them by reason. Press a reason to see the clubs.
 | Decided otherwise already | Tick **Change these as well** if the new choice should hold there too. |
 | No payment account is on | Add one under **Payment provider**. Tick **Change these as well** if the club takes only cash and checks. |
 | The payment provider refuses the club | Put the connection right first. Tick **Change these as well** to choose the day now. |
-| Another system charges the members | You choose this when you confirm that its billing has stopped. |
+| Another system charges the members | You choose this when you let Harbor charge them, at the end of the move. |
 | The club is closed | Nothing. Nobody is billed there. |
 | Nothing changes there | Nothing. The club has this day and hour already. |
 

@@ -133,7 +133,7 @@ const finishedWords: Record<string, string> = {
 /** Why a fee is listed. */
 export const feeWords: Record<string, string> = {
   not_billed: "Not billed", before_harbor: "From before Harbor charged here", went_back: "The payer went back to the other system before it was billed",
-  theirs: "Another system charges this payer", give_back: "Not owed any more, still on the bill",
+  theirs: "Another system charges this payer", credit_waits: "An import could not bring a credit of this payer", give_back: "Not owed any more, still on the bill",
 };
 
 /** Whether somebody may do anything about a fee, which depends on whether it was billed. */
