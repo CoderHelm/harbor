@@ -956,6 +956,7 @@ test("things come back from the desk, the damaged one not to the shelf", async (
   await digits("0850001000061");
   await digits("0850001000078");
   const basket = page.getByRole("region", { name: "Basket" });
+  await expect(basket.getByText("Swim cap", { exact: true })).toBeVisible();
   await basket.getByRole("button", { name: /^Take / }).click();
   await page.getByRole("dialog").getByRole("radio", { name: "Cash" }).check();
   await page.getByRole("dialog").getByRole("button", { name: /^Take / }).click();
