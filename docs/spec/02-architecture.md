@@ -84,7 +84,7 @@ Anything that differs between clubs sits behind a Rust trait with a fake version
 
 Settings are the parameters of the stack. Database changes are written so that the previous release still runs against them, so a change of the tables needs no pause, and an update can be taken back. What the program may do in the database stands in `crates/harbor-server/src/grants.sql`. Each change gives the rights to what it makes in the same transaction, and a right is taken away only after the last change.
 
-**A release that changes the settings of the database server says so in its notes.** The settings are `DatabaseSettings` in `infra/lib/template.mjs`. When they change, each database server can start again, which cuts its connections for some seconds. An administrator reads that before pressing **Update**. An update that Harbor starts by itself begins only in the hour the club chose.
+**A release that changes the settings of the database server says so in its notes.** The settings are `DatabaseSettings` in `infra/lib/template.mjs`. When they change, each database server can start again, which cuts its connections for some seconds. The build of a release compares them, the engine version and the size of the servers with the release before, and stops when `releases/<version>.md` does not say how long it takes. An administrator reads that before pressing **Update**. An update that Harbor starts by itself begins only in the hour the club chose.
 
 ## Targets
 

@@ -82698,6 +82698,14 @@
           "notes": {
             "type": "string"
           },
+          "restart_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long the database answers nothing while this release goes in. Missing when it does not restart."
+          },
           "version": {
             "type": "string"
           }

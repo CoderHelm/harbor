@@ -101,6 +101,19 @@ test("an update that would replace the database is refused, also with --yes", as
   cleaned(it);
 });
 
+test("an update that restarts the database says so before the question", async () => {
+  const details = (Name) => [{ Target: { Attribute: "Properties", Name } }];
+  for (const [change, told] of [
+    [{ ResourceType: "AWS::RDS::DBClusterParameterGroup", LogicalResourceId: "DatabaseSettings" }, true],
+    [{ ResourceType: "AWS::RDS::DBCluster", LogicalResourceId: "Database", Details: details("EngineVersion") }, true],
+    [{ ResourceType: "AWS::RDS::DBCluster", LogicalResourceId: "Database", Details: details("BackupRetentionPeriod") }, false],
+  ]) {
+    const it = account({ stack: running(), changes: [{ Action: "Modify", Replacement: "False", ...change }], answers: ["no"] });
+    await main(["update", "--name", "club", "--region", "us-east-1"], it.io);
+    assert.equal(it.io.said.some((line) => /The database restarts/.test(line)), told, JSON.stringify(change));
+  }
+});
+
 test("an update that changes what Harbor may do says how, when the update role is attached, and goes with another", async () => {
   const changes = [{ ResourceType: "AWS::IAM::ManagedPolicy", LogicalResourceId: "Boundary", Action: "Modify", Replacement: "False" }];
   const attached = { ...running(), RoleARN: "arn:aws:iam::123456789012:role/harbor-update/prod/harbor-prod-DeployRole-x" };

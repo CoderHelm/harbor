@@ -202,6 +202,10 @@ async function status(io, o) {
 
 /** Things that hold data. An update that would replace or remove one is never applied. */
 const HOLDS_DATA = new Set(["AWS::RDS::DBCluster", "AWS::S3::Bucket", "AWS::Cognito::UserPool"]);
+/** A change after which the servers of the database start again. */
+const restarts = (c) => /^AWS::RDS::DB(Cluster)?ParameterGroup$/.test(c.ResourceType)
+  || (/^AWS::RDS::DB(Cluster|Instance)$/.test(c.ResourceType) && (c.Details ?? []).some((d) => ["EngineVersion", "DBInstanceClass"].includes(d.Target?.Name)));
+
 /** What Harbor's own update role may not change. CloudFormation goes on using that role after the first update from Harbor. */
 const RIGHTS = new Set(["Boundary", "DeployRole"]);
 
@@ -248,7 +252,7 @@ export async function change(io, at, stack, release, { sure, role, given = {} })
       await drop();
       throw new Error(`This release needs more permission than the update role of ${at.name} can give, and AWS uses that role for this stack. Nothing was changed. An administrator runs this once: npx -y github:CoderHelm/harbor update --name ${at.name.slice("harbor-".length)} --region ${at.region} --version ${release.version} --role <the ARN of a role that CloudFormation may take and that may change IAM>`);
     }
-    io.say(`Harbor ${output(stack, "Version")} to ${release.version}: ${changes.length} changes. It keeps running, and is taken back if requests start to fail within ten minutes.`);
+    io.say(`Harbor ${output(stack, "Version")} to ${release.version}: ${changes.length} changes. ${changes.some(restarts) ? "The database restarts, so for a moment Harbor does not answer. Otherwise it keeps running" : "It keeps running"}, and is taken back if requests start to fail within ten minutes.`);
     if (!await sure()) { await drop(); return undefined; }
     await io.aws(["cloudformation", "execute-change-set", ...on], { region: at.region });
     await io.wait(5);

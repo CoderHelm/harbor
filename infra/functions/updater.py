@@ -47,7 +47,10 @@ def latest():
     found = json.loads(fetch(LATEST, 20_000))
     if not number(found.get("version")) or not re.fullmatch(r"[0-9a-f]{64}", found.get("sha256", "")):
         raise ValueError("The list of releases could not be read.")
-    return {"version": found["version"], "sha256": found["sha256"], "notes": str(found.get("notes", ""))[:4000]}
+    # Releases that were skipped count too: their change comes with this one.
+    running = number(os.environ["VERSION"]) or (0, 0, 0)
+    restarts = [s for v, s in (found.get("restarts") or {}).items() if (number(v) or running) > running and type(s) is int]
+    return {"version": found["version"], "sha256": found["sha256"], "notes": str(found.get("notes", ""))[:4000], "restart_seconds": max(restarts, default=None)}
 
 
 def read_status():

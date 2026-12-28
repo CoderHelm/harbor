@@ -33,3 +33,15 @@ gh secret set AWS_ROLE --repo "$R" --env releases
 ```
 
 `template.yaml` is written from `infra/lib/releases.mjs`. Change that, then run `node infra/releases/build.mjs`.
+
+## What a release says
+
+Each release has a file `releases/<version>.md` in this repository, in plain words for whoever runs Harbor. **Settings**, **Updates** shows it above the button. A release is not built without it. Builds for a demo need none.
+
+If the settings of the database, its engine version or its size of server are not those of the release before, the database restarts, and the build asks for this first line, with the time you measured:
+
+```
+Restarts the database: 10 seconds
+```
+
+Harbor shows it apart from the notes, also to an install that skipped the release with the change.

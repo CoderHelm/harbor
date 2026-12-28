@@ -45,6 +45,13 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: The notes, compared with the release before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          infra/releases/last.sh "$RUNNER_TEMP/last"
+          node infra/releases/notes.mjs --version "$GITHUB_REF_NAME" --last "$RUNNER_TEMP/last" --out "$RUNNER_TEMP/notes.json"
       - run: npm ci && npm run build
         working-directory: web
       # The program carries harbor.js, for club sites without React.
@@ -58,7 +65,7 @@ jobs:
         with:
           tool: cargo-zigbuild@0.25.1
       - run: rustup toolchain install stable --profile minimal --target aarch64-unknown-linux-musl && rustup default stable
-      - run: infra/package.sh "$GITHUB_REF_NAME" dist
+      - run: infra/package.sh "$GITHUB_REF_NAME" dist "$RUNNER_TEMP/notes.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -91,7 +98,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Harbor $GITHUB_REF_NAME" --generate-notes dist/*
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Harbor $GITHUB_REF_NAME" --notes "$(jq -r .notes dist/latest.json)" --generate-notes dist/*
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
 
   # CloudFormation only takes a template from S3, so this is what the install page needs. See infra/releases/README.md.

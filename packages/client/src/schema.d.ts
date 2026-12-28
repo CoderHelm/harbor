@@ -19903,6 +19903,11 @@ export interface components {
         };
         Release: {
             notes?: string;
+            /**
+             * Format: int32
+             * @description How long the database answers nothing while this release goes in. Missing when it does not restart.
+             */
+            restart_seconds?: number | null;
             version: string;
         };
         Rental: {

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { build, sha256 } from "../build.mjs";
 import { deploys } from "../lib/deploys.mjs";
 import { ADDRESS, BUCKET, FILES, publisher, releases } from "../lib/releases.mjs";
 import { file, written } from "../releases/build.mjs";
+import { newer, notes, read, restarts } from "../releases/notes.mjs";
 import { publish } from "../releases/publish.mjs";
 
 const list = (v) => [v].flat();
@@ -108,4 +109,45 @@ test("a file that is there and is another one stops it", async () => {
   wrong.files["harbor.json"] = "changed";
   await assert.rejects(wrong.go(), /Nothing was published/);
   assert.deepEqual(wrong.there, {});
+});
+
+test("a release says when it restarts the database, and only then", () => {
+  const now = build({ version: "v1.2.0", program: "0".repeat(64) }), before = build({ version: "v1.1.0", program: "1".repeat(64) });
+  const last = { latest: { version: "v1.1.0", restarts: { "v1.0.0": 20 } }, template: before };
+  const say = (text, more = {}) => notes({ version: "v1.2.0", text, template: now, last, ...more });
+  assert.deepEqual(say("New things.\n"), { notes: "New things.", restarts: { "v1.0.0": 20 } });
+  assert.throws(() => say("Restarts the database: 10 seconds\n\nNew things."), /does not restart/);
+  const changes = [
+    (t) => { Object.values(t.Resources).find((r) => r.Type === "AWS::RDS::DBClusterParameterGroup").Properties.Parameters.log_error_verbosity = "default"; },
+    (t) => { t.Resources.Database.Properties.EngineVersion = "16.1"; },
+    (t) => { t.Resources.DatabaseWriter.Properties.DBInstanceClass = "db.r8g.large"; },
+  ];
+  for (const change of changes) {
+    const template = structuredClone(before);
+    change(template);
+    assert.throws(() => say("New things.", { last: { ...last, template } }), /so it restarts/);
+    assert.deepEqual(say("Restarts the database: 10 seconds\n\nNew things.", { last: { ...last, template } }), { notes: "New things.", restarts: { "v1.0.0": 20, "v1.2.0": 10 } });
+  }
+  // The first release has nothing to be compared with, and nobody updates to it.
+  assert.deepEqual(say("Restarts the database: 10 seconds\nNew things.", { last: undefined }), { notes: "New things.", restarts: {} });
+  assert.throws(() => say("Restarts the database: a little"), /has to read like/);
+  assert.throws(() => say("  \n"), /says nothing/);
+  assert.throws(() => say("a".repeat(3501)), /longer than/);
+  assert.throws(() => say("New.", { last: { ...last, latest: { version: "v1.2.0" } } }), /is not newer/);
+  assert.ok(newer("v1.10.0", "v1.9.9") && !newer("v1.9.9", "v1.10.0"));
+  assert.ok(restarts(now).length > 100, "the settings are found in the template");
+});
+
+test("every file with notes can be read", () => {
+  const folder = new URL("../../releases/", import.meta.url);
+  for (const name of existsSync(folder) ? readdirSync(folder) : []) {
+    assert.match(name, /^v\d+\.\d+\.\d+\.md$/);
+    assert.ok(read(readFileSync(new URL(name, folder), "utf8")).notes, name);
+  }
+});
+
+test("a release is built only with its notes", () => {
+  const flow = readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8");
+  const [first, then] = ["node infra/releases/notes.mjs", "infra/package.sh"].map((s) => flow.indexOf(s));
+  assert.ok(first > 0 && then > first && flow.includes('infra/package.sh "$GITHUB_REF_NAME" dist "$RUNNER_TEMP/notes.json"'));
 });

@@ -1,0 +1,62 @@
+/**
+ * Reads what releases/<version>.md says about a release, and refuses when it keeps silent about the database.
+ *
+ *   node infra/releases/notes.mjs --version v0.2.0 --last last --out notes.json
+ *
+ * `last` is the folder infra/releases/last.sh filled. The first line of the file may be
+ * `Restarts the database: 10 seconds`. Whoever updates is told so before pressing the button.
+ */
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { build } from "../build.mjs";
+
+const LINE = /^Restarts the database: ([1-9]\d{0,3}) seconds$/;
+const LONGEST = 3500;
+const parts = (v) => v.slice(1).split(".").map(Number);
+export const newer = (a, b) => { const [x, y] = [parts(a), parts(b)]; return (x[0] - y[0] || x[1] - y[1] || x[2] - y[2]) > 0; };
+
+/** Everything in a template that makes a running database server start again when it changes. */
+export function restarts(template) {
+  const found = {};
+  for (const [id, { Type, Properties: p }] of Object.entries(template.Resources)) {
+    if (/^AWS::RDS::DB(Cluster)?ParameterGroup$/.test(Type)) found[id] = p.Parameters;
+    if (Type === "AWS::RDS::DBCluster") found[id] = [p.EngineVersion, p.DBClusterParameterGroupName, p.Port];
+    if (Type === "AWS::RDS::DBInstance") found[id] = [p.EngineVersion, p.DBInstanceClass, p.DBParameterGroupName];
+  }
+  return JSON.stringify(found);
+}
+
+export function read(text) {
+  const [first, ...rest] = text.trim().split("\n");
+  if (!/^restarts\b/i.test(first)) return { notes: text.trim() };
+  const seconds = first.match(LINE)?.[1];
+  if (!seconds) throw new Error('The first line has to read like "Restarts the database: 10 seconds", or not be there.');
+  return { seconds: Number(seconds), notes: rest.join("\n").trim() };
+}
+
+/** What latest.json says besides the version: the notes, and every release that restarted the database, so that one who skipped some is told as well. */
+export function notes({ version, text, template, last }) {
+  const { seconds, notes } = read(text);
+  if (!notes) throw new Error(`releases/${version}.md says nothing.`);
+  if (notes.length > LONGEST) throw new Error(`releases/${version}.md is longer than ${LONGEST} characters. Link to a page for the rest.`);
+  if (last) {
+    if (!newer(version, last.latest.version)) throw new Error(`${version} is not newer than ${last.latest.version}, which is out.`);
+    const same = restarts(template) === restarts(last.template);
+    if (!same && !seconds) throw new Error(`The database's settings are not those of ${last.latest.version}, so it restarts. Say so in the first line of releases/${version}.md: "Restarts the database: 10 seconds".`);
+    if (same && seconds) throw new Error(`The database's settings are those of ${last.latest.version}, so it does not restart. Take the first line out of releases/${version}.md.`);
+  }
+  return { notes, restarts: { ...last?.latest.restarts, ...(last && seconds ? { [version]: seconds } : {}) } };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { values: { version, last, out } } = parseArgs({ options: { version: { type: "string" }, last: { type: "string" }, out: { type: "string" } } });
+  const template = build({ version, program: "0".repeat(64) });
+  const file = new URL(`../../releases/${version}.md`, import.meta.url);
+  if (!existsSync(file)) throw new Error(`releases/${version}.md is missing. It says what is new for whoever runs Harbor.`);
+  const json = (name) => JSON.parse(readFileSync(join(last, name), "utf8"));
+  const before = existsSync(join(last, "latest.json")) ? { latest: json("latest.json"), template: json("harbor.json") } : undefined;
+  writeFileSync(out, JSON.stringify(notes({ version, text: readFileSync(file, "utf8"), template, last: before })));
+  console.log(before ? `Compared with ${before.latest.version}.` : "The first release.");
+}
