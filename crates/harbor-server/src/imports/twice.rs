@@ -107,10 +107,15 @@ impl Arrival {
     pub(super) fn without_names(&mut self) {
         self.person.clear();
         self.payer.clear();
-        for c in self.changed.iter_mut().chain(&mut self.differs).filter(|c| c.what == "payer") {
+        for c in self.changed.iter_mut().filter(|c| c.what == "payer") {
             for who in [&mut c.before, &mut c.now] {
                 *who = who.rsplit_once(" (").map(|(_, number)| number.trim_end_matches(')').to_string()).unwrap_or_default();
             }
+        }
+        // These hold a name alone, which may have brackets of its own.
+        for c in self.differs.iter_mut().filter(|c| c.what == "payer") {
+            c.before.clear();
+            c.now.clone_from(&self.numbers.payer);
         }
     }
 

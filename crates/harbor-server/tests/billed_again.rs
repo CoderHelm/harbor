@@ -227,6 +227,15 @@ fn waiting(counts: &Value) -> Vec<(&str, Option<&str>, &str, i64)> {
     all
 }
 
+/// Loads what was looked at, whatever was left out of it.
+async fn put_in(w: &World, who: &Client, id: Uuid) {
+    let sum = who.get(&format!("/v1/imports/{id}")).await.body["files_sum"].clone();
+    let r = send(who, "POST", &format!("/v1/imports/{id}/load"), json!({ "overwrite": true, "files_sum": sum }), None).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
+    assert_eq!(who.get(&format!("/v1/imports/{id}")).await.body["state"], "done");
+}
+
 async fn loaded(w: &World, who: &Client, id: Uuid) -> Value {
     loaded_and(w, who, id, true).await
 }
@@ -736,7 +745,6 @@ async fn a_key_reads_what_was_refused_and_not_whom_it_is_about(pool: PgPool) {
     assert!(counts["waiting"].as_array().unwrap().iter().all(|d| d["person"] == "" && d["payer"] == "" && d["numbers"]["payer"] != ""), "{counts}");
     let told = nobody_is_named(&key, &who, id).await;
     for sentence in [
-        "The membership of Ada0 Mossa is billed up to",
         "Harbor would charge for One Club of Cleo Mossa",
         "Ada0 Mossa has One Club already",
         "points at \"\"marked@example.com\"\"",
@@ -748,14 +756,20 @@ async fn a_key_reads_what_was_refused_and_not_whom_it_is_about(pool: PgPool) {
     assert!(reasons.contains("points at something that is not in people.csv") && reasons.contains("Harbor would charge for a new membership"), "{reasons}");
     let r = send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await;
     assert!(!MARKS.iter().any(|m| r.body.to_string().contains(m)), "{}", r.body);
-    loaded(&w, &who, id).await;
-    nobody_is_named(&key, &who, id).await;
+    put_in(&w, &who, id).await;
+    let told = nobody_is_named(&key, &who, id).await;
+    assert!(told.contains("The membership of Ada0 Mossa is billed up to"), "{told}");
 
-    // Another payer and another price: the payer before and now by number alone.
+    // Another payer and another price: of the payer only the new number.
     let other = with(files(&[Row { payer: "K1", ..row("Ma0", month().1) }], &[]), &[(MS, "129.00", "139.00")]);
     let (id, counts) = sent(&w, &key, &other).await;
-    let payer = counts["waiting"][0]["differs"].as_array().unwrap().iter().find(|c| c["what"] == "payer").unwrap();
-    assert_eq!((&payer["before"], &payer["now"]), (&json!("Pa0"), &json!("K1")));
+    let payer = counts["waiting"][0]["differs"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{counts}"))
+        .iter()
+        .find(|c| c["what"] == "payer")
+        .unwrap_or_else(|| panic!("{counts}"));
+    assert_eq!((&payer["before"], &payer["now"]), (&json!(""), &json!("K1")));
     let told = nobody_is_named(&key, &who, id).await;
     assert!(told.contains("This changes what Harbor charges for Ada0 Mossa") && told.contains("(Pa0) and is Ben Mossa (K1) now"), "{told}");
 
@@ -786,10 +800,23 @@ async fn a_key_reads_that_nobody_was_billed_and_not_who(pool: PgPool) {
         assert!(reasons.contains(sentence), "{sentence}: {reasons}");
     }
 
-    loaded_and(&w, &who, id, false).await;
+    put_in(&w, &who, id).await;
+    let told = nobody_is_named(&key, &who, id).await;
+    assert!(told.contains("Ada0 Mossa: the balance \"\"marked@example.com\"\" cannot be read"), "{told}");
+
+    // The same for a balance that waits for somebody to decide.
+    sqlx::query(
+        "INSERT INTO platform.balance_out (id, source, key, batch_id, old_id, payer_file, payer_key, club_key, currency, amount_text, file, line, cause, why)
+         SELECT gen_random_uuid(), source, 'b9', id, 'B9', 'people', 'Pa0', 'Ca', 'USD', 'marked@example.com', 'balances', 4, 'amount is not an amount.', 'amount says marked@example.com.'
+         FROM platform.import_batch WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&w.pool)
+    .await
+    .unwrap();
     nobody_is_named(&key, &who, id).await;
     let lost = who.get(&format!("{path}/balances")).await.body;
-    assert!(lost.to_string().contains("marked@example.com") || lost.to_string().contains("2025550187 Mossa"), "{lost}");
+    assert_eq!((&lost[0]["payer"], &lost[0]["amount_text"]), (&json!("Ada0 Mossa"), &json!("marked@example.com")), "{lost}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
