@@ -30,6 +30,20 @@ type Saved = { id: string; name: string; shared: boolean; mine: boolean; query: 
 export type Bulk<T> = { name: string; /** What the server calls it. No button without it. */ action: string; /** Also done to one row, by this key and by a button under the mouse. */ key?: string; run: (what: Chosen<T>) => void };
 export type Chosen<T> = { selected: Selected; count: number; question: Question; rows: T[] };
 
+/** What stands over a table while rows of it are chosen, instead of its search. */
+export function ChosenBar<T extends { id: string }>({ selected, onSelected, total: all, bulk, what }: { selected: Selected; onSelected: (s: Selected) => void; total: List<T>["total"]; bulk?: Bulk<T>[]; /** The question behind the table, and the rows it has already. */ what: () => { question: Question; rows: T[] } }) {
+  const total = all?.count ?? 0, n = howMany(selected, total), some = !("all" in selected);
+  const run = (a: Bulk<T>) => { const { question, rows } = what(); a.run({ selected, count: n, question, rows: rows.filter((r) => ("all" in selected ? !selected.except.has(r.id) : selected.ids.has(r.id))) }); };
+  return (
+    <>
+      <b role="status">{"all" in selected && all?.exact === false ? `About ${count(rough(n))}` : count(n)} chosen</b>
+      {some && n < total && <button type="button" className="link" onClick={() => onSelected({ all: true, except: new Set() })}>Choose all {all?.exact === false ? "that match" : count(total)}</button>}
+      <span className="bulk">{bulk?.map((a) => <Button key={a.name} onClick={() => run(a)}>{a.name}</Button>)}</span>
+      <button type="button" className="link" onClick={() => onSelected(nobody)}>Choose none</button>
+    </>
+  );
+}
+
 type Its<T> = {
   /** The name of the list on the server. */ list: string;
   title: string; /** One and many, such as member and members. */ noun: [string, string];
@@ -98,7 +112,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   const meant = views.includes(view) ? view.where ?? [] : [], said = where.filter((w) => !meant.includes(w));
   const [selected, setSelected] = useState<Selected>(nobody);
   useEffect(() => setSelected(nobody), [list.answers]);
-  const total = list.total?.count ?? 0, n = howMany(selected, total), some = !("all" in selected);
+  const total = list.total?.count ?? 0, n = howMany(selected, total);
 
   // The row in the panel is remembered whole, so it stays when the list changes under it.
   const openId = params.get("open");
@@ -131,12 +145,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
       )}>
       <div className="tool-row" role={n ? "region" : "search"} aria-label={n ? "Chosen rows" : title}>
         {n > 0 ? (
-          <>
-            <b role="status">{"all" in selected && list.total?.exact === false ? `About ${count(rough(n))}` : count(n)} chosen</b>
-            {some && n < total && <button type="button" className="link" onClick={() => setSelected({ all: true, except: new Set() })}>Choose all {list.total?.exact === false ? "that match" : count(total)}</button>}
-            <span className="bulk">{bulk?.map((a) => <Button key={a.name} onClick={() => a.run({ selected, count: n, question, rows: list.loaded().filter((r) => ("all" in selected ? !selected.except.has(r.id) : selected.ids.has(r.id))) })}>{a.name}</Button>)}</span>
-            <button type="button" className="link" onClick={() => setSelected(nobody)}>Choose none</button>
-          </>
+          <ChosenBar selected={selected} onSelected={setSelected} total={list.total} bulk={bulk} what={() => ({ question, rows: list.loaded() })} />
         ) : (
           <>
             <span className="search-in"><Icon name="search" size={16} /><input ref={field} type="search" aria-label={`Search ${noun[1]}`} placeholder={hint} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); box.current?.querySelector<HTMLElement>("[role=grid]")?.focus(); } }} /></span>
