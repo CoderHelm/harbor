@@ -54,8 +54,10 @@ pub const MOVES: &[(&str, &str)] = &[
     ("billing.account", "blocked_since created_at"),
     ("billing.agreement", "agreed_at"),
     ("billing.billed_days", "created_at"),
+    ("billing.by_itself", "decided_at looked_at paused_at updated_at"),
     ("billing.club_settings", "updated_at"),
     ("billing.comparison", "created_at"),
+    ("billing.confirmed", "confirmed_at"),
     ("billing.correction", "created_at"),
     ("billing.credit_about", "updated_at"),
     ("billing.debt_case", "closed_at created_at opened_on promised_on updated_at"),
@@ -90,8 +92,8 @@ pub const MOVES: &[(&str, &str)] = &[
     ("billing.provider_notice", "received_at"),
     ("billing.provider_refusal", "began_at ended_at"),
     ("billing.refund", "created_at settled_at"),
-    ("billing.run", "created_at finished_at previewed_at started_at updated_at"),
-    ("billing.run_item", "updated_at"),
+    ("billing.run", "asked_at created_at finished_at previewed_at reminded_at started_at told_at updated_at"),
+    ("billing.run_item", "confirmed_at updated_at"),
     ("billing.run_work", "updated_at"),
     ("billing.settlement", "created_at"),
     ("billing.split", "created_at"),
@@ -103,11 +105,13 @@ pub const MOVES: &[(&str, &str)] = &[
     ("billing.write_off", "created_at decided_at"),
 ];
 
-/// Days of the calendar: the months that are billed, how long a card can be used, and since when a tax is asked for.
+/// Days of the calendar: the months that are billed and the hour they are billed at, how long a card can be used, and since when a tax is asked for.
 /// What another system says it did has the days that system gave.
 /// How far a provider's list has been read is about the provider, and the demo asks none.
 pub const STAYS: &[(&str, &str)] = &[
     ("billing.billed_days", "first_day last_day"),
+    ("billing.by_itself", "month once_at said_late said_month"),
+    ("billing.by_itself_time", "from_month until_month"),
     ("billing.gift_card", "expires_on"),
     ("billing.invoice", "period_end period_start"),
     ("billing.invoice_line", "period_end period_start"),
@@ -118,7 +122,7 @@ pub const STAYS: &[(&str, &str)] = &[
     ("billing.payment_method", "expires_on"),
     ("billing.proof_run", "next_run"),
     ("billing.provider_look", "created_at listed_to read_to updated_at worked_at"),
-    ("billing.run", "period_end period_start"),
+    ("billing.run", "due_at period_end period_start"),
     ("billing.split", "ends_on starts_on"),
     ("billing.tax_rate", "ends_on starts_on"),
 ];
