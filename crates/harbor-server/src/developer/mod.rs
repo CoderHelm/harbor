@@ -16,6 +16,7 @@ mod page;
 pub mod parts;
 pub mod public;
 pub mod sample;
+pub mod shelf;
 pub mod signed_in;
 
 use sqlx::PgPool;
@@ -55,13 +56,15 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
 }
 
 /// Pages for people rather than programs, which the description leaves out.
-pub fn pages(router: axum::Router<App>) -> axum::Router<App> {
+pub fn pages(router: axum::Router<App>, spec: std::sync::Arc<utoipa::openapi::OpenApi>) -> axum::Router<App> {
     use axum::routing::{get, post};
+    let file = spec.clone();
     router
         .route("/v1/oauth/email", post(oauth::email))
         .route("/v1/oauth/code", post(oauth::code))
         .route("/v1/oauth/person", post(oauth::person))
-        .route("/v1/reference", get(describe::reference))
+        .route("/v1/reference", get(move || describe::reference(spec.clone())))
+        .route("/v1/openapi.json", get(move || describe::file(file.clone())))
         .route("/v1/pages/{file}", get(page::file))
         .route("/elements/{file}", get(elements::file))
 }

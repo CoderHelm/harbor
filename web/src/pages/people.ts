@@ -3,7 +3,7 @@ import api, { ask } from "../api";
 import { count } from "../format";
 
 const problems: Record<string, (n: number) => string> = {
-  owes: (n) => (n === 1 ? "person owes money" : "people owe money"),
+  owes: (n) => (n === 1 ? "payer owes money" : "payers owe money"),
   no_payment_method: (n) => (n === 1 ? "person has no payment method" : "people have no payment method"),
   nobody_covered: (n) => (n === 1 ? "person pays for a membership nobody is on" : "people pay for a membership nobody is on"),
   no_guardian: (n) => (n === 1 ? "child has nobody to sign for them" : "children have nobody to sign for them"),

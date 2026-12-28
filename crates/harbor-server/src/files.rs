@@ -1,5 +1,6 @@
 //! Where files are kept: a folder on this machine, or a bucket.
 
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, bail};
@@ -71,6 +72,96 @@ fn is_kept(key: &str) -> bool {
     ["documents/signed/", "seals/", "kept/"].iter().any(|place| key.starts_with(place))
 }
 
+const A_DAY: std::time::Duration = std::time::Duration::from_secs(86_400);
+
+/// Where each file of a folder is written first: beside its place, with a point and an id of its own.
+fn unfinished() -> String {
+    format!(".{}", uuid::Uuid::now_v7())
+}
+
+fn is_unfinished(name: &std::ffi::OsStr) -> bool {
+    name.to_str().and_then(|name| name.strip_prefix('.')).is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
+}
+
+/// What becomes of a file that is there already.
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    /// The new one takes its place.
+    Instead,
+    /// It stays. Of several at once, one is stored.
+    New,
+    /// The same, and nobody changes it any more.
+    Locked,
+}
+
+/// Stores a file whole or not at all, also when the program or the machine dies in the middle. False when there was one that stays.
+async fn store(folder: &Path, key: &str, bytes: Vec<u8>, how: How) -> anyhow::Result<bool> {
+    let path = Files::path(folder, key)?;
+    let whole = path.with_file_name(unfinished());
+    let (root, to, half) = (folder.to_path_buf(), path.clone(), whole.clone());
+    let written = tokio::task::spawn_blocking(move || write_whole(&root, &to, &half, &bytes, how)).await?;
+    crate::billing::stops::here().await;
+    tokio::task::spawn_blocking(move || {
+        let stored = written.and_then(|()| match how {
+            How::Instead => std::fs::rename(&whole, &path).map(|()| true),
+            // A link never takes the place of a file.
+            How::New | How::Locked => match std::fs::hard_link(&whole, &path) {
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(false),
+                linked => linked.map(|()| true),
+            },
+        });
+        if how != How::Instead || stored.is_err() {
+            std::fs::remove_file(&whole).ok();
+        }
+        if matches!(stored, Ok(true)) {
+            save_names(path.parent())?;
+        }
+        stored
+    })
+    .await?
+    .context("could not store a file")
+}
+
+fn write_whole(root: &Path, path: &Path, whole: &Path, bytes: &[u8], how: How) -> std::io::Result<()> {
+    if let Some(parent) = path.parent().filter(|parent| !parent.is_dir()) {
+        std::fs::create_dir_all(parent)?;
+        // A new folder is a name in the one above it.
+        for above in parent.ancestors().skip(1).take_while(|above| above.starts_with(root)) {
+            save_names(Some(above))?;
+        }
+    }
+    let mut file = std::fs::File::create_new(whole)?;
+    let rights = match (how, std::fs::metadata(path)) {
+        (How::Instead, Ok(before)) => {
+            if before.permissions().readonly() {
+                return Err(std::io::Error::new(ErrorKind::PermissionDenied, "a locked file is never replaced"));
+            }
+            Some(before.permissions())
+        }
+        (How::Locked, _) => {
+            let mut rights = file.metadata()?.permissions();
+            rights.set_readonly(true);
+            Some(rights)
+        }
+        _ => None,
+    };
+    std::io::Write::write_all(&mut file, bytes)?;
+    if let Some(rights) = rights {
+        file.set_permissions(rights)?;
+    }
+    file.sync_all()
+}
+
+/// Saves the names in a folder to the disk. Without that a power cut can bring back what was there before.
+fn save_names(folder: Option<&Path>) -> std::io::Result<()> {
+    #[cfg(unix)]
+    if let Some(folder) = folder {
+        std::fs::File::open(folder)?.sync_all()?;
+    }
+    let _ = folder;
+    Ok(())
+}
+
 impl Files {
     /// The bucket a file is in.
     #[cfg(feature = "aws")]
@@ -91,20 +182,10 @@ impl Files {
             }
             Files::Folder(folder) => {
                 let _ = until;
-                let path = Self::path(folder, key)?;
-                tokio::task::spawn_blocking(move || {
-                    use std::io::Write;
-                    if let Some(parent) = path.parent() {
-                        std::fs::create_dir_all(parent)?;
-                    }
-                    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).context("could not store a file")?;
-                    file.write_all(&bytes)?;
-                    file.sync_all()?;
-                    let mut may = file.metadata()?.permissions();
-                    may.set_readonly(true);
-                    std::fs::set_permissions(&path, may).context("could not lock a file")
-                })
-                .await?
+                if !store(folder, key, bytes, How::Locked).await? {
+                    bail!("this file is kept already");
+                }
+                Ok(())
             }
             #[cfg(feature = "aws")]
             Files::Bucket { client, kept, .. } => {
@@ -210,13 +291,7 @@ impl Files {
     pub async fn put(&self, key: &str, bytes: Vec<u8>) -> anyhow::Result<()> {
         match self {
             Files::Within { files, place, kinds } => Box::pin(files.put(&Self::within(place, kinds, key)?, bytes)).await,
-            Files::Folder(folder) => {
-                let path = Self::path(folder, key)?;
-                if let Some(parent) = path.parent() {
-                    tokio::fs::create_dir_all(parent).await?;
-                }
-                tokio::fs::write(&path, bytes).await.context("could not store a file")
-            }
+            Files::Folder(folder) => store(folder, key, bytes, How::Instead).await.map(drop),
             #[cfg(feature = "aws")]
             Files::Bucket { client, bucket, .. } => {
                 client.put_object().bucket(bucket).key(key).body(bytes.into()).send().await.context("could not store a file")?;
@@ -263,20 +338,7 @@ impl Files {
     pub async fn put_new(&self, key: &str, bytes: Vec<u8>) -> anyhow::Result<bool> {
         match self {
             Files::Within { files, place, kinds } => Box::pin(files.put_new(&Self::within(place, kinds, key)?, bytes)).await,
-            Files::Folder(folder) => {
-                let path = Self::path(folder, key)?;
-                let parent = path.parent().context("not a file key")?.to_path_buf();
-                tokio::fs::create_dir_all(&parent).await?;
-                // Written whole under a name of its own first, so that nobody reads half of it.
-                let whole = parent.join(format!(".{}", uuid::Uuid::now_v7()));
-                tokio::fs::write(&whole, bytes).await.context("could not store a file")?;
-                let linked = tokio::fs::hard_link(&whole, &path).await;
-                tokio::fs::remove_file(&whole).await?;
-                match linked {
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-                    linked => linked.map(|()| true).context("could not store a file"),
-                }
-            }
+            Files::Folder(folder) => store(folder, key, bytes, How::New).await,
             #[cfg(feature = "aws")]
             Files::Bucket { client, bucket, .. } => match client.put_object().bucket(bucket).key(key).if_none_match("*").body(bytes.into()).send().await {
                 Ok(_) => Ok(true),
@@ -292,7 +354,7 @@ impl Files {
             Files::Within { files, place, kinds } => Box::pin(files.get(&Self::within(place, kinds, key)?)).await,
             Files::Folder(folder) => match tokio::fs::read(Self::path(folder, key)?).await {
                 Ok(bytes) => Ok(Some(bytes)),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
                 Err(e) => Err(e).context("could not read a file"),
             },
             #[cfg(feature = "aws")]
@@ -311,7 +373,7 @@ impl Files {
             Files::Within { files, place, kinds } => Box::pin(files.stored_at(&Self::within(place, kinds, key)?)).await,
             Files::Folder(folder) => match tokio::fs::metadata(Self::path(folder, key)?).await {
                 Ok(file) => Ok(Some(file.modified()?.into())),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
                 Err(e) => Err(e).context("could not see when a file was stored"),
             },
             #[cfg(feature = "aws")]
@@ -339,11 +401,15 @@ impl Files {
                 let mut open = vec![prefix.trim_end_matches('/').to_string()];
                 while let Some(at) = open.pop() {
                     let mut entries = match tokio::fs::read_dir(Self::path(folder, &at)?).await {
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(e) if e.kind() == ErrorKind::NotFound => continue,
                         entries => entries.context("could not list files")?,
                     };
                     while let Some(entry) = entries.next_entry().await? {
-                        let key = format!("{at}/{}", entry.file_name().to_string_lossy());
+                        let name = entry.file_name();
+                        if is_unfinished(&name) {
+                            continue;
+                        }
+                        let key = format!("{at}/{}", name.to_string_lossy());
                         if entry.file_type().await?.is_dir() { open.push(key) } else { out.push(key) }
                     }
                 }
@@ -364,11 +430,41 @@ impl Files {
         }
     }
 
+    /// Clears away what programs that died left unfinished. After a day nobody is at it any more.
+    pub async fn clear_unfinished(&self) -> anyhow::Result<()> {
+        // Whoever looks after the whole store does this for each place, and a bucket never has any.
+        let Files::Folder(folder) = self else { return Ok(()) };
+        let mut open = vec![folder.clone()];
+        tokio::task::spawn_blocking(move || {
+            while let Some(at) = open.pop() {
+                // A folder nobody lets this program into, such as one of the disk itself, has nothing of it.
+                for entry in std::fs::read_dir(at).into_iter().flatten().flatten() {
+                    let Ok(kind) = entry.file_type() else { continue };
+                    if kind.is_dir() {
+                        open.push(entry.path());
+                        continue;
+                    }
+                    if !is_unfinished(&entry.file_name()) {
+                        continue;
+                    }
+                    let since = entry.metadata().and_then(|file| file.modified()).map(|at| at.elapsed().unwrap_or_default());
+                    if since.is_ok_and(|since| since > A_DAY)
+                        && let Err(e) = std::fs::remove_file(entry.path())
+                    {
+                        tracing::warn!(error = %e, "an unfinished file could not be cleared away");
+                    }
+                }
+            }
+        })
+        .await?;
+        Ok(())
+    }
+
     pub async fn remove(&self, key: &str) -> anyhow::Result<()> {
         match self {
             Files::Within { files, place, kinds } => Box::pin(files.remove(&Self::within(place, kinds, key)?)).await,
             Files::Folder(folder) => match tokio::fs::remove_file(Self::path(folder, key)?).await {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).context("could not remove a file"),
+                Err(e) if e.kind() != ErrorKind::NotFound => Err(e).context("could not remove a file"),
                 _ => Ok(()),
             },
             #[cfg(feature = "aws")]
@@ -384,7 +480,7 @@ impl Files {
         match self {
             Files::Within { .. } => bail!("only the whole store is cleared"),
             Files::Folder(folder) => match tokio::fs::remove_dir_all(Self::path(folder, prefix)?).await {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).context("could not remove files"),
+                Err(e) if e.kind() != ErrorKind::NotFound => Err(e).context("could not remove files"),
                 _ => Ok(()),
             },
             #[cfg(feature = "aws")]
@@ -453,6 +549,105 @@ mod tests {
         let kept = files.get("payments/begun/1.json").await.unwrap().unwrap();
         assert!(kept.len() == 1000 && kept.iter().all(|b| *b == kept[0]));
         assert_eq!(files.list("payments").await.unwrap(), ["payments/begun/1.json"]);
+    }
+
+    #[tokio::test]
+    async fn a_file_is_there_whole_or_as_it_was_before() {
+        let folder = tempfile::tempdir().unwrap();
+        let files = Files::Folder(folder.path().into());
+        let key = "moves/1.json";
+        files.put(key, vec![0; 5000]).await.unwrap();
+        // Whoever reads while others write never meets a part of it.
+        let mut writers = tokio::task::JoinSet::new();
+        for n in 1..=4_u8 {
+            let files = files.clone();
+            writers.spawn(async move {
+                for _ in 0..50 {
+                    files.put(key, vec![n; 5000]).await.unwrap();
+                }
+            });
+        }
+        while !writers.is_empty() {
+            let there = files.get(key).await.unwrap().unwrap();
+            assert!(there.len() == 5000 && there.iter().all(|b| *b == there[0]), "{} bytes of 5000", there.len());
+            while let Some(done) = writers.try_join_next() {
+                done.unwrap();
+            }
+        }
+        // Killed in the middle, it is as it was, and what is left of the try is no file of the store.
+        files.put(key, b"before".to_vec()).await.unwrap();
+        assert!(crate::billing::stops::run(1, files.put(key, b"after".to_vec())).await.is_none());
+        assert_eq!(files.get(key).await.unwrap().unwrap(), b"before");
+        assert_eq!(files.list("moves").await.unwrap(), [key]);
+        // Nor when it was the first of its name.
+        assert!(crate::billing::stops::run(1, files.put_new("moves/2.json", b"new".to_vec())).await.is_none());
+        assert_eq!(files.get("moves/2.json").await.unwrap(), None);
+        assert!(files.put_new("moves/2.json", b"new".to_vec()).await.unwrap());
+        assert_eq!(files.list("moves").await.unwrap(), [key, "moves/2.json"]);
+    }
+
+    #[tokio::test]
+    async fn what_was_left_unfinished_is_cleared_away_after_a_day() {
+        let folder = tempfile::tempdir().unwrap();
+        let files = Files::Folder(folder.path().into());
+        files.put("moves/a/1.json", b"whole".to_vec()).await.unwrap();
+        for _ in 0..2 {
+            assert!(crate::billing::stops::run(1, files.put("moves/a/1.json", b"half".to_vec())).await.is_none());
+        }
+        let names = || -> Vec<_> { std::fs::read_dir(folder.path().join("moves/a")).unwrap().map(|f| f.unwrap().path()).collect() };
+        assert_eq!(names().len(), 3, "each writer has a name of its own");
+        files.clear_unfinished().await.unwrap();
+        assert_eq!(names().len(), 3, "somebody may still be at it");
+        // Two days go by for the whole file and for one of the others.
+        let long_ago = std::time::SystemTime::now() - 2 * A_DAY;
+        let half = names().into_iter().find(|name| is_unfinished(name.file_name().unwrap())).unwrap();
+        for old in [folder.path().join("moves/a/1.json"), half.clone()] {
+            std::fs::File::options().write(true).open(old).unwrap().set_modified(long_ago).unwrap();
+        }
+        files.clear_unfinished().await.unwrap();
+        assert!(names().len() == 2 && !half.exists());
+        assert_eq!(files.get("moves/a/1.json").await.unwrap().unwrap(), b"whole");
+    }
+
+    #[tokio::test]
+    async fn of_many_at_once_one_locks_a_file_and_it_stays() {
+        let folder = tempfile::tempdir().unwrap();
+        let files = Files::Folder(folder.path().into());
+        let key = "seals/1.json";
+        let mut all = tokio::task::JoinSet::new();
+        for n in 0..20_u8 {
+            let files = files.clone();
+            all.spawn(async move { files.keep(key, vec![n; 1000], Utc::now()).await.is_ok().then_some(n) });
+        }
+        let won: Vec<u8> = all.join_all().await.into_iter().flatten().collect();
+        assert_eq!(won.len(), 1);
+        assert_eq!(files.get(key).await.unwrap().unwrap(), vec![won[0]; 1000]);
+        assert!(files.put(key, b"other".to_vec()).await.is_err());
+        assert!(!files.put_new(key, b"other".to_vec()).await.unwrap());
+        assert_eq!(files.get(key).await.unwrap().unwrap(), vec![won[0]; 1000]);
+        assert_eq!(std::fs::read_dir(folder.path().join("seals")).unwrap().count(), 1);
+        // One that was killed in the middle can be kept later.
+        assert!(crate::billing::stops::run(1, files.keep("seals/2.json", b"seal".to_vec(), Utc::now())).await.is_none());
+        files.keep("seals/2.json", b"seal".to_vec(), Utc::now()).await.unwrap();
+        assert_eq!(files.get("seals/2.json").await.unwrap().unwrap(), b"seal");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_that_is_stored_again_keeps_its_rights() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let files = Files::Folder(folder.path().into());
+        let rights = |name: &str| std::fs::metadata(folder.path().join(name)).unwrap().permissions().mode() & 0o777;
+        std::fs::create_dir(folder.path().join("moves")).unwrap();
+        std::fs::write(folder.path().join("moves/plain"), b"").unwrap();
+        files.put("moves/1.json", b"new".to_vec()).await.unwrap();
+        assert_eq!(rights("moves/1.json"), rights("moves/plain"), "a new one has the usual rights");
+        for mode in [0o600, 0o640, 0o664] {
+            std::fs::set_permissions(folder.path().join("moves/1.json"), std::fs::Permissions::from_mode(mode)).unwrap();
+            files.put("moves/1.json", b"again".to_vec()).await.unwrap();
+            assert_eq!(rights("moves/1.json"), mode);
+        }
     }
 
     #[tokio::test]

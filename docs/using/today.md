@@ -30,22 +30,22 @@ A club that was closed on one of the two days is not compared. The line under th
 
 ## See what is owed at each club
 
-Press **Balances** beside the title. The table has the overdue amount of each club, how many people owe money or have no payment method, how many are active and frozen, and what the memberships come to in a month. The clubs with the most overdue come first, one currency after the other.
+Press **Balances** beside the title. The table has the overdue amount of each club, how many payers owe money, how many members have no payment method, how many are active and frozen, and what the memberships come to in a month. The clubs with the most overdue come first, one currency after the other.
 
-Press a number to see the people it counts, or the name of a club to work with that one only. At one club the same numbers stand above what needs attention.
+Press a number to see who is behind it, or the name of a club to work with that one only. At one club the same numbers stand above what needs attention.
 
 Where Harbor bills nobody, the line says who does. Money that is still open in Harbor is always shown. Only people who may see billing have **Balances**.
 
 ## See what needs attention
 
-Press a line under the numbers to see the people behind it, then open a person and put it right.
+Press a line under the numbers to see who is behind it, then open one and put it right.
 
 Memberships that nobody charges stand above everything else, with what they come to in a month.
 
 | The line | What to do |
 | --- | --- |
 | Changes to approve | Read each one and approve it, or say what to change. Whoever wrote it cannot approve it. |
-| People owe money | Open the person and choose **Payments**. |
+| Payers owe money | [See why each person or company owes](../payments/when-a-payment-fails.md), and what to do. |
 | People have no payment method | Open the person, choose **Payments** and press **Add a way to pay**. |
 | People pay for a membership nobody is on | Open the person and see who should be on it. |
 | Children have nobody to sign for them | Add a parent and [say what they may do](../members/households.md). |
