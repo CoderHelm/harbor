@@ -512,12 +512,14 @@ async fn a_link_asks_for_what_is_due_when_it_is_opened(pool: PgPool) {
     assert!(w.get(&format!("/v1/payments/{page}")).await["look"].is_string());
     assert_eq!((w.owes(0).await, w.credit(0).await.abs()), (0, 10_000));
 
-    // Whatever comes later, their credit is taken off first.
+    // What came twice pays nothing by itself. Once somebody keeps it as credit, it is taken off first.
     assert_eq!(state(&w, &secret).await, "done");
     let bill = json!({ "account_id": w.accounts[0], "lines": [{ "description": "Locker", "amount_minor": 50_000 }] });
     w.done("POST", "/v1/invoices", bill).await;
-    let owed = on_page(&w, "read", &secret).await["amount_minor"].as_i64().unwrap();
-    assert!(owed <= 40_000, "{owed}");
+    let asked = async || on_page(&w, "read", &secret).await["amount_minor"].as_i64().unwrap();
+    assert_eq!(asked().await, 50_000);
+    w.done("POST", &format!("/v1/payments/{page}/keep-credit"), json!({ "reason": "They asked for it" })).await;
+    assert_eq!((asked().await, w.credit(0).await), (40_000, 0));
     w.sound().await;
 }
 

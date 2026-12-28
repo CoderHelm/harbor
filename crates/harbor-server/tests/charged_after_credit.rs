@@ -9,6 +9,7 @@ use billing_help::{World, change, club, month, on, send, world};
 use chrono::Months;
 use common::{app, program};
 use harbor::billing::payments::SURPLUS;
+use harbor::billing::provider::{About, RefundOutcome};
 use harbor::billing::{by_itself, runs, stops};
 use harbor_core::membership::{Cadence, What};
 use serde_json::{Value, json};
@@ -131,6 +132,45 @@ async fn credit_somebody_has_to_look_at_first_is_not_promised(pool: PgPool) {
     let id = w.looked(false).await;
     assert_eq!(sums(&kept(&w, id).await), (PRICE, 300, PRICE - 300));
     assert_eq!(w.credit(0).await, 5_000);
+}
+
+/// A refund that came back pays the next bill before the card does. Only what is left of it waits to be sent back, and money
+/// that came twice stays apart beside it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refund_that_came_back_pays_before_the_card_is_charged(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    let mut given = Vec::new();
+    for (n, amount) in [(0, 5_000), (1, PRICE + 700), (2, 300)] {
+        w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[n], "lines": [{ "description": "Locker", "amount_minor": amount }] })).await;
+        w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[n], "amount_minor": amount, "how": "stored" })).await;
+        let payment = w.last(n).await.0;
+        w.done("POST", &format!("/v1/payments/{payment}/refunds"), json!({ "reason": "Moved away" })).await;
+        let refund: Uuid = sqlx::query_scalar("SELECT id FROM billing.refund WHERE payment_id = $1").bind(payment).fetch_one(&w.pool).await.unwrap();
+        let outcome = RefundOutcome::Failed { provider_ref: None, why: "The card is closed.".into() };
+        let back = About::Refund { reference: Some(refund), provider_ref: format!("back_{n}"), outcome };
+        assert_eq!(w.notice(back, &format!("back_{n}")).await, StatusCode::OK);
+        assert_eq!((w.owes(n).await, w.credit(n).await), (0, amount));
+        given.push(payment);
+    }
+    ahead(&w, 2, 5_000).await;
+    sqlx::query("UPDATE billing.payment SET look = $1 WHERE account_id = $2 AND how = 'check'")
+        .bind(SURPLUS)
+        .bind(w.accounts[2])
+        .execute(&w.pool)
+        .await
+        .unwrap();
+
+    let id = w.looked(false).await;
+    let page = w.get(&format!("/v1/billing/runs/{id}/items?limit=200")).await;
+    for (n, credit, waits) in [(0, 5_000, 0), (1, PRICE, 0), (2, 300, 5_000)] {
+        let item = page["items"].as_array().unwrap().iter().find(|i| i["account_id"] == json!(w.accounts[n])).unwrap();
+        assert_eq!((&item["credit_used_minor"], &item["waits_minor"]), (&json!(credit), &json!(waits)), "{n}");
+    }
+    kept(&w, id).await;
+    assert_eq!((w.credit(0).await, w.credit(1).await, w.credit(2).await), (0, 700, 5_000));
+    for (n, left) in [(0, Value::Null), (1, json!(700))] {
+        assert_eq!(w.get(&format!("/v1/payments/{}", given[n])).await["twice_minor"], left, "{n}");
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
