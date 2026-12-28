@@ -3,6 +3,8 @@
 //!
 //! Only a person switches this on. Everything that guards a run somebody started guards this one as well.
 
+pub mod many;
+
 use std::collections::{HashMap, HashSet};
 
 use axum::Json;
@@ -284,28 +286,49 @@ pub struct DecideByItself {
     pub limit_percent: Option<i32>,
 }
 
-/// Writes down what a person decided. Whoever calls this has asked for a fresh sign in.
-pub(crate) async fn decide(tx: &mut PgConnection, club: Uuid, body: &DecideByItself, actor: &Value) -> Result<BillingByItself> {
+/// What would hold at a club once this is decided.
+struct Chosen {
+    day: i32,
+    hour: i32,
+    bills: bool,
+    month: NaiveDate,
+    /// The month that waits keeps this hour, once.
+    once_at: Option<DateTime<Utc>>,
+    next_at: DateTime<Utc>,
+}
+
+/// Only reads, so that a choice can be shown before it is made.
+async fn chosen(db: &mut PgConnection, club: Uuid, before: Option<&Kept>, body: &DecideByItself, zone: Zone) -> Result<Chosen> {
     let within = |field: &str, n: Option<i32>, from: i32, to: i32| {
         if n.is_some_and(|n| !(from..=to).contains(&n)) { Err(Error::invalid(field, format!("Choose between {from} and {to}."))) } else { Ok(()) }
     };
     within("day", body.day, 1, 28)?;
     within("hour", body.hour, 0, 23)?;
     within("limit_percent", body.limit_percent, 1, 1000)?;
+    let (day, hour) = (body.day.or(before.map(|k| k.day)).unwrap_or(1), body.hour.or(before.map(|k| k.hour)).unwrap_or(6));
+    let bills = body.bills.or(before.map(|k| k.bills)).unwrap_or(false);
+    let (month, once_at, next_at) = match before.filter(|k| k.bills && bills) {
+        Some(k) => {
+            // A month that waits for its hour keeps it when the new one has passed, so that no choice of a day bills at once.
+            let (month, at) = next(db, club, k, zone).await?;
+            let due = due_at(month, day, hour, zone);
+            if due <= Utc::now() { (month, Some(at), at) } else { (month, None, due) }
+        }
+        None => {
+            let (month, at) = upcoming(db, club, day, hour, zone).await?;
+            (month, None, at)
+        }
+    };
+    Ok(Chosen { day, hour, bills, month, once_at, next_at })
+}
+
+/// Writes down what a person decided. Whoever calls this has asked for a fresh sign in. `part_of` is the same for all clubs that
+/// were decided about at once.
+pub(crate) async fn decide(tx: &mut PgConnection, club: Uuid, body: &DecideByItself, actor: &Value, part_of: Option<Uuid>) -> Result<BillingByItself> {
     hold(tx, club).await?;
     let zone = zone(tx, club).await?;
     let before = kept(tx, club).await?;
-    let (day, hour) = (body.day.or(before.as_ref().map(|k| k.day)).unwrap_or(1), body.hour.or(before.as_ref().map(|k| k.hour)).unwrap_or(6));
-    let bills = body.bills.or(before.as_ref().map(|k| k.bills)).unwrap_or(false);
-    let on_already = before.as_ref().filter(|k| k.bills && bills);
-    let (month, once_at) = match on_already {
-        Some(k) => {
-            // A month that waits for its hour keeps it when the new one has passed, so that no choice of a day bills at once.
-            let (month, at) = next(tx, club, k, zone).await?;
-            (month, (due_at(month, day, hour, zone) <= Utc::now()).then_some(at))
-        }
-        None => (upcoming(tx, club, day, hour, zone).await?.0, None),
-    };
+    let Chosen { day, hour, bills, month, once_at, .. } = chosen(tx, club, before.as_ref(), body, zone).await?;
     sqlx::query(
         "INSERT INTO billing.by_itself AS b (club_id, day, hour, limit_percent, bills, decided_by, month, once_at) VALUES ($1, $2, $3, coalesce($4, 25), $5, $6, $7, $8)
          ON CONFLICT (club_id) DO UPDATE SET day = excluded.day, hour = excluded.hour, limit_percent = coalesce($4, b.limit_percent), bills = excluded.bills,
@@ -348,7 +371,10 @@ pub(crate) async fn decide(tx: &mut PgConnection, club: Uuid, body: &DecideByIts
         _ => "billing_by_itself.changed",
     };
     let was = before.map(|k| json!({ "bills": k.bills, "day": k.day, "hour": k.hour, "limit_percent": k.limit_percent }));
-    let is = json!({ "bills": bills, "day": day, "hour": hour, "limit_percent": after.limit_percent });
+    let mut is = json!({ "bills": bills, "day": day, "hour": hour, "limit_percent": after.limit_percent });
+    if let Some(part) = part_of {
+        is["part_of"] = json!(part);
+    }
     audit(tx, actor, what, ("club", club), None, was, Some(is)).await?;
     event(tx, actor, what, ("club", club), after.version, json!({})).await?;
     Ok(after)
@@ -362,6 +388,7 @@ pub async fn set(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     for permission in caller.bills_a_club() {
         caller.need_at(permission, id)?;
     }
+    caller.need_at("settings.manage", id)?;
     caller.proved_person()?;
     let Json(body) = body?;
     let expected = expected_version(&headers)?;
@@ -374,7 +401,7 @@ pub async fn set(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     if body.bills == Some(true) && not_yet(tx, id).await? == Some("other_system") {
         return Err(Error::conflict("Another system charges the members of this club. You decide this when you confirm that its billing has stopped."));
     }
-    let after = decide(tx, id, &body, &caller.actor()).await?;
+    let after = decide(tx, id, &body, &caller.actor(), None).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
 }
