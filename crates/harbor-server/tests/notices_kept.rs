@@ -13,6 +13,8 @@ use hmac::{KeyInit, Mac};
 use serde_json::json;
 use uuid::{NoContext, Timestamp, Uuid};
 
+/// The accounts of one club all have the same id here.
+const ACCOUNT: Uuid = Uuid::from_u128(7);
 const RIGHT: &str = "whsec_right";
 const WRONG: &str = "whsec_wrong";
 
@@ -33,7 +35,7 @@ async fn came(files: &Files, name: &str, ago: TimeDelta) -> String {
     let headers = HashMap::from([("stripe-signature".to_string(), format!("t={at},v1={}", hex::encode(mac.finalize().into_bytes())))]);
     let ask = Ask {
         id: Uuid::new_v7(Timestamp::from_unix(NoContext, at.unsigned_abs(), 0)),
-        provider_account: Uuid::now_v7(),
+        provider_account: ACCOUNT,
         provider: "stripe".into(),
         key_name: "tidewater".into(),
         settings: json!({}),
@@ -98,12 +100,46 @@ async fn notices_from_days_with_a_wrong_key_are_read_once_the_key_is_right() {
         tell(&files, &keys(RIGHT), &next).await.unwrap();
         let back = waiting(&files).await;
         assert_eq!(back.len(), 3);
-        for key in back {
-            tell(&files, &keys(RIGHT), &key).await.unwrap();
+        // The function stopped right after it had put one back, so that one is there twice.
+        let twice = files.get(&back[0]).await.unwrap().unwrap();
+        for key in &back {
+            tell(&files, &keys(RIGHT), key).await.unwrap();
         }
         assert_eq!(read(&files).await, ["evt_1", "evt_2", "evt_3", "evt_4"]);
+        files.put(&back[0], twice).await.unwrap();
+        tell(&files, &keys(RIGHT), &back[0]).await.unwrap();
+        let mut all = read(&files).await;
+        all.dedup();
+        assert_eq!(all, ["evt_1", "evt_2", "evt_3", "evt_4"]);
         assert!(waiting(&files).await.is_empty() && files.list("notices/unread").await.unwrap().is_empty());
     }
+}
+
+#[tokio::test]
+async fn notices_from_before_the_name_of_the_keys_was_put_right_are_read() {
+    let files = files();
+    let key = came(&files, "evt_1", TimeDelta::days(1)).await;
+    tell(&files, &HashMap::from([("tide".to_string(), keys(RIGHT)["tidewater"].clone())]), &key).await.unwrap();
+    assert!(waiting(&files).await.is_empty());
+    // The club was looking for its keys under the wrong name.
+    let ask = |account| Ask {
+        id: Uuid::now_v7(),
+        provider_account: account,
+        provider: "stripe".into(),
+        key_name: "tide".into(),
+        settings: json!({}),
+        what: What::Notice { headers: HashMap::new(), body: String::new() },
+    };
+    let right = HashMap::from([("tide".to_string(), keys(RIGHT)["tidewater"].clone())]);
+    for (account, comes) in [(Uuid::from_u128(8), 0), (ACCOUNT, 1)] {
+        let ask = ask(account);
+        let key = format!("payments/asks/{}.json", ask.id);
+        files.put(&key, serde_json::to_vec(&ask).unwrap()).await.unwrap();
+        tell(&files, &right, &key).await.unwrap();
+        assert_eq!(waiting(&files).await.len(), comes, "only an account's own notices follow it to another name");
+    }
+    tell(&files, &right, &waiting(&files).await[0]).await.unwrap();
+    assert_eq!(read(&files).await, ["evt_1"]);
 }
 
 #[tokio::test]
