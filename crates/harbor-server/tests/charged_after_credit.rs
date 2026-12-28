@@ -134,6 +134,29 @@ async fn credit_somebody_has_to_look_at_first_is_not_promised(pool: PgPool) {
     assert_eq!(w.credit(0).await, 5_000);
 }
 
+async fn locker(w: &World, n: usize, amount: i64) {
+    w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[n], "lines": [{ "description": "Locker", "amount_minor": amount }] })).await;
+}
+
+/// Something paid by card and given back, and the bank returns the refund. Gives back the payment.
+async fn returned(w: &World, n: usize, amount: i64) -> Uuid {
+    let before = w.credit(n).await;
+    // What they have already would pay the bill.
+    let more = json!({ "account_id": w.accounts[n], "amount_minor": amount, "how": "stored", "more_than_owed": true });
+    if before == 0 {
+        locker(w, n, amount).await;
+    }
+    w.done("POST", "/v1/payments", more).await;
+    let payment = w.last(n).await.0;
+    w.done("POST", &format!("/v1/payments/{payment}/refunds"), json!({ "reason": "Moved away" })).await;
+    let refund: Uuid = sqlx::query_scalar("SELECT id FROM billing.refund WHERE payment_id = $1").bind(payment).fetch_one(&w.pool).await.unwrap();
+    let outcome = RefundOutcome::Failed { provider_ref: None, why: "The card is closed.".into() };
+    let name = format!("back_{payment}");
+    assert_eq!(w.notice(About::Refund { reference: Some(refund), provider_ref: name.clone(), outcome }, &name).await, StatusCode::OK);
+    assert_eq!(w.credit(n).await, before + amount);
+    payment
+}
+
 /// A refund that came back pays the next bill before the card does. Only what is left of it waits to be sent back, and money
 /// that came twice stays apart beside it.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -141,16 +164,8 @@ async fn a_refund_that_came_back_pays_before_the_card_is_charged(pool: PgPool) {
     let w = world(app(pool), &["good", "good", "good"]).await;
     let mut given = Vec::new();
     for (n, amount) in [(0, 5_000), (1, PRICE + 700), (2, 300)] {
-        w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[n], "lines": [{ "description": "Locker", "amount_minor": amount }] })).await;
-        w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[n], "amount_minor": amount, "how": "stored" })).await;
-        let payment = w.last(n).await.0;
-        w.done("POST", &format!("/v1/payments/{payment}/refunds"), json!({ "reason": "Moved away" })).await;
-        let refund: Uuid = sqlx::query_scalar("SELECT id FROM billing.refund WHERE payment_id = $1").bind(payment).fetch_one(&w.pool).await.unwrap();
-        let outcome = RefundOutcome::Failed { provider_ref: None, why: "The card is closed.".into() };
-        let back = About::Refund { reference: Some(refund), provider_ref: format!("back_{n}"), outcome };
-        assert_eq!(w.notice(back, &format!("back_{n}")).await, StatusCode::OK);
+        given.push(returned(&w, n, amount).await);
         assert_eq!((w.owes(n).await, w.credit(n).await), (0, amount));
-        given.push(payment);
     }
     ahead(&w, 2, 5_000).await;
     sqlx::query("UPDATE billing.payment SET look = $1 WHERE account_id = $2 AND how = 'check'")
@@ -171,6 +186,48 @@ async fn a_refund_that_came_back_pays_before_the_card_is_charged(pool: PgPool) {
     for (n, left) in [(0, Value::Null), (1, json!(700))] {
         assert_eq!(w.get(&format!("/v1/payments/{}", given[n])).await["twice_minor"], left, "{n}");
     }
+}
+
+/// Two refunds that came back and money that came twice on one account. After a bill each line says what is still there of it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refund_that_has_paid_a_bill_is_not_said_to_be_there(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let (first, second) = (returned(&w, 0, 300).await, returned(&w, 0, 500).await);
+    ahead(&w, 0, 5_000).await;
+    let twice = w.last(0).await.0;
+    sqlx::query("UPDATE billing.payment SET look = $1 WHERE id = $2").bind(SURPLUS).bind(twice).execute(&w.pool).await.unwrap();
+    let says = async |payment: Uuid| {
+        let p = w.get(&format!("/v1/payments/{payment}")).await;
+        (p["twice_minor"].as_i64(), p["look"].as_str().unwrap_or_default().to_owned())
+    };
+    let used = "A refund came back, and none of it is left as account credit.";
+    let hold = async |of: &[(Uuid, Option<i64>, &str)], when: &str| {
+        for (payment, left, text) in of {
+            let (there, look) = says(*payment).await;
+            assert!(there == *left && look.starts_with(text), "{when}: {there:?}, {look}");
+        }
+    };
+    let apart = (twice, Some(5_000), "Paid twice: 50.00 USD");
+    hold(&[(first, Some(300), "Not given back: 3.00 USD"), (second, Some(500), "Not given back: 5.00 USD"), apart], "before").await;
+    locker(&w, 0, 400).await;
+    assert_eq!((w.owes(0).await, w.credit(0).await), (0, 5_400));
+    let rest = (second, Some(400), "Not given back: 4.00 USD");
+    hold(&[(first, None, used), rest, apart], "after the bill").await;
+    let page = w.get("/v1/payments/page?where=status:any:look&sort=-paid_twice,-on").await;
+    let left: Vec<Option<i64>> = page["rows"].as_array().unwrap().iter().map(|r| r["twice_minor"].as_i64()).collect();
+    assert_eq!(left, [Some(5_000), Some(400), None]);
+    w.done("POST", &format!("/v1/payments/{first}/looked"), json!({})).await;
+
+    // Credit that is there for another reason brings nothing back.
+    w.done("POST", &format!("/v1/payments/{twice}/keep-credit"), json!({ "reason": "They asked for it" })).await;
+    gets(&w, 0, 300).await;
+    hold(&[(first, None, ""), rest, (twice, None, "")], "after it was kept").await;
+    w.done("POST", &format!("/v1/payments/{second}/refunds"), json!({ "amount_minor": 100, "reason": "Moved away" })).await;
+    hold(&[(second, Some(300), "Not given back: 3.00 USD")], "after a part was sent back").await;
+    locker(&w, 0, 300).await;
+    hold(&[(second, None, used)], "after the next bill").await;
+    assert_eq!((w.owes(0).await, w.credit(0).await), (0, 5_300));
+    w.sound().await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

@@ -1486,6 +1486,8 @@ pub const SURPLUS: &str = "Less was owed when the provider took this. What is le
 const LINK_SURPLUS: &str = "They paid with a link, and less was owed by then. The rest is their credit. See whether it has to be given back.";
 pub(super) const TWICE_ON_PAGE: &str = "They paid twice on the same page. What is not owed is their credit. Give one of the two back.";
 const CAME_BACK: &str = "A refund came back and is kept as account credit.";
+/// Said in its place once nothing of it is left.
+const ALL_USED: &str = "A refund came back, and none of it is left as account credit.";
 const TOOK_MORE: &str = "The provider took more than it was asked for. What is left over pays no other bill by itself.";
 /// What is said for as long as the credit it speaks of is there.
 const LEFT_OVER: [&str; 5] = [SURPLUS, LINK_SURPLUS, TWICE_ON_PAGE, CAME_BACK, TOOK_MORE];
@@ -1495,8 +1497,29 @@ const CAME_TWICE: &str = "The money came twice";
 /// What Harbor puts on no other bill by itself, as SQL about a payment `p`. A refund that came back is theirs like any other
 /// credit, so it pays what they owe before a card is charged.
 pub(super) fn held_apart() -> String {
+    held_apart_of("p")
+}
+
+fn held_apart_of(payment: &str) -> String {
     let marks = LEFT_OVER.into_iter().filter(|mark| *mark != CAME_BACK).chain([CAME_TWICE]);
-    format!("({})", marks.map(|mark| format!("strpos(p.look, '{mark}') > 0")).collect::<Vec<_>>().join(" OR "))
+    format!("({})", marks.map(|mark| format!("strpos(coalesce({payment}.look, ''), '{mark}') > 0")).collect::<Vec<_>>().join(" OR "))
+}
+
+/// What is left of the refunds of a payment `p` that came back. Whatever credit pays is taken from such refunds first, from the
+/// oldest before the others. What was used before one came back was other credit. Null once their credit moved to another account.
+fn left_of_returned() -> String {
+    format!(
+        "(WITH back AS (SELECT r.payment_id, min(l.created_at) AS since FROM billing.ledger_line l JOIN billing.refund r ON r.id = l.source_id JOIN billing.payment q ON q.id = r.payment_id
+             WHERE l.account_id = p.account_id AND l.ledger_code = 'credit' AND l.kind = 'refund_returned' AND NOT {} GROUP BY r.payment_id),
+           moved AS (SELECT b.payment_id, b.since, l.created_at, l.id, -l.amount_minor AS amount
+             FROM billing.ledger_line l LEFT JOIN billing.refund r ON r.id = l.source_id AND l.kind IN ('refund', 'refund_returned') LEFT JOIN back b ON b.payment_id = r.payment_id
+             WHERE l.account_id = p.account_id AND l.ledger_code = 'credit' AND (l.kind = 'credit_used' OR l.created_at >= b.since)),
+           sums AS (SELECT sum(amount) OVER (ORDER BY created_at, id) AS has FROM moved),
+           pool AS (SELECT (SELECT sum(amount) FROM moved) - least(0, min(has)) AS left_over FROM sums)
+         SELECT greatest(0, least(m.own, pool.left_over - (SELECT coalesce(sum(o.amount), 0) FROM moved o WHERE (o.since, o.payment_id) > (m.since, p.id))))
+         FROM (SELECT since, sum(amount) AS own FROM moved WHERE payment_id = p.id GROUP BY since) m, pool)",
+        held_apart_of("q")
+    )
 }
 
 /// The part of a payment `p` that came twice, was never asked for or came back from a refund, and is still account credit.
@@ -1506,6 +1529,7 @@ pub(super) fn held_apart() -> String {
 pub(super) fn twice() -> String {
     let says = |what: &str| format!("strpos(p.look, '{what}') > 0");
     let (any, came) = (LEFT_OVER.map(says).join(" OR "), says(CAME_TWICE));
+    let (came_back, held, returned) = (says(CAME_BACK), held_apart(), left_of_returned());
     let only_more = format!("{} AND NOT ({})", says(TOOK_MORE), LEFT_OVER.into_iter().filter(|m| *m != TOOK_MORE).map(says).collect::<Vec<_>>().join(" OR "));
     format!(
         "CASE WHEN p.state = 'paid' AND ({any} OR {came}) AND NOT EXISTS (SELECT 1 FROM billing.dispute WHERE payment_id = p.id AND state = 'lost') THEN nullif(greatest(least(
@@ -1515,6 +1539,7 @@ pub(super) fn twice() -> String {
                (SELECT max(e.created_at) FROM (SELECT 'payment' AS kind, p.id AS source_id UNION ALL SELECT 'refund_returned', id FROM billing.refund WHERE payment_id = p.id UNION ALL SELECT 'there_after_all', id FROM billing.dispute WHERE payment_id = p.id) s
                  JOIN billing.ledger_txn t ON t.kind = s.kind AND t.source_id = s.source_id JOIN billing.ledger_entry e ON e.txn_id = t.id AND e.ledger_code = 'credit' AND e.amount_minor < 0),
                (SELECT max(e.created_at) FROM billing.ledger_entry e WHERE e.account_id = p.account_id AND e.ledger_code = 'credit' AND e.amount_minor < 0 AND NOT EXISTS (SELECT 1 FROM billing.ledger_txn WHERE id = e.txn_id)))),
+           CASE WHEN {came_back} AND NOT {held} THEN {returned} END,
            CASE WHEN {only_more} THEN p.taken_minor - p.amount_minor ELSE p.taken_minor END,
            CASE WHEN {came} THEN p.taken_minor ELSE (SELECT coalesce(-sum(e.amount_minor), 0)
              FROM (SELECT 'payment' AS kind, p.id AS source_id UNION ALL SELECT k.kind, r.id FROM billing.refund r CROSS JOIN (VALUES ('refund'), ('refund_returned')) k (kind) WHERE r.payment_id = p.id) s
@@ -3264,6 +3289,9 @@ impl PaymentRow {
         if let Some(minor) = self.twice_minor {
             let look = self.look.as_deref().unwrap_or_default();
             self.look = Some(format!("{} {look}", still_there(look, minor, &self.currency)));
+        }
+        if self.twice_minor.is_none() && self.look.as_deref().is_some_and(|look| look.contains(CAME_BACK)) {
+            self.look = self.look.map(|look| look.replace(CAME_BACK, ALL_USED));
         }
         let Some(until) = self.collects_until else { return self };
         if until <= now {
