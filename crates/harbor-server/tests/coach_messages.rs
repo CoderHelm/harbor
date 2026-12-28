@@ -5,7 +5,7 @@ mod common;
 mod town;
 
 use chrono::Duration;
-use common::{Browser, Client, with_key};
+use common::{Browser, Client, with_key, with_person};
 use harbor::app::Job;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -25,7 +25,7 @@ async fn begin(t: &Town) -> Client {
         .await
         .unwrap();
     }
-    let writer = with_key(&t.app, &["messages.send", "settings.manage", "webhooks.manage"]).await;
+    let writer = with_person(&t.app, &["messages.send", "settings.manage", "webhooks.manage"]).await;
     let setup = json!({ "address": "https://harbor.example.com", "links": {}, "language": "en", "version": 1 });
     assert_eq!(writer.send("PUT", "/v1/message-setup", Some(setup)).await.status, 200);
     writer
