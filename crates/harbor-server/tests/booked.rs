@@ -6,6 +6,7 @@ mod town;
 
 use chrono::{DateTime, Duration, Utc};
 use harbor::access::may_enter;
+use harbor::demo;
 use harbor_core::access::{SignedList, decide_offline, open_list};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -163,5 +164,29 @@ async fn a_door_without_its_link_says_the_same(pool: PgPool) {
             let alone = decide_offline(&list, &public, card, begins(class) + Duration::minutes(minutes)).1;
             assert_eq!(alone.reason, door(&t, t.club, who, class, minutes).await, "{card}, {minutes}");
         }
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_in_the_demo_is_booked_into_a_class_and_not_let_in_for_it(pool: PgPool) {
+    demo::fill(&common::app(pool.clone()), 60, false).await.unwrap();
+    let booked: Vec<(Uuid, Uuid, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT b.person_id, s.club_id, s.starts_at FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id
+         WHERE b.state = 'booked' AND s.state = 'published' AND s.starts_at BETWEEN now() + interval '1 day' AND now() + interval '3 days'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(booked.len() > 20, "{} are booked", booked.len());
+    let covered = "SELECT count(*) FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN platform.club c ON c.id = s.club_id, platform.local(s.starts_at, c.zone_moments, c.zone_offsets) t
+         WHERE b.covered_by = 'membership' AND NOT EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id LEFT JOIN access.plan_access x ON x.plan_id = m.plan_id
+           WHERE mp.person_id = b.person_id AND (x.every_club OR m.club_id = s.club_id)
+             AND (x.id IS NULL OR (extract(isodow FROM t)::int = ANY(x.days) AND extract(hour FROM t) * 60 + extract(minute FROM t) >= x.opens AND extract(hour FROM t) * 60 + extract(minute FROM t) < x.closes)))";
+    let outside: i64 = sqlx::query_scalar(covered).fetch_one(&pool).await.unwrap();
+    assert_eq!(outside, 0, "their plan opens the club for the class");
+    let mut db = pool.acquire().await.unwrap();
+    for (person, club, starts) in booked {
+        let said = may_enter(&mut db, person, club, starts - Duration::minutes(8)).await.unwrap();
+        assert!(!["outside_hours", "other_club", "no_membership"].contains(&said.reason.as_str()), "{}", said.words);
     }
 }
