@@ -356,7 +356,7 @@ impl Files {
                         continue;
                     }
                     let e = anyhow::Error::from(e).context("could not store a file");
-                    return if unclear { Put::Unclear(e) } else { Put::Refused(e) };
+                    return if unclear && bytes.is_empty() { Put::Unclear(e) } else { Put::Refused(e) };
                 }
             }
         }
