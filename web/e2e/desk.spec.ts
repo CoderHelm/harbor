@@ -1475,7 +1475,7 @@ test("a whole morning at the desk, from the first scan to a line of ten", async 
 
   // A member comes in.
   await scan(await codeOf(member));
-  await expect(page.getByText(/^(Already c|C)hecked in, /)).toBeVisible();
+  await expect(page.getByText(/^(Checked|Came) in at /)).toBeVisible();
 
   // The next one owes something, pays it in cash and comes in.
   const [owes] = await refused("owes", 1);
