@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use chrono::{NaiveDate, TimeDelta, Utc};
-use harbor_core::acting::{Act, Ask, Ended, Word};
+use harbor_core::acting::{self, Act, Ask, Ended, Kind, Word};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -31,6 +31,28 @@ pub enum Shows {
     GoesOn,
     /// It did not say.
     Nothing,
+}
+
+/// What is to say about the right to end memberships there. No system says beforehand whether Harbor has it.
+pub async fn may_end(db: &mut PgConnection, club: Uuid, about: &acting::About) -> Result<Option<&'static str>> {
+    if !about.passes(Kind::CancelMembership) {
+        return Ok(None);
+    }
+    let last: Option<bool> = sqlx::query_scalar(
+        "SELECT state = 'done' FROM platform.command WHERE club_id = $1 AND kind = 'cancel_membership'
+           AND (state = 'done' AND settled_by IS NULL AND NOT here OR reason = $2) ORDER BY decided_at DESC LIMIT 1",
+    )
+    .bind(club)
+    .bind(NO_RIGHT)
+    .fetch_optional(&mut *db)
+    .await?;
+    let there: bool = sqlx::query_scalar("SELECT platform.runner($1, 'memberships') IS DISTINCT FROM 'here'").bind(club).fetch_one(db).await?;
+    Ok(match last {
+        _ if !there => None,
+        Some(true) => None,
+        Some(false) => Some("Harbor has no right to end memberships there. Each one has to be ended there by hand, and stays on the list until it is."),
+        None => Some("Whether Harbor may end memberships there is not known until the first time."),
+    })
 }
 
 /// Puts a cancellation that was refused onto the list. The latest one about a membership is the only one there.

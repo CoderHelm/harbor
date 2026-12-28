@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::area::{self, always_not};
 use super::door::copy_as_of;
-use super::rehearsal;
+use super::{ends, rehearsal};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, etag, event, expected_version};
@@ -380,7 +380,7 @@ pub async fn front(db: &mut PgConnection, club: Uuid) -> Result<ClubFront> {
             without_answer: row.without_answer.unwrap_or(set.without_answer),
             gates_without_id: row.gates_without_id.unwrap_or(set.gates_without_id),
         },
-        unknown: about.unknown.iter().copied().chain([UNSEEN]).map(Into::into).collect(),
+        unknown: about.unknown.iter().copied().chain([UNSEEN]).chain(ends::may_end(&mut *db, club, &about).await?).map(Into::into).collect(),
         checking,
         places,
         visits_not_sent,

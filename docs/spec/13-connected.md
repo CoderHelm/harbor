@@ -64,6 +64,8 @@ The person who asked waits up to five seconds. After that they are told that it 
 
 **A cancelled membership that the other system refuses** is not cancelled in Harbor either, and it stays under **Needs attention** until it has a last day there, because its charges go on. Somebody ends it in the other system. Harbor checks every day and removes the entry by itself. The entry has the days it has waited and the next charge, as far as the other system says so. When the member stays after all, a person records that. The club cannot switch before.
 
+No system says beforehand whether Harbor's user may end memberships. The settings of the connection say that it is not known until the first time, and after a refusal that each has to be ended there by hand.
+
 | `type` of the refusal | Meaning |
 | --- | --- |
 | `no_right_there` | Harbor's user in the other system may not end memberships |
@@ -109,6 +111,8 @@ On an own server Harbor calls the other system itself. On AWS the API and the wo
 
 - **Harbor's own booking rules do not count there,** so it shows none beforehand.
 - **The waitlist is decided there,** and shows here with the next update.
+- **A booking cancelled there is cancelled here.** Some systems remove it from their lists, so an update only shows that it is missing. That counts when the update has read the whole class and says so with [`all_bookings`](../import-format-v1.md), and never when an answer is missing or a row was refused. The place is free here before anybody who moved up is written.
+- **A class that is not open for booking yet** is refused there as `booking_not_open`. Harbor remembers it for the class until the next full hour on the club's clock, and does not ask again before.
 - **An update older than a booking leaves it alone.** This goes by the time the files were taken. A system that sends old data under a new time can still undo a booking here until its next update.
 
 ### In the club's own app

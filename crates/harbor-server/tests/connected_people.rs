@@ -303,8 +303,14 @@ impl Club {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_membership_harbor_may_not_end_there_stays_on_the_list_until_it_has_ended(pool: PgPool) {
     let c = club(pool).await;
+    let limits = async || {
+        let front = harbor::connected::setting::front(&mut c.f.pool.acquire().await.unwrap(), c.f.club).await.unwrap();
+        front.unknown.join(" ")
+    };
+    assert!(limits().await.contains("Whether Harbor may end memberships there is not known until the first time."));
     let (no, last) = may_not_end(&c).await;
     assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("no_right_there")), "{}", no.body);
+    assert!(limits().await.contains("Harbor has no right to end memberships there."));
     assert!(no.body["detail"].as_str().unwrap().contains("This has to be ended in the other system too"), "{}", no.body);
     assert_eq!((c.last_day_here().await, c.f.system().await.other.memberships["M1"].ends_on), (None, None), "it does not look done");
 
