@@ -1,13 +1,16 @@
 //! Every payment in one long list, found by whatever somebody has in hand: a sum, a day, the last four digits of a card, the
 //! number of an invoice, a number of the provider or of a payout, a name. Several words narrow it down.
 
+use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 use axum::Json;
 use axum::extract::State;
 use chrono::{Datelike, Months, NaiveDate, Utc};
+use futures_util::future::BoxFuture;
 use serde::Serialize;
-use sqlx::{Postgres, QueryBuilder};
+use serde_json::Value;
+use sqlx::{PgConnection, Postgres, QueryBuilder};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -256,15 +259,66 @@ pub struct ListedPayments {
 async fn asked(app: &App, caller: &Caller, ask: &Ask) -> Result<Asked> {
     let mine = caller.clubs("billing.read")?;
     let mut db = app.pool.acquire().await?;
-    let own = match ask.search.as_deref() {
+    let words = match ask.search.as_deref() {
         None => None,
-        Some(text) => {
-            let today = sqlx::query_scalar("SELECT coalesce(max(platform.today(id)), platform.today(NULL)) FROM platform.club").fetch_one(&mut *db).await?;
-            let text: Vec<&str> = text.split_whitespace().take(9).collect();
-            Some(understand(&text.join(" "), today).into_iter().map(|(_, means)| word(means, mine.clone())).collect())
-        }
+        Some(text) => Some(own(&mut db, text, &mine).await?),
     };
-    PAYMENTS.read_with(&mut db, ask, mine, own).await
+    PAYMENTS.read_with(&mut db, ask, mine, words).await
+}
+
+pub(crate) fn list() -> &'static List {
+    &PAYMENTS
+}
+
+/// What each word of a search can be, for the clubs somebody sees.
+pub(crate) fn own<'a>(db: &'a mut PgConnection, text: &'a str, mine: &'a Option<Vec<Uuid>>) -> BoxFuture<'a, Result<Vec<Own>>> {
+    Box::pin(async move {
+        let today = sqlx::query_scalar("SELECT coalesce(max(platform.today(id)), platform.today(NULL)) FROM platform.club").fetch_one(db).await?;
+        let text: Vec<&str> = text.split_whitespace().take(9).collect();
+        Ok(understand(&text.join(" "), today).into_iter().map(|(_, means)| word(means, mine.clone())).collect())
+    })
+}
+
+async fn listed(db: &mut PgConnection, caller: &Caller, ids: &[Uuid]) -> Result<Vec<PaymentRow>> {
+    let found: Vec<PaymentRow> =
+        sqlx::query_as(fixed(format!("{} WHERE p.id = ANY($1) ORDER BY array_position($1, p.id)", rows()))).bind(ids).fetch_all(db).await?;
+    let (now, sight) = (Utc::now(), Sight::of(caller));
+    Ok(found.into_iter().map(|p| sight.row(p.told_at(now))).collect())
+}
+
+/// The same for a file, with the day on the clock of the club.
+pub(crate) async fn rows_in_words(db: &mut PgConnection, caller: &Caller, ids: &[Uuid]) -> Result<Vec<Value>> {
+    let more: Vec<(Uuid, String, String)> = sqlx::query_as(concat!(
+        "SELECT r.id, to_char(",
+        on!(),
+        ", 'YYYY-MM-DD'), c.name FROM billing.payment r JOIN platform.club c ON c.id = r.club_id WHERE r.id = ANY($1)"
+    ))
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?;
+    let more: HashMap<Uuid, (String, String)> = more.into_iter().map(|(id, on, club)| (id, (on, club))).collect();
+    let rows = listed(db, caller, ids).await?.into_iter().map(|p| {
+        let (on, club) = more.get(&p.id).cloned().unwrap_or_default();
+        let how = match p.how.as_str() {
+            "card" => "Card",
+            "bank" => "Bank account",
+            "cash" => "Cash",
+            "check" => "Check",
+            _ => "Wire",
+        };
+        let how = p.label.clone().unwrap_or_else(|| how.into());
+        let payer = p.payer.clone().unwrap_or_else(|| "Unknown".into());
+        let reference = p.reference.clone().or_else(|| p.provider_ref.clone());
+        let amount = p.taken_minor.unwrap_or(p.amount_minor);
+        let mut row = serde_json::to_value(p)?;
+        for (field, value) in [("on", on), ("club", club), ("how", how), ("payer", payer)] {
+            row[field] = value.into();
+        }
+        row["reference"] = reference.into();
+        row["amount_minor"] = amount.into();
+        Ok(row)
+    });
+    rows.collect()
 }
 
 /// A page of the payments, the newest first. Search takes a sum, a day, the last four digits of a card, the number of an invoice or of a payout, a reference and a name.
@@ -272,10 +326,8 @@ async fn asked(app: &App, caller: &Caller, ask: &Ask) -> Result<Asked> {
     responses((status = 200, body = ListedPayments), (status = 422, body = Problem)))]
 pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListedPayments>> {
     let (ids, place) = asked(&app, &caller, &ask).await?.page(&app.pool).await?;
-    let found: Vec<PaymentRow> =
-        sqlx::query_as(fixed(format!("{} WHERE p.id = ANY($1) ORDER BY array_position($1, p.id)", rows()))).bind(ids).fetch_all(&app.pool).await?;
-    let (now, sight) = (Utc::now(), Sight::of(&caller));
-    Ok(Json(ListedPayments { rows: found.into_iter().map(|p| sight.row(p.told_at(now))).collect(), place }))
+    let rows = listed(&mut *app.pool.acquire().await?, &caller, &ids).await?;
+    Ok(Json(ListedPayments { rows, place }))
 }
 
 /// Places spread over the list of payments, for moving through it quickly.

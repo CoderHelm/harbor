@@ -5,7 +5,7 @@ mod common;
 
 use chrono::Datelike;
 use common::club::*;
-use common::{A_NEW_KEY, Browser, with_key, with_person};
+use common::{A_NEW_KEY, Browser, list_file, with_key, with_person};
 use harbor::app::{App, Job, Work};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -642,6 +642,10 @@ async fn upcoming_and_timeline_say_what_was_and_will_be(pool: PgPool) {
         assert_eq!(page["total"], json!({ "count": rows.len(), "exact": true }), "{ask}");
         rows.iter().map(|r| r["kind"].as_str().unwrap().to_string()).collect()
     };
+    let boss = Browser::staff(&c.app, "boss@example.com", &[("Administrator", None)]).await;
+    let file = list_file(&c.app, &boss, json!({ "list": "membership-changes", "columns": ["name", "club", "kind", "on", "reason"] })).await;
+    let line = |kind: &str, on: String, reason: &str| ["Ada Moss", "Tidewater North", kind, &on, "", reason].map(String::from).to_vec();
+    assert_eq!(file[1..], [line("Person joins", day(9), "Asked at the desk"), line("Leaving", day(20), "Moving away")]);
     let first = &c.desk.get("/v1/membership-changes/page?limit=1").await.body;
     assert!(first["rows"][0] == list["changes"][0], "a row says the same in both");
     let after = c.desk.get(&format!("/v1/membership-changes/page?limit=1&after={}", first["next"].as_str().unwrap())).await.body;
@@ -776,6 +780,11 @@ async fn an_increase_is_looked_at_trimmed_and_then_reaches_each_once(pool: PgPoo
     ] {
         assert_eq!(listed(ask).await, Some(n), "{ask}");
     }
+    let boss = Browser::staff(&c.app, "boss@example.com", &[("Administrator", None)]).await;
+    let columns = json!({ "list": "price-increases", "columns": ["name", "club", "how", "effective_on", "status", "members", "more"] });
+    let file = list_file(&c.app, &boss, columns).await;
+    assert_eq!(file[0], ["Product", "Club", "Increase", "From", "Status", "Members", "More in all", "Currency", "Billed"]);
+    assert_eq!(file[1], ["Family", "Every club", "5% more", &day(40), "Not decided", "2", "12.90", "USD", "Monthly"]);
     // One member's price is changed between looking and committing.
     c.made(&ids[0], json!({ "kind": "price", "price_minor": 12000, "price_reason": "staff_override" })).await;
     assert_eq!(c.post(&format!("{path}/commit"), Some(2), json!({})).await.status, 202);

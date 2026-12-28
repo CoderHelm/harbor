@@ -52,6 +52,7 @@ async function pictures(page: Page, name: string) {
       expect.soft((await problems(page)).map((v) => `${name} ${width} ${colorScheme}: ${v}`)).toEqual([]);
       await page.screenshot({ path: `shots/disputes-${name}-${width}-${colorScheme}.png` });
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll of ${name} at ${width}`).toBeLessThanOrEqual(0);
+      expect.soft(await page.locator('.table [data-col="status"]').evaluateAll((all) => all.filter((c) => c.scrollWidth > c.clientWidth).map((c) => c.textContent)), `a status that is cut, ${name} at ${width}`).toEqual([]);
     }
   }
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
