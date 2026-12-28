@@ -479,6 +479,40 @@ async fn far_against_the_rules_takes_a_second_person(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn what_waits_for_a_second_person_is_made_only_at_the_price_it_was_asked_at(pool: PgPool) {
+    let c = open(pool).await;
+    let office = Office::open(&c).await;
+    let limit = json!({ "name": "Second person", "second_days": 5 });
+    let limit = ok(office.ada.post("/v1/content", json!({ "kind": "exception_rule", "values": limit })).await)["id"].as_str().unwrap().to_string();
+    office.publish(&limit, json!({})).await;
+    let id = c.old(SOLO, ADA, 4900, -200, Some(100)).await;
+    let path = format!("/v1/memberships/{id}/changes");
+    let mut ask = json!({ "kind": "change_plan", "plan_id": FAMILY, "on": day(3), "reason": "A child", "waive": true });
+    let seen = ok(office.ada.send("POST", &format!("{path}/preview"), None, Some(ask.clone())).await);
+    assert_eq!(seen["second_person"], json!("Second person"), "{seen}");
+    ask["shown"] = seen["plan_price"].clone();
+    let waits = office.ada.send("POST", &path, seen["version"].as_i64(), Some(ask.clone())).await;
+    assert_eq!(waits.status, 202, "{}", waits.body);
+    c.price(FAMILY, &[], 19_900, 0).await;
+    let answer = format!("/v1/membership-exceptions/{}/answer", waits.body["id"].as_str().unwrap());
+    let late = office.ben.post(&answer, json!({ "approved": true })).await;
+    assert_eq!((late.status.as_u16(), &late.body["type"]), (409, &json!("price_changed")), "{}", late.body);
+    assert_eq!(c.read(&id).await["plan_id"], json!(SOLO));
+    let made = "SELECT count(*) FROM memberships.membership_change WHERE kind = 'change_plan'";
+    assert_eq!((c.count(made).await, c.count("SELECT count(*) FROM billing.invoice").await), (0, 0));
+
+    // It is asked anew at the price of today.
+    ok(office.ben.post(&answer, json!({ "approved": false, "note": "The price is another one now" })).await);
+    let seen = ok(office.ada.send("POST", &format!("{path}/preview"), None, Some(ask.clone())).await);
+    ask["shown"] = seen["plan_price"].clone();
+    let waits = office.ada.send("POST", &path, seen["version"].as_i64(), Some(ask)).await;
+    assert_eq!((waits.status.as_u16(), seen["plan_price"]["price_minor"].as_i64()), (202, Some(19_900)), "{}", waits.body);
+    let answer = format!("/v1/membership-exceptions/{}/answer", waits.body["id"].as_str().unwrap());
+    ok(office.ben.post(&answer, json!({ "approved": true })).await);
+    assert_eq!(c.count(made).await, 1);
+}
+
+#[sqlx::test]
 async fn a_reason_is_chosen_kept_and_later_no_longer_offered(pool: PgPool) {
     let c = open(pool).await;
     let office = Office::open(&c).await;
