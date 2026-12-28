@@ -275,6 +275,7 @@ fn payout_line(v: &Value) -> Option<PayoutLine> {
     Some(PayoutLine {
         line_ref: text(v, "/id")?,
         kind: kind.into(),
+        what: text(v, "/type").filter(|_| kind == "fee"),
         provider_ref: source.or_else(|| text(v, "/source/id")).or_else(|| text(v, "/source")),
         payment_ref: text(v, "/source/payment_intent"),
         gross_minor: v.get("amount")?.as_i64()?,

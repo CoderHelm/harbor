@@ -32,6 +32,10 @@ Roles and API keys that could only see members or memberships no longer see bala
 - `look` of a payment has short words for the front desk, unless the caller has `billing.write`. They say what happened and whether the member may pay another way now. This goes for a key with only `billing.read` too, so do not compare these words with fixed text.
 - `to_do` of a payment is there only with `billing.write`.
 
+## What waits during the update that reads payout reports payout by payout
+
+The update makes an index over the lines of all payouts. For five million lines that takes about ten seconds. A payout report that arrives meanwhile waits and is booked afterwards. Everybody can go on looking at payouts.
+
 ## Months that nobody was billed for
 
 After the update, **Billing runs** also names months that lie between two bills of a member and are on neither. Bill each of them, or decide not to, under **Months not billed**. Nobody is billed for them by the update or by a run.

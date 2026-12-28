@@ -61,12 +61,12 @@ export type ClubLine = Schemas["ClubBillingRow"];
 type Every = { columns: Col<ClubLine>[]; views: View[]; sort: string };
 
 /** Billing is done one club at a time, since each has its own numbers, taxes and bank. With all clubs chosen it opens with a line about each. */
-export function OneClub({ title, every, children }: { title: string; every: Every; children: (club: Schemas["Club"]) => ReactNode }) {
+export function OneClub({ title, every, actions, children }: { title: string; every: Every; actions?: ReactNode; children: (club: Schemas["Club"]) => ReactNode }) {
   const { clubs, club } = useClub(), only = club ?? (clubs.length === 1 ? clubs[0] : undefined);
   const { pathname } = useLocation(), asked = useClubAsked();
   if (asked) return <Navigate to={pathname} replace />;
   if (only) return children(only);
-  return <ListPage<ClubLine> list="billing/clubs" title={title} noun={["club", "clubs"]} hint="Name of a club" first={{ name: "Club", width: 260, sort: "name", cell: (c) => c.name }} fields={[]} to={(c) => `${pathname}?club=${c.id}`} empty={{ title: "No clubs yet" }} {...every} />;
+  return <ListPage<ClubLine> list="billing/clubs" title={title} noun={["club", "clubs"]} hint="Name of a club" first={{ name: "Club", width: 260, sort: "name", cell: (c) => c.name }} fields={[]} to={(c) => `${pathname}?club=${c.id}`} empty={{ title: "No clubs yet" }} actions={actions} {...every} />;
 }
 
 export const useSettings = (club: string) => useQuery({ queryKey: ["billing", "settings", club], queryFn: () => ask(api.GET("/v1/clubs/{id}/billing", { params: { path: { id: club } } })), enabled: Boolean(club) });

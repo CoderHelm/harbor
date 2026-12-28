@@ -284,7 +284,7 @@ impl App {
                 billing::by_itself::worked_out(self, id).await
             }),
             Job::Bill(id) => Box::pin(async move { self.or_later(job, billing::runs::bill(self, id, deadline).await?).await }),
-            Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)),
+            Job::Heard(id) => Box::pin(async move { self.or_later(job, billing::payments::heard_file(self, id, deadline).await?).await }),
             Job::Prove(id) => Box::pin(async move { self.or_later(job, moving_payments::proving::go_on(self, id, deadline).await?).await }),
             Job::Schedule => Box::pin(self.keep_schedule(deadline)),
             Job::Keep => Box::pin(keeping::sweep(self)),
@@ -790,6 +790,9 @@ fn ledger_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::matching::read))
         .routes(routes!(billing::matching::payout))
         .routes(routes!(billing::matching::settle_line))
+        .routes(routes!(billing::shared_payouts::list))
+        .routes(routes!(billing::shared_payouts::give_to))
+        .routes(routes!(billing::shared_payouts::fee))
         .routes(routes!(billing::matching::deposit))
         .routes(routes!(billing::matching::whose))
         .routes(routes!(billing::ledger::read))

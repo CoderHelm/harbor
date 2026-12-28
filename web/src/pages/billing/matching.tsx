@@ -3,8 +3,9 @@ import { useState } from "react";
 import { useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useToday } from "../../club";
-import { date, many, money } from "../../format";
+import { date, dayIn, many, money } from "../../format";
 import { Area, Button, Choose, type Col, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, MoneyField, Page, type Someone, PersonField, Problem, Section, Sum, Tick, toast } from "../../ui";
+import { SharedLink } from "./shared-payouts";
 import { type ClubLine, how, OneClub, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Line = Schemas["PayoutLine"];
@@ -32,17 +33,20 @@ const unmatched = {
 };
 
 /** What the bank got, held against what Harbor recorded. */
-export const Matching = () => <OneClub title="Payouts" every={unmatched}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
+export const Matching = () => <OneClub title="Payouts" every={unmatched} actions={<SharedLink />}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
 
 function Those({ club }: { club: Schemas["Club"] }) {
   const [line, setLine] = useState<Line>(), [wire, setWire] = useState<Deposit>(), [adding, setAdding] = useState(false), writes = useCan(club.id)("billing.write");
   const q = useQuery({ queryKey: ["billing", "matching", club.id], queryFn: () => ask(api.GET("/v1/billing/matching", { params: { query: { club_id: club.id } } })) });
   if (q.error) return <Page title="Payouts"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Payouts"><Loading rows={8} /></Page>;
-  const m = q.data, bring = toBring(m), waiting = m.deposits.filter((d) => d.state === "waiting"), open = m.problems.length + m.late.length + waiting.length;
+  const m = q.data, bring = toBring(m), waiting = m.deposits.filter((d) => d.state === "waiting"), open = m.problems.length + m.late.length + waiting.length + m.reading.filter((r) => r.late).length;
   return (
-    <Page title="Payouts" about={open ? `${many(open, "thing")} to look at.` : "Everything the bank got is accounted for."} actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Record a deposit</Button>}>
+    <Page title="Payouts" about={open ? `${many(open, "thing")} to look at.` : m.reading.length ? "Harbor is still reading what reached the bank." : "Everything the bank got is accounted for."} actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Record a deposit</Button>}>
       <WhoCan to={open ? "settle these or record a deposit" : "record a deposit"} needs={["billing.write"]} club={club.id} />
+      {m.reading.length > 0 && <Section title="Payout reports">{m.reading.map((r) => (r.late
+        ? <p key={r.id}><Problem>A payout report from {date(dayIn(r.arrived_at, club.time_zone))} was not read to its end.</Problem> Payouts of it may be missing below. Whoever runs Harbor finds the reason in the log.</p>
+        : <p key={r.id} className="quiet">A payout report from {date(dayIn(r.arrived_at, club.time_zone))} is still being read.</p>))}</Section>}
       {m.problems.length > 0 && (
         <Section title="Does not match">
           <List label="Does not match" rows={m.problems} id={(l) => l.id} name={(l) => problem[l.problem ?? ""] ?? "To look at"} sub={(l) => `${what[l.kind] ?? l.kind}${l.provider_ref ? `, ${l.provider_ref}` : ""}`} open={writes ? setLine : undefined} columns={[

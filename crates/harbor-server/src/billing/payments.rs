@@ -26,7 +26,7 @@ use super::failures::{COLLECTS_UNTIL, MISSING_SINCE};
 use super::invoices::{self, Payer, hold, limit, put, reason, settle};
 use super::ledger::{self, PAYER, Post, post};
 use super::provider::{
-    self, About, Answer as Said, Ask, CAPTURE_FAILED, Charge, Gate, MISSING, Moves, NOT_COLLECTED, Notice, Outcome, PageNow, Refund as RefundAsk,
+    self, About, Answer as Said, Ask, CAPTURE_FAILED, Charge, Gate, MISSING, Moves, NOT_COLLECTED, Notice, Outcome, PageNow, Payout, Refund as RefundAsk,
     RefundOutcome, Seen, What, Whom,
 };
 use super::refusals::{self, REFUSED};
@@ -343,7 +343,7 @@ pub(super) async fn record_what_waits(app: &App, of: Uuid) -> Result<bool> {
     let mut all = true;
     if leaves(app) {
         for answer in marks(app, of).await?.answers {
-            if let Err(e) = Box::pin(heard_file_until(app, answer, Until::request())).await {
+            if let Err(e) = Box::pin(heard_file_until(app, answer, Until::request(), None)).await {
                 tracing::error!(%answer, error = %e, "the answer of a provider could not be recorded");
                 all = false;
             }
@@ -533,15 +533,19 @@ pub struct Heard {
     pub said: Said,
 }
 
-pub async fn heard_file(app: &App, answer: Uuid) -> Result<()> {
-    heard_file_until(app, answer, Until::long()).await
+/// False when time ran out before all of it was recorded, so that the next run goes on.
+pub async fn heard_file(app: &App, answer: Uuid, deadline: Option<Instant>) -> Result<bool> {
+    heard_file_until(app, answer, Until::long(), deadline).await
 }
 
-async fn heard_file_until(app: &App, answer: Uuid, until: Until) -> Result<()> {
+async fn heard_file_until(app: &App, answer: Uuid, until: Until, deadline: Option<Instant>) -> Result<bool> {
     let key = format!("payments/answers/{answer}.json");
     // No file means it was recorded already.
-    let Some(bytes) = app.files.get(&key).await? else { return Ok(()) };
+    let Some(bytes) = app.files.get(&key).await? else { return Ok(true) };
     let h: Heard = serde_json::from_slice(&bytes)?;
+    if !book_payouts(app, &h, until, deadline).await? {
+        return Ok(false);
+    }
     heard_until(app, &h, until).await?;
     let about = provider::settled(&h.ask.what, &h.said);
     sqlx::query(
@@ -553,7 +557,19 @@ async fn heard_file_until(app: &App, answer: Uuid, until: Until) -> Result<()> {
     .execute(&app.pool)
     .await?;
     app.files.remove(&key).await?;
-    Ok(())
+    Ok(true)
+}
+
+/// Books the payouts an answer holds, one after the other. False when time ran out before the last.
+async fn book_payouts(app: &App, h: &Heard, until: Until, deadline: Option<Instant>) -> Result<bool> {
+    let payouts: Vec<&Payout> = match (&h.ask.what, &h.said) {
+        (What::Payouts { .. }, Said::Payouts(payouts)) => payouts.iter().collect(),
+        (What::Notice { .. }, Said::Notices(notices)) => {
+            notices.iter().filter_map(|n| if let About::Payouts(payouts) = &n.about { Some(payouts) } else { None }).flatten().collect()
+        }
+        _ => return Ok(true),
+    };
+    matching::book(app, h.ask.id, h.ask.provider_account, &payouts, until, deadline).await
 }
 
 /// What became of an answer, for whoever sent a notice.
@@ -587,6 +603,11 @@ impl Until {
         Self(Instant::now() + Duration::from_secs(8))
     }
 
+    /// A new start for each part of something that a job has until `deadline` for.
+    pub(super) fn each(self, deadline: Option<Instant>) -> Self {
+        deadline.map_or(self, |d| Self(d.min(Self::long().0)))
+    }
+
     /// Writes down what a provider said. When it had to wait for somebody else for too long, or in a circle, nothing of it was
     /// saved, and it is written again. `write` is told how long it may wait each time.
     pub(super) async fn written<T, F: Future<Output = Result<T>>>(self, mut write: impl FnMut(Duration) -> F) -> Result<T> {
@@ -606,6 +627,7 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
 }
 
 async fn heard_until(app: &App, h: &Heard, until: Until) -> Result<Taken> {
+    book_payouts(app, h, until, None).await?;
     if let What::Notice { .. } = h.ask.what {
         let notices = match &h.said {
             Said::Notices(notices) => notices,
