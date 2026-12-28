@@ -1,7 +1,8 @@
 import { expect, type Page, test } from "@playwright/test";
 import { problems } from "../readable";
+import { desk, someone } from "./at-desk";
 import { world } from "./open";
-import { answer, clubs, NOW, person } from "./world";
+import { answer, clubs, NOW } from "./world";
 
 const club = clubs[3]!, sizes = [[1440, 900], [1024, 768]] as const;
 const shot = async (page: Page, name: string) => {
@@ -153,31 +154,6 @@ test("one club's stock is all it sells, by name, and the desk does not change wh
   await expect(page.getByRole("button", { name: "Edit" })).toHaveCount(0);
 });
 
-const someone = (n: number) => person(4_000 + n * 911), at = (minutes: number) => new Date(Date.parse(`${NOW}T22:52:00Z`) - minutes * 60_000).toISOString();
-const shelf = [["Water", 250], ["Recovery shake", 850], ["Towel", 300], ["Oat bar", 375], ["Racket grip", 700], ["Padlock", 1200], ["Swim cap", 900], ["Chalk", 1100]] as const;
-/** The desk of one club, with so many in line for the same reason. */
-async function desk(page: Page, waiting: number, reasons = ["ended"], credit = 0, role: "front-desk" | "administrator" = "front-desk", gifts = false) {
-  await world(page, { role, at: "club-0-3" });
-  const entry = (n: number, more = {}) => ({ id: `e${n}`, happened_at: at(3 + n * 2), person_id: someone(n).id, name: someone(n).name, photo: null, point: "Front desk", let_in: true, how: "card", reason: "ok", words: "One Club", overruled: false, note: null, offline: false, undone: false, time_zone: club.time_zone, ...more });
-  const no = { let_in: false, reason: "owes", words: "Overdue: 89.00 USD." }, classes = ["Ride 45", "Mat Pilates", "Row 45", "Lane Coaching", "Barre", "Slow Yoga"];
-  const kept: Record<string, unknown> = {
-    "desk/floor": { waiting: Array.from({ length: waiting }, (_, n) => ({ person_id: someone(20 + n).id, name: someone(20 + n).name, photo: null, reason: reasons[n % reasons.length], words: "", since: at(1 + n), taken_by: null, mine: false, born_in: null })), came_in: Array.from({ length: 12 }, (_, n) => ({ entry_id: `e${n}`, person_id: someone(n).id, name: someone(n).name, photo: null, happened_at: at(3 + n * 2), how: "card", note: null, class: null, class_starts_local: null, times: 1, fresh: false })), in_today: 1204, card_lengths: [] },
-    "access/points": [{ id: "point-1", club_id: club.id, name: "Front desk", kind: "desk", state: "ok" }],
-    "desk/guests": [],
-    "desk/pay-methods": [["cash", "Cash"], ["on_account", "On account"], ...(credit ? [["credit", "Account credit"]] : []), ...(gifts ? [["gift_card", "Gift card", "Code on the card"]] : [])].map(([code, name, asks]) => ({ code, name, switched_on: true, asks: asks ?? null })),
-    stock: shelf.map(([name, price], n) => ({ id: `item-${n}`, club_id: club.id, name, category: null, barcodes: [], price_minor: price, currency: club.currency, tax_rate: 0, tax_included: false, counted: false, on_hand: 0, sold_lately: 20 - n, rates: [], retired: false, version: 1 })),
-    schedule: { now_local: `${NOW}T17:52`, sessions: classes.map((name, n) => ({ id: `s${n}`, name, state: "published", starts_local: `${NOW}T${18 + Math.floor(n / 2)}:${n % 2 ? "30" : "00"}`, starts_at: at(-10), ends_at: at(-55), minutes: 45, capacity: 24, taken: 14 + n * 2, waiting: 0, waitlist_size: 5, staff: [{ name: "Ola Fenn" }], space: "Studio 2" })) },
-  };
-  await page.route((url) => url.pathname.slice(4) in kept || /^\/v1\/desk\/(entries|people\/\w+)$/.test(url.pathname), (route) => {
-    const url = new URL(route.request().url()), path = url.pathname.slice(4), q = url.searchParams, p = someone(0);
-    const body = path === "desk/entries" ? { next: null, in_today: 1204, entries: q.get("let_in") === "false" ? [entry(1, { ...no, person_id: null, name: null, reason: "not_read", words: "This card was not read completely. Scan it again." }), entry(2, { ...no, person_id: someone(20).id, name: someone(20).name }), entry(3, { ...no, person_id: someone(40).id, name: someone(40).name }), entry(4, { ...no, person_id: someone(1).id, name: someone(1).name })] : [entry(0), entry(700, no), entry(2200)] }
-      : path.startsWith("desk/people") ? { person_id: p.id, first_name: p.name.split(" ")[0], last_name: p.name.split(" ").slice(1).join(" "), goes_by: null, age: 34, photo: null, home_club: club.name, joined_on: p.joined, phone: p.phone, decision: { allowed: true, reason: "ok", words: "One Club", plan: "One Club", until: null }, classes: [{ session_id: "s1", booking_id: "b1", name: "Mat Pilates", space: "Studio 2", starts_local: `${NOW}T18:30`, state: "booked" }], household: [{ person_id: someone(9).id, name: someone(9).name, age: 9, photo: null, allowed: true, reason: "ok", inside: true }], loans: [], payers: [{ person_id: p.id, name: p.name, owes_minor: 0, credit_minor: credit, overdue_minor: 0 }], member_of: [], todos: [], guests_left: 2, visits_this_month: 11, last_in: at(3) }
-        : kept[path];
-    return route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
-  });
-  await page.goto("/desk");
-}
-
 test("between two people the desk names those who came in once, and who did not come in", async ({ page }) => {
   await desk(page, 12);
   await expect(page.getByRole("heading", { name: "Ready to scan" })).toBeVisible();
@@ -233,16 +209,16 @@ test("two things in the basket are taken in cash or put on the account", async (
 
 test("the bar of the desk is one line on a phone, whatever the club is called and in longer words", async ({ page }) => {
   await desk(page, 3);
-  const bar = page.locator(".desk-bar"), title = bar.getByRole("heading");
+  const bar = page.locator(".desk-bar"), out = bar.locator(".desk-out > span");
   const oneLine = async (note: string) => {
     for (const width of [390, 360]) {
       await page.setViewportSize({ width, height: 844 });
       const seen = await bar.evaluate((e) => {
-        const all = [...e.querySelectorAll<HTMLElement>("h1, .button, .icon-button, .desk-works")].filter((x) => !x.closest(".desk-search") && x.offsetParent), boxes = all.map((x) => x.getBoundingClientRect()), h1 = e.querySelector("h1")!;
-        return { middles: Math.max(...boxes.map((b) => b.top + b.height / 2)) - Math.min(...boxes.map((b) => b.top + b.height / 2)), tall: h1.getBoundingClientRect().height, cut: h1.scrollWidth - h1.clientWidth, over: document.documentElement.scrollWidth - innerWidth };
+        const all = [...e.querySelectorAll<HTMLElement>(".button, .icon-button, .desk-works")].filter((x) => !x.closest(".desk-search") && x.offsetParent), boxes = all.map((x) => x.getBoundingClientRect()), out = e.querySelector(".desk-out > span")!;
+        return { middles: Math.max(...boxes.map((b) => b.top + b.height / 2)) - Math.min(...boxes.map((b) => b.top + b.height / 2)), tall: out.getBoundingClientRect().height, cut: out.scrollWidth - out.clientWidth, over: document.documentElement.scrollWidth - innerWidth };
       });
       expect(seen.middles, `${note} at ${width}: everything stands in one line`).toBeLessThanOrEqual(1);
-      expect(seen.tall, `${note} at ${width}: the title is one line`).toBeLessThanOrEqual(24);
+      expect(seen.tall, `${note} at ${width}: the way out is one line`).toBeLessThanOrEqual(24);
       expect([seen.cut, seen.over], `${note} at ${width}: nothing is cut or stands out`).toEqual([0, 0]);
       await page.screenshot({ path: `shots/desk-bar-${note}-${width}.png` });
     }
@@ -252,10 +228,10 @@ test("the bar of the desk is one line on a phone, whatever the club is called an
   expect(await problems(page)).toEqual([]);
   // A browser that translates the page puts longer words there.
   await bar.evaluate((e) => {
-    const words: Record<string, string> = { "Front desk": "Recepción", "New member": "Nuevo miembro", Sell: "Vender", More: "Más" }, texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    const words: Record<string, string> = { Members: "Miembros", "New member": "Nuevo miembro", Sell: "Vender", More: "Más" }, texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
     while (texts.nextNode()) { const t = texts.currentNode as Text; if (words[t.data]) t.data = words[t.data]!; }
   });
-  await expect(title).toHaveText("Recepción");
+  await expect(out).toHaveText("Miembros");
   await oneLine("spanish");
   // A club with two desks and a long name. The desk is chosen under More.
   await page.route("**/v1/access/points?*", (r) => r.fulfill({ json: ["Front desk", "Swimming pool entrance, lower level"].map((name, n) => ({ id: `point-${n + 1}`, club_id: club.id, name, kind: "desk", state: "ok" })) }));
@@ -318,11 +294,17 @@ test("a gift card pays as far as it goes, and its code is not kept", async ({ pa
   expect(await problems(page)).toEqual([]);
   await take.getByRole("button", { name: "Add $6.00" }).click();
   await expect(take.getByRole("region", { name: "Paid so far" })).toContainText("Gift card, 7QKX");
+  // The rest is one press away.
+  await expect(take.getByRole("radio", { name: "Cash" })).toBeChecked();
+  await expect(number).toHaveCount(0);
+  await expect(take.getByRole("button", { name: "Take $2.50" })).toBeEnabled();
   // The same card has nothing more to give.
   await take.getByRole("radio", { name: "Gift card" }).check();
+  await expect(number).toHaveValue("");
   await number.fill("K3MPW7RTAB2C7QKX");
   await expect(take).toContainText("Everything on the card ending in 7QKX is in this payment already.");
-  await expect(take.getByRole("button", { name: /^(Add|Take) / })).toBeDisabled();
+  await expect(take.getByRole("button", { name: "Take $2.50" })).toBeDisabled();
+  await expect(take.getByRole("button", { name: "Pay only a part this way" })).toHaveCount(0);
   await everywhere(page, "desk-gift-card-parts");
   await take.getByRole("radio", { name: "Cash" }).check();
   left = 0;

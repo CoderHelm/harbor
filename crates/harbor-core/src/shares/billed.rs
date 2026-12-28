@@ -93,8 +93,10 @@ pub(crate) fn settle(files: &mut [CheckedFile], seen: &mut Seen, known: &Known, 
                 }
                 None => ("billed_through is empty.", "billed_through is empty, so Harbor cannot know which days were paid. Send the last day your current system billed for this membership, or never if nobody was ever billed for it.".into()),
             };
-            found.push(problem(Severity::Refused, "memberships", Some(r), Some("billed_through"), reason));
-            let from = if r.text("billed_through") == Some(NEVER) { day(r, "starts_on") } else { None };
+            let never = r.text("billed_through") == Some(NEVER);
+            let one = problem(Severity::Refused, "memberships", Some(r), Some("billed_through"), reason);
+            found.push(Problem { kind: never.then(|| cause.into()), ..one });
+            let from = if never { day(r, "starts_on") } else { None };
             // A price that begins later is as good as one now.
             if prices.usual == 0 {
                 seen.priced.insert(r.id.clone());

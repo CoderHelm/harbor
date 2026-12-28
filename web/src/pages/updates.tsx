@@ -19,12 +19,15 @@ export function Updates() {
   const u = q.data;
   const newer = u?.can_update && u.latest && u.latest.version !== u.running ? u.latest : undefined;
   const restart = u?.latest?.restart_seconds;
+  // What only somebody with rights in AWS can do.
+  const step = u?.state === "needs_rights" ? "releases-that-need-more-permission" : u?.state === "stuck" ? "the-stack-says-update_rollback_failed" : undefined;
   return (
     <Page title="Updates" about={u && (newer ? `Version ${newer.version} is ready.` : u.can_update ? "Harbor is up to date." : "This copy is updated by hand.")}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !u ? <Loading rows={4} /> : (
         <>
           {start.error && <Failed error={start.error} />}
           {u.state === "updating" ? <Now title={`Updating to ${u.target}`}><p role="status">You can keep working{restart ? `, except for ${lasts(restart)} while the database restarts` : ""}. It takes about fifteen minutes, and is taken back if anything goes wrong.</p></Now>
+            : step ? <Now problem title={u.state === "stuck" ? "AWS could not finish the last update" : `${u.latest?.version ?? "The update"} needs an administrator of AWS`}><p role="status">{u.detail} <a href={`https://harborforclubs.com/docs/updating/#${step}`}>The steps</a></p></Now>
             : u.detail ? <Now problem title="The last update did not go through"><p role="status">{u.detail}</p></Now> : null}
           {!!u.time_zones?.unsure.length && <Now problem title="The clock is not certain everywhere"><p role="status">Harbor and its database do not agree on the time at {some(u.time_zones.unsure)}. Nothing is billed there until they do. Install the newest update. If there is none, <a href="https://github.com/CoderHelm/harbor/issues">open an issue</a>.</p></Now>}
           <Section title="Version">
@@ -35,7 +38,7 @@ export function Updates() {
               {newer.notes && <p className="release">{newer.notes}</p>}
               {restart && <p><b>This update restarts the database: {lasts(restart)} without answers.</b> Choose a moment when nobody is at the front desk.</p>}
               <p className="quiet">{restart ? "The rest of the time Harbor keeps running." : "Harbor keeps running while it updates."} If requests start to fail in the ten minutes after, the update is taken back.</p>
-              <p><Button kind="main" busy={start.isPending} onClick={() => start.mutate(newer.version)}>Update to {newer.version}</Button></p>
+              {!step && <p><Button kind="main" busy={start.isPending} onClick={() => start.mutate(newer.version)}>Update to {newer.version}</Button></p>}
             </Section>
           )}
         </>

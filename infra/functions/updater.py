@@ -60,6 +60,11 @@ def read_status():
         return {}
 
 
+# AWS takes no update of a stack in this state.
+STUCK = "UPDATE_ROLLBACK_FAILED"
+HALFWAY = "AWS could not put everything back after the last update. Harbor goes on running, and cannot be updated until somebody with administrator rights in AWS chooses Continue update rollback in CloudFormation."
+
+
 def stack():
     return stacks.describe_stacks(StackName=os.environ["STACK"])["Stacks"][0]
 
@@ -88,6 +93,8 @@ def apply(release, by):
     current = stack()
     if BUSY in current["StackStatus"]:
         return write_status(state="busy", detail="The stack is already changing. Try again when it is done.")
+    if current["StackStatus"] == STUCK:
+        return write_status(state="stuck", detail=HALFWAY)
     body = fetch(f"{FROM}{release['version']}/harbor.json", 900_000)
     if hashlib.sha256(body).hexdigest() != release["sha256"]:
         raise ValueError("The new release is not the one that was announced. Nothing was changed.")
@@ -101,8 +108,12 @@ def apply(release, by):
     return write_status(state="updating", target=release["version"], by=by, detail="", started_at=now().isoformat(timespec="seconds"))
 
 
+class NeedsRights(RuntimeError):
+    """The update changes the update role or the limit of all others, and that role may touch neither."""
+
+
 def change(name, current, parameters, **template):
-    """Changes the stack, unless that would take data away. CloudFormation goes back by itself when Harbor fails after it."""
+    """Changes the stack, unless that would take data away or could not be finished. CloudFormation goes back by itself when Harbor fails after it."""
     alarm = next(o["OutputValue"] for o in current["Outputs"] if o["OutputKey"] == "FailingAlarm")
     name = f"{name}-{int(time.time())}"
     stacks.create_change_set(
@@ -117,7 +128,15 @@ def change(name, current, parameters, **template):
     if made["Status"] != "CREATE_COMPLETE":
         stacks.delete_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
         raise RuntimeError(f"AWS did not accept the update: {made.get('StatusReason', 'no reason given')[:400]}")
-    lost = [c["ResourceChange"]["LogicalResourceId"] for c in made.get("Changes", []) if holds_data(c.get("ResourceChange", {}))]
+    changes, more = list(made.get("Changes", [])), made.get("NextToken")
+    while more:
+        page = stacks.describe_change_set(StackName=os.environ["STACK"], ChangeSetName=name, NextToken=more)
+        changes, more = changes + page.get("Changes", []), page.get("NextToken")
+    if any(c.get("ResourceChange", {}).get("LogicalResourceId") in ("DeployRole", "Boundary") for c in changes):
+        # AWS would refuse it halfway, and then refuse to put the role back too. Such a stack takes no update at all.
+        stacks.delete_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
+        raise NeedsRights("This needs more rights than Harbor may give itself. Ask somebody with administrator rights in AWS to do it once. Nothing was changed.")
+    lost = [c["ResourceChange"]["LogicalResourceId"] for c in changes if holds_data(c.get("ResourceChange", {}))]
     if lost:
         stacks.delete_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
         raise RuntimeError(f"This update would replace {', '.join(lost)}, which holds your data, so it was not applied.")
@@ -163,13 +182,17 @@ def holds_data(change):
 
 def settle(status):
     """Says how an update that was started has ended."""
-    if status.get("state") != "updating":
+    if status.get("state") not in ("updating", "stuck"):
         return status
     where = stack()["StackStatus"]
+    if status["state"] == "stuck":
+        return status if where == STUCK or BUSY in where else write_status(state="current", detail="")
     if BUSY in where:
         return status
     if status.get("target") == os.environ["VERSION"] and "ROLLBACK" not in where:
         return write_status(state="current", detail="", finished_at=now().isoformat(timespec="seconds"))
+    if where == STUCK:
+        return write_status(state="stuck", detail=HALFWAY, failed=status.get("target"))
     return write_status(state="taken_back", detail=f"The update to {status.get('target')} did not go well and was taken back. Harbor is running {os.environ['VERSION']}.", failed=status.get("target"))
 
 
@@ -257,7 +280,9 @@ def handler(event, _context):
         settle_address(read_status())
         status = settle(read_status())
         release = latest()
-        status = write_status(latest=release, state=status.get("state") if status.get("state") in ("updating", "taken_back") else ("available" if newer(release) else "current"))
+        waits = status.get("state") == "needs_rights"
+        stays = status.get("state") in ("updating", "taken_back", "stuck") or (waits and newer(release) and status.get("failed") == release["version"])
+        status = write_status(latest=release, state=status["state"] if stays else ("available" if newer(release) else "current"), **({"detail": ""} if waits and not stays else {}))
         if status["state"] == "updating" or not newer(release):
             return
         wanted = next((a for a in asked if a.get("version") == release["version"]), None)
@@ -267,6 +292,9 @@ def handler(event, _context):
             apply(release, "Automatic")
         elif asked:
             write_status(state="available", detail="A newer release came out. Look at it and press Update again.")
+    except NeedsRights as error:
+        # Marked as failed, so that it is not tried again by itself. It stays on the page.
+        write_status(state="needs_rights", failed=release["version"], detail=str(error))
     except Exception as error:
         print(json.dumps({"failed": "update", "why": str(error)}))
         # Seen on the page. Not raised, so a request is never tried twice.

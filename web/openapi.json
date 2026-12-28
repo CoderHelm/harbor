@@ -2793,6 +2793,175 @@
         ]
       }
     },
+    "/v1/billing/by-itself": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Decide for many clubs at once whether Harbor bills them every month by itself, and on which day. All of them change or none. Needs a\nperson who signed in within the last ten minutes, with the rights at every club that is named, and what the look answered as `seen`.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "decideBillingDays",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideBillingDays"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingDays"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/by-itself/look": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "See at which clubs a decision about the monthly billing would change something, when each would be billed first, and which are\nleft out and why. Nothing is saved.",
+        "operationId": "lookAtBillingDays",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideBillingDays"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingDays"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/billing/clubs": {
       "get": {
         "tags": [
@@ -7738,7 +7907,7 @@
         "tags": [
           "Lists"
         ],
-        "summary": "The names of what you may do to many rows. `export` is writing a list to a file.",
+        "summary": "What you may do to many rows of a list at once. `export` is writing them to a file, and the others are sent to `/v1/bulk/{action}`.",
         "operationId": "listBulkActions",
         "responses": {
           "200": {
@@ -7766,6 +7935,106 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/bulk/{action}": {
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Do one thing to many rows.",
+        "description": "First with `dry_run`: nothing changes, and the answer says what would happen, to whom, and who is left out and why. Then the same\nwith the `mark` of that answer. When something has changed since, the answer is `409`, and you look again.",
+        "operationId": "doToMany",
+        "parameters": [
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A look, with `dry_run`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkLook"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted, and still to be done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkStart"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22899,7 +23168,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "What the files hold and what Harbor takes each column to be.",
+        "summary": "What the files hold and what Harbor takes each column to be. A key gets the headings, and no row and no value.",
         "operationId": "readMapping",
         "parameters": [
           {
@@ -23117,7 +23386,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Try answers without saving them. Shows people as they will be in Harbor.",
+        "summary": "Try answers without saving them. Shows a person how people will be in Harbor.",
         "operationId": "tryMapping",
         "parameters": [
           {
@@ -23379,7 +23648,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "What was refused or is worth knowing, 100 at a time.",
+        "summary": "What was refused or is worth knowing, 100 at a time. For a key no reason names a person.",
         "operationId": "importProblems",
         "parameters": [
           {
@@ -23460,7 +23729,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "The same list as a spreadsheet file.",
+        "summary": "The same list as a spreadsheet file. For a key no reason names a person.",
         "operationId": "importProblemsFile",
         "parameters": [
           {
@@ -25941,6 +26210,79 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FileLink"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/jobs/{id}/problems": {
+      "get": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "The rows a job could not do, and why. The first 1,000.",
+        "operationId": "listJobProblems",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LongJobProblem"
+                  }
                 }
               }
             }
@@ -54588,10 +54930,11 @@
           },
           "payer": {
             "type": "string",
-            "description": "Who pays."
+            "description": "Who pays. Empty for a key, which has the number in `numbers`."
           },
           "person": {
-            "type": "string"
+            "type": "string",
+            "description": "Whom it covers. Empty for a key."
           },
           "plan": {
             "type": "string"
@@ -55496,7 +55839,7 @@
           },
           "payer": {
             "type": "string",
-            "description": "Whoever the row names, by name when Harbor has them."
+            "description": "Whoever the row names, by name when Harbor has them. Empty for a key."
           },
           "person_id": {
             "type": [
@@ -56045,6 +56388,54 @@
           }
         }
       },
+      "BillingDay": {
+        "type": "object",
+        "description": "Who bills a club, and when.",
+        "required": [
+          "bills",
+          "day",
+          "hour"
+        ],
+        "properties": {
+          "bills": {
+            "type": "boolean"
+          },
+          "day": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hour": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "BillingDays": {
+        "type": "object",
+        "required": [
+          "changes",
+          "left_out",
+          "seen"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClubBillingDay"
+            }
+          },
+          "left_out": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClubLeftOut"
+            }
+          },
+          "seen": {
+            "type": "string",
+            "description": "Send this with the save. It stands for exactly these changes."
+          }
+        }
+      },
       "BillingOverview": {
         "allOf": [
           {
@@ -56525,6 +56916,241 @@
             ],
             "format": "uuid",
             "description": "Send it as `after` for more. Null at the end."
+          }
+        }
+      },
+      "BulkAsk": {
+        "type": "object",
+        "required": [
+          "select"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "Only look. Nothing changes."
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How many rows the look shows, 5 when it is left out and 200 at most.",
+            "minimum": 0
+          },
+          "mark": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The `mark` of the look. Needed to do it."
+          },
+          "select": {
+            "$ref": "#/components/schemas/BulkSelect"
+          },
+          "set": {
+            "type": "object",
+            "description": "What to do, as the action takes it."
+          },
+          "show": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which rows the look shows: `can`, or the `key` of a reason. `can` when it is left out."
+          }
+        }
+      },
+      "BulkEffect": {
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "BulkLook": {
+        "type": "object",
+        "description": "What would happen. `can` and the counts of `cannot` add up to `count`.",
+        "required": [
+          "count",
+          "can",
+          "cannot",
+          "effect",
+          "rows"
+        ],
+        "properties": {
+          "can": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cannot": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkReason"
+            },
+            "description": "Why some are left out. Each row counts for one reason, the first that holds."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "effect": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkEffect"
+            }
+          },
+          "mark": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Send this to do it. It lasts an hour. Null when there is nothing to do, or when the look shows the rows of a reason."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkRow"
+            }
+          }
+        }
+      },
+      "BulkReason": {
+        "type": "object",
+        "required": [
+          "key",
+          "why",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      },
+      "BulkRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How it will be."
+          },
+          "was": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How it is now."
+          }
+        }
+      },
+      "BulkSelect": {
+        "type": "object",
+        "description": "Which rows: by their ids, or all that a question finds.",
+        "properties": {
+          "except": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Rows of the question that are not meant."
+          },
+          "ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "list": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the list, with `scope`, `search`, `where` and `sort` as its page takes them."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "where": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "BulkStart": {
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The work, to be followed at `/v1/jobs/{id}`. Up to 100 rows are done already."
           }
         }
       },
@@ -57876,6 +58502,59 @@
         ],
         "description": "The billing of one club in a line."
       },
+      "ClubBillingDay": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "club",
+          "time_zone",
+          "after",
+          "paused",
+          "first_run"
+        ],
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/BillingDay"
+          },
+          "before": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BillingDay",
+                "description": "Null when nobody has decided yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "first_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When Harbor bills the club next. Null when a person starts each month."
+          },
+          "first_run": {
+            "type": "boolean",
+            "description": "The club moved to Harbor, and a person makes its first run."
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Billing is paused there, and stays paused."
+          },
+          "time_zone": {
+            "type": "string"
+          }
+        }
+      },
       "ClubBillingPage": {
         "allOf": [
           {
@@ -58267,6 +58946,37 @@
               "$ref": "#/components/schemas/WeekHours"
             },
             "description": "When it is open in an ordinary week, a part of it such as the pool included."
+          }
+        }
+      },
+      "ClubLeftOut": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "club",
+          "why"
+        ],
+        "properties": {
+          "before": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BillingDay"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "why": {
+            "type": "string",
+            "description": "`same` when nothing would change, `closed`, `other_system` when another system charges the members, `decided` when somebody\ndecided otherwise, `no_account` without a payment account that is on, or `refused` when the payment provider refuses the club."
           }
         }
       },
@@ -61699,6 +62409,56 @@
           },
           "reason": {
             "type": "string"
+          }
+        }
+      },
+      "DecideBillingDays": {
+        "type": "object",
+        "required": [
+          "clubs",
+          "bills"
+        ],
+        "properties": {
+          "also": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Clubs that are left out for one of these reasons change as well: `decided`, `no_account` or `refused`."
+          },
+          "bills": {
+            "type": "boolean",
+            "description": "Whether Harbor bills these clubs every month by itself. Otherwise a person starts each month."
+          },
+          "clubs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "From 1 to 28. Needed when Harbor bills by itself."
+          },
+          "hour": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "From 0 to 23, on the clock of each club. Needed when Harbor bills by itself."
+          },
+          "seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the look at this change answered as `seen`. The save needs it."
           }
         }
       },
@@ -69395,6 +70155,7 @@
           "name",
           "state",
           "done",
+          "failed",
           "clubs_left_out",
           "created_at",
           "fetched"
@@ -69413,6 +70174,11 @@
             "type": "integer",
             "format": "int64",
             "description": "How many rows are done."
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many rows could not be done. `/v1/jobs/{id}/problems` says which, and why."
           },
           "fetched": {
             "type": "boolean",
@@ -69438,7 +70204,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`export` for a list that is written to a file."
+            "description": "`export` for a list that is written to a file, `bulk` for one thing done to many rows."
           },
           "name": {
             "type": "string"
@@ -69468,6 +70234,27 @@
             ],
             "format": "int64",
             "description": "How many there are. About so many until it is done."
+          }
+        }
+      },
+      "LongJobProblem": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "why"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The row it could not be done to."
+          },
+          "name": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
           }
         }
       },
@@ -72440,7 +73227,7 @@
           },
           "payer": {
             "type": "string",
-            "description": "Who pays, by name."
+            "description": "Who pays, by name. Empty for a key."
           },
           "starts_on": {
             "type": "string",
@@ -82416,7 +83203,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Some of the values that are wrong, when the rows differ."
+            "description": "Some of the values that are wrong, when the rows differ. Empty for a key."
           }
         }
       },
@@ -86285,7 +87072,8 @@
           "waiting_roles",
           "notices",
           "coach",
-          "has"
+          "has",
+          "lists"
         ],
         "properties": {
           "coach": {
@@ -86328,6 +87116,13 @@
           "kind": {
             "type": "string",
             "description": "`staff` or `key`."
+          },
+          "lists": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The lists a view can be saved of, and that can be written to a file, among those this person sees."
           },
           "name": {
             "type": "string"
@@ -91803,7 +92598,7 @@
               "string",
               "null"
             ],
-            "description": "`current`, `available`, `updating`, `taken_back`, `busy` or `problem`."
+            "description": "`current`, `available`, `updating`, `taken_back`, `needs_rights`, `stuck`, `busy` or `problem`."
           },
           "target": {
             "type": [

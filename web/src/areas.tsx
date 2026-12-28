@@ -104,7 +104,7 @@ const oneMember = ["accounts.read"];
 export const places: Place[] = [
   { area: "Overview", name: "Overview", to: "/", page: Overview, needs: ["reports.read", "billing.read"], also: "overview home start today" },
   { area: "Overview", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], when: (s) => s?.coach === true, also: "coach teach own classes" },
-  { area: "Overview", name: "Running work", to: "/running", page: Running, needs: ["export.read"], also: "jobs exports files download progress", linked: true },
+  { area: "Overview", name: "Running work", to: "/running", page: Running, needs: ["export.read", "content.publish"], also: "jobs exports files download progress", linked: true },
   { area: "Front desk", name: "Front desk", to: "/desk", page: FrontDesk, needs: ["desk.use"], alone: true, also: "check in scan sell guest front desk" },
   { area: "Front desk", name: "Check-ins", to: "/entries", page: Entries, needs: ["desk.use"], also: "visits door log entries who came in refused" },
   { area: "Front desk", name: "Sales", to: "/sales", page: Sales, needs: ["desk.use", "billing.read"], also: "receipts returns cash drawer desk" },
@@ -164,9 +164,9 @@ const inAnEmergency = ["/settings/sign-in", "/settings/staff", "/settings/roles"
 export const opens = (session: Session | undefined, p: Place) => may(session, p.needs) && may(session, p.and) && (!p.only || p.only(session));
 /** The areas and pages somebody may use. */
 export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && !p.linked && opens(session, p) && may(session, p.menu) && (!p.when || p.when(session)) && (!session?.emergency || inAnEmergency.includes(p.to))) })).filter((a) => a.pages.length > 0);
-/** The page Harbor opens with: how the clubs stand for whoever runs them, and for everybody else the first page of their work. */
-export function firstOf(session?: Session) {
-  const all = areasFor(session).flatMap((a) => a.pages).map((p) => p.to);
+/** The page Harbor opens with: how the clubs stand for whoever runs them, and for everybody else the first page of their work. `but` is a page to leave out. */
+export function firstOf(session?: Session, but?: string) {
+  const all = areasFor(session).flatMap((a) => a.pages).map((p) => p.to).filter((to) => to !== but);
   const work = ["/", "/my-day", "/desk", ...(may(session, ["schedule.write"]) ? ["/schedule"] : []), "/members"];
   return work.find((to) => all.includes(to)) ?? all[0];
 }
