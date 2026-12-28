@@ -22,10 +22,10 @@ struct Class {
     ben: Uuid,
 }
 
-fn files(starts: DateTime<Utc>, bookings: &str) -> [(&'static str, String); 3] {
+fn files(starts: DateTime<Utc>, bookings: &str, all: bool) -> [(&'static str, String); 3] {
     [
         ("class_types", "id,name,minutes,capacity\nT1,Row,45,1\n".into()),
-        ("class_sessions", format!("id,class_type_id,club_id,starts_at,capacity\nS1,T1,C1,{},1\n", starts.to_rfc3339())),
+        ("class_sessions", format!("id,class_type_id,club_id,starts_at,capacity,all_bookings\nS1,T1,C1,{},1,{all}\n", starts.to_rfc3339())),
         ("class_bookings", format!("id,session_id,person_id,state,booked_at\n{bookings}")),
     ]
 }
@@ -33,7 +33,7 @@ fn files(starts: DateTime<Utc>, bookings: &str) -> [(&'static str, String); 3] {
 /// One class with one place there and one in line, for Ada and Ben who may both book.
 async fn class(pool: PgPool) -> Class {
     let starts = (Utc::now() + Duration::days(2)).trunc_subsecs(0);
-    let files = files(starts, "");
+    let files = files(starts, "", false);
     let files: Vec<(&str, &str)> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
     let f = followed_with(pool, &files).await;
     let saved = f.save(0, &["classes"]).await;
@@ -75,7 +75,14 @@ impl Class {
         self.staff.send("POST", &format!("/v1/bookings/{}/cancel", booking["id"].as_str().unwrap()), Some(json!({}))).await
     }
     async fn load(&self, bookings: &str) {
-        let files = files(self.starts, bookings);
+        self.update(bookings, false).await;
+    }
+    /// An update that read the class to its end and says that these are all of its bookings.
+    async fn load_all(&self, bookings: &str) {
+        self.update(bookings, true).await;
+    }
+    async fn update(&self, bookings: &str, all: bool) {
+        let files = files(self.starts, bookings, all);
         let files: Vec<(&str, &str)> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
         let done = run_folder(&self.f.app, &folder(&files), "export", false, &actor()).await.unwrap();
         assert_eq!(done.state, "done", "{:?}", done.failure);
@@ -116,6 +123,55 @@ async fn the_other_system_gives_the_last_place(pool: PgPool) {
     assert_eq!(c.here().await, ["Ada cancelled", "Ben waiting"], "and here after the next update");
     c.load("booking-1,S1,P1,cancelled,2026-01-01T10:00:00Z\nbooking-2,S1,P2,booked,2026-01-01T10:01:00Z\n").await;
     assert_eq!(c.here().await, ["Ada cancelled", "Ben booked"], "the same two bookings, and no second copy of either");
+}
+
+const ADA: &str = "booking-1,S1,P1,booked,2026-01-01T10:00:00Z\n";
+const BEN_WAITS: &str = "booking-2,S1,P2,waiting,2026-01-01T10:01:00Z\n";
+const BEN: &str = "booking-2,S1,P2,booked,2026-01-01T10:01:00Z\n";
+
+/// Some systems take a cancelled booking off every list, and an update then only shows that it is missing.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_booking_cancelled_there_is_cancelled_here_and_the_next_in_line_has_the_place(pool: PgPool) {
+    let c = class(pool).await;
+    c.load_all(&format!("{ADA}{BEN_WAITS}")).await;
+    assert_eq!(c.here().await, ["Ada booked", "Ben waiting"]);
+    c.load_all(BEN).await;
+    assert_eq!(c.here().await, ["Ada cancelled", "Ben booked"]);
+    let places: (i32, i32, i32) =
+        sqlx::query_as("SELECT capacity, taken, waiting FROM bookings.session WHERE id = $1").bind(c.id).fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(places, (1, 1, 0), "no place more than there is");
+    // It is there again, and nobody is left.
+    c.load_all(ADA).await;
+    assert_eq!(c.here().await, ["Ada booked", "Ben cancelled"]);
+    c.load_all("").await;
+    assert_eq!(c.here().await, ["Ada cancelled", "Ben cancelled"]);
+}
+
+/// Only an update that read the whole class says that a booking is not there any more.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_booking_that_an_update_did_not_bring_or_could_not_read_stays(pool: PgPool) {
+    let c = class(pool).await;
+    c.load_all(&format!("{ADA}{BEN_WAITS}")).await;
+    c.load(BEN_WAITS).await;
+    assert_eq!(c.here().await, ["Ada booked", "Ben waiting"], "the update does not say that it has all of them");
+    let refused = |state: &str| format!("booking-1,S1,P1,{state},2026-01-01T10:00:00Z\n{BEN_WAITS}");
+    c.load_all(&refused("somehow")).await;
+    assert_eq!(c.here().await, ["Ada booked", "Ben waiting"], "it is there, in words Harbor does not know");
+    c.load_all(&format!(",S1,P1,booked,2026-01-01T10:00:00Z\n{BEN_WAITS}")).await;
+    assert_eq!(c.here().await, ["Ada booked", "Ben waiting"], "a booking came without its number");
+}
+
+/// A booking made there through Harbor while an update was being read is newer than the update.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_older_update_cancels_no_new_booking(pool: PgPool) {
+    let c = class(pool).await;
+    assert_eq!(c.book(c.f.ada).await.status, 201);
+    sqlx::query("UPDATE platform.command SET decided_at = now() + interval '1 hour'").execute(&c.f.pool).await.unwrap();
+    c.load_all("").await;
+    assert_eq!(c.here().await, ["Ada booked"]);
+    sqlx::query("UPDATE platform.command SET decided_at = now() - interval '1 hour'").execute(&c.f.pool).await.unwrap();
+    c.load_all("").await;
+    assert_eq!(c.here().await, ["Ada cancelled"]);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

@@ -443,6 +443,11 @@ pub const FILES: &[File] = &[
             may("coach_id", Kind::Ref("coaches"), "Who teaches it that day"),
             may("state", Kind::OneOf(&["open", "cancelled"]), "`open` when left empty"),
             may("cancel_reason", Kind::Text(500), "What members were told"),
+            may(
+                "all_bookings",
+                Kind::Bool,
+                "`true` when `class_bookings` has everybody who is booked into this class or waits for it. A booking loaded before that is not there any more is then cancelled",
+            ),
         ],
     },
     File {
