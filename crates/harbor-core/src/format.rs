@@ -14,12 +14,16 @@ pub enum Kind {
     /// Text up to this many characters.
     Text(usize),
     Date,
+    /// A date, or `never`.
+    DateOrNever,
     Timestamp,
     Bool,
     /// A whole number, zero or more.
     Count,
     /// An amount in the currency of the row's `currency` column.
     Money,
+    /// Above 0 and up to 100, kept as millionths.
+    Percent,
     Currency,
     Country,
     TimeZone,
@@ -59,6 +63,39 @@ pub const RIGHTS: &[&str] = &["book_for", "pay_for", "view", "sign_for", "pick_u
 /// Monday first.
 pub const WEEKDAYS: &[&str] = &["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
+const SHARES: &str = "Everybody who pays for a membership, when more than one does or a company does. \
+A membership that is not here is paid by its `payer_person_id` alone.
+
+The parts have to come to the price to the last cent, or one row pays the rest. This is checked for every day that \
+was not billed yet. When something is wrong, the membership is refused with all of its rows here, so that nobody gets \
+a bill for the whole. Send a membership and everybody who pays for it in the same folder.
+
+Here Ada pays 40.00 of 129.00, Ben a quarter, which is 32.25, and a company the other 56.75:
+
+```csv
+id,membership_id,person_id,company_id,pays,amount,currency,percent
+S1,M1,ada,,amount,40.00,USD,
+S2,M1,ben,,percent,,,25
+S3,M1,,quayside,rest,,,
+```
+
+How a bill is shared: the rows that pay an amount or a percent come first, in the order of the file. A percent is taken \
+of the whole bill before tax and rounded to the nearest cent, half a cent up. Nobody pays more than is left, so on a \
+bill that is smaller than usual, such as a fee while frozen, a fixed amount takes what is there and the others pay \
+nothing. Whoever pays the rest gets what is left, with every part of a cent. Without such a row that is `payer_person_id`. A company \
+that pays a percent next to nobody but `payer_person_id` has an agreement: its part is counted by the day and rounded down.
+
+When the price changes on a day in `price_changes.csv`, the parts have to come to the new price too. In a free time \
+nobody pays. A fixed amount is a part of the plan and is not taken again from extras. What is owed once, such as \
+leaving early, stays with `payer_person_id`.
+
+Without this file Harbor asks: before a club is switched, a person says in writing that no bill is shared. When the \
+file came once and is missing later, the parts stay as they were.
+
+Once Harbor has billed a membership, no file changes who pays for it, so what somebody owes or has paid never moves \
+to somebody else. The import names those memberships, and the change is made in Harbor. When a club went back to its \
+old system, the files count again for what comes next.";
+
 /// In loading order: a file only points at files before it.
 pub const FILES: &[File] = &[
     File {
@@ -86,6 +123,26 @@ pub const FILES: &[File] = &[
             may("home_club_id", Kind::Ref("clubs"), "The club they mostly use"),
             may("status", Kind::OneOf(&["active", "closed"]), "`active` when left empty"),
             may("joined_on", Kind::Date, "When they first joined"),
+        ],
+    },
+    File {
+        name: "companies",
+        about: "Companies that pay for somebody's membership, or for a part of it. Who works there is not kept here.",
+        columns: &[
+            ID,
+            must("name", Kind::Text(200), "What it is called. Two companies cannot have the same name"),
+            may("tax_number", Kind::Text(100), "The number its bills have to show"),
+            may("address", Kind::Text(1000), "Where its bills go, as they show it"),
+            may("contact_name", Kind::Text(200), "Who to talk to there"),
+            may("contact_email", Kind::Text(320), "Their email"),
+            may("bill_email", Kind::Text(320), "Where bills are sent, when it is another address"),
+            may(
+                "collect",
+                Kind::OneOf(&["charge", "invoice"]),
+                "`charge` takes the money at once, `invoice` sends a bill to pay later. `invoice` when left empty",
+            ),
+            may("terms_days", Kind::Count, "Days it has to pay a bill, up to 365. The club's usual days when left empty"),
+            may("po_number", Kind::Text(100), "The order number its bills have to show"),
         ],
     },
     File {
@@ -161,24 +218,37 @@ pub const FILES: &[File] = &[
     },
     File {
         name: "memberships",
-        about: "Each membership and who pays for it. Who it covers is in the next file.",
+        about: "Each membership and who pays for it. When others pay a part, they are in `membership_payers.csv`. Who it covers is in `membership_people.csv`. Harbor bills from the day after `billed_through`. When it is empty the row is refused, unless the membership costs nothing, so its `amount` is 0. One that has ended counts as billed to its last day. With `never`, a membership that began more than 31 days before the files were made waits until a person has said that nobody was billed for it.",
         columns: &[
             ID,
             must("plan_id", Kind::Ref("plans"), "The plan"),
             must("club_id", Kind::Ref("clubs"), "The club it is billed at"),
-            must("payer_person_id", Kind::Ref("people"), "Who pays. They need not be covered"),
+            must("payer_person_id", Kind::Ref("people"), "Who pays what nobody else pays. They need not be covered"),
             must("state", Kind::OneOf(&["pending", "active", "frozen", "ended"]), "Where it stands today"),
             must("starts_on", Kind::Date, "First day"),
             may("ends_on", Kind::Date, "Last day. Needed when it has ended"),
             may("commitment_ends_on", Kind::Date, "Last day of the commitment"),
-            may(
-                "billed_through",
-                Kind::Date,
-                "Last day already billed. A membership that began before today needs it at a club Harbor bills. When nothing was billed yet, the day before it began",
-            ),
+            may("billed_through", Kind::DateOrNever, "Last day already billed, or `never` when nobody was billed for it yet. Needed when it costs anything"),
             must("amount", Kind::Money, "Price each billing period before tax, such as `129.00`"),
             must("currency", Kind::Currency, "Currency of the amount"),
             may("payment_method_id", Kind::Text(200), "The `id` in `payment_methods.csv` it is charged to. Leave it empty when the payer's default is used"),
+        ],
+    },
+    File {
+        name: "membership_payers",
+        about: SHARES,
+        columns: &[
+            ID,
+            must("membership_id", Kind::Ref("memberships"), "The membership"),
+            may("person_id", Kind::Ref("people"), "The person who pays. Give this or `company_id`"),
+            may("company_id", Kind::Ref("companies"), "The company that pays"),
+            must("pays", Kind::OneOf(&["amount", "percent", "rest"]), "`rest` is what the others leave. One row at most, for the whole time"),
+            may("amount", Kind::Money, "Of each bill before tax, with `amount`"),
+            may("currency", Kind::Currency, "The membership's currency, with `amount`"),
+            may("percent", Kind::Percent, "Of each bill, with `percent`, such as `33.3333`"),
+            may("starts_on", Kind::Date, "First day. The membership's when left empty"),
+            may("ends_on", Kind::Date, "Last day"),
+            may("note", Kind::Text(500), "Why, such as `Staff benefit`"),
         ],
     },
     File {
@@ -209,7 +279,8 @@ pub const FILES: &[File] = &[
         about: "References held by your payment provider. **Never a card or bank account number.** A row that seems to hold a card number is refused.",
         columns: &[
             ID,
-            must("payer_person_id", Kind::Ref("people"), "Who pays with it"),
+            may("payer_person_id", Kind::Ref("people"), "The person who pays with it. Give this or `payer_company_id`"),
+            may("payer_company_id", Kind::Ref("companies"), "The company that pays with it"),
             must("club_id", Kind::Ref("clubs"), "The club it is used at"),
             must("provider", Kind::Text(100), "The payment provider"),
             must(
@@ -298,7 +369,8 @@ pub const FILES: &[File] = &[
         about: "What each payer owes, or has in credit. One row for each payer and club.",
         columns: &[
             ID,
-            must("person_id", Kind::Ref("people"), "The payer"),
+            may("person_id", Kind::Ref("people"), "The person who owes it. Give this or `company_id`"),
+            may("company_id", Kind::Ref("companies"), "The company that owes it"),
             must("club_id", Kind::Ref("clubs"), "The club"),
             must("amount", Kind::Money, "What they owe. Negative when they have credit"),
             must("currency", Kind::Currency, "Currency of the amount"),
@@ -407,10 +479,12 @@ fn describe(kind: Kind) -> String {
     match kind {
         Kind::Text(max) => format!("Text, up to {max} characters"),
         Kind::Date => "Date, `YYYY-MM-DD`".into(),
+        Kind::DateOrNever => "Date, `YYYY-MM-DD`, or `never`".into(),
         Kind::Timestamp => "Time with its zone".into(),
         Kind::Bool => "`true` or `false`".into(),
         Kind::Count => "Whole number".into(),
         Kind::Money => "Amount".into(),
+        Kind::Percent => "Above 0 and up to 100, with at most 4 decimals".into(),
         Kind::Currency => "Three letters, such as `USD`".into(),
         Kind::Country => "Two letters".into(),
         Kind::TimeZone => "Time zone name".into(),
