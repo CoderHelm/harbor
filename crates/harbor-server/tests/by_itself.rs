@@ -1451,6 +1451,49 @@ async fn whoever_waits_for_an_answer_is_not_billed_when_a_person_starts_the_run(
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_waits_for_two_answers_is_billed_after_the_second(pool: PgPool) {
+    let app = app(pool);
+    for amount_first in [true, false] {
+        let w = club(app.clone(), if amount_first { "amount" } else { "days" }, &["good"; 12]).await;
+        large_and_raised(&w).await;
+        // Files call the month of the largest bill paid, and that of somebody with a usual one.
+        for n in [0, 2] {
+            sqlx::query("INSERT INTO billing.said_paid (id, membership_id, source, paid_to) VALUES (gen_random_uuid(), $1, 'old', $2)")
+                .bind(membership(&w, n).await)
+                .bind(month().1)
+                .execute(&w.pool)
+                .await
+                .unwrap();
+        }
+        let id = w.looked(false).await;
+        does(&w, id, "start").await;
+        work(&w).await;
+        let run = w.get(&format!("/v1/billing/runs/{id}")).await;
+        assert_eq!((run["not_billed_payers"].as_i64(), w.provider_took().await), (Some(3), PRICE * 9), "{run}");
+        let days = async || {
+            let asked = w.get(&format!("/v1/billing/said-paid?club_id={}", w.club)).await;
+            let ids: Vec<&Value> = asked["days"].as_array().unwrap().iter().map(|d| &d["id"]).collect();
+            assert_eq!(ids.len(), 2, "{asked}");
+            let yes = json!({ "ids": ids, "harbor_is_right": true, "reason": "Nobody paid it" });
+            w.done("POST", &format!("/v1/clubs/{}/billing/said-paid", w.club), yes).await;
+            work(&w).await;
+        };
+        if amount_first {
+            yes_to_both(&w, &run).await;
+            assert_eq!(w.provider_took().await, PRICE * 19, "the days are still in question");
+            days().await;
+        } else {
+            days().await;
+            assert_eq!(w.provider_took().await, PRICE * 10, "the amount is still in question");
+            yes_to_both(&w, &run).await;
+        }
+        assert_eq!(w.provider_took().await, PRICE * 33, "{:?}", all(&w).await);
+        assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, 12);
+        w.sound().await;
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn one_yes_bills_everybody_who_shares_the_membership_in_a_run_by_a_person(pool: PgPool) {
     let w = world(app(pool), &["good"; 5]).await;
     let payer: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();

@@ -292,13 +292,14 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(club): Path<Uui
         event(tx, &actor, done, ("membership", a.membership_id), version, json!({ "club_id": club, "to": a.paid_to })).await?;
         stops::here().await;
     }
+    // Whoever waited for a yes to their amount as well may have had that one before.
     let runs: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT DISTINCT r.id FROM billing.run r JOIN billing.run_item i ON i.run_id = r.id WHERE r.club_id = $1 AND r.kind = 'bill' AND r.state IN ('done', 'running', 'paused') AND i.state = 'held' AND i.account_id = ANY($2) AND i.note = $3
+        "SELECT DISTINCT r.id FROM billing.run r JOIN billing.run_item i ON i.run_id = r.id WHERE r.club_id = $1 AND r.kind = 'bill' AND r.state IN ('done', 'running', 'paused') AND i.state = 'held' AND i.account_id = ANY($2) AND i.note = ANY($3)
            AND NOT EXISTS (SELECT 1 FROM billing.run n WHERE n.club_id = r.club_id AND n.kind = 'bill' AND n.state <> 'dropped' AND n.period_start > r.period_start) ORDER BY 1",
     )
     .bind(club)
     .bind(&payers)
-    .bind(SAID_PAID)
+    .bind([SAID_PAID, SHARES, slips::NOTE, slips::SHARES].as_slice())
     .fetch_all(&mut **tx)
     .await?;
     let mut goes_on = Vec::new();
