@@ -687,7 +687,8 @@ pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<U
     }
     let (from, to) = (full_name(tx, before.from_person_id).await?, full_name(tx, before.to_person_id).await?);
     old_enough(tx, before.from_person_id, &from, &given).await?;
-    sqlx::query("UPDATE people.relationship SET rights = $2, ends_on = greatest($3, starts_on), version = version + 1, updated_at = now() WHERE id = $1")
+    // Without a last day it has none. Greatest alone would take the first day for it.
+    sqlx::query("UPDATE people.relationship SET rights = $2, ends_on = CASE WHEN $3::date IS NOT NULL THEN greatest($3, starts_on) END, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(&given)
         .bind(body.ends_on)
