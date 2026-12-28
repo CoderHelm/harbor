@@ -324,6 +324,61 @@ async fn what_has_no_bill_gets_the_days_of_grace_too(pool: PgPool) {
     see(true, 6000, Some(5)).await;
 }
 
+/// Bought on account and scanned a moment later: nobody is stopped. The same balance stops them, and whoever comes in on their
+/// plan, once the days of grace are over, and only where the club stops for debts.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn bought_on_account_and_scanned_a_moment_later_stops_nobody(pool: PgPool) {
+    let p = place(pool).await.signed_in().await;
+    let db = &p.app.pool;
+    member(db, p.ada, &[p.ada, p.leo], p.club, p.plan, "active").await;
+    let cards = [(p.ada, "TW0001"), (p.leo, "TW0002")];
+    for (who, value) in cards {
+        p.made(&format!("/v1/people/{who}/cards"), json!({ "value": value })).await;
+    }
+    let stops_above = async |limit: Value, version: i64| {
+        let rule =
+            json!({ "club_id": p.club, "owes_limit_minor": limit, "code_seconds": 30, "allow_list_hours": 24, "guest_passes_month": 2, "version": version });
+        assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule)).await.status, 200);
+    };
+    stops_above(json!(0), 0).await;
+    let today: NaiveDate = sqlx::query_scalar("SELECT platform.today($1)").bind(p.club).fetch_one(db).await.unwrap();
+    let scanned = async |reason: &str, overdue: i64| {
+        for (_, value) in cards {
+            let card = p.scan(value).await["card"].clone();
+            assert_eq!(card["decision"]["reason"], reason, "{value}: {}", card["decision"]);
+            let payer = card["payers"].as_array().unwrap().iter().find(|x| x["person_id"] == json!(p.ada)).unwrap().clone();
+            assert_eq!((&payer["owes_minor"], &payer["overdue_minor"]), (&json!(2_160), &json!(overdue)), "{value}");
+        }
+    };
+
+    let balls = item(&p, "Balls", 2_000, 10).await;
+    let sale = json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "lines": [{ "item_id": balls, "quantity": 1, "unit_minor": 2_000 }],
+        "payments": [{ "method": "on_account", "amount_minor": 2_160, "payer_id": p.ada }] });
+    p.made("/v1/desk/sales", sale).await;
+    scanned("ok", 0).await;
+
+    // The same sale as it looks some days later. What is in the books is never changed, so the test steps around that.
+    let days_pass = async |days: i32| {
+        let mut tx = db.begin().await.unwrap();
+        sqlx::query("SET LOCAL session_replication_role = replica").execute(&mut *tx).await.unwrap();
+        let moved = sqlx::query("UPDATE billing.ledger_entry SET entry_date = entry_date - $1").bind(days).execute(&mut *tx).await.unwrap();
+        assert!(moved.rows_affected() > 0);
+        tx.commit().await.unwrap();
+    };
+    days_pass(3).await;
+    scanned("ok", 2_160).await;
+    days_pass(1).await;
+    scanned("owes", 2_160).await;
+    let said = p.scan("TW0001").await["card"]["decision"].clone();
+    assert_eq!((&said["allowed"], &said["words"]), (&json!(false), &json!(format!("Overdue: 21.60 USD since {}.", today - chrono::Days::new(4)))));
+
+    // A higher limit, or a club that does not stop for debts, lets them in with the same balance.
+    stops_above(json!(2_160), 1).await;
+    scanned("ok", 2_160).await;
+    stops_above(Value::Null, 2).await;
+    scanned("ok", 2_160).await;
+}
+
 /// A debt that opens at once after a declined payment stops nobody for what was only bought today.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_declined_payment_of_before_stops_nobody_for_what_was_bought_today(pool: PgPool) {
