@@ -175,7 +175,7 @@ async fn credit_from_corrected_days_pays_the_bill_it_comes_with(pool: PgPool) {
     change(&w, 0, month().0 + Months::new(1), extra).await;
     // A freeze from the first of this month into the next one: all that was billed goes back, and the towels are the whole bill.
     let frozen =
-        What::Freeze { until: Some(month().0 + Months::new(2) - chrono::Days::new(1)), code: "ordinary".into(), fee_minor: 0, extends: false, note: None };
+        What::Freeze { until: Some(month().0 + Months::new(2) - chrono::Days::new(1)), code: "ordinary".into(), fee_minor: 0, once_on: None, extends: false, note: None };
     change(&w, 0, on(2), frozen).await;
     let id = w.looked_at(month().0 + Months::new(1), false).await;
     let said = kept(&w, id).await;
