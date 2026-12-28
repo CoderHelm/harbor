@@ -34,7 +34,7 @@ use crate::{
 use crate::{
     adults, billing, blocks, bulk, change, club_find, club_page, club_sets, companies, company_find, content, events, export, family, imports, keys,
     list_export, long_jobs, mapping, memberships, merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports,
-    schedule, setup, staff, staff_find, updates, views, watch, web,
+    schedule, setup, staff, staff_find, staff_passkeys, updates, views, watch, web,
 };
 
 #[derive(Clone)]
@@ -465,6 +465,10 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(signin::lock))
         .routes(routes!(signin::profile))
         .routes(routes!(signin::end))
+        .routes(routes!(staff_passkeys::ask))
+        .routes(routes!(staff_passkeys::add))
+        .routes(routes!(staff_passkeys::prove))
+        .routes(routes!(staff_passkeys::remove_own))
         .routes(routes!(signin::settings, signin::save_settings))
         .routes(routes!(sign_in_rule::rule, sign_in_rule::save_rule))
         .routes(routes!(sign_in_rule::read))
@@ -506,6 +510,10 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(staff::read, staff::update))
         .routes(routes!(staff::sign_out))
         .routes(routes!(staff::second_step))
+        .routes(routes!(staff_passkeys::list))
+        .routes(routes!(staff_passkeys::list_waiting))
+        .routes(routes!(staff_passkeys::allow))
+        .routes(routes!(staff_passkeys::remove))
         .routes(routes!(staff::roles, staff::add_role))
         .routes(routes!(staff::change_role, staff::remove_role))
         .routes(routes!(staff::role_directory))

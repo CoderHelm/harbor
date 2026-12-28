@@ -55,6 +55,7 @@ import { Running } from "./pages/running";
 import { Clubs, NewClub } from "./pages/settings/clubs";
 import { Help } from "./pages/settings/help";
 import { Keys, NewKey } from "./pages/settings/keys";
+import { NewPasskeys } from "./pages/settings/passkeys";
 import { Check, Compare, RolePage, Roles } from "./pages/settings/roles";
 import { Invite, User } from "./pages/settings/users";
 import { CoachList } from "./pages/lists/coaches";
@@ -144,7 +145,7 @@ export const places: Place[] = [
   HOSTED ? { area: "Settings", part: "Organization", name: "Support", to: "/settings/support", page: Help, needs: ["settings.manage"], also: "help let in" }
     : { area: "Settings", part: "Organization", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
   ...(DEMO ? [] : [{ area: "Settings" as const, part: "Organization" as const, name: "Set up Harbor", to: "/set-up", page: SetUp, needs: ["settings.manage"], inner: { ":step": SetUp }, also: "install guide steps begin check alarms backups address certificate" }]),
-  { area: "Settings", part: "People", name: "Staff", to: "/settings/staff", page: StaffList, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite users" },
+  { area: "Settings", part: "People", name: "Staff", to: "/settings/staff", page: StaffList, needs: ["staff.manage"], inner: { invite: Invite, passkeys: NewPasskeys, ":id": User }, also: "staff people invite users" },
   { area: "Settings", part: "People", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, compare: Compare, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", part: "People", name: "Sign in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
   { area: "Settings", part: "People", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
