@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "../build.mjs";
+import { may } from "../lib/may.mjs";
 import { where } from "../lib/where.mjs";
 
 const t = build({ version: "v1.2.3", program: "a".repeat(64) });
@@ -328,6 +329,17 @@ test("the limit already leaves room for a firewall in another region, by this in
   const open = limit("HoldsOne", "AwayFromEdge").Statement.filter((s) => [s.Action].flat().includes("logs:PutResourcePolicy"));
   assert.deepEqual(open.map((s) => s.Condition), [{ Bool: { "aws:ViaAWSService": "true" } }]);
   for (const [id, role] of of("AWS::IAM::Role")) if (id !== "DeployRole") assert.ok(!text(role.Properties.Policies).includes("wafv2:"), id);
+});
+
+test("the limit lets a function look after its own list of staff on every kind of install, and no other", () => {
+  const people = "arn:aws:cognito-idp:us-east-1:111122223333:userpool/x", tag = (name) => ({ "aws:ResourceTag/harbor:install": name });
+  for (const kind of [["HoldsOne"], ["HoldsMany"], ["HoldsOne", "AwayFromEdge"], ["HoldsMany", "AwayFromEdge"]]) {
+    const limit = JSON.parse(text(where(t.Resources.Boundary.Properties.PolicyDocument, ...kind)), (_, v) => (typeof v?.["Fn::Sub"] === "string" ? v["Fn::Sub"].replaceAll("${AWS::Partition}", "aws").replaceAll("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", "111122223333").replaceAll("${Stage}", "prod") : v));
+    for (const action of ["AdminCreateUser", "AdminDisableUser", "AdminEnableUser", "AdminUserGlobalSignOut", "AdminSetUserMFAPreference"]) {
+      assert.ok(may(limit, `cognito-idp:${action}`, people, tag("harbor-prod")), `${action} ${kind}`);
+      assert.ok(!may(limit, `cognito-idp:${action}`, people, tag("harbor-other")) && !may(limit, `cognito-idp:${action}`, people), `${action} ${kind}`);
+    }
+  }
 });
 
 test("whatever a role is given, the boundary allows", () => {

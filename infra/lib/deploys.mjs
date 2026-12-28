@@ -89,7 +89,7 @@ function parts({ name, id, making }) {
         // The delivery of the gateway's log. While the stack is made that is all five calls there are, and later never the one that deletes.
         ...["logs:CreateLogDelivery", "logs:GetLogDelivery", "logs:ListLogDeliveries", "logs:UpdateLogDelivery"].map((a) => when(making, ref("AWS::NoValue"), a)),
         ...["logs:*LogDeliver*", "logs:PutResourcePolicy", ...(id === "Hosted" ? ["cloudfront:DeleteCachePolicy"] : [])].map((a) => when(making, a))], "*"),
-      // The firewall asks for these itself while its log is set up. Nobody can ask directly.
+      // For the firewall while its log is set up. The condition refuses a direct call, but does not say which service calls.
       when(making, ref("AWS::NoValue"), allow(["logs:DeleteLogDelivery", "logs:PutResourcePolicy"], "*", { Condition: { Bool: { "aws:ViaAWSService": "true" } } })),
     ],
     // Only for the stack that Making names. Most of these cannot tell a thing being made from one that is there.

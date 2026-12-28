@@ -39,7 +39,8 @@ export function access() {
   const firewall = [
     allow(["wafv2:*WebACL", "wafv2:TagResource", "wafv2:*LoggingConfiguration"], wall),
     allow("wafv2:ListWebACLs", "*"),
-    // The firewall asks for these itself while its log is set up, in the name of whoever sets it up. Nobody can ask directly.
+    // For the firewall, which sets up its log in the name of whoever asked. AWS lets nobody narrow these to one log. The condition
+    // refuses a direct call. It does not say which service calls, so one that acts for a function, such as CloudFormation, passes too.
     allow(["logs:*LogDelivery", "logs:PutResourcePolicy", "logs:Describe*"], "*", { Condition: { Bool: { "aws:ViaAWSService": "true" } } }),
   ];
   const boundary = policy(
