@@ -21,6 +21,7 @@ import { allow, arn, assumedBy, att, bucketName, iam, NAME, policy, ref, s3, sig
 import { conditions, metadata, parameters, rules } from "./parameters.mjs";
 import { alarms, GATEWAY } from "./alarms.mjs";
 import { dashboard } from "./dashboard.mjs";
+import { waitFor } from "./order.mjs";
 import { access, ifMany, isKeeper, makesPools, PEOPLE } from "./access.mjs";
 
 const POSTGRES = "16.8";
@@ -239,7 +240,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     ServerlessV2ScalingConfiguration: { MinCapacity: ref("DatabaseMin"), MaxCapacity: ref("DatabaseMax"), SecondsUntilAutoPause: when("Sleeps", when("IsDemo", 600, 1800)) },
     DBClusterParameterGroupName: ref("DatabaseSettings"), DBSubnetGroupName: ref("DatabaseSubnets"), VpcSecurityGroupIds: [att("DatabaseGroup", "GroupId")],
     BackupRetentionPeriod: 35, DeletionProtection: when("HoldsMany", true), CopyTagsToSnapshot: true, EnableCloudwatchLogsExports: ["postgresql"], Tags: tags,
-  }, { DependsOn: ["Enough", "DatabaseLogDays"], DeletionPolicy: "Snapshot", UpdateReplacePolicy: "Snapshot" });
+  }, { DependsOn: "DatabaseLogDays", DeletionPolicy: "Snapshot", UpdateReplacePolicy: "Snapshot" });
   const instance = (id, name, rest = {}) => add(id, "AWS::RDS::DBInstance", {
     DBInstanceIdentifier: sub(`${NAME}-${name}`), DBClusterIdentifier: ref("Database"), DBInstanceClass: "db.serverless", Engine: "aurora-postgresql", PubliclyAccessible: false, PromotionTier: 1, Tags: tags,
   }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete", ...rest });
@@ -327,6 +328,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow(["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"], arn("logs", `log-group:/aws/rds/cluster/${NAME}/postgresql*`)),
     ],
     forMany: [allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))],
+    toUpdate: [allow("cloudformation:DescribeStacks", ref("AWS::StackId"))],
   });
   // Apart from the rest, so that the helper can already work before there is a database.
   add("HelperSecret", "AWS::IAM::RolePolicy", { RoleName: ref("HelperRole"), PolicyName: "database", PolicyDocument: policy(allow("secretsmanager:GetSecretValue", att("Database", "MasterUserSecret.SecretArn"))) });
@@ -334,8 +336,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
   // The release's files, fetched into this account and refused unless each matches its fingerprint here.
   custom("Release", { Kind: "release", Version: version, Source: source, Files: Object.entries(files).map(([name, sha256]) => ({ name, sha256 })) }, { DependsOn: ["ReleaseBucket", "HelperRole"] });
   custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo"), Hosting: ref("Hosting") }, { DependsOn: ["DatabaseWriter", "HelperSecret"] });
-  // Before anything that takes long or costs money. Always there, since the database waits for it.
-  custom("Enough", { Kind: "enough", Hosting: ref("Hosting") }, { DependsOn: "HelperRole" });
+  // Before anything that takes long, costs money or holds data, see lib/order.mjs. For another Stage the helper has another
+  // name as well, and AWS itself refuses an update that names another function here.
+  custom("Enough", { Kind: "enough", ...Object.fromEntries(["Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot"].map((name) => [name, ref(name)])) }, { DependsOn: "HelperRole" });
   // RDS makes the database's log by itself and keeps it for ever, so CloudFormation cannot. Before the database, and gone after it.
   custom("DatabaseLogDays", { Kind: "log-days", Log: sub(`/aws/rds/cluster/${NAME}/postgresql`), Days: 90 }, { DependsOn: "HelperRole" });
   // How many requests fit the database and the account. Looked at again with each release and each day.
@@ -551,10 +554,11 @@ export function template({ version, files, source, helper, updater, mailer }) {
     CallbackURLs: [withAddress("https://${Address}/sign-in")], LogoutURLs: [withAddress("https://${Address}/sign-in")],
     IdTokenValidity: 5, AccessTokenValidity: 5, RefreshTokenValidity: 13, TokenValidityUnits: { IdToken: "minutes", AccessToken: "minutes", RefreshToken: "hours" },
   }, oneOnly);
+  // Another AdminEmail is another account to AWS, which would delete the one before.
   add("FirstAdmin", "AWS::Cognito::UserPoolUser", {
     UserPoolId: ref("People"), Username: ref("AdminEmail"), DesiredDeliveryMediums: ["EMAIL"],
     UserAttributes: [{ Name: "email", Value: ref("AdminEmail") }, { Name: "email_verified", Value: "true" }],
-  }, { DependsOn: ["SignInClient", "SignInLook", "Route"], Condition: "IsForAClub" });
+  }, { DependsOn: ["SignInClient", "SignInLook", "Route"], Condition: "IsForAClub", DeletionPolicy: "Delete", UpdateReplacePolicy: "Retain" });
 
   // -------------------------------------------------------------------- email
   // With many teams each has its own pool, made by the program, and all of them send from here.
@@ -650,6 +654,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   counted("BillingAlarms", "WorkerLog", "billing_work", '{ $.fields.alarm = "billing_work" }');
 
   Object.assign(out, access());
+  waitFor(out, "Enough");
 
   return {
     AWSTemplateFormatVersion: "2010-09-09",

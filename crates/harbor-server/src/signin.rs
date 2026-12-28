@@ -208,6 +208,12 @@ async fn provider(db: &mut PgConnection, id: Uuid) -> Result<Provider> {
     .ok_or_else(|| Error::because(404, "way_off", "This way to sign in is not on any more. Choose another."))
 }
 
+/// Where a directory sends people back to: the address this install knows as its own, which can change after a
+/// directory was connected. Where it knows none, the one that was saved then.
+pub fn back_at<'a>(app: &'a App, saved: &'a str) -> &'a str {
+    app.address.as_deref().unwrap_or(saved)
+}
+
 /// An address Harbor can be opened at: https, or this machine.
 pub fn origin(address: &str) -> Result<String> {
     let bad = || Error::invalid("address", "Send the address Harbor is open at, such as https://harbor.example.com.");
@@ -284,8 +290,9 @@ pub async fn begin(State(app): State<App>, method: Method, headers: HeaderMap, J
             return Err(Error::because(404, "way_off", "This way to sign in is not on. Choose another."));
         }
         let url = p.authorize_url.ok_or_else(|| Error::conflict("Check this provider first."))?;
-        // Where people come back to was saved with the provider, and is never taken from the request.
-        (p.client_id, Some(p.id), p.address, (url, p.scopes, p.kind, p.proof_claim.is_some()))
+        // Never taken from the request.
+        let address = back_at(&app, &p.address).to_string();
+        (p.client_id, Some(p.id), address, (url, p.scopes, p.kind, p.proof_claim.is_some()))
     };
     let (authorize_url, scopes, kind, proof) = page;
     let mut url = url::Url::parse(&authorize_url).map_err(|e| Error::Broken(e.into()))?;

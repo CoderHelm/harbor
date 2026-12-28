@@ -156,7 +156,8 @@ class Helper(unittest.TestCase):
             self.fitted(free=free, own=60 if there else 0)
             if not there:
                 self.it.functions.get_function_concurrency.side_effect = Gone()
-            self.it.act({"RequestType": kind, "ResourceProperties": {"Kind": "enough", "Hosting": hosting}})
+            same = {"Kind": "enough", "Hosting": hosting}
+            self.it.act({"RequestType": kind, "ResourceProperties": same, "OldResourceProperties": same})
 
         with self.assertRaisesRegex(ValueError, "needs 60"):
             begin(150)
@@ -164,6 +165,35 @@ class Helper(unittest.TestCase):
         begin(10, there=True)
         begin(10, kind="Update")
         begin(10, hosting="one")
+
+    def test_what_an_install_is_made_with_stays(self):
+        made = {"Kind": "enough", "Stage": "prod", "AccountInNames": "off", "Hosting": "one", "RestoreFromSnapshot": ""}
+        cloud = mock.MagicMock()
+        self.it.boto3.client = lambda service, **_: cloud
+
+        def update(old, new, status="UPDATE_IN_PROGRESS"):
+            cloud.describe_stacks.return_value = {"Stacks": [{"StackStatus": status}]}
+            self.it.act({"RequestType": "Update", "StackId": "arn:stack", "ResourceProperties": new, "OldResourceProperties": old})
+
+        for name, value, said in (("Stage", "club", "stays prod"), ("AccountInNames", "on", "stays off"), ("Hosting", "many", "stays one"), ("RestoreFromSnapshot", "a-snapshot", "stays empty")):
+            changed = {**made, name: value}
+            with self.assertRaisesRegex(ValueError, f"^{name} is chosen when Harbor is installed and {said}. Nothing was replaced"):
+                update(made, changed)
+            # AWS then calls again with the two swapped.
+            update(changed, made, "UPDATE_ROLLBACK_IN_PROGRESS")
+        cloud.describe_stacks.assert_called_with(StackName="arn:stack")
+        with self.assertRaisesRegex(ValueError, "^RestoreFromSnapshot .* stays a-snapshot"):
+            update({**made, "RestoreFromSnapshot": "a-snapshot"}, made)
+
+        # An ordinary update asks nobody, and neither does the first one that says all four.
+        cloud.describe_stacks.reset_mock()
+        update(made, dict(made))
+        update({"Kind": "enough", "Hosting": "one"}, made)
+        cloud.describe_stacks.assert_not_called()
+        # Where AWS does not say, the data stays where it is.
+        cloud.describe_stacks.side_effect = RuntimeError("AccessDenied")
+        with self.assertRaisesRegex(ValueError, "stays one"):
+            self.it.act({"RequestType": "Update", "StackId": "arn:stack", "ResourceProperties": {**made, "Hosting": "many"}, "OldResourceProperties": made})
 
     def test_a_release_file_is_stored_only_when_it_is_the_right_one(self):
         with mock.patch.object(self.it.urllib.request, "urlopen", return_value=reply(b"something else")):
