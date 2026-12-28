@@ -138,6 +138,24 @@ test("views are asked for only where the server keeps them", async ({ page }) =>
   expect(asked).toEqual(["companies"]);
 });
 
+test("the pages with a line for each club show only the saved views they can", async ({ page }) => {
+  await world(page);
+  const asked: string[] = [], said = { shared: false, mine: true, left_out: [], version: 1 };
+  page.on("request", (r) => { if (r.url().includes("/v1/views")) asked.push(new URL(r.url()).searchParams.get("list")!); });
+  await page.route("**/v1/views?*", (r) => r.fulfill({ json: [{ ...said, id: "a", name: "Payouts of mine", query: "where=to_match:empty:no&sort=-last_payout" }, { ...said, id: "b", name: "Months of mine", query: "where=not_billed:empty:no&search=tide" }] }));
+  for (const [at, here, not] of [["/matching", "Payouts of mine", "Months of mine"], ["/unbilled", "Months of mine", "Payouts of mine"]] as const) {
+    await page.goto(at);
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    await page.getByRole("navigation", { name: "Views" }).getByRole("button").click();
+    await expect(page.getByText(here)).toHaveCount(1);
+    await expect(page.getByText(not)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(1);
+  }
+  expect(new Set(asked)).toEqual(new Set(["billing/clubs"]));
+});
+
 test("what is done right after typing stays when the search comes", async ({ page }) => {
   await world(page, { role: "administrator" });
   /** Types and presses in the same moment, sooner than the search is asked for. */

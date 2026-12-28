@@ -285,7 +285,7 @@ A shared view can ask for something that you may not see, such as a club you do 
 
 ## Write a list to a file
 
-Send the question to `/v1/list-exports` as JSON. `list` is `people`, `unpaid`, `invoices`, `payments`, `companies`, `membership-changes`, `price-increases`, `staff`, `instructors`, `content`, `prices`, `club-hours`, `desk/entries` or `stock`. `lists` in the answer of `/v1/session` names those you may use.
+Send the question to `/v1/list-exports` as JSON. `list` is `people`, `unpaid`, `invoices`, `payments`, `companies`, `membership-changes`, `price-increases`, `billing/clubs`, `staff`, `instructors`, `content`, `prices`, `club-hours`, `desk/entries` or `stock`. `lists` in the answer of `/v1/session` names those you may use.
 
 ```http
 POST /v1/list-exports
@@ -299,7 +299,7 @@ The answer is `202` with a `job_id`. Read `/v1/jobs/{job_id}` until its `state` 
 - A column that needs a permission you do not have at all of these clubs is not in the file, such as what members owe. `columns_left_out` names it.
 - Text that a spreadsheet would run as a formula has a `'` in front of it. That includes phone numbers that start with `+`. Amounts and numbers stay numbers.
 - Harbor reads your permissions again when it writes the file and when you open it.
-- A file about people needs a sign in within the last ten minutes, once to ask for it and once to open it. Without one the answer is `403` with the type `prove_again`. `content`, `prices`, `price-increases`, `club-hours` and `stock` need none.
+- A file about people needs a sign in within the last ten minutes, once to ask for it and once to open it. Without one the answer is `403` with the type `prove_again`. `content`, `prices`, `price-increases`, `billing/clubs`, `club-hours` and `stock` need none.
 - `/v1/jobs/{job_id}/link` gives an address that a browser can download the file from. It is good for one minute.
 
 ## Do one thing to many rows
@@ -330,6 +330,7 @@ Views, exports, jobs and work on many rows belong to a person who signed in. An 
 | Companies | `name`, `until`, `contact`, `email`, `people`, `memberships` |
 | Planned changes of memberships | `name`, `club`, `kind`, `text`, `on`, `by`, `reason`, `plan` |
 | Price increases | `name`, `club`, `how`, `effective_on`, `status`, `members`, `more`, `reason`, `by`, `created` |
+| Billing of each club | `name`, `waits`, `first`, `month`, `state`, `payers`, `total`, `not_billed`, `months`, `to_match`, `last_payout`, `to_deposit`, `missing`, `currency` |
 | Staff | `name`, `email`, `status`, `roles`, `last_seen`, `two_step` |
 | Coaches | `name`, `status`, `clubs`, `qualifications`, `next_week` |
 | Records | `name`, `kind`, `price`, `club`, `members`, `billed`, `starts_on`, `ends_on`, `changes_on`, `summary`, `state`, `changed_at`, `changed_by` |

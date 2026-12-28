@@ -498,7 +498,7 @@ function bulk(action: string, said: Record<string, unknown>, may: Set<string> | 
 }
 
 /** The lists the server keeps views of. */
-const KEPT = ["people", "unpaid", "invoices", "content", "prices", "club-hours", "staff", "instructors", "desk/entries", "stock", "payments", "companies", "membership-changes", "price-increases"];
+const KEPT = ["people", "unpaid", "invoices", "content", "prices", "club-hours", "staff", "instructors", "desk/entries", "stock", "payments", "companies", "membership-changes", "price-increases", "billing/clubs"];
 
 /** What the server would answer. `role` is who is signed in. */
 export function answer(method: string, address: string, body: string | null, role: Role = "regional-manager"): Said {

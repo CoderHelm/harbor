@@ -515,7 +515,7 @@ async fn companies_are_taken_out_by_whoever_sees_their_page(pool: PgPool) {
     let mine = export(&t, &one, ask.clone()).await;
     assert_eq!((lines(&one, mine).await.len(), &job(&one, mine).await["clubs_left_out"]), (2, &json!(0)));
     let listed = async |who: &Browser| who.get("/v1/session").await.body["lists"].clone();
-    assert_eq!(listed(&one).await, json!(["people", "unpaid", "invoices", "payments", "companies"]));
+    assert_eq!(listed(&one).await, json!(["people", "unpaid", "invoices", "payments", "companies", "billing/clubs"]));
     sqlx::query("UPDATE platform.role SET permissions = '{}' WHERE name = 'Bills'").execute(&t.app.pool).await.unwrap();
     assert_eq!(one.get(&format!("/v1/jobs/{mine}/file")).await.status, 403);
     assert_eq!((one.get("/v1/views?list=companies").await.status.as_u16(), one.post("/v1/list-exports", ask).await.status.as_u16()), (403, 403));
@@ -525,11 +525,8 @@ async fn companies_are_taken_out_by_whoever_sees_their_page(pool: PgPool) {
 }
 
 /// The pages that are lists and keep no views and write no file, and why.
-const NEITHER: &[(&str, &str)] = &[
-    ("billing/clubs", "what waits for somebody now, and gone once it is done"),
-    ("clubs", "one row for each club, with numbers that need several permissions"),
-    ("desk/sales", "what a club takes in is not for the desk to add up"),
-];
+const NEITHER: &[(&str, &str)] =
+    &[("clubs", "one row for each club, with numbers that need several permissions"), ("desk/sales", "what a club takes in is not for the desk to add up")];
 
 #[test]
 fn every_page_that_is_a_list_has_views_and_a_file_or_says_why_not() {

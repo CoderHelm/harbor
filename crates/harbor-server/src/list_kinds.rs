@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::auth::{Caller, overlap};
 use crate::billing::invoice_find::{self, INVOICES};
+use crate::billing::overview;
 use crate::billing::payment_find;
 use crate::companies::SEEN_BY;
 use crate::company_find::{self, COMPANIES};
@@ -54,6 +55,8 @@ const fn words(key: &'static str, title: &'static str) -> Column {
 
 /// Reads the words of a search, for the clubs somebody sees.
 type Words = for<'a> fn(&'a mut PgConnection, &'a str, &'a Option<Vec<Uuid>>) -> BoxFuture<'a, Result<Vec<Own>>>;
+/// Finds out what the list has to know before it is asked, for the clubs that are looked at.
+type Found = for<'a> fn(&'a mut PgConnection, Option<&'a [Uuid]>) -> BoxFuture<'a, Result<Value>>;
 type Rows = for<'a> fn(&'a mut PgConnection, &'a Caller, &'a Asked, &'a [Uuid]) -> BoxFuture<'a, Result<Vec<Value>>>;
 
 pub struct Kind {
@@ -64,6 +67,7 @@ pub struct Kind {
     pub sooner: Option<fn(&Ask) -> &'static List>,
     /// How a search is read, where a word can be more than a part of a name.
     pub own: Option<Words>,
+    pub found: Option<Found>,
     pub title: &'static str,
     /// Whether its rows are about people. Such a file is asked for and fetched only by somebody who proved who they are a moment ago.
     pub personal: bool,
@@ -115,6 +119,16 @@ const PAYMENT: Holds = Holds::Says(&[
     ("disputed", "Disputed"),
     ("taken_back", "Taken back"),
     ("not_collected", "Not collected yet"),
+]);
+const RUN: Holds = Holds::Says(&[
+    ("previewing", "Being worked out"),
+    ("ready", "Ready to look at"),
+    ("waits", "Waits for you"),
+    ("starts", "Starts by itself"),
+    ("running", "Billing now"),
+    ("paused", "Paused"),
+    ("done", "Done"),
+    ("failed", "Could not be worked out"),
 ]);
 const NEEDS: Holds = Holds::Says(&[("guardian", "Guardian"), ("way_to_pay", "Payment method"), ("nobody_covered", "People"), ("no_end", "End of freeze")]);
 const NAME: Column = words("name", "Name");
@@ -171,6 +185,7 @@ pub static KINDS: &[Kind] = &[
         without: Some(&WITHOUT_MONEY),
         sooner: None,
         own: None,
+        found: None,
         title: "Members",
         personal: true,
         right: "people.read",
@@ -198,6 +213,7 @@ pub static KINDS: &[Kind] = &[
         without: None,
         sooner: None,
         own: None,
+        found: None,
         title: "Unpaid",
         personal: true,
         right: "billing.read",
@@ -227,6 +243,7 @@ pub static KINDS: &[Kind] = &[
         without: None,
         sooner: Some(invoice_find::list),
         own: None,
+        found: None,
         title: "Invoices",
         personal: true,
         right: "billing.read",
@@ -252,6 +269,7 @@ pub static KINDS: &[Kind] = &[
         without: None,
         sooner: None,
         own: None,
+        found: None,
         title: "Records",
         personal: false,
         right: "content.read",
@@ -293,6 +311,7 @@ pub static KINDS: &[Kind] = &[
         without: None,
         sooner: None,
         own: None,
+        found: None,
         title: "Prices",
         personal: false,
         right: "content.read",
@@ -318,6 +337,7 @@ pub static KINDS: &[Kind] = &[
         without: None,
         sooner: None,
         own: None,
+        found: None,
         title: "Club hours",
         personal: false,
         right: "content.read",
@@ -340,6 +360,7 @@ pub static KINDS: &[Kind] = &[
         without: None,
         sooner: None,
         own: None,
+        found: None,
         title: "Staff",
         personal: true,
         right: "staff.manage",
@@ -366,6 +387,7 @@ pub static KINDS: &[Kind] = &[
         without: None,
         sooner: None,
         own: None,
+        found: None,
         title: "Coaches",
         personal: true,
         right: "schedule.read",
@@ -386,6 +408,7 @@ pub static KINDS: &[Kind] = &[
         without: None,
         sooner: None,
         own: None,
+        found: None,
         title: "Check-ins",
         personal: true,
         right: "desk.use",
@@ -410,6 +433,7 @@ pub static KINDS: &[Kind] = &[
         without: None,
         sooner: None,
         own: None,
+        found: None,
         title: "Stock",
         personal: false,
         right: "desk.use",
@@ -433,6 +457,7 @@ pub static KINDS: &[Kind] = &[
         without: None,
         sooner: None,
         own: Some(payment_find::own),
+        found: None,
         title: "Payments",
         personal: true,
         right: "billing.read",
@@ -457,6 +482,7 @@ pub static KINDS: &[Kind] = &[
         without: None,
         sooner: None,
         own: None,
+        found: None,
         title: "Companies",
         personal: true,
         right: "people.read",
@@ -484,6 +510,7 @@ pub static KINDS: &[Kind] = &[
         without: None,
         sooner: None,
         own: None,
+        found: None,
         title: "Scheduled changes",
         personal: true,
         right: "memberships.read",
@@ -507,6 +534,7 @@ pub static KINDS: &[Kind] = &[
         without: None,
         sooner: None,
         own: None,
+        found: None,
         title: "Price changes",
         personal: false,
         right: "memberships.read",
@@ -532,6 +560,36 @@ pub static KINDS: &[Kind] = &[
             words("created", "Made on"),
         ],
         rows: |db, _, _, ids| Box::pin(planned::increases_in_words(db, ids)),
+    },
+    Kind {
+        list: || &overview::CLUBS,
+        without: None,
+        sooner: None,
+        own: None,
+        found: Some(|db, clubs| Box::pin(overview::known(db, clubs))),
+        title: "Billing by club",
+        personal: false,
+        right: "billing.read",
+        beside: &[],
+        also: &[],
+        columns: &[
+            words("name", "Club"),
+            column("waits", "Waiting", "waits", Holds::Number),
+            words("first", "What to look at"),
+            words("month", "Last run"),
+            column("state", "Status", "state", RUN),
+            column("payers", "Payers", "payers", Holds::Number),
+            column("total", "Total", "total_minor", Holds::Money),
+            column("not_billed", "Not billed", "not_billed", Holds::Number),
+            words("months", "Months not billed"),
+            column("to_match", "Lines that do not match", "unmatched", Holds::Number),
+            column("to_match", "Payments in no payout yet", "late", Holds::Number),
+            column("last_payout", "Last payout", "last_payout_on", Holds::Words),
+            column("to_deposit", "To deposit", "to_deposit_minor", Holds::Money),
+            column("missing", "Still needs", "needs", Holds::Words),
+            words("currency", "Currency"),
+        ],
+        rows: |db, _, _, ids| Box::pin(overview::rows_in_words(db, ids)),
     },
 ];
 
@@ -586,7 +644,10 @@ impl Kind {
             (Some(own), Some(text)) => Some(own(&mut *db, text, &mine).await?),
             _ => None,
         };
-        self.list(caller, at, ask).read_with(db, ask, mine, own).await
+        let asked = self.list(caller, at, ask).read_with(&mut *db, ask, mine, own).await?;
+        let Some(found) = self.found else { return Ok(asked) };
+        let found = found(db, asked.clubs().map(Vec::as_slice)).await?;
+        Ok(asked.with(found))
     }
 }
 
