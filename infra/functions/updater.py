@@ -30,9 +30,14 @@ LATEST = "https://github.com/CoderHelm/harbor/releases/latest/download/latest.js
 FROM = "https://github.com/CoderHelm/harbor/releases/download/"
 BUSY = "_IN_PROGRESS"
 
-# Who may sign a release: this workflow, on the tag of that release. GitHub says so to Sigstore, whose authority puts it in a
-# certificate. This is the key of that authority, "sigstore-intermediate", from trusted_root.json in github.com/sigstore/root-signing.
-# It is good until October 2031. If it changes, a release has to bring the new one before it is signed with it.
+# A release goes in only when all of this holds. Anything else, and any doubt or error on the way, refuses it:
+# - the certificate is signed by the one authority named here, on P-384, and by nobody else
+# - it is a certificate for signing code, not an authority of its own, with no part twice and none that is not understood
+# - it names exactly this workflow on the tag of exactly this version, and nothing more, and GitHub is who said so
+# - its key, on P-256, signed the list of files, and the template is on that list
+# - every number and length stands in the one form DER allows, and nothing follows it
+# The authority is "sigstore-intermediate" from trusted_root.json in github.com/sigstore/root-signing, good until October 2031.
+# If it changes, a release has to bring the new key before one is signed with it.
 SIGNER = "https://github.com/CoderHelm/harbor/.github/workflows/release.yml@refs/tags/"
 TOLD_BY = "https://token.actions.githubusercontent.com"
 AUTHORITY = bytes.fromhex(
@@ -95,10 +100,7 @@ class Curve:
         x, y = (int.from_bytes(part) for part in (key[1:1 + self.size], key[1 + self.size:]))
         if max(x, y) >= self.p or (y * y - x * x * x + 3 * x - self.b) % self.p:
             return False
-        parts = inside(signature)
-        if len(parts) != 2 or any(kind != 2 for kind, _, _ in parts):
-            return False
-        r, s = (int.from_bytes(value, signed=True) for _, value, _ in parts)
+        r, s = (whole_number(number) for _, _, number in inside(signature))
         if not (0 < r < self.n and 0 < s < self.n):
             return False
         # The digests used here are as long as the curve's numbers.
@@ -124,54 +126,92 @@ def pieces(data):
     found, at = [], 0
     while at < len(data):
         kind, size, start = data[at], data[at + 1], at + 2
-        if size > 0x80:
+        if size >= 0x80:
             start += size - 0x80
             size = int.from_bytes(data[at + 2:start])
-        if size == 0x80 or start + size > len(data):
+            if size < 0x80 or data[at + 2] == 0:
+                raise ValueError("a length that is not in its shortest form")
+        if start + size > len(data):
             raise ValueError("cut off")
         found.append((kind, data[start:start + size], data[at:start + size]))
         at = start + size
     return found
 
 
-def inside(data):
+def one(data, wanted):
+    """What is in the only value there is, which has to be of this kind."""
     (kind, content, _), = pieces(data)
-    if kind != 0x30:
-        raise ValueError("not a list")
-    return pieces(content)
+    if kind != wanted:
+        raise ValueError("another kind of value")
+    return content
+
+
+def inside(data):
+    return pieces(one(data, 0x30))
+
+
+def whole_number(data):
+    value = one(data, 2)
+    if not value or (len(value) > 1 and value[0] == 0 and value[1] < 0x80):
+        raise ValueError("a number that is not in its shortest form")
+    return int.from_bytes(value, signed=True)
+
+
+def bits(data):
+    value = one(data, 3)
+    if value[0] != 0:
+        raise ValueError("not whole bytes")
+    return value[1:]
 
 
 KEY_P256 = bytes.fromhex("301306072a8648ce3d020106082a8648ce3d030107")
 SHA384 = bytes.fromhex("300a06082a8648ce3d040303")
-NAMES, ISSUER = bytes.fromhex("551d11"), bytes.fromhex("2b0601040183bf300108")
+YES = bytes.fromhex("0101ff")
+SIGNS = bytes.fromhex("03020780")
+CODE = bytes.fromhex("300a06082b06010505070303")
+USES, NAMES, AUTHORITY_ITSELF, PURPOSE = (bytes.fromhex(f"551d{n}") for n in ("0f", "11", "13", "25"))
+ISSUER = bytes.fromhex("2b0601040183bf300108")
+
+
+def extensions(fields):
+    """What a certificate says about itself. Each part once, and those it calls critical have to be known here."""
+    says, listed = {}, [content for kind, content, _ in fields if kind == 0xa3]
+    if len(listed) != 1:
+        raise ValueError("no extensions")
+    for _, _, whole in inside(listed[0]):
+        name, *critical, value = (part for _, _, part in inside(whole))
+        name = one(name, 6)
+        if critical not in ([], [YES]) or (critical and name not in (USES, NAMES, AUTHORITY_ITSELF, PURPOSE)) or name in says:
+            raise ValueError("an extension that is not understood")
+        says[name] = one(value, 4)
+    return says
+
+
+def holds(sums, bundle, version):
+    bundle = json.loads(bundle)
+    leaf = base64.b64decode(bundle["verificationMaterial"]["certificate"]["rawBytes"], validate=True)
+    (_, _, body), (_, _, how), (_, _, seal) = inside(leaf)
+    if how != SHA384 or not P384.signed(AUTHORITY, hashlib.sha384(body).digest(), bits(seal)):
+        return False
+    fields = inside(body)
+    # Version 3, a number, how it is signed, by whom, from when to when, for whom, the key, and what it says about itself.
+    if fields[0][2] != bytes.fromhex("a003020102") or fields[2][2] != SHA384 or len(fields) != 8:
+        return False
+    (_, _, kind), (_, _, key) = inside(fields[6][2])
+    says = extensions(fields)
+    # An empty list there says that it is no authority.
+    if kind != KEY_P256 or says.get(AUTHORITY_ITSELF, b"\x30\x00") != b"\x30\x00" or says[USES] != SIGNS or says[PURPOSE] != CODE:
+        return False
+    if [(kind, value) for kind, value, _ in inside(says[NAMES])] != [(0x86, f"{SIGNER}{version}".encode())] or one(says[ISSUER], 12) != TOLD_BY.encode():
+        return False
+    return P256.signed(bits(key), hashlib.sha256(sums).digest(), base64.b64decode(bundle["messageSignature"]["signature"], validate=True))
 
 
 def signed_by_release(sums, bundle, version):
-    """Whether Harbor's release workflow signed this list of files for this version."""
+    """Whether Harbor's release workflow signed this list of files for this version. What cannot be read was not signed."""
     try:
-        bundle = json.loads(bundle)
-        material = bundle["verificationMaterial"]
-        leaf = base64.b64decode(material["certificate"]["rawBytes"], validate=True)
-        (_, _, body), (_, _, how), (_, seal, _) = inside(leaf)
-        if how != SHA384 or not P384.signed(AUTHORITY, hashlib.sha384(body).digest(), seal[1:]):
-            return False
-        fields = inside(body)
-        (_, _, kind), (_, key, _) = inside(fields[6][2])
-        if kind != KEY_P256:
-            return False
-        listed = inside(next(content for number, content, _ in fields[7:] if number == 0xa3))
-        # An extension has a name, perhaps a word that it is critical, and its value.
-        says = [(parts[0][1], parts[-1][1]) for parts in (inside(whole) for _, _, whole in listed)]
-        names, issuers = ([value for name, value in says if name == wanted] for wanted in (NAMES, ISSUER))
-        if len(names) != 1 or len(issuers) != 1:
-            return False
-        if [(kind, value) for kind, value, _ in inside(names[0])] != [(0x86, f"{SIGNER}{version}".encode())]:
-            return False
-        if [value for _, value, _ in pieces(issuers[0])] != [TOLD_BY.encode()]:
-            return False
-        seal = base64.b64decode(bundle["messageSignature"]["signature"], validate=True)
-        return P256.signed(key[1:], hashlib.sha256(sums).digest(), seal)
-    except (ValueError, KeyError, IndexError, TypeError, StopIteration):
+        return holds(sums, bundle, version) is True
+    except Exception:
         return False
 
 

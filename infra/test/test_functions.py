@@ -1,4 +1,5 @@
 """The helper and the updater, with AWS replaced by small fakes."""
+import base64
 import datetime
 import hashlib
 import importlib.util
@@ -311,6 +312,12 @@ class Mailer(unittest.TestCase):
         self.assertEqual(self.files.files, {})
 
 
+def der(kind, content):
+    size = len(content)
+    long = size.to_bytes((size.bit_length() + 7) // 8)
+    return bytes([kind]) + (bytes([size]) if size < 0x80 else bytes([0x80 + len(long)]) + long) + content
+
+
 class Updater(unittest.TestCase):
     template = b'{"new": "template"}'
 
@@ -515,20 +522,128 @@ class Updater(unittest.TestCase):
         self.signed()
         self.assertEqual(self.ask("v1.1.0")["state"], "updating")
 
+    def openssl(self, *args, **more):
+        return subprocess.run(["openssl", *args], check=True, capture_output=True, **more).stdout
+
+    def refused(self, curve, key, digest, seal):
+        """Refusing is saying no or not being able to read it. Whoever asks takes both for a no."""
+        try:
+            self.assertIs(curve.signed(key, digest, seal), False)
+        except (ValueError, IndexError):
+            pass
+
     def test_a_signature_is_checked_as_openssl_makes_it(self):
         dir = pathlib.Path(self.dir.name)
         for name, curve, hashed in (("prime256v1", self.it.P256, "sha256"), ("secp384r1", self.it.P384, "sha384")):
-            run = lambda *args, **more: subprocess.run(["openssl", *args], check=True, capture_output=True, **more).stdout
-            run("ecparam", "-name", name, "-genkey", "-noout", "-out", dir / "a.key")
-            key = run("pkey", "-in", dir / "a.key", "-pubout", "-outform", "der")[-(1 + 2 * curve.size):]
+            self.openssl("ecparam", "-name", name, "-genkey", "-noout", "-out", dir / "a.key")
+            key = self.openssl("pkey", "-in", dir / "a.key", "-pubout", "-outform", "der")[-(1 + 2 * curve.size):]
             for n in range(12):
                 said = b"word %d" % n
-                seal, digest = run("dgst", f"-{hashed}", "-sign", dir / "a.key", input=said), hashlib.new(hashed, said).digest()
+                seal, digest = self.openssl("dgst", f"-{hashed}", "-sign", dir / "a.key", input=said), hashlib.new(hashed, said).digest()
                 self.assertTrue(curve.signed(key, digest, seal))
-                self.assertFalse(curve.signed(key, hashlib.new(hashed, said + b".").digest(), seal))
-            zero = bytes.fromhex("3006020100020100")
-            self.assertFalse(curve.signed(key, digest, zero))
-            self.assertFalse(curve.signed(key[:-1] + bytes([key[-1] ^ 1]), digest, seal))
+                self.refused(curve, key, hashlib.new(hashed, said + b".").digest(), seal)
+            self.odd_signatures(curve, key, digest, seal)
+
+    def odd_signatures(self, curve, key, digest, seal):
+        r, s = (self.it.whole_number(number) for _, _, number in self.it.inside(seal))
+        number = lambda n: der(2, n.to_bytes(n.bit_length() // 8 + 1, signed=True))
+        both = lambda a, b: der(0x30, number(a) + number(b))
+        self.assertTrue(curve.signed(key, digest, both(r, s)))
+        n, content = curve.n, number(r) + number(s)
+        for name, odd in {
+            "r is 0": both(0, s), "s is 0": both(r, 0), "both are 0": both(0, 0),
+            "r is the order": both(n, s), "s is the order": both(r, n), "r above the order": both(r + n, s), "s above the order": both(r, s + n),
+            "r below 0": both(r - n, s), "s below 0": both(r, s - n), "both are 1": both(1, 1),
+            "empty": b"", "an empty list": der(0x30, b""), "one number": der(0x30, number(r)), "three numbers": der(0x30, content + number(1)),
+            "an empty number": der(0x30, b"\x02\x00" + number(s)), "bytes after it": seal + b"\x00", "bytes after it inside": der(0x30, content + b"\x05\x00"),
+            "a long length": b"\x30\x81" + bytes([len(content)]) + content, "a length with a 0": b"\x30\x82\x00" + bytes([len(content)]) + content,
+            "a length without an end": b"\x30\x80" + content + b"\x00\x00", "a number with zeros": der(0x30, der(2, b"\x00\x00" + r.to_bytes(curve.size)) + number(s)),
+            "cut off": seal[:-1], "other kinds": der(0x30, der(4, b"\x01") + der(4, b"\x01")),
+        }.items():
+            with self.subTest(name, size=curve.size):
+                self.refused(curve, key, digest, odd)
+        other = self.it.P384 if curve is self.it.P256 else self.it.P256
+        point = lambda of, x, y: b"\x04" + x.to_bytes(of.size) + y.to_bytes(of.size)
+        x, y = int.from_bytes(key[1:1 + curve.size]), int.from_bytes(key[1 + curve.size:])
+        for name, odd in {
+            "the point at infinity": b"\x00", "infinity written as zeros": point(curve, 0, 0), "not on the curve": key[:-1] + bytes([key[-1] ^ 1]),
+            "a key of the other curve": point(other, *other.base), "its short form": bytes([2 + y % 2]) + key[1:1 + curve.size], "cut off": key[:-1], "empty": b"",
+            "a number above the field": point(curve, curve.p, y) if curve.p.bit_length() == 8 * curve.size else b"", "bytes after it": key + b"\x00",
+        }.items():
+            with self.subTest(name, size=curve.size):
+                self.refused(curve, odd, digest, seal)
+        # u1 G + u2 Q is the point at infinity when Q is -(e/r) G.
+        e = int.from_bytes(digest)
+        away = curve.times(-e * pow(r, -1, n) % n, curve.base)
+        self.refused(curve, point(curve, *away), digest, both(r, s))
+
+    def test_an_odd_certificate_is_refused_by_the_updater_and_the_installer(self):
+        dir, it = pathlib.Path(self.dir.name), self.it
+        leaf = base64.b64decode(json.loads(self.bundle)["verificationMaterial"]["certificate"]["rawBytes"])
+        (_, _, body), (_, _, how), _ = it.inside(leaf)
+        fields = [whole for _, _, whole in it.inside(body)]
+        listed = [whole for _, _, whole in it.inside(it.one(fields[7], 0xa3))]
+        name = f"{self.RELEASES}v1.1.0".encode()
+        extension = lambda oid, value, critical=b"": der(0x30, der(6, oid) + critical + der(4, value))
+        names = lambda *given: extension(it.NAMES, der(0x30, b"".join(der(kind, value) for kind, value in given)), it.YES)
+        without = lambda oid: [e for e in listed if it.one(it.inside(e)[0][2], 6) != oid]
+        self.assertEqual(len(without(it.NAMES)), len(listed) - 1)
+
+        def made(extensions=listed, key=fields[6], version=fields[0], more=b"", how=how, sign="-sha384"):
+            body = der(0x30, version + b"".join(fields[1:6]) + key + der(0xa3, der(0x30, b"".join(extensions))) + more)
+            seal = self.openssl("dgst", sign, "-sign", dir / "authority.key", input=body)
+            return der(0x30, body + how + der(3, b"\x00" + seal))
+        told = lambda value: extension(it.ISSUER, der(12, value))
+        good = {"as it was": leaf, "made again": made(), "says that it is no authority": made([*listed, extension(it.AUTHORITY_ITSELF, b"\x30\x00", it.YES)])}
+        odd = {
+            "the name twice": made([*listed, names((0x86, name))]), "two names": made([*without(it.NAMES), names((0x86, name), (0x86, b"https://example.com"))]),
+            "a longer name": made([*without(it.NAMES), names((0x86, name + b"0"))]), "a name with more after it": made([*without(it.NAMES), names((0x86, name + b"@x"))]),
+            "a zero byte after the name": made([*without(it.NAMES), names((0x86, name + b"\x00"))]), "a zero byte and more": made([*without(it.NAMES), names((0x86, name + b"\x00.example.com"))]),
+            "a domain instead of an address": made([*without(it.NAMES), names((0x82, name))]), "no name": made(without(it.NAMES)), "an empty list of names": made([*without(it.NAMES), names()]),
+            "told by nobody": made(without(it.ISSUER)), "told by a longer name": made([*without(it.ISSUER), told(self.GITHUB.encode() + b".example.com")]),
+            "an authority itself": made([*listed, extension(it.AUTHORITY_ITSELF, bytes.fromhex("30030101ff"), it.YES)]),
+            "no purpose": made(without(it.PURPOSE)), "another purpose": made([*without(it.PURPOSE), extension(it.PURPOSE, bytes.fromhex("300a06082b06010505070301"))]),
+            "changed after it was signed": leaf.replace(b"v1.1.0", b"v1.1.1"), "cut off": leaf[:-1], "empty": b"",
+        }
+        # Only the updater reads these so strictly. OpenSSL, which the installer uses, lets some of them pass.
+        strict = {
+            "told twice": made([*listed, told(self.GITHUB.encode())]), "something critical that is not known": made([*listed, extension(b"\x2a\x03\x04", b"\x05\x00", it.YES)]),
+            "bytes after it": leaf + b"\x00", "one part too many": made(more=der(0xa4, b"")), "no version": made(version=b""), "signed over SHA-256": made(how=bytes.fromhex("300a06082a8648ce3d040302"), sign="-sha256"),
+            "a key on P-384": made(key=self.openssl("pkey", "-pubin", "-in", dir / "authority.pub", "-outform", "der")),
+        }
+        def bundle(leaf):
+            return json.dumps({**json.loads(self.bundle), "verificationMaterial": {"certificate": {"rawBytes": base64.b64encode(leaf).decode()}}})
+        program = """
+            import { readFileSync } from "node:fs";
+            const { signedByRelease } = await import(process.argv[1]);
+            const { sums, bundles, authority } = JSON.parse(readFileSync(0, "utf8"));
+            console.log(JSON.stringify(bundles.map((b) => signedByRelease(Buffer.from(sums), b, "v1.1.0", authority))));
+        """
+        cases = {**good, **odd}
+        asked = json.dumps({"sums": self.sums.decode(), "bundles": [bundle(c) for c in cases.values()], "authority": (dir / "authority.pem").read_text()})
+        module = (pathlib.Path(__file__).parents[2] / "installer/lib/signature.mjs").as_uri()
+        installer = json.loads(subprocess.run(["node", "--input-type=module", "-e", program, module], input=asked, text=True, check=True, capture_output=True).stdout)
+        for (case, made_leaf), also in zip(cases.items(), installer):
+            with self.subTest(case):
+                self.assertIs(it.signed_by_release(self.sums, bundle(made_leaf), "v1.1.0"), case in good)
+                self.assertIs(also, case in good, "the installer")
+        for case, made_leaf in strict.items():
+            with self.subTest(case):
+                self.assertIs(it.signed_by_release(self.sums, bundle(made_leaf), "v1.1.0"), False)
+
+    def test_any_doubt_is_a_refusal(self):
+        self.assertIs(self.it.signed_by_release(self.sums, self.bundle, "v1.1.0"), True)
+        for name in ("pieces", "extensions", "whole_number", "bits"):
+            for error in (RuntimeError("no idea"), RecursionError(), MemoryError(), ZeroDivisionError()):
+                with self.subTest(name, error=error), mock.patch.object(self.it, name, side_effect=error):
+                    self.assertIs(self.it.signed_by_release(self.sums, self.bundle, "v1.1.0"), False)
+        with mock.patch.object(self.it, "extensions", side_effect=RuntimeError("no idea")):
+            status = self.ask("v1.1.0")
+        self.assertEqual(status["state"], "problem")
+        self.cfn.create_change_set.assert_not_called()
+        # Something that is only like a yes is none either.
+        with mock.patch.object(self.it, "holds", return_value="yes"):
+            self.assertIs(self.it.signed_by_release(self.sums, self.bundle, "v1.1.0"), False)
 
     def test_an_update_that_would_replace_the_database_is_refused(self):
         self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": "Database", "ResourceType": "AWS::RDS::DBCluster", "Action": "Modify", "Replacement": "True"}}]
