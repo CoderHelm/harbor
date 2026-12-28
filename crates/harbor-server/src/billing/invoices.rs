@@ -176,13 +176,62 @@ pub struct Made {
     pub open: i64,
 }
 
-/// Paid ahead and not put against any invoice yet, such as credit brought over from an old system.
+/// What pays the next bill of a payer before anything is charged. A run and its preview both go by this, so a preview
+/// promises what will be charged.
+#[derive(Clone, Copy, Default)]
+pub struct Usable {
+    /// Paid ahead and not put against any invoice yet, such as credit brought over from an old system.
+    ahead: i64,
+    credit: i64,
+    /// What they owe already. Credit that a correction gives pays the bill it comes with, and then this.
+    owes: i64,
+    /// Credit that waits for a decision. It pays nothing.
+    pub waits: i64,
+}
+
+impl Usable {
+    /// Takes out what pays a bill: first what was paid ahead, then credit.
+    pub fn take(&mut self, total: i64) -> (i64, i64) {
+        let ahead = self.ahead.min(total).max(0);
+        let credit = self.credit.min(total - ahead).max(0);
+        self.ahead -= ahead;
+        self.credit -= credit;
+        (ahead, credit)
+    }
+    pub fn all(&self) -> i64 {
+        self.ahead + self.credit
+    }
+    /// What a run bills with `back` going back as credit, and how much of the bill is paid that way.
+    pub fn bill(&mut self, total: i64, back: i64) -> i64 {
+        self.credit += back;
+        let (ahead, credit) = self.take(total);
+        if back > 0 {
+            let old = self.owes.min(self.credit).max(0);
+            self.owes -= old;
+            self.credit -= old;
+        }
+        ahead + credit
+    }
+}
+
+/// The same for many payers. Whoever has nothing is not in it.
+pub async fn usable(db: &mut PgConnection, accounts: &[Uuid]) -> Result<HashMap<Uuid, Usable>> {
+    let sql = format!(
+        "SELECT * FROM (SELECT a.id, greatest(o.open - l.owes, 0)::bigint AS ahead, {} AS credit, greatest(l.owes, 0)::bigint AS owes, least({}, greatest(l.credit, 0))::bigint AS waits FROM unnest($1::uuid[]) a(id)
+         CROSS JOIN LATERAL (SELECT coalesce(sum(amount_minor) FILTER (WHERE ledger_code = 'receivable'), 0) AS owes, coalesce(-sum(amount_minor) FILTER (WHERE ledger_code = 'credit'), 0) AS credit
+           FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code IN ('receivable', 'credit')) l
+         CROSS JOIN LATERAL (SELECT coalesce(sum(open_minor), 0) AS open FROM billing.invoice_standing WHERE account_id = a.id) o) x
+         WHERE ahead > 0 OR credit <> 0 OR owes > 0 OR waits > 0",
+        ledger::free_credit_of("a.id"),
+        ledger::left_over("a.id")
+    );
+    let rows: Vec<(Uuid, i64, i64, i64, i64)> = sqlx::query_as(crate::db::fixed(sql)).bind(accounts).fetch_all(db).await?;
+    Ok(rows.into_iter().map(|(account, ahead, credit, owes, waits)| (account, Usable { ahead, credit, owes, waits })).collect())
+}
+
+/// What one payer has paid ahead.
 pub async fn paid_ahead(db: &mut PgConnection, account: Uuid) -> Result<i64> {
-    let open: i64 = sqlx::query_scalar("SELECT coalesce(sum(open_minor), 0)::bigint FROM billing.invoice_standing WHERE account_id = $1")
-        .bind(account)
-        .fetch_one(&mut *db)
-        .await?;
-    Ok((open - ledger::owes(db, account).await?).max(0))
+    Ok(usable(db, &[account]).await?.remove(&account).unwrap_or_default().ahead)
 }
 
 /// Issues an invoice, posts it, and uses up what the payer had paid ahead. The payer must be held.
@@ -193,7 +242,7 @@ pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'
     if total <= 0 || priced.net < 0 || priced.tax < 0 {
         return Err(Error::invalid("lines", "An invoice has to come to more than zero."));
     }
-    let ahead = paid_ahead(tx, payer.id).await?;
+    let (ahead, credit) = usable(tx, &[payer.id]).await?.remove(&payer.id).unwrap_or_default().take(total);
     let id = Uuid::now_v7();
     let terms = payer.terms_days.unwrap_or(club.settings.terms_days).max(0) as u64;
     let due_on = new.due_on.unwrap_or(if payer.collect == "invoice" { club.today + Days::new(terms) } else { club.today });
@@ -211,20 +260,18 @@ pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'
     lines.extend(income.iter().map(|(code, net)| (*code, None, -net)));
     let posted = |kind, source, memo| Post { club: club.id, kind, source, on: club.today, currency: &payer.currency, memo, actor: new.actor };
     post(tx, posted("invoice", id, "Invoice"), &lines).await?;
-    let mut left = total;
     if ahead > 0 {
-        left -= settle(tx, id, ahead.min(left), "balance", None).await?;
+        settle(tx, id, ahead, "balance", None).await?;
     }
-    let credit = ledger::free_credit(tx, payer.id).await?.min(left);
     if credit > 0 {
         let source = Uuid::now_v7();
-        left -= settle(tx, id, credit, "credit", Some(source)).await?;
+        settle(tx, id, credit, "credit", Some(source)).await?;
         post(tx, posted("credit_used", source, "Account credit used"), &[("credit", Some(payer.id), credit), ("receivable", Some(payer.id), -credit)]).await?;
     }
     audit(tx, new.actor, "invoice.issued", ("invoice", id), payer.person_id, None, Some(json!({ "total_minor": total, "currency": payer.currency }))).await?;
     event(tx, new.actor, "invoice.issued", ("invoice", id), 1, json!({ "account_id": payer.id })).await?;
     stops::here().await;
-    Ok(Made { id, total, open: left })
+    Ok(Made { id, total, open: total - ahead - credit })
 }
 
 fn by_code(lines: &[Line], nets: impl Iterator<Item = i64>) -> Vec<(&str, i64)> {
@@ -767,7 +814,7 @@ pub async fn give_back(tx: &mut PgConnection, club: &Club, payer: &Payer, lines:
 pub struct InvoiceFind {
     pub club_id: Option<Uuid>,
     pub account_id: Option<Uuid>,
-    /// `open`, `overdue`, `paid` or `credit_notes`.
+    /// `open`, `overdue`, `paid`, `written_off` or `credit_notes`.
     pub state: Option<String>,
     /// A number or part of a payer's name.
     pub search: Option<String>,
@@ -790,8 +837,11 @@ pub struct InvoiceRow {
     pub total_minor: i64,
     /// What is still to be paid.
     pub open_minor: i64,
+    /// What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it.
+    pub paid_minor: i64,
     pub currency: String,
-    /// `paid`, `open`, `overdue`, `credited` or `credit_note`.
+    /// `paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay
+    /// on it and at least a part of it was written off.
     pub state: String,
 }
 
@@ -812,8 +862,9 @@ pub struct Sum {
 
 const ROWS: &str = "
   SELECT i.id, i.kind, i.prefix || lpad(i.number::text, 5, '0') AS number, i.number AS raw, i.club_id, c.name AS club, i.account_id, a.person_id, i.bill_to ->> 'name' AS payer,
-    i.issued_on, i.due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, i.currency::text AS currency,
-    CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited' WHEN s.open_minor = 0 THEN 'paid'
+    i.issued_on, i.due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, coalesce(s.settled_minor - i.written_off_minor, 0) AS paid_minor, i.currency::text AS currency,
+    CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited'
+      WHEN s.open_minor = 0 AND i.written_off_minor > 0 THEN 'written_off' WHEN s.open_minor = 0 THEN 'paid'
       WHEN billing.late(i.id, platform.local(now(), c.zone_moments, c.zone_offsets)::date) > 0 THEN 'overdue' ELSE 'open' END AS state
   FROM billing.invoice i JOIN platform.club c ON c.id = i.club_id JOIN billing.account a ON a.id = i.account_id LEFT JOIN billing.invoice_standing s ON s.id = i.id
   WHERE ($1::uuid[] IS NULL OR i.club_id = ANY($1)) AND ($2::uuid IS NULL OR i.club_id = $2) AND ($3::uuid IS NULL OR i.account_id = $3)";
@@ -831,7 +882,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Invoic
         None | Some("") => None,
         Some("credit_notes") => Some(vec!["credit_note"]),
         Some("open") => Some(vec!["open", "overdue"]),
-        Some(s @ ("overdue" | "paid")) => Some(vec![s]),
+        Some(s @ ("overdue" | "paid" | "written_off")) => Some(vec![s]),
         Some(_) => return Err(Error::invalid("state", "That is not something invoices can be filtered by.")),
     };
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));

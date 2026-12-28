@@ -8,7 +8,8 @@ import { areasFor } from "../../areas";
 import { count, many } from "../../format";
 import { useMay, useSession } from "../../session";
 import { applyTheme, theme } from "../../theme";
-import { Button, Dialog, Failed, Icon, Loading, Menu, toast } from "../../ui";
+import { Button, Dialog, Failed, Icon, IconButton, Loading, Menu, toast } from "../../ui";
+import { hasCamera, ScanWithCamera } from "./camera";
 import { ChangeNow } from "./change";
 import { NextClasses } from "./classes";
 import { clockThere, pointsOf, useOneClub, usePoints } from "./common";
@@ -33,6 +34,8 @@ type Club = Schemas["Club"];
 const POINT = "harbor-desk-point";
 /** Nobody's page stays open to the lobby for longer than this. */
 const LEFT_ALONE = 120_000;
+/** Whom an answer is about. One that comes late may not put somebody back who has left the desk. */
+const whoIs = (of: Answer) => of.card?.person_id ?? of.guest?.id;
 const dialogOpen = () => document.querySelector("dialog[open]") !== null;
 
 /** Full screen, for somebody with a line in front of them. A scan or a name can be typed at any moment, wherever the focus is. */
@@ -97,6 +100,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const [panel, setPanel] = useState<Panel | "drawer">();
   const [basket, setBasket] = useState<Taken[]>([]);
   const [selling, setSelling] = useState(false);
+  const [looking, setLooking] = useState(false);
   /** What was asked for while a sale is open. It waits until somebody says that the sale may go. */
   const [leaving, setLeaving] = useState<{ then: () => void }>();
   const sale = useRef(false);
@@ -238,7 +242,10 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   }, [now, clear]);
 
   const whole = card && { id: card.person_id, first_name: card.first_name };
-  const close = () => setPanel(undefined), again = () => { close(); if (card) read(card.person_id); };
+  const ours = () => here.current === person;
+  /** What was done for somebody may be answered when the next one stands here already. Only whoever still stands here is read again, and nobody comes back by it. */
+  const reread = () => { if (person && ours()) read(person); };
+  const close = () => { if (ours()) setPanel(undefined); }, again = () => { close(); reread(); };
   const centre = () => {
     if (typed.length > 1) return (
       <Found hits={hits} hand={hand} onHand={setAt} of={found.data && { shown: found.data.people.length, total: found.data.total, more: found.data.more }} none={!ready ? null : now?.kind === "unknown" ? <><strong>{now.words}</strong> Type a name to give it to somebody.</> : isName ? "Nobody by that name." : "Press Enter to look it up as a card."} />
@@ -248,8 +255,8 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     if (panel === "join" && card) return <JoinNow club={club} card={card} onClose={close} onDone={again} />;
     if (now && now.kind !== "unknown") return (
       <PersonNow
-        answer={now} club={club} atDesk={atDesk} stray={stray} onAssigned={() => setStray(undefined)} elsewhere={elsewhere} onTakeOver={() => person && take(person, true)} onRead={(id) => go(id)} onOpen={(p) => (p === "join" ? safely(() => { setBasket([]); setPanel(p); }) : setPanel(p))}
-        selling={basket.length > 0} onNext={goNext} onDone={(answer) => { setNow(answer); refresh(); }} onClear={clear}
+        answer={now} club={club} atDesk={atDesk} stray={stray} onAssigned={() => setStray(undefined)} elsewhere={elsewhere} onTakeOver={() => person && take(person, true)} onRead={(id) => go(id)} onAgain={reread} onOpen={(p) => (p === "join" ? safely(() => { setBasket([]); setPanel(p); }) : setPanel(p))}
+        selling={basket.length > 0} onNext={goNext} onDone={(answer) => { setNow((was) => (was && whoIs(was) === whoIs(answer) ? answer : was)); refresh(); }} onClear={clear}
       />
     );
     return <Ready club={club} unread={now?.entry && "reason" in now.entry && now.entry.reason === "not_read" ? now.words : undefined} onGuest={guest} onAddGuest={() => setPanel("guest")} onNext={floor.data?.waiting.length ? goNext : undefined} onSample={sample} />;
@@ -266,6 +273,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
             onChange={(e) => { setText(e.target.value); setError(undefined); }} onKeyDown={press}
           />
           <kbd aria-hidden="true">Esc</kbd>
+          {hasCamera() && <IconButton icon="camera" label="Scan with the camera" size={20} onClick={() => setLooking(true)} />}
         </div>
         {adds && <Button data-key="N" onClick={() => safely(() => { show(); setAdding(true); })}>New member</Button>}
         <div className="desk-where">
@@ -291,8 +299,9 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
           {Boolean(error) && <Failed error={error} />}
           {centre()}
         </div>
-        <Sell club={club} atDesk={atDesk} card={card ?? undefined} lines={basket} onChange={setBasket} onClose={() => setSelling(false)} onDrawer={() => setPanel("drawer")} onSold={() => { if (person) read(person); }} onShow={() => setSelling(true)} key={person ?? "nobody"} />
+        <Sell club={club} atDesk={atDesk} card={card ?? undefined} lines={basket} onChange={(lines) => { if (!person || ours()) setBasket(lines); }} onClose={() => setSelling(false)} onDrawer={() => setPanel("drawer")} onSold={reread} onShow={() => setSelling(true)} key={person ?? "nobody"} />
       </div>
+      {looking && <ScanWithCamera onClose={() => setLooking(false)} onRead={(code) => { flushSync(() => setLooking(false)); send(code); }} />}
       {panel === "guest" && <GuestDialog club={club} host={card ? { id: card.person_id, name: `${card.first_name} ${card.last_name}` } : null} onClose={close} onDone={(g) => { close(); refresh(); guest(g); }} />}
       {leaving && (
         <Dialog title="Leave this sale?" onClose={() => setLeaving(undefined)}>
@@ -300,7 +309,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
           <footer><Button onClick={() => { const { then } = leaving; flushSync(() => { setLeaving(undefined); setBasket([]); }); sale.current = false; then(); }}>Leave the sale</Button><Button kind="main" data-first onClick={() => setLeaving(undefined)}>Keep selling</Button></footer>
         </Dialog>
       )}
-      {panel === "return" && <ReturnFrom club={club} person={card ? { id: card.person_id, name: `${card.first_name} ${card.last_name}` } : undefined} onClose={close} onDone={() => { if (card) read(card.person_id); }} />}
+      {panel === "return" && <ReturnFrom club={club} person={card ? { id: card.person_id, name: `${card.first_name} ${card.last_name}` } : undefined} onClose={close} onDone={reread} />}
       {panel === "drawer" && <DrawerDialog club={club} point={point} onClose={close} />}
       {panel === "freeze" && whole && <FreezeNow person={whole} club={club.id} onClose={close} onDone={again} />}
       {panel === "unfreeze" && whole && <EndFreeze person={whole} onClose={again} />}

@@ -256,9 +256,8 @@ async fn tell(v: &mut Visitor, kind: &str, values: Value, on: Option<chrono::Nai
 /// What was mailed to somebody, oldest first.
 async fn mails(files: &Files, to: &str) -> Vec<String> {
     let Files::Folder(folder) = files else { panic!("tests keep files in a folder") };
-    let mut all: Vec<_> = std::fs::read_dir(folder.join("mail/requests")).map(|d| d.map(|e| e.unwrap().path()).collect()).unwrap_or_default();
-    all.sort();
-    all.iter()
+    common::whole(&folder.join("mail/requests"))
+        .iter()
         .map(|p| serde_json::from_slice::<Value>(&std::fs::read(p).unwrap()).unwrap())
         .filter(|m| m["to"] == to)
         .map(|m| m["text"].as_str().unwrap().to_string())
@@ -920,7 +919,7 @@ async fn a_team_that_has_to_wait_is_carried_on_and_never_left_half_made(pool: Pg
     let answer = async |answer: Answer| {
         let Files::Folder(folder) = &s.main.files else { unreachable!() };
         let asked = folder.join("directory/requests").join(&id);
-        let file = std::fs::read_dir(&asked).unwrap().next().unwrap().unwrap().path();
+        let file = common::whole(&asked).remove(0);
         let question: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         std::fs::remove_file(&file).unwrap();
         let to = folder.join("directory/answers").join(&id);
@@ -1472,7 +1471,7 @@ async fn the_regular_work_on_payments_is_done_for_each_team(pool: PgPool) {
 
     // Billing runs nobody is at any more. Something holds the one of the first team, and the other goes on.
     for app in &apps {
-        sqlx::query("INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_by) VALUES ($1, $2, '2030-01-01', '2030-01-31', 'running', '{}', '{}')")
+        sqlx::query("INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_by, started_at) VALUES ($1, $2, '2030-01-01', '2030-01-31', 'running', '{}', '{}', now())")
             .bind(run)
             .bind(club)
             .execute(&app.pool)
@@ -1491,7 +1490,9 @@ async fn the_regular_work_on_payments_is_done_for_each_team(pool: PgPool) {
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        panic!("the billing run did not end");
+        let stands: Vec<(chrono::NaiveDate, String, Option<String>)> =
+            sqlx::query_as("SELECT period_start, state, failure FROM billing.run ORDER BY 1").fetch_all(&app.pool).await.unwrap();
+        panic!("the billing run did not end: {stands:?}");
     };
     // A server that does its jobs itself, as a real one does.
     let busy = Server::of(App { work: Work::Here, ..s.main.clone() }).await;
@@ -1510,7 +1511,7 @@ async fn the_regular_work_on_payments_is_done_for_each_team(pool: PgPool) {
     // The work of the first team fails altogether, and the other team's is done.
     sqlx::query("ALTER TABLE platform.import_batch RENAME TO gone").execute(&owner_of(&s, "tidewater").await).await.unwrap();
     assert!(apps[0].run(Job::Tidy, None).await.is_err());
-    sqlx::query("INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_by) VALUES ($1, $2, '2030-02-01', '2030-02-28', 'running', '{}', '{}')")
+    sqlx::query("INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_by, started_at) VALUES ($1, $2, '2030-02-01', '2030-02-28', 'running', '{}', '{}', now())")
         .bind(Uuid::now_v7())
         .bind(club)
         .execute(&apps[1].pool)

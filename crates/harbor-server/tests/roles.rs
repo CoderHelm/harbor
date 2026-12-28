@@ -6,10 +6,10 @@ mod town;
 
 use std::collections::{BTreeSet, HashMap};
 
-use common::{Browser, Client, actor, app, folder};
+use common::{Browser, Client, actor, app, described, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Any, Bills, Both, ItsOwnKey, May, Nothing, PersonOnly, Report, SignedIn};
+use routes::Asks::{Any, Bills, BillsAndSets, Both, ItsOwnKey, May, Nothing, PersonOnly, Report, SignedIn};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -19,22 +19,7 @@ use uuid::Uuid;
 
 /// Every route there is: its method, path and name.
 fn spec() -> Vec<(String, String, String)> {
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut all = Vec::new();
-    for (path, methods) in spec["paths"].as_object().unwrap() {
-        for (method, about) in methods.as_object().unwrap() {
-            let filled = path.split('/').map(|part| match part {
-                "{day}" => "2030-01-07",
-                "{month}" => "2030-01-01",
-                "{width}" => "320",
-                part if part.starts_with('{') && part.ends_with('}') => NOBODY,
-                part => part,
-            });
-            let path = filled.collect::<Vec<_>>().join("/");
-            all.push((method.to_uppercase(), path, about["operationId"].as_str().unwrap().to_string()));
-        }
-    }
-    all
+    described().into_iter().map(|r| (r.method, r.path, r.name)).collect()
 }
 
 /// What a line asks for, with or without the rest of it being for people only.
@@ -61,6 +46,10 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     assert!(forgotten.is_empty(), "say in tests/routes what these ask of their caller, as docs/routes.md describes: {forgotten:?}");
     let gone: Vec<_> = known.difference(&there).collect();
     assert!(gone.is_empty(), "these are in tests/routes and nowhere else: {gone:?}");
+    let routes = described();
+    let open: BTreeSet<&str> = routes.iter().filter(|r| r.open).map(|r| r.name.as_str()).collect();
+    let for_anyone: BTreeSet<&str> = table.iter().filter(|r| r.1 == Nothing).map(|r| r.0).collect();
+    assert_eq!(open, for_anyone, "a route that needs nobody signed in says security(()) beside its path and Nothing in tests/routes");
 
     let club = Uuid::now_v7();
     sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater North', 'America/New_York', 'USD', 'US')")
@@ -74,13 +63,14 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         May(p, _) => vec![*p],
         Both(p, q) => vec![*p, *q],
         Bills(_) => vec!["billing.write", "billing.read"],
+        BillsAndSets(_) => vec!["billing.write", "billing.read", "settings.manage"],
         Report(p) => vec!["reports.read", *p],
         Any(list) => list.to_vec(),
         _ => vec![],
     };
     // Everything a route needs at once, or each thing that is enough by itself.
     let ways = |a: &Asks| match inside(a) {
-        Both(..) | Bills(_) | Report(_) => vec![needs(a)],
+        Both(..) | Bills(_) | BillsAndSets(_) | Report(_) => vec![needs(a)],
         _ => needs(a).into_iter().map(|p| vec![p]).collect(),
     };
     let needed: BTreeSet<&str> = table.iter().flat_map(|r| needs(&r.1)).collect();
@@ -216,6 +206,7 @@ async fn a_refusal_comes_before_the_request_is_read(pool: PgPool) {
             May(p, _) => &[*p],
             Both(p, q) => &[*p, *q],
             Bills(_) => &["billing.write", "billing.read"],
+            BillsAndSets(_) => &["billing.write", "billing.read", "settings.manage"],
             Report(p) => &["reports.read", *p],
             Any(list) => list,
             ItsOwnKey => {
@@ -262,7 +253,7 @@ async fn a_refusal_comes_before_the_request_is_read(pool: PgPool) {
 
 /// What a key can still do with money, and why it may: a person decides after it, the payer acts on the provider's own page,
 /// or it writes down what already happened. Everything else that takes money or changes what somebody owes is for a person.
-const MONEY_FOR_A_KEY: [&str; 24] = [
+const MONEY_FOR_A_KEY: [&str; 25] = [
     // It works something out. A person starts it.
     "previewBillingRun",
     "compareBillingRun",
@@ -292,6 +283,8 @@ const MONEY_FOR_A_KEY: [&str; 24] = [
     "cancelPayment",
     "promiseToPay",
     "askToWriteOff",
+    // It stops the runs that start by themselves. Only a person lets them go on, as tests/by_itself.rs shows.
+    "pauseBillingByItself",
 ];
 
 #[test]
@@ -301,6 +294,7 @@ fn what_a_key_can_do_with_money_is_named() {
         May(p, _) => *p == permission,
         Both(p, q) => [*p, *q].contains(&permission),
         Bills(_) => permission == "billing.write",
+        BillsAndSets(_) => ["billing.write", "settings.manage"].contains(&permission),
         Report(p) => ["reports.read", *p].contains(&permission),
         Any(list) => list.contains(&permission),
         _ => false,

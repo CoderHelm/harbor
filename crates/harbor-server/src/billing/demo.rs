@@ -7,6 +7,7 @@ pub mod past;
 mod story;
 
 use chrono::{Days, Months, NaiveDate};
+use harbor_core::zone::Zone;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -17,7 +18,7 @@ use super::owed::month_of;
 use super::payments::{ByHand, by_hand};
 use super::provider::{About, Notice, Outcome, Payout, PayoutLine};
 use super::settings::{self, Club};
-use super::{debts, matching, payments, runs};
+use super::{by_itself, debts, matching, payments, runs};
 use crate::app::App;
 use crate::db::fixed;
 use crate::error::Result;
@@ -81,7 +82,7 @@ pub async fn fill(app: &App) -> Result<()> {
                     .bind(run)
                     .bind(staff())
                     .bind(first)
-                    .bind(json!({ "kind": "staff", "name": "Omar Haddad" }))
+                    .bind(omar())
                     .execute(&app.pool)
                     .await?;
                 Box::pin(runs::bill(app, run, None)).await?;
@@ -91,14 +92,24 @@ pub async fn fill(app: &App) -> Result<()> {
         } else {
             debts::daily(app, id).await?;
         }
-        a_run(app, id, this + Months::new(1)).await?;
+        let next = a_run(app, id, this + Months::new(1)).await?;
+        // The second club is not billed here.
+        if n != 1 {
+            starts_by_itself(app, id, next).await?;
+        }
     }
+    // Each copy of the demo has this database, and files of its own.
+    sqlx::query("UPDATE billing.on_record SET kept = false").execute(&app.pool).await?;
     app.publish().await;
     Ok(())
 }
 
 fn staff() -> Value {
     json!({ "kind": "staff", "name": "Petra Holm" })
+}
+
+fn omar() -> Value {
+    json!({ "kind": "staff", "name": "Omar Haddad" })
 }
 
 async fn decide(tx: &mut PgConnection, club: &Club, n: usize) -> Result<()> {
@@ -221,6 +232,50 @@ async fn a_run(app: &App, club: Uuid, month: NaiveDate) -> Result<Uuid> {
     Ok(id)
 }
 
+/// Omar decided it some time ago, and the next month has been worked out already.
+async fn starts_by_itself(app: &App, club: Uuid, run: Uuid) -> Result<()> {
+    let month: NaiveDate = sqlx::query_scalar("SELECT period_start FROM billing.run WHERE id = $1").bind(run).fetch_one(&app.pool).await?;
+    if switched_on(app, club, month).await? {
+        sqlx::query("UPDATE billing.by_itself SET decided_at = now() - interval '40 days' WHERE club_id = $1").bind(club).execute(&app.pool).await?;
+    }
+    sqlx::query("UPDATE billing.by_itself SET month = $2, looked_at = now() WHERE club_id = $1").bind(club).bind(month).execute(&app.pool).await?;
+    // The first run after a move is a person's.
+    let first: bool = sqlx::query_scalar("SELECT billing.first_run_due($1)").bind(club).fetch_one(&app.pool).await?;
+    if first { Ok(()) } else { bills_itself(app, run).await }
+}
+
+/// From this month on Harbor bills the club by itself. Says whether that was decided just now.
+async fn switched_on(app: &App, club: Uuid, month: NaiveDate) -> Result<bool> {
+    let new = sqlx::query("INSERT INTO billing.by_itself (club_id, bills, decided_by, month) VALUES ($1, true, $2, $3) ON CONFLICT DO NOTHING")
+        .bind(club)
+        .bind(omar())
+        .bind(month)
+        .execute(&app.pool)
+        .await?
+        .rows_affected()
+        == 1;
+    if new {
+        sqlx::query("INSERT INTO billing.by_itself_time (club_id, from_month) VALUES ($1, $2)").bind(club).bind(month).execute(&app.pool).await?;
+    }
+    Ok(new)
+}
+
+/// A run that nobody has to start.
+async fn bills_itself(app: &App, run: Uuid) -> Result<()> {
+    let (month, zone): (NaiveDate, String) =
+        sqlx::query_as("SELECT r.period_start, c.time_zone FROM billing.run r JOIN platform.club c ON c.id = r.club_id WHERE r.id = $1")
+            .bind(run)
+            .fetch_one(&app.pool)
+            .await?;
+    sqlx::query("UPDATE billing.run SET by_itself = true, due_at = $2, created_by = $3 WHERE id = $1")
+        .bind(run)
+        .bind(by_itself::due_at(month, 1, 6, Zone::of_club(&zone)))
+        .bind(super::harbor())
+        .execute(&app.pool)
+        .await?;
+    Ok(())
+}
+
 fn line(description: &str, amount_minor: i64, ledger_code: &str) -> Line {
     Line {
         description: description.into(),
@@ -337,7 +392,7 @@ async fn after(app: &App, club: &Club) -> Result<()> {
                 .bind(case)
                 .bind(due)
                 .bind(&club.currency)
-                .bind(json!({ "kind": "staff", "name": "Omar Haddad" }))
+                .bind(omar())
                 .execute(&mut *tx)
                 .await?;
         }

@@ -1,7 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
-import api, { ask, type Schemas } from "../api";
+import api, { ask, Failure, type Schemas } from "../api";
 import { ago, date, many } from "../format";
 import { useKept } from "../kept";
 import { everywhere, type Session, useSession } from "../session";
@@ -26,13 +26,14 @@ const known: Record<string, { name: string; to?: Go; parts?: Record<string, Go>;
   data: { name: "Your data", to: ["/move", "Bring your data"] },
   payments: { name: "Payment provider", to: ["/billing-setup/provider", "Open payment provider"], parts: { club: ["/settings/clubs/new", "Add a club"] } },
   test_payment: { name: "A test payment", to: ["/members/join", "Sell a membership"], parts: { payments: ["/payments", "Open Payments"] } },
+  billing: { name: "Monthly billing", to: ["/billing-setup", "Choose the billing day"], parts: { club: ["/settings/clubs/new", "Add a club"], runs: ["/billing", "Open Billing runs"] } },
   doors: { name: "Desks and doors", to: ["/access/doors", "Add a desk or a door"], parts: { club: ["/settings/clubs/new", "Add a club"], machines: ["/access/machines", "Open Machines"] } },
   pay_ways: { name: "Ways to pay", to: ["/sales?show=ways", "Choose ways to pay"], parts: { club: ["/settings/clubs/new", "Add a club"] } },
   papers: { name: "Waivers and contracts", to: ["/documents/texts", "Write a text"], parts: { texts: ["/documents/texts", "Open Texts"], rules: ["/documents/rules", "Choose who signs"] } },
   messages: { name: "Messages to members", to: ["/messages/setup", "Set up messages"], parts: { club: ["/settings/clubs/new", "Add a club"] } },
 };
 const groups: [name: string, codes: string[]][] = [
-  ["Your AWS account", ["address", "alarms", "backups"]], ["Your people", ["password", "administrator", "sign_in"]], ["Your club", ["club", "plans", "data", "payments", "test_payment"]],
+  ["Your AWS account", ["address", "alarms", "backups"]], ["Your people", ["password", "administrator", "sign_in"]], ["Your club", ["club", "plans", "data", "payments", "test_payment", "billing"]],
   ["Your front desk", ["doors", "pay_ways", "papers", "messages"]],
 ];
 const nameOf = (code: string) => known[code]?.name ?? code;
@@ -47,9 +48,14 @@ const outside = (s: Step) => ["address", "alarms", "backups"].includes(s.code);
 
 /** Whether somebody sees how far Harbor is set up. The demo is set up for everybody, and in an emergency only the sign-in is repaired. */
 const maySetUp = (session?: Session) => !DEMO && !session?.emergency && everywhere(session, "settings.manage");
+/**
+ * How far Harbor is set up. A failure is an answer too, or a page that waits for it and then shows a part that asks again never ends.
+ * So neither another try nor another part of the page asks at once. What asks again is `every`, a save, coming back to the window, and a press.
+ */
+const steps = queryOptions({ queryKey: ["setup"], queryFn: () => ask(api.GET("/v1/setup", { signal: AbortSignal.timeout(20_000) })), retry: false, retryOnMount: false });
 export const useSetup = (every?: number) => {
   const session = useSession().data;
-  return useQuery({ enabled: maySetUp(session) && (every !== undefined || !session?.setup?.finished), queryKey: ["setup"], queryFn: () => ask(api.GET("/v1/setup")), staleTime: 0, refetchInterval: every });
+  return useQuery({ ...steps, enabled: maySetUp(session) && (every !== undefined || !session?.setup?.finished), staleTime: 0, refetchInterval: every });
 };
 /** The server writes a day as 2027-01-31, and everybody reads it as they are used to. */
 const said = (text: string) => text.replace(/\b\d{4}-\d\d-\d\d\b/g, date);
@@ -59,11 +65,11 @@ const howFar = (all: Step[]) => `${all.filter((s) => s.state === "done").length}
 export function useLeft() {
   const session = useSession(), known = session.data?.setup;
   // Only a new Harbor, where nothing has looked yet, is asked once.
-  const looked = useQuery({ enabled: maySetUp(session.data) && !known, queryKey: ["setup"], queryFn: () => ask(api.GET("/v1/setup")), staleTime: Infinity });
+  const looked = useQuery({ ...steps, enabled: maySetUp(session.data) && !known, staleTime: Infinity });
   if (!maySetUp(session.data)) return undefined;
-  const steps = looked.data?.steps.filter((s) => s.code !== "password");
-  if (known && (!steps || session.dataUpdatedAt > looked.dataUpdatedAt)) return known;
-  return steps && { left: steps.filter((s) => s.on_today).length, finished: steps.every(settled) };
+  const its = looked.data?.steps.filter((s) => s.code !== "password");
+  if (known && (!its || session.dataUpdatedAt > looked.dataUpdatedAt)) return known;
+  return its && { left: its.filter((s) => s.on_today).length, finished: its.every(settled) };
 }
 
 /** How many steps are left, at the top of every page until there are none. */
@@ -76,7 +82,8 @@ export function StepsLeft() {
 export function SetUp() {
   const { step: asked } = useParams();
   const q = useSetup(10_000);
-  if (!q.data) return <Page title="Set up Harbor">{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={8} />}</Page>;
+  // It is asked again by itself. Until that has an answer, the page still says what happened.
+  if (!q.data) return <Page title="Set up Harbor">{q.isFetched ? <Failed error={new Failure("The steps could not be loaded. Try again.", 0)} again={() => q.refetch()} /> : <Loading rows={8} />}</Page>;
   const { steps, next } = q.data;
   if (asked && !steps.some((s) => s.code === asked)) {
     return <Page title="Set up Harbor"><Empty title="There is no such step here" action={<LinkButton to="/set-up">Go to the steps</LinkButton>} /></Page>;

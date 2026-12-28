@@ -9,8 +9,8 @@ import { HOSTED, HOSTING } from "./hosting";
 import { Sign } from "./pages/desk/sign";
 import { Stop } from "./pages/desk/stop";
 import { PayLink } from "./pages/pay-link";
-import { WhoCharges } from "./pages/who-charges";
-import { Asleep, DEMO, DemoBar, Welcome } from "./pages/demo";
+import { useWhoCharges, WhoCharges } from "./pages/who-charges";
+import { Asleep, DEMO, DemoBar, useTurning, Welcome } from "./pages/demo";
 import { Front, NoTeam } from "./pages/front";
 import { Closed, Door } from "./pages/settings/door";
 import { Needs, NoRole } from "./pages/settings/entry";
@@ -90,6 +90,8 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
   const here = placeOf(pathname);
   const areas = areasFor(session), first = firstOf(session);
   const page = pageOf(pathname);
+  // The lines about who charges stand under the title, so the page is shown together with them and not pushed down by them.
+  const known = useWhoCharges(here?.area === "Billing"), still = useTurning(session.name);
   useEffect(() => {
     window.scrollTo(0, 0);
     // A new page starts at its heading for someone using a screen reader.
@@ -97,14 +99,14 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
     else main.current?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
   }, [page]);
   return (
-    <Frame session={session} above={<>{above}<SettingUp /></>} alone={here?.alone}>
-      <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
+    <Frame session={session} above={<>{above}<SettingUp /></>} alone={here?.alone} still={still}>
+      <main id="main" className={here?.alone ? undefined : known ? "wide" : "wide held"} ref={main} tabIndex={-1}>
         <Offline />
         <Guard turn={key} broken={() => <PageBroken />}>
           <UnderTitle value={here?.area === "Billing" && <WhoCharges />}><WithClubs>
             <Routes>
               {places.flatMap((p) => [
-                <Route key={p.to} path={p.to} element={p.to === "/" && first && first !== "/" ? <Navigate to={first} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,
+                <Route key={p.to} path={p.to} element={p.to === "/" && first && first !== "/" ? <Navigate to={first} replace /> : <Needs session={session} any={p.needs}><Needs session={session} any={p.and}><p.page /></Needs></Needs>} />,
                 ...Object.entries(p.inner ?? {}).map(([path, inner]) => <Route key={p.to + path} path={`${p.to}/${path}`} element={<Needs session={session} any={p.below?.[path] ?? p.needs}><Fresh page={inner} /></Needs>} />),
               ])}
               <Route path="/account" element={<Profile />} />

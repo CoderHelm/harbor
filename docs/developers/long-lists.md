@@ -80,10 +80,12 @@ A field in bold can also be used in `sort`.
 
 ### Who owes
 
-One row for each person who owes. What a company owes is at `/v1/billing/debts`. The list has the fields of the members, and these.
+One row for each person and each company that owes. `kind` says which it is. A company has a name, the email of its contact and what is said about the debt, and nothing that only a person has. `scope` asks where the money is owed. The list has the fields of the members, and these.
 
 | Field | Operators |
 | --- | --- |
+| **`kind`** | `any`, `none`: `person`, `company` |
+| **`club_id`** | `any`, `none`: where a person is at home, or where a company owes |
 | **`late_days`** | `over`, `under`: days since the oldest open part was due |
 | **`why`** | `any`, `none`, `empty`: `no_method`, `closed`, `expired`, `funds`, `declined`, `invoice` |
 | **`tries`** | `over`, `under`: how often a card or bank account was tried |
@@ -176,7 +178,7 @@ One row for each club that is not closed.
 | **`name`**, **`country`** | Only to sort by |
 | `state` | `any`, `none`: `planned`, `open`, `closed` |
 | **`active`**, **`frozen`** | `over`, `under`: memberships. They need the permission `people.read` |
-| **`owing`**, **`no_way_to_pay`** | `over`, `under`: people who owe, and those without a payment method. They need the permission `billing.read` |
+| **`owing`**, **`no_way_to_pay`** | `over`, `under`: people and companies who owe, and the members at home there without a payment method. They need the permission `billing.read` |
 | **`overdue`**, **`monthly`** | Only to sort by: what should have been paid by now, and what is billed a month. They need the permission `billing.read` |
 
 `sort=-overdue` begins with the clubs of the currency most clubs use, then come those of the next. Clubs where Harbor bills nobody and has nothing open come last. `billed_by` says who bills there. It is `some_members` where Harbor bills only some, and then the amounts are what Harbor itself bills and is owed.
@@ -224,7 +226,7 @@ One row for each club that is not closed.
 | --- | --- |
 | **`issued_on`** | `from`, `to` |
 | **`due_on`** | `from`, `to`: when the next open part has to be paid |
-| `status` | `any`, `none`: `open`, `overdue`, `paid`, `credited`, `credit_note` |
+| `status` | `any`, `none`: `open`, `overdue`, `paid`, `written_off`, `credited`, `credit_note` |
 | `club_id` | `any`, `none` |
 | `run_id` | `any`, `none`, `empty`: the billing run that made it |
 | **`open`** | `over`, `under`, `empty`: what is still to be paid |
@@ -264,7 +266,7 @@ The answer has `next` for the rows below and `prev` for those above. Send `next`
 
 The first page also has `total`. Up to 10,000 rows it is always counted. For more it can be an estimate, and then `exact` is `false`.
 
-The first page of who owes and of the invoices has `sums` as well: an amount for each currency, over every row the question finds. For invoices that is what is still to be paid, and with `where=status:any:paid` their total. To add up a few rows, ask for them by id: `where=id:any:` with the ids.
+The first page of who owes and of the invoices has `sums` as well: an amount for each currency, over every row the question finds. For invoices that is what is still to be paid, and with `where=status:any:paid` their total. When adding up or counting takes longer than the page, the page comes without the sums or with an estimated count, and `sums_later` is `true`. Then ask the same question with `only=sums`: the answer has the sums and the exact count, and no rows. Over very many rows even that can take too long, and then `sums` is missing or `total` is null. To add up a few rows, ask for them by id: `where=id:any:` with the ids.
 
 To draw a scroll bar, ask the same question at the address that ends in `/marks`. It gives about a hundred places, spread evenly over the list. Each has an `after` that opens the list there. For a closer look at one part, send the `after` of one place as `after` and that of the next as `until`.
 

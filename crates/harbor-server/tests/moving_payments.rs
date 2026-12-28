@@ -867,7 +867,7 @@ async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     let before = member.send("POST", "/v1/method-links/open", Some(json!({ "secret": secret, "agreed": "an older one" }))).await;
     assert_eq!(before.status, StatusCode::UNPROCESSABLE_ENTITY, "they agree to the words they saw");
     let words = &member.send("POST", "/v1/method-links/read", Some(body)).await.body["words"];
-    let member = member.with("user-agent", "Tidewater browser");
+    let member = member.with("user-agent", "Tidewater browser").with("x-forwarded-for", "10.0.0.1").with("x-harbor-address", "203.0.113.9");
     let page = member.send("POST", "/v1/method-links/open", Some(json!({ "secret": secret, "agreed": words["version"] }))).await;
     assert_eq!(
         (page.status, page.body["state"].as_str(), page.body["url"].as_str()),
@@ -892,7 +892,11 @@ async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     // What they agreed to is kept with the card, and can be shown to a bank.
     let proof = m.get(&format!("/v1/billing/accounts/{three}/agreements")).await;
     let kept = proof["agreements"].as_array().unwrap().iter().find(|a| a["how"] == "link").unwrap();
-    assert_eq!((&kept["words"], &kept["browser"], kept["label"].is_string()), (&words["text"], &json!("Tidewater browser"), true), "{proof}");
+    assert_eq!(
+        (&kept["words"], &kept["browser"], &kept["came_from"], kept["label"].is_string()),
+        (&words["text"], &json!("Tidewater browser"), &json!("203.0.113.9"), true),
+        "{proof}"
+    );
     assert!(sqlx::query("UPDATE billing.agreement SET words = 'something else'").execute(&m.pool).await.is_err());
     assert!(sqlx::query("DELETE FROM billing.agreement").execute(&m.pool).await.is_err());
 }
@@ -1929,9 +1933,6 @@ async fn a_charge_that_fits_two_clubs_holds_both_until_a_person_says_whose_it_wa
     for sql in [
         "UPDATE billing.provider_account SET state = 'off' WHERE club_id = $1",
         "INSERT INTO platform.run_by (id, club_id, area, runner, charge_from) VALUES (gen_random_uuid(), $1, 'payments', 'here', now() - interval '1 hour')",
-        // Its first run, which begins with a small group, is behind it.
-        "INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, approved_by, started_by, started_at, finished_at)
-         VALUES (gen_random_uuid(), $1, '2020-01-01', '2020-01-31', 'done', '{}', '{}', '{}', now(), now())",
         "UPDATE billing.payment_method SET provider = 'adyen', payer_ref = 'SHOP1' WHERE account_id IN (SELECT id FROM billing.account WHERE club_id = $1)",
     ] {
         sqlx::query(sql).bind(far.club).execute(&m.pool).await.unwrap();
@@ -1956,7 +1957,17 @@ async fn a_charge_that_fits_two_clubs_holds_both_until_a_person_says_whose_it_wa
 
     // Neither club charges.
     m.first_run().await;
-    far.billed().await;
+    // Until the other club has billed somebody, each of its runs begins with a small group, which is everybody there.
+    let far_bills = async || {
+        let run = far.looked(false).await;
+        for sql in ["UPDATE billing.run_item SET first = true WHERE run_id = $1", "UPDATE billing.run SET first_only = true, approved_by = '{}' WHERE id = $1"]
+        {
+            sqlx::query(sql).bind(run).execute(&m.pool).await.unwrap();
+        }
+        far.say_start(run).await;
+        m.bill(run).await;
+    };
+    far_bills().await;
     harbor::billing::daily(&crate::common::program(&m.app).await).await;
     assert_eq!(payers_here(&m).await, ["SHOP2"]);
 
@@ -1984,7 +1995,7 @@ async fn a_charge_that_fits_two_clubs_holds_both_until_a_person_says_whose_it_wa
     assert_eq!(m.get("/v1/billing/paid-there").await, json!([]));
 
     another_run(&m).await;
-    far.billed().await;
+    far_bills().await;
     assert_eq!(payers_here(&m).await, ["SHOP1", "SHOP2"]);
     assert_eq!(far.number("SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state = 'paid'").await, 1, "the other club took its own month");
 }

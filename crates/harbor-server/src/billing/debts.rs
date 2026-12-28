@@ -41,7 +41,7 @@ pub struct Overdue {
     /// The part of it for which the days of grace are over too. Nothing while it is not the payer who has to do something: the
     /// provider refuses the club, or a person has to look at a refusal first.
     pub late_minor: i64,
-    /// The day the oldest of it was due. None for a balance that came over without a bill.
+    /// The day the oldest of it was due. What has no bill was due on the day it was put on the account.
     pub since: Option<NaiveDate>,
 }
 
@@ -59,7 +59,8 @@ pub async fn overdue_of(db: &mut PgConnection, club: Uuid, accounts: &[Uuid], to
              LEFT JOIN LATERAL (SELECT n.due_on FROM (SELECT due_on, sum(amount_minor) OVER (ORDER BY position) AS through FROM billing.installment WHERE plan_id = p.id) n
                WHERE n.through > p.total_minor - i.open_minor ORDER BY n.through LIMIT 1) t ON true
              WHERE i.account_id = a.id AND i.open_minor > 0 AND billing.late(i.id, $2) > 0
-             UNION ALL SELECT due_on FROM billing.old_invoice WHERE account_id = a.id AND open_minor > 0 AND due_on < $2) x) AS since
+             UNION ALL SELECT due_on FROM billing.old_invoice WHERE account_id = a.id AND open_minor > 0 AND due_on < $2
+             UNION ALL SELECT p.day FROM billing.without_bill(a.id) w, billing.put_on(a.id, w) p WHERE w > 0 AND p.day < $2) x) AS since
          FROM billing.account a
          CROSS JOIN LATERAL (SELECT coalesce(sum(amount_minor), 0)::bigint AS minor FROM billing.payment WHERE account_id = a.id AND state IN ('sent', 'unknown', 'pending')) w
          CROSS JOIN LATERAL (SELECT billing.overdue(a.id, $2) - w.minor AS minor) v
@@ -470,7 +471,8 @@ fn rows() -> String {
            WHEN v.due_minor = 0 THEN 'not_due' ELSE 'grace' END AS waits) h
          LEFT JOIN LATERAL (SELECT min(x.due_on) AS due_on FROM (
              SELECT i.due_on FROM billing.invoice_standing i WHERE i.account_id = a.id AND i.open_minor > 0
-             UNION SELECT e.due_on FROM billing.invoice_standing i JOIN billing.installment_plan q ON q.invoice_id = i.id JOIN billing.installment e ON e.plan_id = q.id WHERE i.account_id = a.id AND i.open_minor > 0) x
+             UNION SELECT e.due_on FROM billing.invoice_standing i JOIN billing.installment_plan q ON q.invoice_id = i.id JOIN billing.installment e ON e.plan_id = q.id WHERE i.account_id = a.id AND i.open_minor > 0
+             UNION SELECT p.day FROM billing.without_bill(a.id) w, billing.put_on(a.id, w) p WHERE w > 0) x
            WHERE h.waits IN ('not_due', 'grace') AND billing.overdue(a.id, x.due_on + 1) > 0) f ON true"
     )
 }
@@ -512,6 +514,11 @@ async fn compare(app: &App, club: Uuid) -> Result<()> {
     }
     if mended > 0 {
         tracing::error!(alarm = "who_owes", %club, mended, "the list of who owes was not what the ledger says, and is put right");
+    }
+    let bills: Vec<(Uuid, i64, i64, Vec<String>)> =
+        sqlx::query_as("SELECT bill, kept, open, differs FROM billing.mend_open($1)").bind(club).fetch_all(&app.pool).await?;
+    for (invoice, kept, open, differs) in bills {
+        tracing::error!(alarm = "who_owes", %club, %invoice, kept, open, differs = %differs.join(", "), "the lists kept something else about this invoice than it says, and it is put right");
     }
     Ok(())
 }

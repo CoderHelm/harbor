@@ -11,8 +11,8 @@ use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Request};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
-use common::{Browser, actor, app, folder, with_key};
-use harbor::address::{Address, COUNTED_AS};
+use common::{Browser, Described, actor, app, described, folder, with_key};
+use harbor::address::{Address, COUNTED_AS, EDGE_RAN, EDGE_SAW};
 use harbor::app::{App, Job, behind, router, router_with};
 use harbor::developer::open;
 use harbor::developer::parts::{NotYet, Shared};
@@ -229,22 +229,9 @@ fn came_back(r: &Reply) -> (String, String) {
     (get("code"), get("state"))
 }
 
-/// Every route that is not open to anyone, with ids filled in. tests/api.rs says which may be open.
+/// Every route that is not open to anyone.
 fn closed_routes() -> Vec<(String, String)> {
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut all = Vec::new();
-    for (path, item) in spec["paths"].as_object().unwrap() {
-        let mut whole = path.clone();
-        while let (Some(a), Some(b)) = (whole.find('{'), whole.find('}')) {
-            whole.replace_range(a..=b, "0190a000-0000-7000-8000-000000000000");
-        }
-        for (method, route) in item.as_object().unwrap() {
-            if route["security"] != json!([]) {
-                all.push((method.to_uppercase(), whole.clone()));
-            }
-        }
-    }
-    all
+    described().into_iter().filter(|r| !r.open).map(|r| (r.method, r.path)).collect()
 }
 
 /// All that a key can be allowed.
@@ -292,9 +279,22 @@ async fn members_and_websites_have_no_address_in_an_install(pool: PgPool) {
     let said = w.call("GET", "/v1/openapi.json", &[], None).await;
     let paths = said.body["paths"].as_object().unwrap();
     assert!(paths.contains_key("/v1/people") && !paths.keys().any(|p| open::is_closed(p)));
+    let all = &said.body["components"];
+    let (text, page) = (said.text.as_str(), w.call("GET", "/v1/reference", &[], None).await.text);
+    assert!(said.body["tags"].is_null() && all["securitySchemes"]["staff"].is_object() && all["schemas"]["Problem"].is_object());
+    for way in ["member", "publishable_key"] {
+        assert!(all["securitySchemes"][way].is_null(), "{way}");
+    }
+    for name in all["schemas"].as_object().unwrap().keys() {
+        assert!(text.contains(&format!("\"#/components/schemas/{name}\"")), "nothing uses {name}");
+    }
+    assert!(all["schemas"]["PublicPlan"].is_null() && all["schemas"]["Tokens"].is_null());
+    for heading in ["Public", "Member sign-in", "Me", "Developers"] {
+        assert!(!page.contains(&format!("<h2>{heading}</h2>")), "{heading}");
+    }
     // The way past the door is for these tests. No program that is started takes it.
     for program in [include_str!("../src/main.rs"), include_str!("../src/aws.rs")] {
-        assert!(!program.replace("behind_the_edge", "").contains("behind"));
+        assert!(!program.contains("behind"));
     }
 }
 
@@ -356,6 +356,18 @@ async fn a_publishable_key_opens_only_what_is_public(pool: PgPool) {
             assert_eq!(r.status, 401, "{method} {path}");
         }
     }
+    // What is open to anyone answers the key as it answers somebody without one.
+    let mut open_to_all = 0;
+    for Described { method, path, .. } in described().into_iter().filter(|r| r.open && !r.path.starts_with("/v1/oauth/")) {
+        let body = || Some(("application/json", "{}".into()));
+        let anyone = w.call(&method, &path, &[], body()).await;
+        for name in ["x-harbor-key", "x-api-key"] {
+            let r = w.call(&method, &path, &[(name, w.key.as_str())], body()).await;
+            assert_eq!((r.status, &r.text), (anyone.status, &anyone.text), "{method} {path} with {name}");
+            open_to_all += 1;
+        }
+    }
+    assert!(open_to_all > 10, "{open_to_all}");
     let clubs = w.public("/v1/public/clubs").await;
     assert_eq!((clubs.status, clubs.body[0]["name"].as_str()), (200, Some("Tidewater North")));
     let plans = w.public(&format!("/v1/public/plans?club_id={}", w.club)).await;
@@ -473,55 +485,76 @@ async fn too_many_requests_are_told_when_to_come_back(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
     let w = World::new(pool).await;
-    // What the edge and the gateway in front of Harbor add stands at the end.
-    let ask = async |forwarded: &[&str]| {
-        let mut r = Request::get("/v1/public/clubs").header("x-harbor-key", &w.key);
-        for line in forwarded {
-            r = r.header("x-forwarded-for", *line);
+    let key = Uuid::now_v7().to_string();
+    // What the function at the edge wrote, and what the caller sends beside it.
+    let ask = async |saw: &str, ran: Option<&str>, forwarded: &str| {
+        let mut r = Request::get("/v1/public/clubs").header("x-harbor-key", &w.key).header("x-forwarded-for", forwarded).header(EDGE_SAW, saw);
+        if let Some(ran) = ran {
+            r = r.header(EDGE_RAN, ran);
         }
-        // Not read, wherever it says it comes from.
-        let mut r = r.header("x-harbor-address", "192.0.2.77").body(Body::empty()).unwrap();
-        // Who the gateway says called it is the same as what it writes last.
-        let edge = forwarded.last().and_then(|l| l.rsplit(", ").next());
-        let from = Address::behind_the_edge(r.headers(), edge);
+        let mut r = r.body(Body::empty()).unwrap();
+        let from = Address::from_the_edge(r.headers(), &key);
         r.extensions_mut().insert(from);
         behind(w.app.clone(), w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
     };
-    assert_eq!(ask(&["203.0.113.9, 198.51.100.7"]).await, 200);
-    sqlx::query("UPDATE members.rate SET n = 120, starts_at = to_timestamp(floor(extract(epoch FROM now()) / 60) * 60) WHERE bucket LIKE 'site:%'")
-        .execute(&w.app.pool)
-        .await
-        .unwrap();
-    for made_up in
-        [&["10.0.0.1, 203.0.113.9, 198.51.100.8"][..], &["203.0.113.10, 10.0.0.2, 203.0.113.9, 198.51.100.7"], &["10.0.0.3", "203.0.113.9, 198.51.100.7"]]
-    {
-        assert_eq!(ask(made_up).await, 429, "{made_up:?}");
+    let full = async || {
+        sqlx::query("UPDATE members.rate SET n = 120, starts_at = to_timestamp(floor(extract(epoch FROM now()) / 60) * 60) WHERE bucket LIKE 'site:%'")
+            .execute(&w.app.pool)
+            .await
+            .unwrap();
+    };
+    assert_eq!(ask("203.0.113.9", Some(&key), "203.0.113.9").await, 200);
+    full().await;
+    for made_up in ["10.0.0.1", "203.0.113.10, 10.0.0.2", "203.0.113.10, 203.0.113.9, 198.51.100.7"] {
+        assert_eq!(ask("203.0.113.9", Some(&key), made_up).await, 429, "{made_up}");
     }
-    assert_eq!(ask(&["203.0.113.9, 203.0.113.10, 198.51.100.7"]).await, 200);
-    // With nothing there, everybody counts as one.
-    assert_eq!(ask(&[]).await, 200);
+    assert_eq!(ask("203.0.113.10", Some(&key), "203.0.113.9").await, 200);
+    // Where the function has not run, the caller wrote all of it. Everybody then counts as one.
+    assert_eq!(ask("192.0.2.1", None, "192.0.2.1").await, 200);
+    full().await;
+    for (saw, ran) in [("192.0.2.2", None), ("192.0.2.3", Some("a guess")), ("192.0.2.4", Some(""))] {
+        assert_eq!(ask(saw, ran, saw).await, 429, "{saw}");
+    }
 }
 
 #[test]
-fn entries_in_another_order_are_not_believed() {
-    let read = |line: &str, gateway_saw: Option<&str>| {
-        let headers = HeaderMap::from_iter([(HeaderName::from_static("x-forwarded-for"), HeaderValue::from_str(line).unwrap())]);
-        Address::behind_the_edge(&headers, gateway_saw).0
+fn an_address_counts_only_when_the_edge_wrote_it() {
+    let read = |sent: &[(&'static str, &str)], key: &str| {
+        let mut headers = HeaderMap::new();
+        for (name, value) in sent {
+            headers.append(HeaderName::from_static(name), HeaderValue::from_str(value).unwrap());
+        }
+        Address::from_the_edge(&headers, key).0
     };
-    assert_eq!(read("192.0.2.1, 203.0.113.9, 198.51.100.7", Some("198.51.100.7")), "203.0.113.9");
-    assert_eq!(read("2001:db8::9, 2001:DB8:0::7", Some("2001:db8::7")), "2001:db8::9");
-    for (line, gateway_saw) in [
-        // Without the gateway's entry, the one before the last is the caller's own writing.
-        ("192.0.2.1, 203.0.113.9", Some("198.51.100.7")),
-        ("192.0.2.1, 203.0.113.9, 198.51.100.7", Some("203.0.113.9")),
-        ("192.0.2.1, 203.0.113.9, 198.51.100.7", None),
-        ("198.51.100.7", Some("198.51.100.7")),
-        ("me, 198.51.100.7", Some("198.51.100.7")),
-        ("192.0.2.1, nobody", Some("nobody")),
+    let ran = (EDGE_RAN, "the key");
+    // An address has one form, however it is written.
+    for (saw, counted) in [
+        ("203.0.113.9", "203.0.113.9"),
+        ("2001:DB8:0:0::9", "2001:db8::9"),
+        ("2001:0db8:0000:0000:0000:0000:0000:0009", "2001:db8::9"),
+        ("::ffff:203.0.113.9", "203.0.113.9"),
     ] {
-        assert_eq!(read(line, gateway_saw), "unknown", "{line}");
+        assert_eq!(read(&[(EDGE_SAW, saw), ran], "the key"), counted);
     }
-    assert_eq!(Address::behind_the_edge(&HeaderMap::new(), None).0, "unknown");
+    let saw = (EDGE_SAW, "203.0.113.9");
+    for (sent, key) in [
+        (&[][..], "the key"),
+        (&[ran], "the key"),
+        (&[saw], "the key"),
+        (&[("x-forwarded-for", "203.0.113.9"), ran], "the key"),
+        (&[saw, (EDGE_RAN, "another key")], "the key"),
+        (&[saw, (EDGE_RAN, "")], ""),
+        // Two of a name, apart or joined by the gateway, are never what the function wrote.
+        (&[saw, (EDGE_SAW, "192.0.2.1"), ran], "the key"),
+        (&[saw, (EDGE_RAN, "a guess"), ran], "the key"),
+        (&[(EDGE_SAW, "203.0.113.9,192.0.2.1"), ran], "the key"),
+        (&[(EDGE_SAW, "nobody"), ran], "the key"),
+        (&[(EDGE_SAW, ""), ran], "the key"),
+    ] {
+        assert_eq!(read(sent, key), "unknown", "{sent:?}");
+    }
+    assert_eq!(Address("unknown".into()).known(), None);
+    assert_eq!(Address("203.0.113.9".into()).known(), Some("203.0.113.9"));
 }
 
 #[test]
@@ -530,6 +563,7 @@ fn a_caller_learns_only_whether_a_named_address_is_theirs() {
         Address("203.0.113.9".into()).is_it(&HeaderMap::from_iter([(HeaderName::from_static(COUNTED_AS), HeaderValue::from_str(named).unwrap())]))
     };
     assert_eq!(ask("203.0.113.9").unwrap(), "yes");
+    assert_eq!(ask("::ffff:203.0.113.9").unwrap(), "yes");
     assert_eq!(ask("192.0.2.1").unwrap(), "no");
     assert_eq!(ask("").unwrap(), "no");
     assert!(Address("203.0.113.9".into()).is_it(&HeaderMap::new()).is_none());
@@ -1405,7 +1439,7 @@ async fn another_members_bookings_and_memberships_are_not_there(pool: PgPool) {
     let seen = w.me(&cal, "GET", "/v1/me/memberships", None).await;
     let family = seen.body.as_array().unwrap().iter().find(|m| m["plan"] == "Family").unwrap().clone();
     assert_eq!((family["pays"].as_bool(), &family["price"], &family["covers"]), (Some(false), &Value::Null, &json!(["Cal"])));
-    assert!(!seen.text.contains("28900") && !seen.text.contains("12900"));
+    assert!(!seen.text.contains(":28900") && !seen.text.contains(":12900"));
     let id = family["id"].as_str().unwrap();
     assert_eq!(w.me(&cal, "POST", &format!("/v1/me/memberships/{id}/changes"), Some(leave)).await.status, 404);
     assert_eq!(w.me(&cal, "GET", "/v1/me/balance", None).await.body, json!([]));
@@ -1544,6 +1578,74 @@ async fn what_is_not_joined_yet_says_so(pool: PgPool) {
     for path in ["", "/household", "/memberships", "/balance"] {
         assert_eq!(w.me(&ada, "GET", &format!("/v1/me{path}"), None).await.status, 200, "{path}");
     }
+}
+
+/// Publishes a version of a record, and gives back the record.
+async fn publish(w: &World, item: Option<Uuid>, kind: &str, starts_on: Option<chrono::NaiveDate>, body: Value) -> Uuid {
+    let item = item.unwrap_or_else(Uuid::now_v7);
+    sqlx::query("INSERT INTO catalog.item (id, kind) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING").bind(item).bind(kind).execute(&w.app.pool).await.unwrap();
+    let clubs: Vec<Uuid> = body["clubs"].as_array().into_iter().flatten().map(|c| c.as_str().unwrap().parse().unwrap()).collect();
+    sqlx::query(
+        "INSERT INTO catalog.version (id, item_id, number, title, body, clubs, starts_on, origin, written_by, published_by)
+         VALUES ($1, $2, coalesce((SELECT max(number) FROM catalog.version WHERE item_id = $2), 0) + 1, 'Title', $3, $4, $5, 'import', '[]', '{}')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(item)
+    .bind(body)
+    .bind(clubs)
+    .bind(starts_on)
+    .execute(&w.app.pool)
+    .await
+    .unwrap();
+    item
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_plans_are_the_ones_published(pool: PgPool) {
+    let mut w = World::new(pool).await;
+    let path = format!("/v1/public/plans?club_id={}", w.club);
+    let family: Uuid = sqlx::query_scalar("SELECT id FROM catalog.plan WHERE name = 'Family'").fetch_one(&w.app.pool).await.unwrap();
+    let mut db = w.app.pool.acquire().await.unwrap();
+    let today = harbor::db::today(&mut db, Some(w.club)).await.unwrap();
+    let find = |all: &Value, id: Uuid| all.as_array().unwrap().iter().find(|p| p["id"] == json!(id)).cloned();
+    w.parts = Arc::new(harbor::developer::shelf::Shown);
+
+    // Without a price it is shown, and nobody is told one.
+    let all = w.public(&path).await;
+    assert_eq!((all.status, all.body.as_array().unwrap().len()), (200, 2), "{}", all.text);
+    let one = find(&all.body, family).unwrap();
+    assert_eq!((&one["price"], &one["can_join"]), (&Value::Null, &json!(false)));
+    assert_eq!((&one["name"], &one["people_covered"], &one["commitment_months"], &one["notice_days"]), (&json!("Family"), &json!(5), &json!(12), &json!(30)));
+
+    let usd = |n: i64| json!({ "amount_minor": n, "currency": "USD" });
+    publish(&w, None, "price", None, json!({ "product": family, "amount": usd(30_000) })).await;
+    publish(&w, None, "price", None, json!({ "product": family, "amount": usd(28_900), "clubs": [w.club] })).await;
+    publish(&w, None, "offer", None, json!({ "name": "For older people", "change": "percent", "percent": 50, "min_age": 65 })).await;
+    publish(&w, None, "entitlement", None, json!({ "name": "Pool and gym, any time", "products": [family], "allows": "enter" })).await;
+    let terms = json!({ "name": "Whole family", "billing_cadence": "monthly", "people_covered": 6, "join_online": true, "staff_note": "SECRET NOTE" });
+    publish(&w, Some(family), "plan", Some(today + chrono::Days::new(1)), terms.clone()).await;
+    let far =
+        publish(&w, None, "plan", None, json!({ "name": "Elsewhere", "billing_cadence": "monthly", "people_covered": 1, "clubs": [Uuid::now_v7()] })).await;
+
+    // What begins tomorrow, and what is sold at another club, is not there today.
+    let all = w.public(&path).await;
+    let one = find(&all.body, family).unwrap();
+    assert_eq!((&one["name"], &one["price"], &one["includes"]), (&json!("Family"), &usd(28_900), &json!(["Pool and gym, any time"])));
+    assert!(find(&all.body, far).is_none());
+    assert_eq!(one["can_join"], false, "joining is not answered here");
+
+    let on_sale = async |db: &mut sqlx::PgConnection, on| serde_json::to_value(harbor::developer::shelf::on_sale(db, w.club, on).await.unwrap()).unwrap();
+    assert_eq!(find(&on_sale(&mut db, today).await, family).unwrap()["can_join"], true);
+    let next = on_sale(&mut db, today + chrono::Days::new(1)).await;
+    let one = find(&next, family).unwrap();
+    assert_eq!((&one["name"], &one["people_covered"], &one["commitment_months"]), (&json!("Whole family"), &json!(6), &Value::Null));
+    no_secrets(&next.to_string());
+
+    // The club takes it off its website for joining from the day after.
+    let mut desk_only = terms;
+    desk_only["join_online"] = json!(false);
+    publish(&w, Some(family), "plan", Some(today + chrono::Days::new(2)), desk_only).await;
+    assert_eq!(find(&on_sale(&mut db, today + chrono::Days::new(2)).await, family).unwrap()["can_join"], false);
 }
 
 // ---------------------------------------------------------- apps and the reference

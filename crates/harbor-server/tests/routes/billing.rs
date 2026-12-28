@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::Asks::{Bills, May};
+use super::Asks::{Bills, BillsAndSets, May};
 use super::Where::{Every, Its, Named};
 use super::{NOBODY, Route, none, person};
 
@@ -22,6 +22,8 @@ pub fn routes() -> Vec<Route> {
         ("previewBillingRun", Bills(Named), json!({ "club_id": NOBODY, "month": "2030-01-01" })),
         ("readBillingRun", May("billing.read", Its), none()),
         ("changeBillingRun", person(Bills(Its)), json!({ "action": "start" })),
+        ("confirmBillingRunItem", person(Bills(Its)), json!({ "total_minor": 1 })),
+        ("answerBillingRunPrice", person(Bills(Its)), json!({ "about_id": NOBODY, "price_minor": 1, "is_right": true })),
         ("checkBillingRun", May("billing.read", Its), none()),
         ("listBillingRunItems", May("billing.read", Its), none()),
         ("listUnbilledMonths", May("billing.read", Named), club()),
@@ -83,6 +85,9 @@ pub fn routes() -> Vec<Route> {
         ("waiveBookingFee", person(May("bookings.write", Its)), x),
         // The club is named in the path.
         ("readBillingSettings", May("billing.read", Named), none()),
+        ("readBillingByItself", May("billing.read", Named), none()),
+        ("decideBillingByItself", person(BillsAndSets(Named)), json!({ "bills": true })),
+        ("pauseBillingByItself", Bills(Named), json!({ "action": "pause" })),
         ("changeBillingSettings", person(May("settings.manage", Named)), none()),
         ("listRunsToGoOn", Bills(Named), none()),
         ("chargeAgain", person(Bills(Named)), none()),

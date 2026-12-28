@@ -1,4 +1,5 @@
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { atOneClub, lasts, shown } from "./ended";
 import { problems } from "./readable";
 import { goTo } from "./sign-in";
 
@@ -36,6 +37,18 @@ async function works(name: string) {
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 });
+}
+/** A column that stays in sight while the page moves under it does not slide below the bar on top. */
+async function stays(column: string) {
+  await page.evaluate(() => window.scrollTo(0, 240));
+  const at = await page.locator(column).first().evaluate((c) => {
+    const its = c.getBoundingClientRect(), room = c.parentElement!.getBoundingClientRect();
+    return { top: its.top, bar: document.querySelector(".topbar")!.getBoundingClientRect().bottom, moved: window.scrollY, ends: room.bottom - its.bottom < 2 };
+  });
+  // Where what stands beside it is no longer than itself, it goes with the page.
+  expect(at.ends || at.top >= at.bar, `${column} ${JSON.stringify(at)}`).toBe(true);
+  await page.screenshot({ path: `shots/demo-stays${column.replaceAll(/[^a-z]+/g, "-")}-1440.png` });
+  await page.evaluate(() => window.scrollTo(0, 0));
 }
 /** The server's answer to somebody who wants to come in. */
 const answers = (status: number, state: string, next_at: string | null = null) =>
@@ -195,6 +208,7 @@ test("what the invented clubs sell and say is there with its pictures", async ()
   await expect(page.getByRole("complementary", { name: "Preview" })).toBeVisible();
   await pictures();
   await works("plan");
+  await stays(".editor > aside");
 });
 
 test("a club that has not moved yet says so, and refuses a change with the reason", async () => {
@@ -248,6 +262,7 @@ test("the invented export is moved in, from its own headings to its members", as
   }
   await expect(page.getByRole("button", { name: "Check every row" })).toBeEnabled();
   await works("matching");
+  await stays(".match > aside");
   await page.getByRole("button", { name: "Check every row" }).click();
   // The person with an impossible birth date is named by number, and everybody else can be loaded.
   await expect(page.getByText("birth_date is not a date like", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
@@ -258,9 +273,10 @@ test("the invented export is moved in, from its own headings to its members", as
 });
 
 const roles = [["Regional manager", "Nora Whitfield", "/"], ["Club manager", "Maya Lund", "/"], ["Front desk", "Jo Ek", "/desk"], ["Billing", "Ines Duarte", "/owed"], ["Coach", "Priya Santoro", "/my-day"], ["Administrator", "Grace Lin", "/"]] as const;
-const become = async (from: string, to: string) => {
+const become = async (from: string, to: string, there = true) => {
   await page.getByRole("button", { name: `Viewing as ${from}. Change` }).click();
   await page.getByRole("menuitemradio", { name: to }).click();
+  if (!there) return;
   await expect(bar().getByRole("button", { name: `Viewing as ${to}. Change` })).toBeVisible();
   await expect(page.locator(".loading")).toHaveCount(0);
 };
@@ -331,6 +347,118 @@ test("the front desk opens with people in line, and a sample card is scanned lik
   await page.keyboard.press("Escape");
   await page.goto("/members?as=administrator");
   await expect(page.getByRole("button", { name: "Viewing as Administrator. Change" })).toBeVisible();
+});
+
+const screens = [[1440, 900], [1024, 768], [390, 844]] as const;
+
+test("nothing can be pressed while the role is changing, and a change that fails gives the page back", async () => {
+  const pages = page.getByRole("main"), menu = page.getByRole("navigation", { name: "Menu" }), sample = page.getByRole("button", { name: "Scan a sample card" });
+  await page.goto("/members");
+  await expect(pages).toBeVisible();
+  // Each page that is loaded writes down whether anything of Harbor stood in it.
+  await page.addInitScript(() => {
+    const loads = JSON.parse(sessionStorage.getItem("loads") ?? "[]") as { at: string; stood: boolean }[], mine = loads.push({ at: location.pathname, stood: false }) - 1;
+    const look = () => { loads[mine]!.stood ||= document.querySelector("main, nav, .desk") !== null; sessionStorage.setItem("loads", JSON.stringify(loads)); };
+    look();
+    new MutationObserver(look).observe(document, { childList: true, subtree: true });
+  });
+  let answer = () => {}, load = () => {};
+  const answered = new Promise<void>((go) => { answer = go; }), loaded = new Promise<void>((go) => { load = go; });
+  await page.route("**/v1/demo/staff", async (route) => { await answered; await route.continue(); }, { times: 1 });
+  const asked = page.waitForRequest("**/v1/demo/staff");
+  await page.goto("/?as=front-desk");
+  await asked;
+  // The bar says whose copy it is, and below it is only the empty frame.
+  await expect(bar()).toBeVisible();
+  for (const gone of [pages, menu, sample]) await expect(gone).toHaveCount(0);
+  // The server has changed the role, and the page is still on its way.
+  await page.route((url) => url.pathname === "/desk", async (route) => { await loaded; await route.continue(); }, { times: 1 });
+  const again = page.waitForRequest((r) => r.isNavigationRequest() && new URL(r.url()).pathname === "/desk");
+  answer();
+  await again;
+  await page.waitForTimeout(500);
+  load();
+  const heard = page.waitForResponse((r) => r.url().endsWith("/v1/desk/scan"));
+  await sample.click();
+  await heard;
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("loads")!) as unknown)).toEqual([{ at: "/", stood: false }, { at: "/desk", stood: true }]);
+  await page.route("**/v1/demo/staff", (route) => route.fulfill({ status: 503, contentType: "application/problem+json", json: { type: "busy", status: 503, detail: "Harbor is busy. Try again." } }), { times: 1 });
+  await page.goto("/desk?as=administrator");
+  await expect(bar().getByRole("alert")).toHaveText("Harbor is busy. Try again.");
+  await expect(page).toHaveURL("/desk");
+  await expect(sample).toBeVisible();
+});
+
+test("the bar of the demo is one line on every screen, and a phone has the time in the menu of the roles", async () => {
+  await page.goto("/?as=front-desk");
+  await expect(page).toHaveURL("/desk");
+  const role = bar().getByRole("button", { name: "Viewing as Front desk. Change" });
+  const beside = bar().locator(".rest").getByText(/^Deleted at \d/);
+  const under = page.getByRole("menu").getByText(/^This copy is deleted at \d/);
+  for (const [width, height] of screens) {
+    await page.setViewportSize({ width, height });
+    const phone = width === 390;
+    await expect(beside).toBeVisible({ visible: !phone });
+    const tops = await bar().getByRole("button").evaluateAll((all) => all.map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.top), r.height]; }));
+    expect(new Set(tops.map(String)).size, `${width}`).toBe(1);
+    expect(await bar().evaluate((b) => b.getBoundingClientRect().height), `${width}`).toBeLessThanOrEqual(phone ? 41 : 33);
+    await role.click();
+    await expect(page.getByRole("menuitemradio")).toHaveCount(6);
+    await expect(under).toBeVisible({ visible: phone });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      expect(await problems(page), `${width} ${colorScheme}`).toEqual([]);
+      await page.screenshot({ path: `shots/demo-bar-${width}-${colorScheme}.png` });
+    }
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.keyboard.press("Escape");
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await become("Front desk", "Administrator");
+});
+
+test("what fills the window ends where the window ends, below the bar of the demo", async () => {
+  await page.goto("/?as=front-desk");
+  await expect(page).toHaveURL("/desk");
+  const heard = page.waitForResponse((r) => r.url().endsWith("/v1/desk/scan"));
+  await page.getByRole("button", { name: "Scan a sample card" }).click();
+  await heard;
+  const next = page.getByRole("button", { name: "Next in line" });
+  for (const [width, height] of screens) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(next, `${width}`).toBeInViewport({ ratio: 1 });
+    // Whole, and with nothing lying over it.
+    expect(await next.evaluate((b) => { const r = b.getBoundingClientRect(); return [r.top + 3, r.bottom - 3].every((y) => b.contains(document.elementFromPoint(r.left + r.width / 2, y))); }), `${width}`).toBe(true);
+    if (width > 820) expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight), `the desk at ${width}`).toBe(0);
+    await page.screenshot({ path: `shots/demo-desk-next-${width}.png` });
+  }
+  // On a phone the shelf covers the desk, and not the bar with the way to another role.
+  await page.getByRole("button", { name: "Sell", exact: true }).click();
+  const top = await bar().evaluate((b) => b.getBoundingClientRect().bottom);
+  expect(await page.getByRole("complementary", { name: "Sell" }).evaluate((s) => s.getBoundingClientRect().top)).toBeGreaterThanOrEqual(top);
+  await page.screenshot({ path: "shots/demo-desk-sell-390.png" });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/schedule?as=administrator");
+  await expect(page.getByRole("button", { name: "Viewing as Administrator. Change" })).toBeVisible();
+  for (const to of ["/schedule", "/members", "/payments"]) {
+    await page.goto(to);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.locator(".loading")).toHaveCount(0);
+    for (const [width, height] of screens) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight), `${to} at ${width}`).toBe(0);
+      await page.screenshot({ path: `shots/demo-fills${to.replace("/", "-")}-${width}.png` });
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const [name, to, column] of [["join", "/members/join", ".quote"], ["message", "/messages/texts/welcome", ".mail-look"]] as const) {
+    await page.goto(to);
+    await expect(page.locator(column)).toBeVisible();
+    await works(name);
+    await stays(column);
+  }
 });
 
 test("every entry of the menu opens a page, whoever looks", async () => {
@@ -431,6 +559,38 @@ test("a club manager marks a coach as away, and every class of that day is settl
   const mine = await page.evaluate(async () => JSON.stringify(await (await fetch("/v1/my-day")).json()));
   expect(mine).not.toContain(inOrder[0]!.id);
   await become("Coach", "Administrator");
+});
+
+for (const last of lasts) {
+  test(`a copy is gone, and whoever ${last.name} comes to the start page`, async () => {
+    await page.goto("/");
+    await expect(bar()).toContainText(/Deleted at \d/);
+    await atOneClub(page);
+    await page.goto(last.open);
+    await last.ready(page);
+    // Without its cookie a visitor is somebody whose copy is gone.
+    const cookies = await context.cookies();
+    await context.clearCookies();
+    await shown(page, () => last.act(page), "The demo was updated");
+    expect(await page.evaluate(() => sessionStorage.getItem("harbor-after"))).toBe(last.back);
+    await context.addCookies(cookies);
+  });
+}
+
+test("a copy is gone, and whoever changes the role is offered that role and comes back to the page", async () => {
+  await page.goto("/members?view=frozen");
+  await expect(bar()).toContainText(/Deleted at \d/);
+  // Whatever the page still asks for would hear of it before the change of role.
+  await page.waitForLoadState("networkidle");
+  const cookies = await context.cookies();
+  await context.clearCookies();
+  await shown(page, () => become("Administrator", "Front desk", false), "The demo was updated");
+  await works("gone");
+  await context.addCookies(cookies);
+  await page.getByRole("button", { name: "Start as front desk" }).click();
+  await expect(page.getByRole("button", { name: "Viewing as Front desk. Change" })).toBeVisible();
+  await expect(page).toHaveURL("/members?view=frozen");
+  await become("Front desk", "Administrator");
 });
 
 test("a stopped database is said to be starting, and the visitor is let in when it has", async () => {

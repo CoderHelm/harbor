@@ -552,6 +552,64 @@ test("somebody without a card is found by name and let in with the keyboard alon
   await expect(now.getByRole("button", { name: "Sign here" })).toBeVisible();
 });
 
+test("an answer that comes late puts nobody back at the desk who has left it", async () => {
+  await openDesk();
+  const callChild = async () => { await field().fill(nameOf(child)); await page.getByRole("option", { name: new RegExp(nameOf(child)) }).filter({ hasText: "Not signed" }).first().click(); await expect(personAt(nameOf(child))).toBeVisible(); };
+  const held = async (route: string) => {
+    let go = () => {};
+    const wait = new Promise<void>((done) => { go = done; });
+    await page.route(`**${route}`, async (r) => { if (r.request().method() === "POST") await wait; await r.continue(); });
+    return async () => { go(); await page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith(route.replace(/.*\*/, ""))); await page.unroute(`**${route}`); };
+  };
+  const code = await codeOf(member);
+  await callChild();
+  const signs = await held("/v1/people/*/sign-links");
+  await personAt(nameOf(child)).getByRole("button", { name: "Sign here" }).click();
+  await scan(code);
+  await expect(personAt(nameOf(member))).toBeVisible();
+  await signs();
+  await expect(page.getByText(`Nothing was signed for ${nameOf(child)}.`)).toBeVisible();
+  await expect(page).toHaveURL(/\/desk$/);
+  await expect(personAt(nameOf(member))).toBeVisible();
+
+  // The scan let the member in. It is taken back, and the member is checked in by hand while the line is slow.
+  await personAt(nameOf(member)).getByRole("button", { name: "Undo" }).click();
+  await expect(personAt(nameOf(member)).getByText("May come in")).toBeVisible();
+  const enters = await held("/v1/desk/entries");
+  await personAt(nameOf(member)).getByRole("button", { name: /^Check in/ }).click();
+  await callChild();
+  await enters();
+  await expect(page.getByText(`${nameOf(member)} is checked in.`).last()).toBeVisible();
+  await expect(cameIn()).toContainText(nameOf(member));
+  await expect(personAt(nameOf(child))).toBeVisible();
+  await expect(personAt(nameOf(member))).toHaveCount(0);
+  await cameIn().getByRole("button", { name: new RegExp(nameOf(member)) }).first().click();
+  await personAt(nameOf(member)).getByRole("button", { name: "Undo" }).click();
+  await expect(personAt(nameOf(member)).getByText("May come in")).toBeVisible();
+
+  // A payment whose window was closed before the card answered.
+  const id = member.person_id, card = await get<Card & { payers: object[] }>(`/v1/desk/people/${id}?club_id=${club}`);
+  const payer = { person_id: id, name: nameOf(member), owes_minor: 12_900, overdue_minor: 12_900, overdue_since: null, method_id: crypto.randomUUID(), method: "Visa 4417", declined_on: null, declined_why: null, hold: null };
+  await page.route(`**/v1/desk/people/${id}*`, (route) => route.fulfill({ json: { ...card, todos: [], payers: [payer], decision: { ...card.decision, allowed: false, reason: "owes", words: "Overdue: 129.00 USD." } } }));
+  let answers = () => {};
+  const slow = new Promise<void>((done) => { answers = done; });
+  await page.route("**/v1/desk/charges", async (route) => { await slow; await route.fulfill({ status: 201, json: { state: "paid", amount_minor: 12_900 } }); });
+  await callChild();
+  await field().fill(nameOf(member));
+  await page.getByRole("option", { name: new RegExp(nameOf(member)) }).first().click();
+  await personAt(nameOf(member)).getByRole("button", { name: /^Charge Visa 4417/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Charge Visa 4417, $129.00" }).click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await callChild();
+  answers();
+  await expect(page.getByText("$129.00 taken from Visa 4417.")).toBeVisible();
+  await expect(personAt(nameOf(child))).toBeVisible();
+  await expect(personAt(nameOf(member))).toHaveCount(0);
+  await page.unroute("**/v1/desk/charges");
+  await page.unroute(`**/v1/desk/people/${id}*`);
+});
+
 test("somebody another desk has is not taken by accident, and can be taken over", async () => {
   await openDesk();
   const [over] = await refused("ended", 1);
@@ -898,6 +956,7 @@ test("things come back from the desk, the damaged one not to the shelf", async (
   await digits("0850001000061");
   await digits("0850001000078");
   const basket = page.getByRole("region", { name: "Basket" });
+  await expect(basket.getByText("Swim cap", { exact: true })).toBeVisible();
   await basket.getByRole("button", { name: /^Take / }).click();
   await page.getByRole("dialog").getByRole("radio", { name: "Cash" }).check();
   await page.getByRole("dialog").getByRole("button", { name: /^Take / }).click();
@@ -1093,6 +1152,65 @@ test("asking about a sale on account charges nobody", async () => {
   expect([method, amount_minor]).toEqual(["on_account", 2613]);
   const back = await page.request.post(`/v1/desk/sales/${id}/returns`, { headers: { "x-harbor-request": "1", "idempotency-key": `goggles back ${Date.now()}` }, data: { reason: "Not opened", lines: [{ line_id: whole.lines[0]!.id, quantity: 1, to_shelf: true }], payments: [{ method, amount_minor, payer_id }] } });
   expect(back.status()).toBe(201);
+});
+
+test("a gift card pays what is on it, and gets that back when the things come back", async () => {
+  const send = (path: string, data: object, method = "POST") => page.request.fetch(path, { method, headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data });
+  const methods = (await get<{ code: string; switched_on: boolean }[]>(`/v1/desk/pay-methods?club_id=${club}`)).filter((m) => m.switched_on).map((m) => m.code);
+  expect((await send("/v1/desk/pay-methods", { club_id: club, methods: [...new Set([...methods, "gift_card", "check"])] }, "PUT")).status()).toBe(200);
+  const opened = await send("/v1/billing/accounts", { club_id: club, person_id: member.person_id });
+  const made = await send("/v1/billing/gift-cards", { account_id: ((await opened.json()) as { id: string }).id, amount_minor: 1000, how: "check", reference: "1190" });
+  expect(made.status(), await made.text()).toBe(201);
+  const { code, ends_with: end } = (await made.json()) as { code: string; ends_with: string };
+  const look = async () => { const r = await send("/v1/desk/gift-cards/look", { club_id: club, code }); return r.ok() ? ((await r.json()) as { left_minor: number }).left_minor : ((await r.json()) as { detail: string }).detail; };
+  expect(await look()).toBe(1000);
+
+  // Ten dollars of the goggles are on the card, and a check pays the rest.
+  const goggles = async () => {
+    await openDesk();
+    await page.getByRole("searchbox", { name: "Find an item" }).fill("Swim goggles");
+    await page.getByRole("button", { name: /^Swim goggles/ }).click();
+    await basketOn(page).getByRole("button", { name: "Take $26.13" }).click();
+    await paying.getByRole("radio", { name: "Gift card" }).check();
+    await paying.getByLabel("Code on the card").fill(code.toLowerCase());
+  };
+  const paying = page.getByRole("dialog"), sold = await newSales();
+  await goggles();
+  await expect(paying.getByText(`The card ending in ${end} has $10.00.`)).toBeVisible();
+  await paying.getByRole("button", { name: "Add $10.00" }).click();
+  await expect(paying.getByRole("region", { name: "Paid so far" })).toContainText(`Gift card, ${end}`);
+  await paying.getByRole("radio", { name: "Check" }).check();
+  await paying.getByRole("textbox").last().fill("1191");
+  await axe();
+  await pictures("desk-gift-card-real");
+  await paying.getByRole("button", { name: "Take $16.13" }).click();
+  await expect(page.getByText("Sold for $26.13")).toBeVisible();
+  expect(await sold()).toBe(1);
+  const [{ id }] = await get<[{ id: string }]>(`/v1/desk/sales?club_id=${club}&limit=1`);
+  const receipt = await (await page.request.get(`/v1/desk/sales/${id}`)).text();
+  expect((JSON.parse(receipt) as { payments: { method: string; amount_minor: number; reference: string }[] }).payments.map((p) => [p.method, p.amount_minor, p.reference])).toEqual([["gift_card", 1000, end], ["check", 1613, "1191"]]);
+  expect(receipt.toUpperCase(), "the code is not on the receipt").not.toContain(code.toUpperCase());
+
+  // The card is empty, and says so before anything is sold.
+  expect(await look()).toBe("Nothing is left on this gift card.");
+  await goggles();
+  await expect(paying.getByText("Nothing is left on this gift card.")).toBeVisible();
+  await expect(paying.getByRole("button", { name: "Take $26.13" })).toBeDisabled();
+  await paying.getByRole("button", { name: "Cancel" }).click();
+  expect(await sold()).toBe(1);
+
+  // Each part goes back where it came from.
+  await page.goto(`/sales?open=${id}`);
+  await page.getByRole("button", { name: "Return items" }).click();
+  await paying.getByLabel("How many of Swim goggles").selectOption("1");
+  await paying.getByLabel("Reason").fill("Too small");
+  await expect(paying.getByText(`Card ending in ${end}`)).toBeVisible();
+  await axe();
+  await pictures("sale-return-gift-card");
+  await paying.getByRole("button", { name: "Give back $26.13" }).click();
+  await expect(page.getByText("$26.13 given back").first()).toBeVisible();
+  expect(await look()).toBe(1000);
+  expect((await send("/v1/desk/pay-methods", { club_id: club, methods }, "PUT")).status()).toBe(200);
 });
 
 test("a return whose answer is lost gives the money back once", async () => {

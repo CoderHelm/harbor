@@ -60,7 +60,7 @@ export const REFERENCE = [
       ["previewMembershipChange", "Preview a change", "Returns exactly what a change would do. Nothing is saved."],
       ["changeMembership", "Change a membership", "Makes a change or schedules it. Send the version its preview gave. A key can preview one."],
       ["previewUndo", "Preview an undo", "Returns how the membership goes on without a change, with its next payment. Nothing is saved."],
-      ["undoMembershipChange", "Undo a change", "Undoes a change that has not taken effect yet, or one made today. Send the version of the membership. Only a person can do this."],
+      ["undoMembershipChange", "Undo a change", "Undoes a change that has not taken effect yet, one made today, or a price or extra that is on no bill yet. Send the version of the membership. Only a person can do this."],
     ] },
     { slug: "price-increases", name: "Price increases", object: "Increase", about: "A new price for everyone on a plan, drafted first and then scheduled.", routes: [
       ["listPriceIncreases", "List price increases", "Lists the price increases there are."],
@@ -243,6 +243,8 @@ export const REFERENCE = [
       ["readBillingRun", "Get a billing run", "Returns one run, with its totals and what they are made of."],
       ["previewBillingRun", "Preview a billing run", "Works out a month without billing anyone. A preview that was not started is replaced by the new one."],
       ["changeBillingRun", "Start or stop a billing run", "Approves, starts, pauses, resumes or drops a run. It needs the version you read, so that no run is started unseen."],
+      ["confirmBillingRunItem", "Confirm a high amount", "Says that an amount far above the usual one is right, so that Harbor bills it. Only a person can say so."],
+      ["answerBillingRunPrice", "Answer for a new price", "Says whether a price of a plan or an extra that is far above what it cost before is right. One answer holds for everybody who pays it. Only a person can give it."],
       ["listBillingRunItems", "List the payers in a run", "Lists the payers in a run."],
       ["listUnbilledMonths", "List months nobody was billed for", "Lists the months of a club that no bill has, the oldest first, with what each comes to."],
       ["billUnbilledMonth", "Bill a month that was left out", "Bills one of these months, once. It makes an invoice for each payer and charges nobody. Only a person can."],
@@ -256,6 +258,9 @@ export const REFERENCE = [
       ["listBillingClubs", "List the billing of every club", "Returns a line for each club, with its newest billing run and what waits there."],
       ["pageBillingClubs", "List the billing of clubs by page", "Returns one page of the clubs, those where something waits for somebody first, with the filters and the order you ask for."],
       ["markBillingClubs", "Get places in the list of clubs", "Returns about a hundred places spread over the billing of the clubs, to jump to."],
+      ["readBillingByItself", "Get the monthly billing", "Returns whether Harbor bills a club by itself, on which day, and when it does so next."],
+      ["decideBillingByItself", "Decide about the monthly billing", "Decides whether Harbor bills a club every month by itself, on which day and at which hour, and how far above last month a run stops. Only a person can do this."],
+      ["pauseBillingByItself", "Pause the monthly billing", "Pauses the runs that start by themselves, or lets them go on. Only a person lets them go on."],
       ["readBillingSettings", "Get billing settings", "Returns everything a club decided about its billing."],
       ["changeBillingSettings", "Update billing settings", "Changes a club's billing settings."],
       ["setBillingPart", "Set one part of the settings", "Adds or replaces one part of a club's billing settings."],
@@ -306,7 +311,7 @@ export const REFERENCE = [
     ] },
     { slug: "debts", name: "Debts", object: "DebtNow", about: "What is due and not paid, and the steps taken to collect it.", routes: [
       ["findDebts", "List debts", "Lists every account with something that is not paid, and why nothing is done about it yet when Harbor does not collect it."],
-      ["pageUnpaid", "List who owes by page", "Returns one page of the people who owe, with how long, why, and what was done. The first page adds up what the rows owe."],
+      ["pageUnpaid", "List who owes by page", "Returns one page of the people and companies who owe, with how long, why, and what was done. The first page adds up what the rows owe."],
       ["markUnpaid", "Get places in the list of who owes", "Returns about a hundred places spread over the list of who owes, to jump to."],
       ["chargeDebt", "Charge a debt", "Charges what is due now to the usual payment method."],
       ["promiseToPay", "Record a promise to pay", "Records that the payer promised to pay. No step is taken until that day has passed. On an account that is charged automatically, a key can only give more time."],
@@ -543,6 +548,8 @@ export const REFERENCE = [
   { name: "Clubs and activity", resources: [
     { slug: "clubs", name: "Clubs", object: "Club", about: "The clubs of an install.", routes: [
       ["listClubs", "List clubs", "Lists the clubs."],
+      ["readClub", "Read a club", "Returns one club with the address on its invoices."],
+      ["changeClub", "Change a club", "Changes the name or the address of a club. Only a person can do this. The country, the time zone and the currency stay as they were."],
       ["pageClubs", "List clubs by page", "Returns one page of the clubs with how each of them stands, with the filters and the order you ask for."],
       ["markClubs", "Get places in the list of clubs", "Returns about a hundred places spread over the list of clubs, to jump to."],
       ["findClub", "Find a club to choose", "Returns the few clubs that match what was typed, for a field where one is chosen."],
@@ -869,7 +876,7 @@ export const SAMPLES = {
 
   // Clubs, classes and rooms
   club: "Tidewater Harbour", home_club: "Tidewater Harbour", clubs: "Tidewater Harbour", company: "Saltmarsh Boats", currency: "USD", country: "US", time_zone: "America/New_York",
-  "NewClub.name": "Tidewater Harbour", "Region.name": "Northeast", "NewRegion.name": "Northeast", "RegionTerms.name": "Northeast", region: "Northeast", club_count: 14, whole: true, "RoleReach.name": "Lena Marsh", "RoleReach.role": "Club manager", "RoleReach.off": false, "RegionTerms.seen": "5d0c1f6a93be42e87a10c3fd", "RegionEffect.seen": "5d0c1f6a93be42e87a10c3fd", "ClubSet.name": "Clubs with a pool", "ClubSetTerms.name": "Clubs with a pool", "MoveChoice.name": "Tidewater Harbour", "Move.name": "Tidewater Harbour",
+  "NewClub.name": "Tidewater Harbour", "ClubCard.name": "Tidewater Harbour", "ClubCard.address": "1 Harbour Street\nNew York, NY 10004", "ClubChange.name": "Tidewater Harbour", "ClubChange.address": "1 Harbour Street\nNew York, NY 10004", "Region.name": "Northeast", "NewRegion.name": "Northeast", "RegionTerms.name": "Northeast", region: "Northeast", club_count: 14, whole: true, "RoleReach.name": "Lena Marsh", "RoleReach.role": "Club manager", "RoleReach.off": false, "RegionTerms.seen": "5d0c1f6a93be42e87a10c3fd", "RegionEffect.seen": "5d0c1f6a93be42e87a10c3fd", "ClubSet.name": "Clubs with a pool", "ClubSetTerms.name": "Clubs with a pool", "MoveChoice.name": "Tidewater Harbour", "Move.name": "Tidewater Harbour",
   activity: "Mat Pilates", space: "Studio 1", "ActivityForm.name": "Mat Pilates", "ActivityForm.kind": "class", "GroupForm.name": "Pilates", "SpaceForm.name": "Studio 1", "SpaceForm.kind": "studio", "BookingFee.what": "Mat Pilates",
   "SpotPlace.label": "A1", col_no: 1, row_no: 1, weekday: 1, "Hours.from": "09:00", "Hours.to": "17:00", minutes: 45, capacity: 12, turnover_minutes: 15, waitlist_size: 5, planned_sessions: 8,
   "MarkedAway.name": "Rafael Moss", "MarkedAway.uncovered": 2, "Timetable.uncovered": 2, "AwayPreview.name": "Rafael Moss", "AwayPreview.elsewhere": 1, ends_local: "2030-01-19T00:00", "Uncovered.name": "Mat Pilates", "Uncovered.kind": "class", "Uncovered.more": 4, "Uncovered.people": 11, "UncoveredClasses.total": 2,
@@ -891,6 +898,7 @@ export const SAMPLES = {
 
   // Content
   "ContentKind.code": "plan", "ContentKind.name": "Plan", "ContentKind.plural": "Plans", "ContentKind.about": "What a member can join.", "ContentKind.section": "Memberships", "ContentKind.title_from": "name", "ContentKind.summary_from": "cadence",
+  "PriceQuestion.kind": "plan", "PriceQuestion.name": "One Club", "PriceQuestion.price_minor": 129000, "PriceQuestion.was_minor": 12900, "PriceQuestion.was_most_minor": 12900, "PriceQuestion.was_prices": 1, "PriceQuestion.waits_with": 0, "AskedOneByOne.payers": 1, "RaisedPrice.kind": "plan", "RaisedPrice.name": "One Club", "RaisedPrice.price_minor": 129000, "RaisedPrice.was_minor": 12900, "RaisedPrice.usual_minor": 12900,
   "RecordRow.kind": "plan", "RecordRow.name": "One Club", "RecordRow.where": "Tidewater Harbour", "RecordRow.state": "live", "RecordRow.draft": null, "RecordRow.every": "monthly", "RecordRow.members": 1840,
   "PricedRow.kind": "plan", "PricedRow.name": "One Club", "PricedRow.where": "Every club", "PricedRow.every": "monthly", "PricedRow.currencies": 1, "PricedRow.prices": 4, "PricedRow.clubs": 4, "PricedRow.missing": 0,
   "ClubHoursRow.name": "Tidewater Harbour", "ClubHoursRow.live": true, "ClubHoursRow.draft": false, "OpenFor.opens": "06:00", "OpenFor.closes": "22:00", "WeekHours.opens": "06:00", "WeekHours.closes": "22:00",
@@ -906,6 +914,7 @@ export const SAMPLES = {
   "Choice.name": "Lena Marsh", "Choice.number": "T10042", "Choice.detail": "Coach at Tidewater North", "Choice.state": null, "Choice.problem": null, "Choice.group": "likely", "Choice.can": true, "Choice.asks_reason": false, more: false,
   "ListMark.value": "lena marsh", "ListMark.position": 420,
   "MemberRow.name": "June Harrow", "MemberRow.number": "20417", "MemberRow.status": "active", "MemberRow.plan": "One Club", "MemberRow.club": "Tidewater North", "MemberRow.owes_minor": 0, "MemberRow.age": 34, "MemberRow.needs": null, "MemberRow.company": null, joined: "2028-03-04",
+  "UnpaidRow.kind": "person", "Attention.code": "no_payment_method", "Attention.list": "people", "Attention.filters": ["needs:any:way_to_pay"], "Attention.filter": "needs:any:way_to_pay",
   "UnpaidRow.name": "June Harrow", "UnpaidRow.number": "20417", "UnpaidRow.status": "active", "UnpaidRow.plan": "One Club", "UnpaidRow.club": "Tidewater North", "UnpaidRow.owes_minor": 12900, "UnpaidRow.age": 34, "UnpaidRow.needs": null, "UnpaidRow.company": null,
   late_days: 12, "UnpaidRow.why": "funds", tries: 2, told_on: "2030-01-08", "UnpaidRow.card": "Visa ending in 4242", "UnpaidRow.invoices": 1,
   "ClubBillingRow.name": "Tidewater Harbour", "ClubBillingRow.waits": 3, "ClubBillingRow.needs_person": 2, "ClubBillingRow.write_offs": 0, "ClubBillingRow.unanswered": 0, "ClubBillingRow.look": 0, "ClubBillingRow.decide": 0, "ClubBillingRow.unmatched": 1, "ClubBillingRow.late": 0,
@@ -963,6 +972,9 @@ export const SAMPLES = {
   "IncreaseRow.by": "Lena Marsh", "Increase.by": "Lena Marsh",
   "Invoice.credit_notes": [], "Invoice.disputed_minor": 0, "Invoice.going_back_minor": 0, "Invoice.settlements": [], "Installment.amount_minor": 13020, "BillingAccount.entries": [], "BillingAccount.booking_fees": [], "BillingAccount.way_to_pay": "chosen",
   "BillingRun.kind": "bill", "BillingRun.odd": [], "BillingRun.payers": 185, "BillingRun.total_minor": 4216404, "BillingRun.net_minor": 3900094, "BillingRun.tax_minor": 316310, "BillingRun.previous_minor": 3575658,
+  "BillingRun.credit_used_minor": 5000, "BillingRun.charged_minor": 4211404, "BillingRun.not_billed_minor": 0, "BillingRun.not_billed_payers": 0, "BillingRun.nothing_to_pay": 0, "BillingRun.by_how": [{ key: "card", count: 185, amount_minor: 4211404 }, { key: "credit", count: 1, amount_minor: 5000 }],
+  "RunRow.total_minor": 4216404, "RunRow.credit_used_minor": 5000, "RunRow.charged_minor": 4211404, "RunRow.not_billed_minor": 0, "RunRow.not_billed_payers": 0, "RunRow.nothing_to_pay": 0, "ItemPage.total_minor": 12900, "ItemPage.charged_minor": 7900,
+  "RunItem.total_minor": 12900, "RunItem.credit_minor": 0, "RunItem.credit_used_minor": 5000, "RunItem.charged_minor": 7900, "RunItem.waits_minor": 0, "RunItem.waits_for": [],
   "Payment.refunds": [], "Payment.disputes": [], "DepositRow.payments": 0,
   "DebtPage.count": 1, "DebtPage.people": 1, "DebtPage.companies": 0, "DebtPage.total": [{ amount_minor: 12900, currency: "USD" }],
   "Debt.open_minor": 12900, "Debt.due_minor": 12900, "Debt.by_invoice": false, "Debt.method_expired": false, "Debt.in_flight": false, "Debt.needs_person": false, "Debt.ask_for_card": true, "Debt.promises_broken": 0, "Debt.tries": 0,
