@@ -71,6 +71,7 @@ function Everyone() {
   const fields: FilterField[] = [
     club, plan, { key: "status", name: "Status", kind: "choice", options: options(statuses) }, ...(bills ? [{ key: "owes", name: `Owes, in ${currency}`, kind: "money" as const, currency, say: (m: number) => money(m, currency) }] : []), { key: "needs", name: "Missing", kind: "choice", options: options(needs).filter((o) => bills || o.value !== "way_to_pay") },
     { key: "joined", name: "Joined", kind: "day" }, { key: "age", name: "Age", kind: "number" }, ...(bills || keeps ? [{ key: "company_id", name: "Company", kind: "pick" as const, find: find("companies") }] : []),
+    ...(bills && scope.regions.length ? [{ key: "region_id", name: "Region", kind: "pick" as const, find: find("regions") }] : []),
   ];
   return (
     <>
