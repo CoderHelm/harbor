@@ -528,7 +528,7 @@ async fn serve_teams(app: App, store: &Store, base: &str, terms: Option<String>,
          next: axum::middleware::Next| async move {
             let host = request.headers().get("host").and_then(|h| h.to_str().ok()).unwrap_or_default().to_string();
             request.extensions_mut().insert(Hostname(host));
-            request.extensions_mut().insert(Address(from.ip().to_string()));
+            request.extensions_mut().insert(Address::at(from.ip()));
             next.run(request).await
         },
     ));

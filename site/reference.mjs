@@ -60,7 +60,7 @@ export const REFERENCE = [
       ["previewMembershipChange", "Preview a change", "Returns exactly what a change would do. Nothing is saved."],
       ["changeMembership", "Change a membership", "Makes a change or schedules it. Send the version its preview gave. A key can preview one."],
       ["previewUndo", "Preview an undo", "Returns how the membership goes on without a change, with its next payment. Nothing is saved."],
-      ["undoMembershipChange", "Undo a change", "Undoes a change that has not taken effect yet, or one made today. Send the version of the membership. Only a person can do this."],
+      ["undoMembershipChange", "Undo a change", "Undoes a change that has not taken effect yet, one made today, or a price or extra that is on no bill yet. Send the version of the membership. Only a person can do this."],
     ] },
     { slug: "price-increases", name: "Price increases", object: "Increase", about: "A new price for everyone on a plan, drafted first and then scheduled.", routes: [
       ["listPriceIncreases", "List price increases", "Lists the price increases there are."],
@@ -243,6 +243,8 @@ export const REFERENCE = [
       ["readBillingRun", "Get a billing run", "Returns one run, with its totals and what they are made of."],
       ["previewBillingRun", "Preview a billing run", "Works out a month without billing anyone. A preview that was not started is replaced by the new one."],
       ["changeBillingRun", "Start or stop a billing run", "Approves, starts, pauses, resumes or drops a run. It needs the version you read, so that no run is started unseen."],
+      ["confirmBillingRunItem", "Confirm a high amount", "Says that an amount far above the usual one is right, so that Harbor bills it. Only a person can say so."],
+      ["answerBillingRunPrice", "Answer for a new price", "Says whether a price of a plan or an extra that is far above what it cost before is right. One answer holds for everybody who pays it. Only a person can give it."],
       ["listBillingRunItems", "List the payers in a run", "Lists the payers in a run."],
       ["listUnbilledMonths", "List months nobody was billed for", "Lists the months of a club that no bill has, the oldest first, with what each comes to."],
       ["billUnbilledMonth", "Bill a month that was left out", "Bills one of these months, once. It makes an invoice for each payer and charges nobody. Only a person can."],
@@ -256,6 +258,9 @@ export const REFERENCE = [
       ["listBillingClubs", "List the billing of every club", "Returns a line for each club, with its newest billing run and what waits there."],
       ["pageBillingClubs", "List the billing of clubs by page", "Returns one page of the clubs, those where something waits for somebody first, with the filters and the order you ask for."],
       ["markBillingClubs", "Get places in the list of clubs", "Returns about a hundred places spread over the billing of the clubs, to jump to."],
+      ["readBillingByItself", "Get the monthly billing", "Returns whether Harbor bills a club by itself, on which day, and when it does so next."],
+      ["decideBillingByItself", "Decide about the monthly billing", "Decides whether Harbor bills a club every month by itself, on which day and at which hour, and how far above last month a run stops. Only a person can do this."],
+      ["pauseBillingByItself", "Pause the monthly billing", "Pauses the runs that start by themselves, or lets them go on. Only a person lets them go on."],
       ["readBillingSettings", "Get billing settings", "Returns everything a club decided about its billing."],
       ["changeBillingSettings", "Update billing settings", "Changes a club's billing settings."],
       ["setBillingPart", "Set one part of the settings", "Adds or replaces one part of a club's billing settings."],
@@ -542,6 +547,8 @@ export const REFERENCE = [
   { name: "Clubs and activity", resources: [
     { slug: "clubs", name: "Clubs", object: "Club", about: "The clubs of an install.", routes: [
       ["listClubs", "List clubs", "Lists the clubs."],
+      ["readClub", "Read a club", "Returns one club with the address on its invoices."],
+      ["changeClub", "Change a club", "Changes the name or the address of a club. Only a person can do this. The country, the time zone and the currency stay as they were."],
       ["pageClubs", "List clubs by page", "Returns one page of the clubs with how each of them stands, with the filters and the order you ask for."],
       ["markClubs", "Get places in the list of clubs", "Returns about a hundred places spread over the list of clubs, to jump to."],
       ["findClub", "Find a club to choose", "Returns the few clubs that match what was typed, for a field where one is chosen."],
@@ -868,7 +875,7 @@ export const SAMPLES = {
 
   // Clubs, classes and rooms
   club: "Tidewater Harbour", home_club: "Tidewater Harbour", clubs: "Tidewater Harbour", company: "Saltmarsh Boats", currency: "USD", country: "US", time_zone: "America/New_York",
-  "NewClub.name": "Tidewater Harbour", "Region.name": "Northeast", "NewRegion.name": "Northeast", "RegionTerms.name": "Northeast", region: "Northeast", club_count: 14, whole: true, "RoleReach.name": "Lena Marsh", "RoleReach.role": "Club manager", "RoleReach.off": false, "RegionTerms.seen": "5d0c1f6a93be42e87a10c3fd", "RegionEffect.seen": "5d0c1f6a93be42e87a10c3fd", "ClubSet.name": "Clubs with a pool", "ClubSetTerms.name": "Clubs with a pool", "MoveChoice.name": "Tidewater Harbour", "Move.name": "Tidewater Harbour",
+  "NewClub.name": "Tidewater Harbour", "ClubCard.name": "Tidewater Harbour", "ClubCard.address": "1 Harbour Street\nNew York, NY 10004", "ClubChange.name": "Tidewater Harbour", "ClubChange.address": "1 Harbour Street\nNew York, NY 10004", "Region.name": "Northeast", "NewRegion.name": "Northeast", "RegionTerms.name": "Northeast", region: "Northeast", club_count: 14, whole: true, "RoleReach.name": "Lena Marsh", "RoleReach.role": "Club manager", "RoleReach.off": false, "RegionTerms.seen": "5d0c1f6a93be42e87a10c3fd", "RegionEffect.seen": "5d0c1f6a93be42e87a10c3fd", "ClubSet.name": "Clubs with a pool", "ClubSetTerms.name": "Clubs with a pool", "MoveChoice.name": "Tidewater Harbour", "Move.name": "Tidewater Harbour",
   activity: "Mat Pilates", space: "Studio 1", "ActivityForm.name": "Mat Pilates", "ActivityForm.kind": "class", "GroupForm.name": "Pilates", "SpaceForm.name": "Studio 1", "SpaceForm.kind": "studio", "BookingFee.what": "Mat Pilates",
   "SpotPlace.label": "A1", col_no: 1, row_no: 1, weekday: 1, "Hours.from": "09:00", "Hours.to": "17:00", minutes: 45, capacity: 12, turnover_minutes: 15, waitlist_size: 5, planned_sessions: 8,
   "MarkedAway.name": "Rafael Moss", "MarkedAway.uncovered": 2, "Timetable.uncovered": 2, "AwayPreview.name": "Rafael Moss", "AwayPreview.elsewhere": 1, ends_local: "2030-01-19T00:00", "Uncovered.name": "Mat Pilates", "Uncovered.kind": "class", "Uncovered.more": 4, "Uncovered.people": 11, "UncoveredClasses.total": 2,
@@ -890,6 +897,7 @@ export const SAMPLES = {
 
   // Content
   "ContentKind.code": "plan", "ContentKind.name": "Plan", "ContentKind.plural": "Plans", "ContentKind.about": "What a member can join.", "ContentKind.section": "Memberships", "ContentKind.title_from": "name", "ContentKind.summary_from": "cadence",
+  "PriceQuestion.kind": "plan", "PriceQuestion.name": "One Club", "PriceQuestion.price_minor": 129000, "PriceQuestion.was_minor": 12900, "RaisedPrice.kind": "plan", "RaisedPrice.name": "One Club", "RaisedPrice.price_minor": 129000, "RaisedPrice.was_minor": 12900, "RaisedPrice.usual_minor": 12900,
   "RecordRow.kind": "plan", "RecordRow.name": "One Club", "RecordRow.where": "Tidewater Harbour", "RecordRow.state": "live", "RecordRow.draft": null, "RecordRow.every": "monthly", "RecordRow.members": 1840,
   "PricedRow.kind": "plan", "PricedRow.name": "One Club", "PricedRow.where": "Every club", "PricedRow.every": "monthly", "PricedRow.currencies": 1, "PricedRow.prices": 4, "PricedRow.clubs": 4, "PricedRow.missing": 0,
   "ClubHoursRow.name": "Tidewater Harbour", "ClubHoursRow.live": true, "ClubHoursRow.draft": false, "OpenFor.opens": "06:00", "OpenFor.closes": "22:00", "WeekHours.opens": "06:00", "WeekHours.closes": "22:00",
