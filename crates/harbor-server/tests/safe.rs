@@ -5,7 +5,7 @@
 mod common;
 
 use common::desk::{Place, agrees, email, id, member, person, place};
-use common::{Client, Reply};
+use common::{Browser, Client, Reply};
 use harbor::app::Job;
 use harbor::seal;
 use serde_json::{Value, json};
@@ -545,9 +545,31 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
     assert_eq!(p.staff.get(&file).await.status, 200);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.opened'").await, 1);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.refused'").await, 1);
-    let r = p.post(&export, json!({})).await;
+    // What is about one person is only for a person, also when a key holds both permissions.
+    let key = common::with_key(&p.app, &["health.read", "export.read"]).await;
+    assert_eq!(key.send("POST", &export, Some(json!({}))).await.status, 403);
+    let boss = Browser::staff(&p.app, "boss@example.com", &[("Administrator", None)]).await;
+    let proved = async |minutes: i32| {
+        sqlx::query("UPDATE platform.staff_session SET proved_at = now() - make_interval(mins => $1)").bind(minutes).execute(db).await.unwrap();
+    };
+    proved(11).await;
+    let r = boss.post(&export, json!({})).await;
+    assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("prove_again")));
+    proved(0).await;
+    let r = boss.post(&export, json!({})).await;
     assert_eq!(r.status, 202, "{}", r.body);
-    p.app.run(Job::Export(id(&r.body)), None).await.unwrap();
+    let copy = id(&r.body);
+    p.app.run(Job::Export(copy), None).await.unwrap();
+    for what in ["file", "link"] {
+        let path = format!("/v1/exports/{copy}/{what}");
+        assert_eq!(key.get(&path).await.status, 403, "{what} with a key");
+        proved(11).await;
+        assert_eq!(boss.get(&path).await.body["type"], "prove_again", "{what}");
+        proved(0).await;
+        assert_eq!(boss.get(&path).await.status, 200, "{what}");
+    }
+    let fetched = "SELECT count(*) FROM platform.audit_log WHERE action = 'export.fetched' AND actor ->> 'name' = 'boss' AND person_id IS NOT NULL";
+    assert_eq!(p.one::<i64>(fetched).await, 1);
     let key: String = p.one("SELECT object_key FROM platform.export").await;
     let bytes = p.app.files.get(&key).await.unwrap().unwrap();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
