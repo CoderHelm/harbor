@@ -5,7 +5,7 @@ mod common;
 
 use chrono::Datelike;
 use common::club::*;
-use common::{Browser, with_key, with_person};
+use common::{A_NEW_KEY, Browser, with_key, with_person};
 use harbor::app::{App, Job, Work};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1051,7 +1051,7 @@ async fn an_increase_that_never_ends_waits_for_a_person(pool: PgPool) {
     harbor::jobs::take_up(&l.server, true).await.unwrap();
     l.server.run(Job::PriceIncrease(l.id), GO).await.unwrap();
     assert_eq!((l.tries().await, l.read().await["done"].as_i64()), (Some(3), Some(0)));
-    let key = with_key(&l.c.app, &["memberships.read", "memberships.write"]).await;
+    let key = with_key(&l.c.app, &["memberships.read", "memberships.write"]).await.with("idempotency-key", A_NEW_KEY);
     assert_eq!(key.send("POST", &format!("{path}/commit"), Some(json!({}))).await.status, 403);
     assert_eq!(l.c.post(&format!("{path}/commit"), Some(2), json!({})).await.status, 202);
     l.server.run(Job::PriceIncrease(l.id), GO).await.unwrap();
