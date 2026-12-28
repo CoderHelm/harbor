@@ -461,7 +461,7 @@ function bulk(action: string, said: Record<string, unknown>, may: Set<string> | 
   if (pick.search) q.set("search", pick.search);
   if (pick.sort) q.set("sort", pick.sort);
   for (const w of pick.where ?? []) q.append("where", w);
-  const rows = pick.ids ? pick.ids.map((id) => name === "club-hours" ? hours.find((r) => r.id === id)! : list.row(Number(id.split(/p(?:lan-)?/)[1]))) : Array.from(fits(name, q, may), list.row).filter((r) => !pick.except?.includes(r.id));
+  const rows = pick.ids ? pick.ids.map((id) => name === "club-hours" ? hours.find((r) => r.id === id)! : id.startsWith("company-") ? payer(PEOPLE + indebted.findIndex((r) => r.id === id)) as Row : list.row(Number(id.split(/p(?:lan-)?/)[1]))) : Array.from(fits(name, q, may), list.row).filter((r) => !pick.except?.includes(r.id));
   if (!said.dry_run) return ok({ job_id: "j3" }, 202);
   if (name === "club-hours") {
     const set = said.set as { on?: string; closed?: boolean; opens?: string; closes?: string }, can = rows.filter((r) => r.set), none = rows.length - can.length, all = said.show === "missing" ? rows.filter((r) => !r.set) : can;
@@ -471,6 +471,7 @@ function bulk(action: string, said: Record<string, unknown>, may: Set<string> | 
   const total = (its: Row[], of_: (r: Row) => number) => { const by = new Map<string, number>(); for (const r of its) by.set(String(r.currency), (by.get(String(r.currency)) ?? 0) + of_(r)); return [...by].map(([currency, n]) => coins(n, currency)).join(", "); };
   // Everybody is left out for one reason only, the first that holds.
   const reasons: [string, string, (r: Row) => boolean][] = action === "plans.price" ? [["draft", "Not on sale yet", (r) => r.state === "draft"]] : [
+    ["company", "A company, and this goes to people", (r) => r.kind === "company"],
     ...(action === "unpaid.remind" ? [["told", "Reminded in the last 3 days", (r: Row) => r.told_on != null && String(r.told_on) > day(4)] as [string, string, (r: Row) => boolean]] : []),
     ["unreachable", "No email, and no phone that may get text messages", (r) => !r.email && !(r.phone && r.texts)],
   ];
@@ -513,8 +514,17 @@ export function answer(method: string, address: string, body: string | null, rol
   }
   if (path === "reports" || path.startsWith("reports/")) return ok(reports(path, q, seen, NOW));
   if (path === "audit-log") return ok({ entries: [], next: null });
-  if (path === "views") return ok(method === "POST" ? { id: "v-new", mine: true, ...sent() } : []);
-  if (path === "jobs") return ok(desk ? [] : [{ id: "j1", name: "Reminder to 1,204 members", state: "running", done: 412, total: 1204, failed: 0 }, { id: "j2", name: "Members, Northeast", state: "done", done: 118_204, total: 118_204, failed: 0, file: "/v1/jobs/j2/file" }]);
+  if (path === "views") return ok(method === "POST" ? { id: "v-new", mine: true, left_out: [], version: 1, ...sent() } : []);
+  if (path.startsWith("views/")) return ok({});
+  if (path === "list-exports") {
+    const its = sent(), asks = new URLSearchParams([...["scope", "search", "sort"].flatMap((k) => (its[k] ? [[k, String(its[k])]] : [])), ...((its.where ?? []) as string[]).map((w) => ["where", w])]);
+    return ok({ job_id: its.dry_run ? null : "j3", rows: { count: fits(String(its.list), asks, may).length, exact: true }, clubs_left_out: 0 }, its.dry_run ? 200 : 202);
+  }
+  if (path === "jobs") return ok(desk ? [] : [
+    { id: "j1", kind: "export", name: "Members", state: "running", done: 412_000, total: 998_000, problem: null, clubs_left_out: 0, created_at: `${NOW}T22:50:00Z`, finished_at: null, file: null, fetched: false },
+    { id: "j2", kind: "export", name: "Unpaid", state: "done", done: 118_204, total: 118_204, problem: null, clubs_left_out: 3, created_at: `${NOW}T20:50:00Z`, finished_at: `${NOW}T20:52:00Z`, file: "/v1/jobs/j2/file", fetched: false },
+    { id: "j3", kind: "export", name: "Staff", state: "failed", done: 0, total: 6_000, problem: "Your role no longer lets you export this list.", clubs_left_out: 0, created_at: `${NOW}T19:50:00Z`, finished_at: `${NOW}T19:50:04Z`, file: null, fetched: false },
+  ]);
   if (path === "content/reviews" && desk) return ok([]);
   const more = method === "GET" ? also(path, q) : undefined;
   if (more) return ok(more);

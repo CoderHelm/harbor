@@ -6,8 +6,8 @@ mod common;
 
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, change, club, missed, on, paid, send, world};
-use common::{app, with_person};
-use harbor::app::App;
+use common::{Browser, app, program, with_person};
+use harbor::app::{App, Job};
 use harbor::billing::provider::{About, Outcome, RefundOutcome};
 use harbor_core::membership::What;
 use serde_json::{Value, json};
@@ -607,4 +607,35 @@ async fn a_bill_nobody_paid_is_written_off_until_the_money_was_never_owed(pool: 
     assert_eq!(stands(&w, bill).await, ("written_off".into(), 0));
     takes_off(&w, bill, None).await;
     assert_eq!(stands(&w, bill).await, ("credited".into(), 0));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_file_of_invoices_says_what_the_list_says(pool: PgPool) {
+    let (w, bill) = unpaid(pool).await;
+    pays(&w, Some(bill), PAID).await;
+    write_off(&w, None).await;
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Books', ARRAY['billing.read', 'export.read'])").execute(&w.pool).await.unwrap();
+    let who = Browser::staff(&w.app, "books@example.com", &[("Books", None)]).await;
+    for (state, words) in [("written_off", "Written off"), ("credited", "Taken back")] {
+        if state == "credited" {
+            takes_off(&w, bill, None).await;
+        }
+        // Once with all invoices, and once through the filter.
+        for filters in [json!([]), json!([format!("status:any:{state}")])] {
+            let ask = json!({ "list": "invoices", "where": filters, "columns": ["name", "payer", "status", "open", "total"] });
+            let asked = who.post("/v1/list-exports", ask).await;
+            assert_eq!(asked.status, 202, "{}", asked.body);
+            let id: Uuid = asked.body["job_id"].as_str().unwrap().parse().unwrap();
+            program(&w.app).await.run(Job::Long(id), None).await.unwrap();
+            let file = who.get(&format!("/v1/jobs/{id}/file")).await;
+            let text = String::from_utf8(file.bytes).unwrap();
+            assert!(text.contains("Number,Billed to,Status,Days late,Paid,Not paid,Total,Currency"), "{text}");
+            let paid = if state == "credited" { "0.00" } else { "29.00" };
+            let row = format!(",{words},0,{paid},0.00,129.00,USD");
+            assert_eq!(text.lines().filter(|l| l.ends_with(&row)).count(), 1, "{state}: {text}");
+            assert!(!text.contains(",Paid,0,"), "{text}");
+        }
+    }
+    let paid = who.post("/v1/list-exports", json!({ "list": "invoices", "where": ["status:any:paid"], "dry_run": true })).await;
+    assert_eq!(paid.body["rows"], json!({ "count": 0, "exact": true }));
 }

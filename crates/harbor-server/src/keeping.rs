@@ -763,12 +763,13 @@ pub async fn sweep(app: &App) -> Result<()> {
 }
 
 /// Write out everything Harbor holds about one person, with their signed papers and files. It is ready some seconds
-/// later, at the export it answers with.
+/// later, at the export it answers with. Only for somebody who signed in within the last ten minutes, and never for a key.
 #[utoipa::path(post, path = "/v1/people/{id}/export", operation_id = "exportPerson", tag = "Moving data", params(("id" = Uuid, Path)),
-    responses((status = 202, body = Export), (status = 404, body = Problem)))]
+    responses((status = 202, body = Export), (status = 403, body = Problem), (status = 404, body = Problem)))]
 pub async fn export(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("export.read")?;
     caller.need("health.read")?;
+    caller.proved_person()?;
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/people/{id}/export"));
     let tx = &mut change.tx;
     let known: Option<Uuid> = sqlx::query_scalar("SELECT id FROM people.person WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;

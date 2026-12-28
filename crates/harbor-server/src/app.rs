@@ -32,9 +32,9 @@ use crate::{
     access, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, seal, signing, stock, stock_find, texts, webhooks,
 };
 use crate::{
-    adults, billing, blocks, change, club_find, club_page, club_sets, companies, company_find, content, events, export, family, imports, jobs, keys, mapping,
-    memberships, merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, setup, staff,
-    staff_find, updates, watch, web,
+    adults, billing, blocks, bulk, change, club_find, club_page, club_sets, companies, company_find, content, events, export, family, imports, jobs, keys,
+    list_export, long_jobs, mapping, memberships, merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports,
+    schedule, setup, staff, staff_find, updates, views, watch, web,
 };
 
 #[derive(Clone)]
@@ -109,6 +109,8 @@ pub enum Job {
     Keep,
     /// Look stored ways to pay up at their provider.
     Prove(Uuid),
+    /// Something somebody asked for on a page and waits for.
+    Long(Uuid),
 }
 
 type Step<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
@@ -294,6 +296,7 @@ impl App {
             Job::Prove(id) => Box::pin(async move { self.or_later(job, moving_payments::proving::go_on(self, id, deadline).await?).await }),
             Job::Schedule => Box::pin(self.keep_schedule(deadline)),
             Job::Keep => Box::pin(keeping::sweep(self)),
+            Job::Long(id) => Box::pin(long_jobs::run(self, id, deadline)),
         }
     }
 
@@ -367,6 +370,9 @@ impl App {
         if let Err(e) = plan_find::keep_counts(self).await {
             tracing::error!(error = %e, "could not count the members of each plan");
         }
+        if let Err(e) = long_jobs::carry_on(self).await {
+            tracing::error!(error = %e, "work somebody waits for could not be carried on");
+        }
         let fed = Box::pin(feeds::look(self)).await;
         if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
             tracing::error!(error = %e, "could not ask the card readers");
@@ -409,6 +415,7 @@ async fn tidy(app: &App) -> Result<()> {
         app.files.remove(&key).await?;
         sqlx::query("UPDATE platform.export SET file_removed_at = now() WHERE id = $1").bind(id).execute(&app.pool).await?;
     }
+    long_jobs::tidy(app).await?;
     for sql in [
         "DELETE FROM platform.request_key WHERE expires_at < now()",
         "DELETE FROM platform.sign_in_link WHERE expires_at < now() - interval '7 days'",
@@ -488,6 +495,14 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(plan_find::find_company))
         .routes(routes!(people_find::unpaid))
         .routes(routes!(people_find::unpaid_marks))
+        .routes(routes!(views::list, views::add))
+        .routes(routes!(views::change, views::remove))
+        .routes(routes!(bulk::list))
+        .routes(routes!(list_export::create))
+        .routes(routes!(long_jobs::list))
+        .routes(routes!(long_jobs::read, long_jobs::remove))
+        .routes(routes!(long_jobs::file))
+        .routes(routes!(long_jobs::link))
         .routes(routes!(staff::list, staff::invite))
         .routes(routes!(club_find::page))
         .routes(routes!(club_find::marks))
@@ -654,6 +669,7 @@ fn export_routes() -> OpenApiRouter<App> {
         .routes(routes!(export::create))
         .routes(routes!(export::read))
         .routes(routes!(export::download))
+        .routes(routes!(export::link))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
         .routes(routes!(setup::read))
