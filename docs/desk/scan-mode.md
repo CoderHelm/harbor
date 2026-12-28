@@ -18,13 +18,15 @@ After each scan the whole screen says whether somebody may come in, with a sound
 
 This computer keeps the choice. The next time, scan mode begins at once. **Change** leads back to it.
 
+![The screen for members after a scan: a green screen with a large check mark, the words Come in and a first name](../images/scan-mode-wide-light.webp)
+
 ## What the screen says
 
 | For members | For staff | It means |
 | --- | --- | --- |
 | **Come in**, green with a check mark | **Let in** | The visit is written down. |
 | **Please see the front desk**, red with a cross and a white frame | **Don’t let in** | The person now stands under **At the desk** on every desk of the club, with the reason. |
-| **Scan again**, with a yellow edge | **Scan again** | The code was old, or only a part of it was read. It says nothing about the person. |
+| **Scan again**, with a yellow edge | **Scan again** | The code was old, or only a part of it was read. |
 | **No answer** | **No answer** | Harbor could not be reached. Look the person up at the desk. |
 
 Two short rising notes are a yes, three low ones a no, and one dull click means scan again.

@@ -21,6 +21,8 @@ const WITHOUT = [
   // Asks AWS to look, which the server passes on once a minute however often it is sent.
   "POST /v1/setup/look",
   "POST /v1/desk/waiting/take", "POST /v1/desk/waiting/leave", "POST /v1/unsubscribe/{code}",
+  // A screen that nobody is signed in at. A code pairs once, and the same card within a minute is one visit.
+  "POST /v1/machine/screen/pair", "POST /v1/machine/screen/scan",
   // Refused while the first one is under way.
   "POST /v1/imports/{id}/check", "POST /v1/imports/{id}/load", "POST /v1/updates",
   // The answer holds an address that is given out once, so a repeat has to make a new one. What was begun before stays empty.
