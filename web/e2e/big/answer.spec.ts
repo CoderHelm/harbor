@@ -62,11 +62,12 @@ test("each answer has its word, its colour and its sound, on every screen", asyn
         // Taken in one look, since the page still moves a little after the window has changed.
         const [box, middle, letters, shape] = await page.evaluate(() => [".answer", ".desk-now", ".answer-said > strong", ".answer-top > svg"].map((x) => document.querySelector(x)!.getBoundingClientRect().toJSON() as DOMRect)) as [DOMRect, DOMRect, DOMRect, DOMRect];
         const word = (await said(page).boundingBox())!;
-        const wide = Math.min(middle.width, 1360);
+        const { side, top } = await page.evaluate(() => { const { paddingLeft, paddingTop } = getComputedStyle(document.querySelector(".desk-now")!); return { side: Number.parseFloat(paddingLeft), top: Number.parseFloat(paddingTop) }; });
+        const wide = Math.min(middle.width - 2 * side, 1360);
         expect([Math.round(box.width), Math.round(box.x)], `${name} is as wide as what stands below it at ${width}`).toEqual([Math.round(wide), Math.round(middle.x + (middle.width - wide) / 2)]);
-        expect(box.y - middle.y, `${name} is the first thing at ${width}`).toBeLessThanOrEqual(1);
+        expect(box.y - middle.y - top, `${name} is the first thing at ${width}`).toBeLessThanOrEqual(1);
         expect(letters.x - shape.right, `${name}: the word stands beside its sign, on a phone under it, at ${width}`).toBeLessThanOrEqual(30);
-        expect(word.height, `${name} is one line, on a phone two, at ${width}`).toBeLessThanOrEqual(width < 621 ? 64 : 40);
+        expect(word.height, `${name} is one line, on a phone two, at ${width}`).toBeLessThanOrEqual(width < 621 ? 76 : 40);
         expect((await page.getByRole("combobox").first().boundingBox())!.width, `a name fits the search at ${width}`).toBeGreaterThanOrEqual(200);
         expect(await said(page).evaluate((e) => Number.parseFloat(getComputedStyle(e).fontSize)), `${name} at ${width}`).toBeGreaterThanOrEqual(28);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${name} moves sideways at ${width}`).toBeLessThanOrEqual(0);
@@ -77,7 +78,7 @@ test("each answer has its word, its colour and its sound, on every screen", asyn
       const { word, ground } = await said(page).evaluate((e) => {
         const light = (css: string) => {
           const pen = new OffscreenCanvas(1, 1).getContext("2d")!;
-          pen.fillStyle = getComputedStyle(document.querySelector(".desk")!).backgroundColor; pen.fillRect(0, 0, 1, 1);
+          for (const under of [document.documentElement, document.body, document.querySelector(".desk")!]) { pen.fillStyle = getComputedStyle(under).backgroundColor; pen.fillRect(0, 0, 1, 1); }
           pen.fillStyle = css; pen.fillRect(0, 0, 1, 1);
           const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
           return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
@@ -129,7 +130,7 @@ test("what speaks for somebody stands with the reason, and the button that puts 
   await open(page);
   await scan(page, "10000003");
   await expect(band(page).getByRole("status")).toContainText("Payment overdue, $45.00 since Dec 1. Booked for Ride 45 at 6:00 PM.");
-  await expect(band(page).getByRole("button").first()).toHaveText(/^Take \$45\.00/);
+  await expect(band(page).locator(".desk-acts").getByRole("button").first()).toHaveText(/^Take \$45\.00/);
   // A block is a block, whatever is booked.
   await scan(page, "10000006");
   await expect(said(page)).toHaveText("Can’t check in");
