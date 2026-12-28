@@ -30,7 +30,7 @@ use super::invoices::{self, Line, New, hold, use_credit};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
 use super::payments::{self, Began, NOT_OURS, NOT_SAVED, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send};
-use super::refusals::{self, REFUSED};
+use super::refusals::{self, CardsGone, REFUSED, RunGoneCards};
 use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops, tries};
 use crate::app::{App, Job};
@@ -896,13 +896,15 @@ pub async fn pause_on_trouble(app: &App, payment: Uuid) -> Result<()> {
         "UPDATE billing.run r SET state = 'paused', failure = $2, refused = false, updated_at = now(), version = r.version + 1
          WHERE (r.state = 'running' OR (r.state = 'paused' AND r.refused)) AND r.id = (SELECT i.run_id FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE p.id = $1)
            AND EXISTS (SELECT 1 FROM billing.run_item i WHERE i.run_id = r.id AND (i.state IN ('new', 'invoiced') OR (i.state = 'declined'
-             AND EXISTS (SELECT 1 FROM billing.payment p JOIN billing.payment_failure f ON f.payment_id = p.id AND f.kind = 'refused' WHERE p.run_item_id = i.id AND p.state = 'missed')
+             AND EXISTS (SELECT 1 FROM billing.payment p JOIN billing.payment_failure f ON f.payment_id = p.id AND f.kind = 'refused' WHERE p.run_item_id = i.id AND p.state = 'missed'
+               AND NOT coalesce(f.code = 'card_unknown' AND p.provider_account_id IN (SELECT billing.said_gone(r.id)), false))
              AND NOT EXISTS (SELECT 1 FROM billing.untried u WHERE u.run_item_id = i.id AND u.why = 'alike'))))
            AND (SELECT count(*) FILTER (WHERE x.n <= 5 AND x.theirs) >= 5 OR max(x.alike) >= 10 FROM (
              SELECT l.n, l.theirs, count(l.code) OVER (PARTITION BY l.code) AS alike FROM (
                SELECT row_number() OVER (ORDER BY p.id DESC) AS n, coalesce(p.state = 'unknown' OR f.next = 'nobodys_fault' OR f.kind = 'refused', false) AS theirs, CASE WHEN p.state = 'declined' AND f.next <> 'nobodys_fault' AND f.cause <> 'no_money' THEN f.code END AS code
                FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id LEFT JOIN billing.payment_failure f ON f.payment_id = p.id
-               WHERE i.run_id = r.id AND p.state <> 'sent' AND p.created_at >= r.updated_at ORDER BY p.id DESC LIMIT 20) l) x)
+               WHERE i.run_id = r.id AND p.state <> 'sent' AND p.created_at >= r.updated_at
+                 AND NOT coalesce(f.kind = 'refused' AND f.code = 'card_unknown' AND p.provider_account_id IN (SELECT billing.said_gone(r.id)), false) ORDER BY p.id DESC LIMIT 20) l) x)
          RETURNING r.id, r.version",
     )
     .bind(payment)
@@ -1495,6 +1497,8 @@ pub struct BillingRun {
     pub cannot_charge: Option<String>,
     /// Whether it only stands still because the provider refused the club. `chargeAgain` lets such runs go on together.
     pub refused: bool,
+    /// Cards in this run that the provider does not know, for each account of the club there.
+    pub gone_cards: Vec<RunGoneCards>,
 }
 
 /// Days that were billed before and cost something else now, with tax.
@@ -1558,6 +1562,7 @@ pub async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingRu
         corrections,
         cannot_charge,
         refused,
+        gone_cards: refusals::gone_in(db, id).await?,
     })
 }
 
@@ -1798,6 +1803,10 @@ pub struct RunAction {
     /// With `start`: bill only these payers first, and then pause.
     #[serde(default)]
     pub first_accounts: Vec<Uuid>,
+    /// With `resume`: the cards that the provider does not know at one account are gone, so the run does not pause for them again.
+    /// Needs `billing.refund`.
+    #[serde(default)]
+    pub gone_cards: Option<CardsGone>,
 }
 
 /// Approve, start, pause, resume or drop a run. Needs `If-Match`, so nobody starts a run they have not seen.
@@ -1852,6 +1861,13 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         }
     }
     let actor = caller.actor();
+    if let Some(gone) = &body.gone_cards {
+        if done != "billing_run.resumed" {
+            return Err(Error::invalid("gone_cards", "This can only be said when a paused run goes on."));
+        }
+        caller.need_at("billing.refund", club)?;
+        refusals::said_gone(tx, id, club, gone, &actor).await?;
+    }
     let few = done == "billing_run.started" && (body.first.is_some() || !body.first_accounts.is_empty());
     if done == "billing_run.started" {
         let first: bool = sqlx::query_scalar("SELECT billing.first_run_due($1)").bind(club).fetch_one(&mut **tx).await?;

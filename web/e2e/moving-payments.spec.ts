@@ -73,7 +73,7 @@ const failures: Schemas["Failure"][] = [
 /** What Harbor answers, by the end of the address. No club in the demo has all of this at once. */
 const answers: [path: string, json: unknown][] = [
   ["**/v1/run-by?*", [runBy]], ["**/moving/ready*", ready], ["**/proving", proving], ["**/proving/methods?*", methods], ["**/moving/last-run", lastRun], ["**/moving/open?*", open], ["**/moving/exceptions", exceptions],
-  ["**/moving/payments?*", oldPayments], ["**/clubs/*/method-links", links], ["**/v1/billing/unseen*", unseen], ["**/v1/billing/paid-there*", paidThere], ["**/v1/billing/failures?*", failures],
+  ["**/moving/payments?*", oldPayments], ["**/clubs/*/method-links", links], ["**/v1/billing/unseen*", unseen], ["**/v1/billing/paid-there*", paidThere], ["**/v1/billing/failures?*", failures], ["**/v1/billing/gone-cards*", []],
 ];
 
 async function told(page: Page, change: [path: string, json: unknown][] = []) {

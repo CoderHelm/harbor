@@ -32,9 +32,12 @@ Open the member and press **Payments**. The balance says why the last payment di
 | Disputed | Stops charging. What was taken back is owed again | See below |
 | The provider said something Harbor could not act on | Stops charging by itself until somebody has looked | Look the payment up at your payment provider, put right here what is not the same, and press **Allow charging again**. If it was about a dispute, see below. It happens when news arrives at a club with other keys, so check the address for notices there too |
 | On its way for more than 10 days | Waits. Nothing else is charged | Look at your payment provider what became of it |
-| The provider did not try it | Leaves the bill open and sends nothing to the member. Whoever waits for more than a week is counted beside **To decide** and under **Billing runs** | Look at **To decide**. Usually the stored card is gone: press **Ask for another card**, and the bill is a debt from that day. Or press **Try again** |
+| The provider did not try it | Leaves the bill open and sends nothing to the member. Whoever waits for more than a week is counted beside **To decide** and under **Billing runs** | Look at **To decide**. Press **Ask for another card**, and the bill is a debt from that day. Or press **Try again** |
+| The provider does not know the stored card any more | When it has taken other cards since, asks for another one by itself on the next day, and the bill is a debt from then. Otherwise the same as above, since it may lie with your account there | Usually nothing. Cards that are left are one line under **To decide**, with how many there are. Look at your account at the provider first. When the cards are really gone, press **Ask them all for another card** |
 | Your account at the provider does not take this kind of card or bank account | The same. When several in a row are turned down like this, the billing run pauses | Ask for another one. Or switch this kind on at your provider, and press **Try again** |
 | No answer from the provider | Asks what became of it, and does not charge again | Nothing. If it stays open, look at the provider |
+
+When the provider did not try a charge at the front desk, nothing was taken: the person at the desk may charge the card again, take another one or take cash, and only the decision about the card waits for whoever does the billing. When the same card pays the bill afterwards, the question ends by itself. When it is paid another way, everything goes on as usual for the member, and only that card is left alone until somebody decides.
 
 Do not take cash for a bill while a card payment for it has no answer yet. Harbor stops you, unless you say that you mean it.
 
@@ -79,6 +82,8 @@ When payment after payment meets the same trouble, Harbor stops the run and says
 1. Look whether your payment provider reports a problem.
 2. Try the connection in **Settings**, **Billing setup**.
 3. When it works, press **Go on billing**. Nobody who was charged is charged again.
+
+When the provider does not know many of the stored cards, the run would stop after every few of them. Look at your account there first. When the cards are really gone, press **These cards are gone** in the run and say how you know. The run then goes on past them, and they are one line under **Unpaid**, **To decide** afterwards. Harbor still stops for any other trouble. It also stops as long as no card that was stored before the run has been taken, because then the account itself may be the wrong one.
 
 When the provider does not accept the club at all, such as for a key that ran out, Harbor stops at the first answer. The run says **The payment provider does not accept this club's key**, and so does **Billing setup**, **Payment provider**. Your members notice nothing: nobody owes more, gets a message or is stopped at the door for it, and the days it takes do not count against them.
 

@@ -9,13 +9,13 @@ use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::harbor;
-use super::invoices::{Sum, hold};
+use super::invoices::{Sum, hold, reason};
 use super::payments::same_place;
 use super::settings::{self, BillingSettings, ProviderAccount};
 use crate::app::{App, Job};
@@ -296,12 +296,13 @@ pub(super) async fn show(db: &mut PgConnection, caller: &Caller, accounts: &mut 
 }
 
 /// Puts back the payers of a run whose charges the provider turned down alike, once it paused for that. One that is turned down
-/// again after that stays with its payer.
+/// again after that stays with its payer, and so does a card that somebody said is gone.
 pub(super) async fn alike(tx: &mut PgConnection, run: Uuid) -> Result<()> {
     let all: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT p.account_id, p.id FROM billing.run_item i JOIN billing.payment p ON p.run_item_id = i.id JOIN billing.payment_failure f ON f.payment_id = p.id
          WHERE i.run_id = $1 AND i.state = 'declined' AND p.state = 'missed' AND p.provider_ref IS NULL AND f.kind = 'refused'
-           AND NOT EXISTS (SELECT 1 FROM billing.untried u WHERE u.run_item_id = i.id AND u.why = 'alike') ORDER BY 1, 2",
+           AND NOT EXISTS (SELECT 1 FROM billing.untried u WHERE u.run_item_id = i.id AND u.why = 'alike')
+           AND NOT coalesce(f.code = 'card_unknown' AND p.provider_account_id IN (SELECT billing.said_gone($1)), false) ORDER BY 1, 2",
     )
     .bind(run)
     .fetch_all(&mut *tx)
@@ -311,6 +312,68 @@ pub(super) async fn alike(tx: &mut PgConnection, run: Uuid) -> Result<()> {
         undo(tx, payment, "alike").await?;
     }
     Ok(())
+}
+
+/// The cards that the provider does not know at one account of the club, among those that a run asked for.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct RunGoneCards {
+    pub provider_account_id: Uuid,
+    pub provider: String,
+    /// What staff call the account, when the club has more than one.
+    pub name: Option<String>,
+    pub cards: i64,
+    /// Whether the account took a card since the run began that was stored before. Until then the account itself may be the wrong
+    /// one, and the run pauses whatever somebody said.
+    pub takes_others: bool,
+    /// Who said that these cards are gone, when and why. None when nobody did.
+    pub said_by: Option<String>,
+    pub said_at: Option<DateTime<Utc>>,
+    pub reason: Option<String>,
+    /// Whether the run goes on past them now. A change of the account ends that.
+    pub passes: bool,
+}
+
+/// What a person says about the unknown cards of a run.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CardsGone {
+    /// One of the accounts in `gone_cards` of the run.
+    pub provider_account_id: Uuid,
+    pub reason: String,
+}
+
+pub(super) async fn gone_in(db: &mut PgConnection, run: Uuid) -> Result<Vec<RunGoneCards>> {
+    Ok(sqlx::query_as(
+        "SELECT o.id AS provider_account_id, o.provider, o.name, x.cards, billing.takes_old_cards($1, o.id) AS takes_others, g.said_by ->> 'name' AS said_by, g.said_at, g.reason,
+           o.id IN (SELECT billing.said_gone($1)) AS passes
+         FROM (SELECT p.provider_account_id AS id, count(DISTINCT i.id) AS cards FROM billing.run_item i
+             JOIN LATERAL (SELECT id FROM billing.payment WHERE run_item_id = i.id UNION ALL SELECT payment_id FROM billing.untried WHERE run_item_id = i.id) k ON true
+             JOIN billing.payment_failure f ON f.payment_id = k.id AND f.kind = 'refused' AND f.code = 'card_unknown' JOIN billing.payment p ON p.id = k.id
+             WHERE i.run_id = $1 GROUP BY 1) x JOIN billing.provider_account o ON o.id = x.id
+           LEFT JOIN LATERAL (SELECT said_by, said_at, reason FROM billing.run_gone WHERE run_id = $1 AND provider_account_id = o.id ORDER BY said_at DESC, id DESC LIMIT 1) g ON true
+         ORDER BY o.provider, o.name, o.id",
+    )
+    .bind(run)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Writes down that a person looked and that the cards are gone. The run must be held.
+pub(super) async fn said_gone(tx: &mut PgConnection, run: Uuid, club: Uuid, gone: &CardsGone, actor: &Value) -> Result<()> {
+    let why = reason(&gone.reason)?;
+    let Some(found) = gone_in(tx, run).await?.into_iter().find(|g| g.provider_account_id == gone.provider_account_id) else {
+        return Err(Error::invalid("provider_account_id", "This run has no unknown cards at this account."));
+    };
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO billing.run_gone (id, run_id, provider_account_id, reason, said_by, account_version) SELECT $1, $2, id, $4, $5, version FROM billing.provider_account WHERE id = $3")
+        .bind(id)
+        .bind(run)
+        .bind(found.provider_account_id)
+        .bind(why)
+        .bind(actor)
+        .execute(&mut *tx)
+        .await?;
+    let about = json!({ "reason": why, "club_id": club, "with_id": found.provider_account_id, "count": found.cards });
+    audit(tx, actor, "billing_run.cards_gone", ("billing_run", run), None, None, Some(about)).await
 }
 
 pub(super) async fn undo(tx: &mut PgConnection, payment: Uuid, why: &str) -> Result<()> {

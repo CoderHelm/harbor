@@ -5,7 +5,7 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Days, Utc};
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use harbor_core::paying::{Cause, Next, cause};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -15,14 +15,14 @@ use uuid::Uuid;
 
 use super::debts;
 use super::harbor;
-use super::invoices::{reason, use_credit};
+use super::invoices::{Payer, Sum, hold, reason, use_credit};
 use super::ledger::PAYER;
 use super::payments::{self, Began, Pay, Want};
-use super::settings;
+use super::settings::{self, Club};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
-use crate::db::fixed;
+use crate::db::{fixed, one_moment};
 use crate::error::{Error, Problem, Result, Sent};
 
 /// What is written down for a payment that was not collected. What goes for it on the day it is read is added
@@ -35,6 +35,17 @@ pub(crate) const UNREAD: &str =
 
 /// The code of a payment that somebody let go of. It may have been taken after all.
 pub(super) const LET_GO: &str = "let_go";
+
+/// The code of a refusal because the provider does not know the stored card or bank account, or whose it is.
+pub(super) const CARD_UNKNOWN: &str = "card_unknown";
+
+/// Whether failure `f` of payment `p` is a card that the provider does not know and that nobody has decided on. While its run is not
+/// over, it may still turn out to lie with the club.
+const GONE: &str = "(f.lifted_at IS NULL AND f.next = 'person' AND f.kind = 'refused' AND f.code = 'card_unknown'
+   AND NOT EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE i.id = p.run_item_id AND r.state IN ('running', 'paused')))";
+
+/// How many payers are asked for another card in one step. They are held until it is done.
+const ASKED_AT_ONCE: i64 = 100;
 
 /// Until when the provider can still collect payment `p`, while nobody knows whether it did.
 pub(super) const COLLECTS_UNTIL: &str = "(SELECT d.created_at + CASE WHEN d.reason = 'The money has not reached the provider.' THEN interval '0' ELSE interval '10 days' END FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open' AND d.provider_ref LIKE 'capture:%')";
@@ -337,7 +348,8 @@ pub struct Failure {
     /// or `refused` when the provider did not even ask the bank.
     pub kind: String,
     /// The provider's own code, or the same as `cause` without `billing.read` at the club. For `refused`, it is `kind_off` when
-    /// the club's account does not take this kind of payment or card, and `refused` otherwise.
+    /// the club's account does not take this kind of payment or card, `card_unknown` when the provider does not know the stored card
+    /// or bank account, and `refused` otherwise.
     pub code: String,
     pub cause: String,
     /// `again`, `nobodys_fault`, `link`, `rest`, `person`, `another` or `stop`.
@@ -358,6 +370,14 @@ pub struct Failure {
     /// What the payer can be told.
     #[sqlx(skip)]
     pub to_say: String,
+    /// For `refused` while it is held: whether what it was for is settled. Then only the card is left to decide about, and `again`
+    /// charges nothing and lets Harbor use the card.
+    pub covered: bool,
+    /// The payment that settled it, when it was one, and with what, how much and when.
+    pub paid_by: Option<Uuid>,
+    pub paid_how: Option<String>,
+    pub paid_minor: Option<i64>,
+    pub paid_at: Option<DateTime<Utc>>,
     /// For `refused`: what the provider said, with `billing.read` at the club.
     pub said: Option<String>,
     #[serde(skip)]
@@ -374,6 +394,8 @@ pub struct FailureFind {
     pub held: Option<bool>,
     /// Only the ones that the provider did not try and that nobody has looked at for a week.
     pub waits_long: Option<bool>,
+    /// Only the cards that `listGoneCards` counts, or all but them.
+    pub gone_cards: Option<bool>,
 }
 
 /// Payments that did not work or came back, and what follows from each. The latest 500, with
@@ -394,10 +416,13 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Failur
         "SELECT f.payment_id, p.club_id, f.account_id, a.person_id, {PAYER} AS payer, m.label AS method, p.amount_minor, p.currency::text AS currency, f.kind, f.code, f.cause, f.next,
            CASE WHEN {TO_ANSWER} THEN f.answer_by END AS answer_by, {TO_ANSWER} AS to_answer,
            f.updated_at AS happened_at, f.lifted_at IS NULL AND f.next IN ('person', 'stop') AS held, CASE WHEN f.kind = 'refused' THEN p.decline_text END AS said, {WAITS_LONG} AS waits_long, p.how,
-           {COLLECTS_UNTIL} AS collects_until, {MISSING_SINCE} AS missing_since
+           {COLLECTS_UNTIL} AS collects_until, {MISSING_SINCE} AS missing_since,
+           coalesce(c.covered, false) AS covered, n.id AS paid_by, n.how AS paid_how, n.taken_minor AS paid_minor, coalesce(n.settled_at, n.created_at) AS paid_at
          FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id JOIN billing.account a ON a.id = f.account_id LEFT JOIN billing.payment_method m ON m.id = f.method_id
+           LEFT JOIN LATERAL (SELECT billing.is_covered(p.id) AS covered WHERE f.kind = 'refused' AND f.next = 'person' AND f.lifted_at IS NULL) c ON true
+           LEFT JOIN LATERAL (SELECT s.payment_id FROM billing.paid_since(p.id) s WHERE c.covered) s ON true LEFT JOIN billing.payment n ON n.id = s.payment_id
          WHERE ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) AND ($3::uuid IS NULL OR f.account_id = $3)
-           AND ($5::uuid IS NULL OR p.id = $5) AND ($4::boolean IS NULL OR (f.lifted_at IS NULL AND f.next IN ('person', 'stop')) = $4) AND ($6::boolean IS NULL OR {WAITS_LONG} = $6)
+           AND ($5::uuid IS NULL OR p.id = $5) AND ($4::boolean IS NULL OR (f.lifted_at IS NULL AND f.next IN ('person', 'stop')) = $4) AND ($6::boolean IS NULL OR {WAITS_LONG} = $6) AND ($7::boolean IS NULL OR {GONE} = $7)
          ORDER BY least(CASE WHEN f.lifted_at IS NULL AND {TO_ANSWER} THEN f.answer_by END, CASE WHEN {COLLECTS_UNTIL} <= now() THEN {COLLECTS_UNTIL} END) NULLS LAST, f.updated_at DESC, f.id LIMIT 500"
     );
     let mut rows: Vec<Failure> = sqlx::query_as(fixed(sql))
@@ -407,6 +432,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Failur
         .bind(q.held)
         .bind(q.payment_id)
         .bind(q.waits_long)
+        .bind(q.gone_cards)
         .fetch_all(&app.pool)
         .await?;
     for f in &mut rows {
@@ -454,6 +480,20 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
         if sqlx::query_scalar(fixed(still.clone())).bind(id).fetch_one(&mut *tx).await? {
             hangs(&mut tx, id).await?;
         }
+        tx.commit().await?;
+    }
+    // A payment that was in dispute may stand again since.
+    let covered: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT f.account_id FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id CROSS JOIN LATERAL billing.paid_since(p.id) s
+         WHERE p.club_id = $1 AND f.kind = 'refused' AND f.next = 'person' AND f.lifted_at IS NULL AND s.same_card ORDER BY 1",
+    )
+    .bind(club)
+    .fetch_all(&app.pool)
+    .await?;
+    for account in covered {
+        let mut tx = app.pool.begin().await?;
+        let payer = hold(&mut tx, account).await?;
+        paid_since(&mut tx, &payer).await?;
         tx.commit().await?;
     }
     let now = Utc::now();
@@ -645,10 +685,15 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         "again" if kind == "refused" => {
             over_by(tx, id, &caller.actor(), said).await?;
             looked_at(tx, id).await?;
-            payments::none_just_taken(tx, &payer).await?;
+            let covered = is_covered(tx, id).await?;
+            if !covered {
+                payments::none_just_taken(tx, &payer).await?;
+            }
             let club = settings::club(tx, pay.club_id).await?;
             use_credit(tx, &club, &payer, &caller.actor()).await?;
             let due = match pay.invoice_id {
+                // Only the card was left to decide about.
+                _ if covered => 0,
                 Some(invoice) => sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1").bind(invoice).fetch_one(&mut **tx).await?,
                 None => debts::overdue(tx, payer.id, club.today + Days::new(1)).await?.min(pay.amount_minor),
             };
@@ -661,22 +706,8 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             }
         }
         "ask_for_card" if kind == "refused" => {
-            sqlx::query("UPDATE billing.payment_failure SET cause = $2, next = $3, lifted_why = $4, updated_at = now() WHERE payment_id = $1")
-                .bind(id)
-                .bind(Cause::WrongDetails.name())
-                .bind(self::next(Cause::WrongDetails))
-                .bind(said)
-                .execute(&mut **tx)
-                .await?;
-            looked_at(tx, id).await?;
-            if let Some(method) = pay.method_id {
-                finish(tx, method, Cause::WrongDetails).await?;
-            }
             let club = settings::club(tx, pay.club_id).await?;
-            use_credit(tx, &club, &payer, &caller.actor()).await?;
-            if debts::overdue(tx, payer.id, club.today + Days::new(1)).await? > 0 {
-                debts::open(tx, &club, payer.id).await?;
-            }
+            ask_for_card(tx, &club, &payer, &pay, &caller.actor(), said).await?;
         }
         _ if kind == "refused" => return Err(Error::invalid("action", "Choose again or ask_for_card.")),
         "allow" => {
@@ -737,6 +768,293 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         payments::send_saved(&app, ask).await;
     }
     Ok(answer)
+}
+
+/// The card is of no use any more, so its bill is a debt from today and the payer is asked for another one. The payer must be held.
+async fn is_covered(tx: &mut PgConnection, payment: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT billing.is_covered($1)").bind(payment).fetch_one(tx).await?)
+}
+
+/// Ends what waits about a card that the provider did not ask for, once the same card has paid what it was for. The payer must be
+/// held.
+pub(super) async fn paid_since(tx: &mut PgConnection, payer: &Payer) -> Result<()> {
+    let paid: Vec<(Uuid, i32, Uuid, i64, String, NaiveDate)> = sqlx::query_as(
+        "SELECT p.id, p.version, n.id, n.taken_minor, n.currency::text, platform.local(coalesce(n.settled_at, n.created_at), c.zone_moments, c.zone_offsets)::date FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id JOIN platform.club c ON c.id = p.club_id
+           CROSS JOIN LATERAL billing.paid_since(p.id) s JOIN billing.payment n ON n.id = s.payment_id
+         WHERE f.account_id = $1 AND f.kind = 'refused' AND f.next = 'person' AND f.lifted_at IS NULL AND s.same_card ORDER BY p.id",
+    )
+    .bind(payer.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let actor = harbor();
+    for (payment, version, by, amount, currency, day) in paid {
+        let why = paid_on(day, amount, &currency);
+        over(tx, payment, &why).await?;
+        looked_at(tx, payment).await?;
+        let about = json!({ "reason": why, "club_id": payer.club_id, "amount_minor": amount, "currency": currency, "with_id": by });
+        audit(tx, &actor, "payment_failure.paid_since", ("payment", payment), payer.person_id, None, Some(about)).await?;
+        event(tx, &actor, "payment_failure.decided", ("payment", payment), version + 1, json!({ "account_id": payer.id, "action": "paid_since" })).await?;
+    }
+    Ok(())
+}
+
+fn paid_on(day: NaiveDate, minor: i64, currency: &str) -> String {
+    format!("Paid with the same card on {}, {} {currency}.", day.format("%b %-d, %Y"), harbor_core::money::format(minor, currency))
+}
+
+/// A card that was taken since then works, whatever the provider said about it before.
+async fn not_taken_since(tx: &mut PgConnection, pay: &Pay) -> Result<()> {
+    let taken: Option<(Uuid, i64, String, NaiveDate)> = sqlx::query_as(
+        "SELECT n.account_id, n.taken_minor, n.currency::text, platform.local(coalesce(n.settled_at, n.created_at), c.zone_moments, c.zone_offsets)::date FROM billing.payment p JOIN platform.club c ON c.id = p.club_id JOIN billing.payment n ON n.method_id = ANY (billing.same_card(p.method_id))
+         WHERE p.id = $1 AND n.state = 'paid' AND n.created_at > p.created_at AND billing.stands(n.id) ORDER BY n.account_id = p.account_id DESC, n.created_at DESC LIMIT 1",
+    )
+    .bind(pay.id)
+    .fetch_optional(tx)
+    .await?;
+    Err(Error::conflict(match taken {
+        None => return Ok(()),
+        Some((account, amount, currency, day)) if account == pay.account_id => {
+            format!("{} The card works, so there is no other one to ask for.", paid_on(day, amount, &currency))
+        }
+        Some(_) => "The same card was taken at another club since. It works, so there is no other one to ask for.".into(),
+    }))
+}
+
+async fn ask_for_card(tx: &mut PgConnection, club: &Club, payer: &Payer, pay: &Pay, actor: &Value, why: &str) -> Result<()> {
+    not_taken_since(tx, pay).await?;
+    let covered = is_covered(tx, pay.id).await?;
+    sqlx::query("UPDATE billing.payment_failure SET cause = $2, next = $3, lifted_why = $4, updated_at = now() WHERE payment_id = $1")
+        .bind(pay.id)
+        .bind(Cause::WrongDetails.name())
+        .bind(next(Cause::WrongDetails))
+        .bind(why)
+        .execute(&mut *tx)
+        .await?;
+    looked_at(tx, pay.id).await?;
+    if let Some(method) = pay.method_id {
+        finish(tx, method, Cause::WrongDetails).await?;
+    }
+    use_credit(tx, club, payer, actor).await?;
+    if !covered && debts::overdue(tx, payer.id, club.today + Days::new(1)).await? > 0 {
+        debts::open(tx, club, payer.id).await?;
+    }
+    Ok(())
+}
+
+/// Asks for another card where the provider does not know one and has taken others since, so that nobody has to look at each.
+/// Where that is not sure, it goes on waiting for a person.
+pub(super) async fn gone_cards(app: &App, club: &Club) -> Result<()> {
+    let found: Vec<Uuid> = sqlx::query_scalar(fixed(format!(
+        "SELECT p.id FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id
+         WHERE p.club_id = $1 AND {GONE} AND NOT EXISTS (SELECT 1 FROM billing.payment o WHERE o.account_id = p.account_id AND o.state IN ('sent', 'unknown', 'pending')) ORDER BY p.id"
+    )))
+    .bind(club.id)
+    .fetch_all(&app.pool)
+    .await?;
+    let mut went = Ok(());
+    for id in found {
+        if let Err(e) = gone_card(app, club, id).await {
+            tracing::error!(payment = %id, error = %e, "whether a card is gone could not be found out");
+            went = Err(e);
+        }
+    }
+    went
+}
+
+async fn gone_card(app: &App, club: &Club, id: Uuid) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let (payer, pay) = payments::held(&mut tx, id).await?;
+    if only_this_card(&mut tx, &pay).await? {
+        let (actor, why) = (harbor(), "The payment provider does not know this card any more, and has taken others since.");
+        ask_for_card(&mut tx, club, &payer, &pay, &actor, why).await?;
+        let about = json!({ "reason": why, "club_id": pay.club_id, "amount_minor": pay.amount_minor, "currency": pay.currency, "with_id": pay.method_id });
+        audit(&mut tx, &actor, "payment_failure.card_gone", ("payment", id), payer.person_id, None, Some(about)).await?;
+        event(&mut tx, &actor, "payment_failure.decided", ("payment", id), pay.version + 1, json!({ "account_id": payer.id, "action": "ask_for_card" }))
+            .await?;
+        // Credit paid for something that is being charged at this moment. The next day looks again.
+        if !payments::may_settle(app, &mut tx, payer.id).await? {
+            return Ok(());
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The cards of one club that its provider does not know, and that wait for a person.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct GoneCards {
+    pub club_id: Uuid,
+    pub club: String,
+    pub cards: i64,
+    /// When the first of them was turned down, and the last.
+    pub since: DateTime<Utc>,
+    pub until: DateTime<Utc>,
+    /// What those payments were for, one sum for each currency.
+    #[sqlx(skip)]
+    pub sums: Vec<Sum>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct GoneFind {
+    pub club_id: Option<Uuid>,
+}
+
+/// List the clubs where the provider does not know some stored cards and Harbor cannot be sure that only those cards are gone, with
+/// how many there are. `listPaymentFailures` with `gone_cards` names them.
+#[utoipa::path(get, path = "/v1/billing/gone-cards", operation_id = "listGoneCards", tag = "Billing", params(GoneFind), responses((status = 200, body = Vec<GoneCards>)))]
+pub async fn gone(State(app): State<App>, caller: Caller, Query(q): Query<GoneFind>) -> Result<Json<Vec<GoneCards>>> {
+    let clubs = caller.clubs("billing.read")?;
+    let mut tx = one_moment(&app.pool).await?;
+    let from = format!(
+        "FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id JOIN platform.club c ON c.id = p.club_id
+         WHERE ($1::uuid[] IS NULL OR c.id = ANY($1)) AND ($2::uuid IS NULL OR c.id = $2) AND {GONE}"
+    );
+    let mut all: Vec<GoneCards> = sqlx::query_as(fixed(format!(
+        "SELECT c.id AS club_id, c.name AS club, count(*) AS cards, min(f.created_at) AS since, max(f.created_at) AS until {from} GROUP BY c.id ORDER BY cards DESC, c.name, c.id"
+    )))
+    .bind(&clubs)
+    .bind(q.club_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let sums: Vec<(Uuid, String, i64)> =
+        sqlx::query_as(fixed(format!("SELECT c.id, p.currency::text, sum(p.amount_minor)::bigint {from} GROUP BY 1, 2 ORDER BY 1, 2")))
+            .bind(&clubs)
+            .bind(q.club_id)
+            .fetch_all(&mut *tx)
+            .await?;
+    for (club, currency, amount_minor) in sums {
+        if let Some(c) = all.iter_mut().find(|c| c.club_id == club) {
+            c.sums.push(Sum { currency, amount_minor });
+        }
+    }
+    Ok(Json(all))
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AskForCards {
+    pub reason: String,
+    /// The `until` that `listGoneCards` gave, so that nobody is asked who was not on the list.
+    pub until: DateTime<Utc>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AskedForCards {
+    /// How many payers were asked in this step.
+    pub asked: i64,
+    /// How many are left. Ask again, with a new key, until none is or nobody was asked.
+    pub left: i64,
+}
+
+/// Ask all payers of a club for another card whose stored one the provider does not know. Their bills are debts from today, and those
+/// cards are never charged again. It takes up to 100 payers at a time. Only a person who signed in just now can do it.
+#[utoipa::path(post, path = "/v1/clubs/{id}/billing/gone-cards", operation_id = "askForCards", tag = "Billing", params(("id" = Uuid, Path)), request_body = AskForCards,
+    responses((status = 200, body = AskedForCards), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn ask_all(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AskForCards>) -> Result<Answer> {
+    caller.need_at("billing.refund", id)?;
+    caller.proved_person()?;
+    let Json(body) = body?;
+    let said = reason(&body.reason)?;
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/billing/gone-cards"));
+    let tx = &mut change.tx;
+    // Until a debt is open, all that was found stays held, so everybody is held first and in the usual order.
+    let sql = format!(
+        "SELECT p.id, p.account_id, p.method_id FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id
+         WHERE p.club_id = $1 AND f.created_at <= $2 AND {GONE} ORDER BY p.id LIMIT $3"
+    );
+    let found: Vec<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(fixed(sql)).bind(id).bind(body.until).bind(ASKED_AT_ONCE).fetch_all(&mut **tx).await?;
+    if found.is_empty() {
+        return Err(Error::conflict("Somebody has decided about these cards already."));
+    }
+    let (accounts, methods): (Vec<Uuid>, Vec<Uuid>) = (found.iter().map(|f| f.1).collect(), found.iter().filter_map(|f| f.2).collect());
+    sqlx::query(
+        "SELECT 1 FROM billing.account WHERE id = ANY($1) OR id IN (SELECT o.account_id FROM unnest($2::uuid[]) m (id) CROSS JOIN LATERAL unnest(billing.same_card(m.id)) s (id) JOIN billing.payment_method o ON o.id = s.id)
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(&accounts)
+    .bind(&methods)
+    .execute(&mut **tx)
+    .await?;
+    // Some may have been decided on while this waited.
+    let ids: Vec<Uuid> = found.iter().map(|f| f.0).collect();
+    let still: Vec<Uuid> = sqlx::query_scalar(fixed(format!(
+        "SELECT p.id FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.id = ANY($1) AND {GONE} ORDER BY p.id"
+    )))
+    .bind(&ids)
+    .fetch_all(&mut **tx)
+    .await?;
+    let club = settings::club(tx, id).await?;
+    let (actor, part_of) = (caller.actor(), Uuid::now_v7());
+    let mut asked = 0;
+    for payment in &still {
+        // Trouble with one payer changes nothing for the others.
+        let mut alone = tx.begin().await?;
+        let about = json!({ "action": "ask_for_card", "reason": said, "club_id": id, "part_of": part_of, "count": still.len() });
+        match ask_one(&mut alone, &club, *payment, &actor, said, about).await {
+            Ok(()) => {
+                alone.commit().await?;
+                asked += 1;
+            }
+            Err(e) => {
+                tracing::error!(%payment, error = %e, "a payer could not be asked for another card");
+                alone.rollback().await?;
+            }
+        }
+    }
+    let left: i64 = sqlx::query_scalar(fixed(format!(
+        "SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = $1 AND f.created_at <= $2 AND {GONE}"
+    )))
+    .bind(id)
+    .bind(body.until)
+    .fetch_one(&mut **tx)
+    .await?;
+    let answer = Answer::new(StatusCode::OK, 1, &AskedForCards { asked, left })?;
+    change.finish(&app, answer).await
+}
+
+async fn ask_one(tx: &mut PgConnection, club: &Club, payment: Uuid, actor: &Value, why: &str, mut about: Value) -> Result<()> {
+    let (payer, pay) = payments::held(tx, payment).await?;
+    ask_for_card(tx, club, &payer, &pay, actor, why).await?;
+    (about["amount_minor"], about["currency"]) = (pay.amount_minor.into(), pay.currency.as_str().into());
+    audit(tx, actor, "payment_failure.decided", ("payment", payment), payer.person_id, None, Some(about)).await?;
+    event(tx, actor, "payment_failure.decided", ("payment", payment), pay.version + 1, json!({ "account_id": payer.id, "action": "ask_for_card" })).await?;
+    Ok(())
+}
+
+/// Whether the club's account worked all along when the provider did not know the card of this payment. The payer must be held.
+async fn only_this_card(tx: &mut PgConnection, pay: &Pay) -> Result<bool> {
+    let Some(account) = pay.provider_account_id else { return Ok(false) };
+    let same = payments::same_place(tx, account).await?;
+    // A card that was stored after it may be the first in another account, so it says nothing about the older ones.
+    let since: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT f.created_at FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id JOIN billing.provider_account o ON o.id = p.provider_account_id
+         WHERE p.id = $1 AND f.lifted_at IS NULL AND f.next = 'person' AND f.kind = 'refused' AND f.code = $3 AND o.state = 'on' AND o.updated_at <= f.created_at
+           AND NOT EXISTS (SELECT 1 FROM billing.provider_refusal x WHERE x.provider_account_id = o.id AND (x.ended_at IS NULL OR x.ended_at > f.created_at))
+           AND NOT EXISTS (SELECT 1 FROM billing.run_item own JOIN billing.run_item i ON i.run_id = own.run_id JOIN billing.untried u ON u.run_item_id = i.id AND u.why = 'alike' WHERE own.id = p.run_item_id)
+           AND EXISTS (SELECT 1 FROM billing.payment n JOIN billing.payment_method m ON m.id = n.method_id
+             WHERE n.club_id IN (SELECT club_id FROM billing.provider_account WHERE id = ANY($2)) AND n.provider_account_id = ANY($2)
+               AND n.state = 'paid' AND n.created_at > f.created_at AND m.created_at < f.created_at)
+           AND NOT EXISTS (SELECT 1 FROM billing.payment n WHERE n.method_id = ANY (billing.same_card(p.method_id)) AND n.state = 'paid' AND n.created_at > f.created_at)",
+    )
+    .bind(pay.id)
+    .bind(&same)
+    .bind(CARD_UNKNOWN)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(since) = since else { return Ok(false) };
+    // Another card that was not known either and is taken again means that the account itself was wrong for a time.
+    let mended: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.payment_failure g JOIN billing.payment q ON q.id = g.payment_id
+           WHERE g.kind = 'refused' AND g.code = $3 AND q.provider_account_id = ANY($1)
+             AND EXISTS (SELECT 1 FROM billing.payment n WHERE n.method_id = q.method_id AND n.state = 'paid' AND n.created_at > greatest(q.created_at, $2))
+             AND NOT EXISTS (SELECT 1 FROM billing.payment n WHERE n.method_id = q.method_id AND n.state = 'paid' AND n.created_at > q.created_at AND n.created_at <= $2))",
+    )
+    .bind(&same)
+    .bind(since)
+    .bind(CARD_UNKNOWN)
+    .fetch_one(tx)
+    .await?;
+    Ok(!mended)
 }
 
 /// A person says that it may go on.

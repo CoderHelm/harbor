@@ -145,8 +145,10 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
     assert_eq!(desk.get(&format!("/v1/clubs/{}/billing", there.club)).await.status, 403);
     let works_again = format!("/v1/clubs/{}/billing/works-again", there.club);
     assert_eq!(desk.get(&works_again).await.status, 403);
+    let gone_cards = format!("/v1/clubs/{}/billing/gone-cards", there.club);
     for (path, body) in [
         (works_again.as_str(), json!({ "runs": [] })),
+        (gone_cards.as_str(), json!({ "reason": "They are gone", "until": "2030-01-01T00:00:00Z" })),
         ("/v1/billing/runs", json!({ "club_id": there.club, "month": month().0 })),
         ("/v1/billing/deposits", wire),
         ("/v1/billing/accounts", json!({ "club_id": there.club, "company_id": company })),

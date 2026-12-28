@@ -48,6 +48,8 @@ pub fn routes() -> Vec<Route> {
         ("listPaymentFailures", May("billing.read", Its), none()),
         ("listReturnRates", May("billing.read", Its), none()),
         ("listUnplacedNotices", May("billing.read", Its), none()),
+        ("listGoneCards", May("billing.read", Its), none()),
+        ("askForCards", person(May("billing.refund", Named)), json!({ "reason": "x", "until": "2030-01-01T00:00:00Z" })),
         ("decideOnFailure", person(May("billing.refund", Its)), json!({ "action": "allow", "reason": "x" })),
         ("listNobodyCharges", May("billing.read", Its), none()),
         ("listAgreements", May("accounts.read", Its), none()),

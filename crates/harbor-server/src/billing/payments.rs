@@ -1204,7 +1204,11 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
             item_said(tx, &pay, "declined", Some(why)).await?;
             if ![NOT_OURS, REMOVED, HELD, SETTLED, STOPPED].contains(&why.as_str()) {
                 // No bank said anything, so it is no debt until a person has looked.
-                let code = if *about == Whom::Kind { "kind_off" } else { "refused" };
+                let code = match about {
+                    Whom::Kind => "kind_off",
+                    Whom::Payer => failures::CARD_UNKNOWN,
+                    _ => "refused",
+                };
                 failures::note(tx, &pay, failures::Heard { kind: "refused", code, answer_by: None }).await?;
                 return Ok(());
             }
@@ -1292,6 +1296,7 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
                 took(tx, &club, &payer, &pay, *amount_minor, &actor).await?;
             }
             failures::over(tx, id, "The payment was taken after all.").await?;
+            failures::paid_since(tx, &payer).await?;
             item_said(tx, &pay, "paid", None).await?;
             audit(tx, &actor, "payment.paid", ("payment", id), payer.person_id, None, Some(json!({ "amount_minor": amount_minor, "currency": pay.currency })))
                 .await?;

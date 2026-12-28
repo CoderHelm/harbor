@@ -36,11 +36,25 @@ struct Bucket {
 }
 
 async fn bucket(pool: PgPool) -> Bucket {
-    let w = world(app(pool), &["good"]).await;
+    bucket_of(pool, 1).await
+}
+
+/// The same with more members, each with a card of their own.
+async fn bucket_of(pool: PgPool, members: usize) -> Bucket {
+    let w = world(app(pool), &vec!["good"; members]).await;
     let fake = Fake::start().await;
     sqlx::query("UPDATE billing.provider_account SET state = 'off'").execute(&w.pool).await.unwrap();
-    sqlx::query("UPDATE billing.payment_method SET provider = 'adyen', token_ref = 'TOK1', payer_ref = 'SHOP1'").execute(&w.pool).await.unwrap();
-    fake.holds(ACCOUNT, "SHOP1", "TOK1", "1001");
+    for (n, account) in w.accounts.iter().enumerate() {
+        let (token, payer) = (format!("TOK{}", n + 1), format!("SHOP{}", n + 1));
+        sqlx::query("UPDATE billing.payment_method SET provider = 'adyen', token_ref = $2, payer_ref = $3 WHERE account_id = $1")
+            .bind(account)
+            .bind(&token)
+            .bind(&payer)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        fake.holds(ACCOUNT, &payer, &token, &format!("100{}", n + 1));
+    }
     fake.switch_on(&w.pool, w.club, ACCOUNT, &["card", "bank"]).await;
     let app = App { work: Work::Queue, ..w.app.clone() };
     let desk = with_person(&app, EVERYTHING).await;
@@ -1377,6 +1391,107 @@ async fn credit_waits_while_the_card_is_being_charged(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn credit_that_pays_a_bill_stops_the_charge_that_waits(pool: PgPool) {
     credit_beside_a_charge(pool, false).await;
+}
+
+/// The regular work finds a card that is gone, and staff charge another card of that member before it gets there.
+async fn a_gone_card_beside_a_charge(pool: PgPool, goes_through: bool) {
+    const TOWELS: i64 = 2_000;
+    let b = bucket_of(pool, 3).await;
+    // They paid once too often, so there is credit that is not used until somebody says so.
+    let (first, key) = b.charge().await;
+    b.gets_no_answer(&key).await;
+    b.cash().await;
+    b.notice(item("AUTHORISATION", "PSPLATE", "", &first.to_string(), OWED, true, json!({}))).await;
+    let charge = async |n: usize, method: Option<Uuid>| {
+        let body = json!({ "account_id": b.w.accounts[n], "amount_minor": TOWELS, "how": "stored", "method_id": method, "again": true });
+        let made = b.w.done("POST", "/v1/payments", body).await;
+        (made["id"].as_str().unwrap().parse::<Uuid>().unwrap(), b.waiting().await)
+    };
+    // Two cards are gone, and a third is taken after them.
+    let mut gone = Vec::new();
+    for n in [1, 0, 2] {
+        b.w.done("POST", "/v1/invoices", json!({ "account_id": b.w.accounts[n], "lines": [{ "description": "Towels", "amount_minor": TOWELS }] })).await;
+        if n < 2 {
+            b.fake.books.lock().unwrap().stored.remove(&(ACCOUNT.to_string(), format!("SHOP{}", n + 1)));
+        }
+        let (payment, key) = charge(n, None).await;
+        b.tell(&key).await;
+        b.record().await;
+        assert_eq!(b.state(payment).await, if n < 2 { "missed" } else { "paid" });
+        gone.push(payment);
+    }
+    let (other, theirs) = (gone[0], gone[1]);
+    let token = if goes_through { "TOK9" } else { "poor9" };
+    b.fake.holds(ACCOUNT, "SHOP1", token, "1009");
+    let card: Uuid = sqlx::query_scalar(
+        "INSERT INTO billing.payment_method (id, account_id, provider, token_ref, payer_ref, kind) VALUES (gen_random_uuid(), $1, 'adyen', $2, 'SHOP1', 'card') RETURNING id",
+    )
+    .bind(b.w.accounts[0])
+    .bind(token)
+    .fetch_one(&b.w.pool)
+    .await
+    .unwrap();
+    let decided = async |payment: Uuid| -> (String, i64, i64) {
+        sqlx::query_as(
+            "SELECT f.next, (SELECT count(*) FROM platform.outbox_event e WHERE e.subject_id = $1 AND e.type = 'payment_failure.decided'),
+               (SELECT count(*) FROM platform.audit_log a WHERE a.subject_id = $1 AND a.action = 'payment_failure.card_gone') FROM billing.payment_failure f WHERE f.payment_id = $1",
+        )
+        .bind(payment)
+        .fetch_one(&b.w.pool)
+        .await
+        .unwrap()
+    };
+    let program = crate::common::program(&b.w.app).await;
+    let night = async || harbor::billing::debts::daily(&program, b.w.club).await.unwrap();
+
+    // It has found both, and waits for the first of them.
+    let mut busy = b.w.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(b.w.accounts[1]).execute(&mut *busy).await.unwrap();
+    let ((second, wait, asking), ()) = tokio::join!(
+        async {
+            let waits = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')";
+            while !sqlx::query_scalar::<_, bool>(waits).fetch_one(&b.w.pool).await.unwrap() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            let (second, key) = charge(0, Some(card)).await;
+            let (wait, asking) = b.while_it_asks(&key).await;
+            b.w.done("POST", &format!("/v1/payments/{first}/keep-credit"), json!({ "reason": "They want it for the towels" })).await;
+            busy.rollback().await.unwrap();
+            (second, wait, asking)
+        },
+        night()
+    );
+    assert_ne!(decided(other).await.0, "person", "the look went on with the others");
+    assert_eq!(decided(theirs).await, ("person".to_string(), 0, 0), "nothing of it is saved");
+    assert_eq!((b.w.owes(0).await, b.w.credit(0).await), (TOWELS, OWED));
+    assert!(b.files().get(&format!("payments/stopped/{second}")).await.unwrap().is_none(), "the charge goes on");
+    wait.1.notify_one();
+    asking.await.unwrap();
+    b.record().await;
+    assert_eq!(b.state(second).await, if goes_through { "paid" } else { "declined" });
+
+    // The next look finds it again, does all of it once, and asks the provider for nothing.
+    let asks = b.fake.books.lock().unwrap().asks;
+    for _ in 0..3 {
+        night().await;
+        let (next, events, lines) = decided(theirs).await;
+        assert_ne!(next, "person");
+        assert_eq!((events, lines), (1, 1));
+        assert_eq!((b.w.owes(0).await, b.w.credit(0).await), (0, if goes_through { OWED } else { OWED - TOWELS }));
+    }
+    let files = b.files().list("payments/asks").await.unwrap().len();
+    assert_eq!((b.fake.books.lock().unwrap().asks, files), (asks, 0));
+    b.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_gone_card_is_looked_at_again_after_their_other_card_was_charged(pool: PgPool) {
+    a_gone_card_beside_a_charge(pool, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_gone_card_is_looked_at_again_after_their_other_card_was_declined(pool: PgPool) {
+    a_gone_card_beside_a_charge(pool, false).await;
 }
 
 /// Staff charge a card ahead of time, and credit pays a bill that is made meanwhile.

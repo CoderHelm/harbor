@@ -149,7 +149,8 @@ async fn close(tx: &mut PgConnection, account: Uuid, case: Uuid, state: &str) ->
 /// Opens new debts and takes the steps that are due. Each step is taken once for a debt.
 pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     let c = settings::to_bill(&mut *app.pool.acquire().await?, club).await?;
-    let mut went = super::runs::held_back(app, &c).await;
+    let gone = failures::gone_cards(app, &c).await;
+    let mut went = super::runs::held_back(app, &c).await.and(gone);
     // Not while a run is still working on them, or the provider refuses the club.
     let late: Vec<Uuid> = sqlx::query_scalar(
         "SELECT a.id FROM billing.account a WHERE a.club_id = $1 AND platform.may_charge(a.club_id, a.person_id) AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id AND state = 'open')

@@ -13,7 +13,7 @@ const said: Record<string, string> = {
   "membership.month_billed": "Billed a month that was left out for", "membership.month_not_billed": "Decided not to bill a month for",
   "booking.fee_billed": "Billed a booking fee to", "booking.fee_waived": "Let a booking fee go for",
   "billing_run.previewed": "Worked out a billing run", "billing_run.compared": "Compared a billing run with another system", "billing_run.approved": "Approved a billing run", "billing_run.started": "Started a billing run",
-  "billing_run.paused": "Paused a billing run", "billing_run.resumed": "Went on with a billing run", "billing_run.dropped": "Dropped a billing run", "provider_account.refused": "The payment provider refused the club", "provider_account.works_again": "Said that the payment provider works again", "billing_settings.updated": "Changed the billing setup", "company.billing_changed": "Changed the bills to a company",
+  "billing_run.paused": "Paused a billing run", "billing_run.resumed": "Went on with a billing run", "billing_run.dropped": "Dropped a billing run", "billing_run.cards_gone": "Said that the cards the provider does not know are gone, in a billing run", "payment_failure.card_gone": "Asked for another card, since the provider does not know the stored one", "payment_failure.paid_since": "Ended a question about a card, since the same card paid afterwards", "provider_account.refused": "The payment provider refused the club", "provider_account.works_again": "Said that the payment provider works again", "billing_settings.updated": "Changed the billing setup", "company.billing_changed": "Changed the bills to a company",
 };
 
 /** What happened to money, in words, and how much it was. On the page of one person their name is left out. */

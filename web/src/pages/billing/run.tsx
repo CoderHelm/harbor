@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { choose, useOnly } from "../../club";
 import { count, date, local, many, money, month } from "../../format";
-import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Search, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
+import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Search, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
 import { feeWords, SettleFee, settles } from "./account";
 import { Comparisons } from "./compare";
 import { runWord } from "./runs";
@@ -60,7 +60,7 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
   const next = waits ? "approve it" : { ready: "start billing", running: "pause it", paused: "go on billing" }[r.state];
   return (
     <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${said(r)}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} />}>
-      {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}</p>{r.refused && <p>Put the key right first. To go on is to say that the provider accepts it again.</p>}</Now>}
+      {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}</p>{r.refused && <p>Put the key right first. To go on is to say that the provider accepts it again.</p>}{r.state === "paused" && !r.refused && r.gone_cards.filter((g) => !g.passes).map((g) => <Gone key={g.provider_account_id} run={r} gone={g} />)}</Now>}
       {r.state === "ready" && r.cannot_charge && <Now problem title="This run cannot start"><p>{r.cannot_charge} See the <Link to="/billing-setup/provider">payment provider</Link>.</p></Now>}
       {r.kind === "bill" && next && <WhoCan to={next} needs={waits ? ["billing.write", "billing.refund"] : ["billing.write"]} club={r.club_id} />}
       {["running", "paused"].includes(r.state) && <Progress run={r} />}
@@ -128,6 +128,32 @@ function Actions({ run: r, named }: { run: Run; named: string }) {
       )}
       {asking === "few" && <Few run={r} busy={act.isPending} error={act.error} onYes={(first) => act.mutate({ action: "start", first })} onClose={() => setAsking(undefined)} />}
       {asking === "drop" && <Sure title="Drop this run?" button="Drop it" busy={act.isPending} error={act.error} onYes={does("drop")} onClose={() => setAsking(undefined)}><p>Nobody has been billed. You can work the month out again at any time.</p></Sure>}
+    </>
+  );
+}
+
+/** Many cards that the provider does not know, and one decision to go past them in this run. */
+function Gone({ run: r, gone: g }: { run: Run; gone: Schemas["RunGoneCards"] }) {
+  const [asking, setAsking] = useState(false), [reason, setReason] = useState(""), may = useCan(r.club_id)("billing.refund"), where = g.name ?? "the provider";
+  const act = useDo(
+    (_: void, key) => sure(() => api.POST("/v1/billing/runs/{id}", { params: { path: { id: r.id }, header: { "If-Match": `"${r.version}"` } }, headers: key, body: { action: "resume", first_accounts: [], gone_cards: { provider_account_id: g.provider_account_id, reason } } })),
+    () => { setAsking(false); toast("Billing goes on."); },
+  );
+  return (
+    <>
+      <p>{`${many(g.cards, "card")} in this run ${g.cards === 1 ? "is" : "are"} not known at ${where}.`} {may && <TextButton onClick={() => setAsking(true)}>These cards are gone</TextButton>}</p>
+      {g.said_by && !g.takes_others && <p>{g.said_by} said that they are gone. No card that was stored before this run has been taken since, so the account itself may be the wrong one.</p>}
+      {asking && (
+        <Dialog title="Are these cards gone?" onClose={() => setAsking(false)}>
+          <form noValidate onSubmit={(e) => { e.preventDefault(); if (!act.isPending && reason.trim()) act.mutate(); }}>
+            <p>Look at your account there first. When the account or its key was changed, the cards can still be good.</p>
+            <p>If they are gone, this run goes on past every card that {where} does not know. It still stops for any other trouble. Nobody owes more or gets a message by this. The cards wait under Unpaid, To decide.</p>
+            <Area label="How you know" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(act.error, "reason")} />
+            <Wrong error={act.error} fields={["reason"]} />
+            <footer><Button onClick={() => setAsking(false)}>Cancel</Button><Button type="submit" kind="main" busy={act.isPending} disabled={!reason.trim()}>They are gone, go on</Button></footer>
+          </form>
+        </Dialog>
+      )}
     </>
   );
 }

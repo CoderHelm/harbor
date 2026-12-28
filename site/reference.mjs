@@ -242,7 +242,7 @@ export const REFERENCE = [
       ["listBillingRuns", "List billing runs", "Lists billing runs, newest first."],
       ["readBillingRun", "Get a billing run", "Returns one run, with its totals and what they are made of."],
       ["previewBillingRun", "Preview a billing run", "Works out a month without billing anyone. A preview that was not started is replaced by the new one."],
-      ["changeBillingRun", "Start or stop a billing run", "Approves, starts, pauses, resumes or drops a run. It needs the version you read, so that no run is started unseen."],
+      ["changeBillingRun", "Start or stop a billing run", "Approves, starts, pauses, resumes or drops a run. It needs the version you read, so that no run is started unseen. With `gone_cards`, a paused run goes on past cards the provider does not know."],
       ["listBillingRunItems", "List the payers in a run", "Lists the payers in a run."],
       ["listUnbilledMonths", "List months nobody was billed for", "Lists the months of a club that no bill has, the oldest first, with what each comes to."],
       ["billUnbilledMonth", "Bill a month that was left out", "Bills one of these months, once. It makes an invoice for each payer and charges nobody. Only a person can."],
@@ -284,6 +284,8 @@ export const REFERENCE = [
     ] },
     { slug: "failed-payments", name: "Failed payments", object: "Failure", about: "Payments that did not work or came back, and what a person decides about them.", routes: [
       ["listPaymentFailures", "List failed payments", "Lists the latest 500 payments that did not work or came back, and what follows from each, the soonest deadline first."],
+      ["listGoneCards", "List vanished cards", "Lists the clubs where the payment provider does not know some stored cards and a person has to decide, with how many there are and what the payments were for."],
+      ["askForCards", "Ask for other cards", "Asks all members of a club for another card whose stored one the provider does not know, up to 100 at a time. Only a person can do it."],
       ["decideOnFailure", "Decide about a failed payment", "Records what a person decided about a failed payment. `allow` lets Harbor charge the payer automatically again."],
       ["listUnplacedNotices", "List unmatched provider notices", "Lists the latest 500 notices from a provider that fit no payment and no payer."],
       ["listReturnRates", "List bank debit return rates", "Lists how often bank debits came back, for each club that takes them."],

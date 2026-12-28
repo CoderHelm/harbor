@@ -672,6 +672,8 @@ fn billing_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::agreements::read))
         .routes(routes!(moving_payments::nobody::list))
         .routes(routes!(billing::failures::decide))
+        .routes(routes!(billing::failures::gone))
+        .routes(routes!(billing::failures::ask_all))
         .routes(routes!(billing::debts::find))
         .routes(routes!(billing::debts::promise))
         .routes(routes!(billing::debts::charge))
