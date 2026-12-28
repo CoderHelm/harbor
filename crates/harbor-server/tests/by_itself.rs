@@ -7,6 +7,7 @@ mod common;
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, change, club, membership, missed, month, send, world};
 use chrono::{Duration, Months, NaiveDate, Utc};
+use common::club::Club;
 use common::{Client, app, program, with_key, with_person};
 use harbor::app::{App, Job};
 use harbor::billing::{by_itself, runs, stops};
@@ -2471,7 +2472,7 @@ async fn a_joining_fee_with_a_zero_too_many_is_asked_about_once_before_anybody_p
     const WRONG: i64 = PRICE * 5 + 1;
     let w = world(app(pool), &["good"; 40]).await;
     on_and_due(&w).await;
-    let person = with_person(&w.app, harbor::auth::PERMISSIONS).await;
+    let club = Club { app: w.app.clone(), pool: w.pool.clone(), desk: with_person(&w.app, harbor::auth::PERMISSIONS).await };
     let today = harbor::billing::settings::today("America/New_York");
     let mut sold = Vec::new();
     for (n, fee) in [(0, WRONG), (1, WRONG), (2, PRICE * 5)] {
@@ -2479,7 +2480,8 @@ async fn a_joining_fee_with_a_zero_too_many_is_asked_about_once_before_anybody_p
         let plan: Uuid = sqlx::query_scalar(sql).bind(fee).fetch_one(&w.pool).await.unwrap();
         let who: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap();
         let ask = json!({ "plan_id": plan, "club_id": w.club, "holder_id": who, "payer_id": who, "starts_on": today, "reason": "Walked in" });
-        let r = send(&person, "POST", "/v1/memberships", ask, None).await;
+        club.price(&plan.to_string(), &[], PRICE, -1).await;
+        let r = club.sell(ask).await;
         assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
         sold.push(r.body["id"].as_str().unwrap().to_owned());
     }
