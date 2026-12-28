@@ -812,6 +812,33 @@ async fn a_settlement_report_is_matched_to_the_line(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_file_of_stored_cards_needs_a_person_and_a_fresh_sign_in(pool: PgPool) {
+    let m = moved(app(pool), files(3), 0).await;
+    let key = common::with_key(&m.app, billing_help::EVERYTHING).await;
+    let signed_in = async |minutes: i32, path: &str| {
+        sqlx::query("UPDATE platform.staff_session SET proved_at = now() - make_interval(mins => $1)").bind(minutes).execute(&m.pool).await.unwrap();
+        m.desk.get(path).await
+    };
+    let downloads = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action IN ('payment_methods.fetched', 'cards_to_move.fetched') AND subject_id = $1 AND after ->> 'count' = '3' AND after ->> 'name' = (SELECT name FROM platform.club WHERE id = $1)")
+            .bind(m.club)
+            .fetch_one(&m.pool)
+            .await
+            .unwrap()
+    };
+    for (before, path) in ["proving/methods.csv", "moving/to-send.csv"].map(|p| m.at(p)).iter().enumerate() {
+        let before = before as i64;
+        assert_eq!(key.get(path).await.status, StatusCode::FORBIDDEN, "{path}");
+        let old = signed_in(11, path).await;
+        assert_eq!((old.status, &old.body["type"]), (StatusCode::FORBIDDEN, &json!("prove_again")), "{path}");
+        assert_eq!(downloads().await, before, "{path}");
+        let file = signed_in(0, path).await;
+        assert_eq!((file.status, String::from_utf8(file.bytes).unwrap().lines().count()), (StatusCode::OK, 4), "{path}");
+        assert_eq!(downloads().await, before + 1, "{path}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     let mut f = files(3);
     f[4].1 = f[4].1.replace(",adyen,", ",otherpay,");
