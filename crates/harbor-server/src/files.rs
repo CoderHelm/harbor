@@ -214,10 +214,28 @@ impl Files {
                 let path = Self::path(folder, key)?;
                 let parent = path.parent().context("not a file key")?.to_path_buf();
                 tokio::fs::create_dir_all(&parent).await?;
-                let mut file = tokio::fs::File::create(&path).await.context("could not store a file")?;
+                if tokio::fs::metadata(&path).await.is_ok_and(|there| there.permissions().readonly()) {
+                    bail!("a locked file cannot be stored again");
+                }
+                // It is written whole under a name of its own first. So it is there as it is meant or as it was before, also when the
+                // program or the machine dies in the middle.
+                let whole = parent.join(format!(".{}", uuid::Uuid::now_v7()));
+                let to = whole.clone();
+                let written = tokio::task::spawn_blocking(move || {
+                    let mut file = std::fs::File::create_new(to)?;
+                    std::io::Write::write_all(&mut file, &bytes)?;
+                    file.sync_all()
+                })
+                .await?;
                 crate::billing::stops::here().await;
-                tokio::io::AsyncWriteExt::write_all(&mut file, &bytes).await?;
-                tokio::io::AsyncWriteExt::flush(&mut file).await.context("could not store a file")
+                let stored = match written {
+                    Ok(()) => tokio::fs::rename(&whole, &path).await,
+                    Err(e) => Err(e),
+                };
+                if stored.is_err() {
+                    tokio::fs::remove_file(&whole).await.ok();
+                }
+                stored.context("could not store a file")
             }
             #[cfg(feature = "aws")]
             Files::Bucket { client, bucket, .. } => {
@@ -426,6 +444,40 @@ mod tests {
         let kept = files.get("payments/begun/1.json").await.unwrap().unwrap();
         assert!(kept.len() == 1000 && kept.iter().all(|b| *b == kept[0]));
         assert_eq!(files.list("payments").await.unwrap(), ["payments/begun/1.json"]);
+    }
+
+    #[tokio::test]
+    async fn a_file_is_there_whole_or_as_it_was_before() {
+        let folder = tempfile::tempdir().unwrap();
+        let files = Files::Folder(folder.path().into());
+        let key = "moves/1.json";
+        files.put(key, vec![0; 5000]).await.unwrap();
+        // Whoever reads while others write never meets a part of it.
+        let mut writers = tokio::task::JoinSet::new();
+        for n in 1..=4_u8 {
+            let files = files.clone();
+            writers.spawn(async move {
+                for _ in 0..50 {
+                    files.put(key, vec![n; 5000]).await.unwrap();
+                }
+            });
+        }
+        while !writers.is_empty() {
+            let there = files.get(key).await.unwrap().unwrap();
+            assert!(there.len() == 5000 && there.iter().all(|b| *b == there[0]), "{} bytes of 5000", there.len());
+            while let Some(done) = writers.try_join_next() {
+                done.unwrap();
+            }
+        }
+        // Killed in the middle, it is as it was, and what is left of the try is no file of the store.
+        files.put(key, b"before".to_vec()).await.unwrap();
+        assert!(crate::billing::stops::run(1, files.put(key, b"after".to_vec())).await.is_none());
+        assert_eq!(files.get(key).await.unwrap().unwrap(), b"before");
+        assert_eq!(files.list("moves").await.unwrap(), [key]);
+        // What is locked stays as it is.
+        files.keep("seals/1.json", b"seal".to_vec(), Utc::now()).await.unwrap();
+        assert!(files.put("seals/1.json", b"other".to_vec()).await.is_err());
+        assert_eq!(files.get("seals/1.json").await.unwrap().unwrap(), b"seal");
     }
 
     #[tokio::test]
