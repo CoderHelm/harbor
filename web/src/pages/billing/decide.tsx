@@ -45,7 +45,7 @@ export function ToDecide({ club }: { club?: string }) {
   return (
     <>
       {!q.data.length ? <p className="quiet">No payment waits for a decision.</p> : (
-        <List label="Payments to decide on" first="Payer" rows={q.data} id={(f) => f.payment_id} name={(f) => f.payer ?? "Unknown"} sub={(f) => f.method} short={(f) => f.no_end ? <Problem>{silent(f)}</Problem> : <>{happened(f)}{f.answer_by && <>, <Problem>answer by {date(dayOf(f.answer_by))}</Problem></>}</>} open={(f) => setOpen(f.payment_id)} current={open} columns={[
+        <List label="Payments to decide on" first="Payer" rows={q.data} id={(f) => f.payment_id} name={(f) => f.payer ?? "Unknown"} sub={(f) => f.method} short={(f) => f.no_end ? <Problem>{silent(f)}</Problem> : <>{happened(f)}{f.answer_by ? <>, <Problem>answer by {date(dayOf(f.answer_by))}</Problem></> : f.to_answer && <>. <Problem>{noDay}</Problem></>}</>} open={(f) => setOpen(f.payment_id)} current={open} columns={[
           { name: "What happened", wraps: true, cell: (f) => <>{happened(f)}<small>{f.no_end ? <Problem>{silent(f)}</Problem> : f.missing_since ? <Problem>It can still arrive</Problem> : due(f) ? <Problem>The time is over, ask the provider</Problem> : f.collects_until ? `It still can until ${date(dayOf(f.collects_until))}` : why(f)}</small></> },
           { name: "Answer by", cell: (f) => f.no_end ? null : f.answer_by ? <Problem>{date(dayOf(f.answer_by))}</Problem> : f.to_answer && <Problem>{noDay}</Problem> },
           { name: "Since", right: true, cell: (f) => <>{date(dayOf(f.happened_at))}{f.waits_long && <small><Problem>Over a week</Problem></small>}</> },

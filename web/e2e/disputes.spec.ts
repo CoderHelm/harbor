@@ -91,7 +91,7 @@ test("a dispute whose end the provider never told is listed, and a person says t
   await says(page, p, "open", 5);
   await page.goto("/owed?filter=decide");
   const list = page.getByRole("table", { name: "Payments to decide on" });
-  await expect(list.getByText(/^The time to answer ended on .+ and the provider has not said how it ended\.$/).first()).toBeVisible();
+  await expect(list.getByText(/^The time to answer ended on .+ and the provider has not said how it ended\.$/).filter({ visible: true }).first()).toBeVisible();
   await pictures(page, "to-decide");
 
   const panel = await open(page, p);
