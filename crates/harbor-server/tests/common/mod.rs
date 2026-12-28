@@ -3,6 +3,8 @@
 pub mod club;
 pub mod desk;
 pub mod provider;
+#[cfg(feature = "aws")]
+pub mod s3;
 pub mod shape;
 
 use std::collections::BTreeMap;

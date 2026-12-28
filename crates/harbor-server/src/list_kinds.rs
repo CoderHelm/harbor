@@ -145,6 +145,7 @@ const CHANGED_BY: Column = words("changed_by", "Changed by");
 const ANSWER: Holds = Holds::Says(&[("in", "Came in"), ("anyway", "Let in anyway"), ("refused", "Not let in"), ("not_read", "Not read"), ("undone", "Undone")]);
 const REASON: Holds = Holds::Says(&[
     ("ok", ""),
+    ("booked", "Booked in a class"),
     ("not_read", ""),
     ("owes", "Overdue"),
     ("unsigned", "Not signed"),
