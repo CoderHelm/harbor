@@ -119,7 +119,7 @@ pub struct DayNote {
 }
 
 /// Say that you looked at a day.
-#[utoipa::path(put, path = "/v1/moves/{id}/days/{day}", operation_id = "lookAtDay", tag = "Moving data", params(("id" = Uuid, Path), ("day" = String, Path)), request_body = DayNote, responses((status = 200, body = DayNote), (status = 409, body = Problem)))]
+#[utoipa::path(put, path = "/v1/moves/{id}/days/{day}", operation_id = "lookAtDay", tag = "Moving data", params(("id" = Uuid, Path), ("day" = NaiveDate, Path)), request_body = DayNote, responses((status = 200, body = DayNote), (status = 409, body = Problem)))]
 pub async fn look(State(app): State<App>, caller: Caller, Path((id, day)): Path<(Uuid, NaiveDate)>, headers: HeaderMap, body: Sent<DayNote>) -> Result<Answer> {
     caller.need("imports.run")?;
     let Json(body) = body?;

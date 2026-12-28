@@ -371,9 +371,10 @@ mod tests {
 
     #[test]
     fn a_server_that_repeats_the_password_does_not_get_it_shown() {
-        let echo = Failure::Said { at: "Signing in".into(), said: "no user reader with seven-green-boats".into() };
-        let told = said(echo, &to("seven-green-boats"));
-        assert!(told.text.contains("(hidden)") && !told.text.contains("seven-green-boats"), "{}", told.text);
+        let typed = Uuid::new_v4().to_string();
+        let echo = Failure::Said { at: "Signing in".into(), said: format!("no user reader with {typed}") };
+        let told = said(echo, &to(&typed));
+        assert!(told.text.contains("(hidden)") && !told.text.contains(&typed), "{}", told.text);
         assert!(!said(Failure::NoTime, &to("")).text.contains("(hidden)"));
     }
 
@@ -385,7 +386,7 @@ mod tests {
             Uuid::new_v4(),
             Place { engine: Engine::Postgres, host: "a.example".into(), port: 5432, database: "desk".into(), user: "reader".into(), certificates: None },
         );
-        let kept = Kept { place: print_of(&place).unwrap(), password: "seven-green-boats".into() };
+        let kept = Kept { place: print_of(&place).unwrap(), password: Uuid::new_v4().to_string() };
         it.keep.put(&id.to_string(), &serde_json::to_string(&kept).unwrap(), true).await.unwrap();
         assert!(it.connection(id, &place, None).await.is_ok());
         place.host = "b.example".into();
@@ -395,7 +396,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_address_inside_a_private_network_is_not_called() {
-        let mut to = to("x");
+        let mut to = to(&Uuid::new_v4().to_string());
         to.host = "127.0.0.1".into();
         assert!(matches!(super::super::reach(&to).await, Err(Failure::Private(_))));
     }

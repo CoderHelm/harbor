@@ -1008,10 +1008,11 @@ async fn a_password_for_another_system_opens_only_for_its_own_team(pool: PgPool)
         assert!(ask(team, json!({ "ask": "ready" })).await.trouble.is_none());
     }
     assert!(app.files.get("reading/public.json").await.unwrap().is_none());
-    let sealed = outside::seal(&its(a), Some(a), connection, "seven-green-boats").await.unwrap().unwrap();
+    let typed = Uuid::new_v4().to_string();
+    let sealed = outside::seal(&its(a), Some(a), connection, &typed).await.unwrap().unwrap();
     let kept = |team: Uuid| folder.join("secrets/connections/teams").join(team.to_string());
     let key = harbor::sealed::Key::from_text(&std::fs::read_to_string(kept(a).join("key")).unwrap()).unwrap();
-    assert_eq!(key.open(&format!("team/{a}/connection/{connection}/password"), &sealed).unwrap(), b"seven-green-boats");
+    assert_eq!(key.open(&format!("team/{a}/connection/{connection}/password"), &sealed).unwrap(), typed.as_bytes());
     for what in [format!("team/{b}/connection/{connection}/password"), format!("connection/{connection}/password")] {
         assert!(key.open(&what, &sealed).is_none(), "{what}");
     }

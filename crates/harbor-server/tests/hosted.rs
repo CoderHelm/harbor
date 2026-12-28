@@ -495,7 +495,7 @@ async fn a_copy_connects_to_no_database_and_calls_no_address(pool: PgPool) {
     let mut a = Visitor::new(&demo, "192.0.2.1");
     a.enter().await;
     let there = "/v1/feeds/old-system/connection";
-    let typed = json!({ "engine": "postgres", "host": "localhost", "port": 5432, "database": "desk", "user": "reader", "password": "seven-green-boats" });
+    let typed = json!({ "engine": "postgres", "host": "localhost", "port": 5432, "database": "desk", "user": "reader", "password": Uuid::new_v4() });
     let acts = ["try", "keep", "read", "stop"].map(|act| ("POST", there, json!({ "do": act })));
     let rest = [("PUT", there, typed), ("DELETE", there, json!({})), ("PUT", "/v1/connections/address", json!({ "on": true }))];
     for (method, path, body) in acts.into_iter().chain(rest) {
