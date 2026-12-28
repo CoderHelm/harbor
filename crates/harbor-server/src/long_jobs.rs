@@ -24,7 +24,7 @@ use crate::db;
 use crate::error::{Error, Problem, Result};
 use crate::export::FileLink;
 use crate::list_export::{self, ListExportAsk};
-use crate::list_kinds::{covers, kind};
+use crate::list_kinds::{all_of, covers, kind};
 
 /// One that was cut off is begun again this often.
 const TRIES: i32 = 3;
@@ -242,11 +242,12 @@ async fn theirs(app: &App, caller: &Caller, id: Uuid) -> Result<(String, String)
     .fetch_optional(&app.pool)
     .await?;
     let (key, ask, clubs, rights) = known.ok_or_else(|| Error::not_found("file"))?;
-    if !rights.iter().all(|right| covers(caller, right, clubs.as_deref())) {
-        return Err(Error::forbidden("Your role no longer covers all that is in this file."));
-    }
     let ask: ListExportAsk = serde_json::from_value(ask)?;
     let kind = kind(&ask.list)?;
+    let sees = kind.mine(caller).is_ok_and(|mine| all_of(mine.as_deref(), clubs.as_deref()));
+    if !sees || !rights.iter().all(|right| covers(caller, right, clubs.as_deref())) {
+        return Err(Error::forbidden("Your role no longer covers all that is in this file."));
+    }
     if kind.personal {
         caller.proved_person()?;
     }

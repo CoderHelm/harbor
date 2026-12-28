@@ -21374,6 +21374,8 @@ export interface components {
             idle_minutes?: number | null;
             /** @description `staff` or `key`. */
             kind: string;
+            /** @description The lists a view can be saved of, and that can be written to a file, among those this person sees. */
+            lists: string[];
             name: string;
             /** @description What happened with the emergency account since this administrator last read it. */
             notices: components["schemas"]["EmergencyNotice"][];

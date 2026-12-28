@@ -113,7 +113,7 @@ test("a server that cannot do things to many shows no button for it", async ({ p
   // One that says nothing of them is not asked for them either.
   const asked: string[] = [];
   page.on("request", (r) => { if (/\/v1\/(bulk|views)/.test(r.url())) asked.push(r.url()); });
-  await page.route("**/v1/session", (r) => { const { has: _, ...body } = answer("GET", r.request().url(), null).body as { has: unknown }; return r.fulfill({ json: body }); });
+  await page.route("**/v1/session", (r) => { const { has: _, lists: __, ...body } = answer("GET", r.request().url(), null).body as { has: unknown; lists: unknown }; return r.fulfill({ json: body }); });
   await page.goto("/owed?own=1&search=mateo");
   await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
   await expect(page.locator(".pick")).toHaveCount(0);
@@ -122,6 +122,20 @@ test("a server that cannot do things to many shows no button for it", async ({ p
   await expect(page.getByRole("menuitem", { name: "Print these rows" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(0);
   expect(asked).toEqual([]);
+});
+
+test("views are asked for only where the server keeps them", async ({ page }) => {
+  await world(page);
+  const asked: string[] = [];
+  page.on("request", (r) => { if (r.url().includes("/v1/views")) asked.push(new URL(r.url()).searchParams.get("list")!); });
+  await page.route("**/v1/session", (r) => { const body = answer("GET", r.request().url(), null).body as { lists: string[] }; return r.fulfill({ json: { ...body, lists: body.lists.filter((l) => l !== "payments") } }); });
+  for (const [at, offers] of [["/payments", 0], ["/companies", 1]] as const) {
+    await page.goto(at);
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(offers);
+  }
+  expect(asked).toEqual(["companies"]);
 });
 
 test("what is done right after typing stays when the search comes", async ({ page }) => {

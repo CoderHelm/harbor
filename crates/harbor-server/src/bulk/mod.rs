@@ -142,7 +142,7 @@ async fn chosen(db: &mut PgConnection, caller: &Caller, action: &Action, select:
         ..Ask::default()
     };
     let at = lists::scope(&mut *db, select.scope.as_deref(), sees.as_deref()).await?;
-    let asked = kind.list(caller, at.as_deref().or(sees.as_deref()), &ask).read(&mut *db, &ask, sees).await?;
+    let asked = kind.read(&mut *db, caller, at.as_deref().or(sees.as_deref()), &ask, sees.clone()).await?;
     let except: HashSet<Uuid> = select.except.iter().copied().take(MOST).collect();
     asked.begin(db).await?;
     let mut ids = Asked::go_on(db, (MOST + except.len() + 1) as i64).await?;

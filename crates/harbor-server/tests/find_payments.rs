@@ -6,7 +6,7 @@ mod common;
 
 use axum::http::StatusCode;
 use billing_help::{World, month, world};
-use common::{Browser, app};
+use common::{Browser, app, list_file};
 use harbor::billing::provider::{About, Payout, PayoutLine};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -143,6 +143,32 @@ async fn a_status_finds_what_the_rows_say(pool: PgPool) {
         there.sort_unstable();
         assert_eq!(here, there, "{status}");
     }
+
+    // A file says the same of each, in words, and finds as many.
+    let boss = Browser::staff(&w.app, "boss@example.com", &[("Administrator", None)]).await;
+    let columns = ["name", "status", "why", "refunded", "amount"];
+    let file = async |ask: Value| list_file(&w.app, &boss, ask).await;
+    let its = file(json!({ "list": "payments", "columns": columns })).await;
+    assert_eq!(its[0], ["Payer", "Status", "What happened", "Refunded", "Currency", "Amount"]);
+    let said = page["rows"].as_array().unwrap().iter().map(|p| {
+        let word = match p["standing"].as_str().unwrap() {
+            "partly_refunded" => "Partly refunded",
+            "not_collected" => "Not collected yet",
+            "taken_back" => "Taken back",
+            "sent" => "Being charged",
+            "pending" => "On its way",
+            "refunded" => "Refunded",
+            "disputed" => "Disputed",
+            "declined" => "Declined",
+            _ => "Paid",
+        };
+        let back = format!("{:.2}", p["refunded_minor"].as_i64().unwrap() as f64 / 100.0);
+        [p["payer"].as_str().unwrap(), word, p["in_short"].as_str().unwrap_or_default(), &back, "USD", "129.00"].map(String::from).to_vec()
+    });
+    assert_eq!(its[1..], said.collect::<Vec<_>>());
+    for (ask, n) in [("status:any:look", 4), ("status:any:taken_back", 2), ("status:any:refunded,declined", 3)] {
+        assert_eq!(file(json!({ "list": "payments", "where": [ask] })).await.len(), 1 + n, "{ask}");
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -171,7 +197,19 @@ async fn nobody_finds_a_payment_of_another_club(pool: PgPool) {
         assert_eq!(clerk.get(&format!("/v1/payments/marks?{question}")).await.status, StatusCode::OK, "{question}");
     }
     assert_eq!(clerk.get(&format!("/v1/payments/page?scope=club:{}", there.club)).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    // The words of a search are read for a file as for the page, and hold to the same clubs.
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Takes out', ARRAY['billing.read', 'export.read'])").execute(&here.pool).await.unwrap();
+    let takes = Browser::staff(&here.app, "omar@example.com", &[("Takes out", Some(vec![here.club]))]).await;
+    for (search, n) in [("129.00", 1), ("4242", 1), ("moss", 1), (there.last(0).await.2.unwrap().as_str(), 0)] {
+        let file = list_file(&here.app, &takes, json!({ "list": "payments", "search": search, "columns": ["name", "club", "how", "on"] })).await;
+        assert_eq!(file.len(), 1 + n, "{search}");
+        assert!(file[1..].iter().all(|r| r[2].contains("4242") && r[3].len() == 10), "{file:?}");
+    }
+    assert_eq!(clerk.post("/v1/list-exports", json!({ "list": "payments" })).await.status, StatusCode::FORBIDDEN);
+    let kept = clerk.post("/v1/views", json!({ "list": "payments", "name": "Declined", "query": "where=status:any:declined&sort=-on" })).await;
+    assert_eq!(kept.status, StatusCode::CREATED, "{}", kept.body);
     let desk = Browser::staff(&here.app, "jo@example.com", &[("Front desk", Some(vec![here.club]))]).await;
+    assert_eq!(desk.get("/v1/views?list=payments").await.status, StatusCode::FORBIDDEN);
     for part in ["page", "marks"] {
         assert_eq!(desk.get(&format!("/v1/payments/{part}")).await.status, StatusCode::FORBIDDEN, "{part}");
     }

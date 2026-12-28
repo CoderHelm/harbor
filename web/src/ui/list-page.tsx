@@ -57,11 +57,11 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   const [params, setParams] = useSearchParams(), { pathname } = useLocation();
   const scope = useScope(), layout = useLayout(name, columns);
   useByRegion();
-  // Asked only of a server that says it has them.
+  // Asked only of a server that says it has them, and views only for a list it keeps them of.
   const session = useSession().data, has = session?.has ?? [];
   const can = useQuery({ enabled: has.includes("bulk"), queryKey: ["bulk", "actions"], queryFn: () => read<string[]>("/v1/bulk"), staleTime: Infinity, retry: false }).data;
   const able = wanted?.filter((b) => Array.isArray(can) && can.includes(b.action)), bulk = able?.length ? able : undefined;
-  const saved = useQuery({ enabled: has.includes("views"), queryKey: ["views", name], queryFn: () => read<Saved[]>("/v1/views", { list: name }), staleTime: 60_000, retry: false });
+  const saved = useQuery({ enabled: session?.lists?.includes(name) ?? false, queryKey: ["views", name], queryFn: () => read<Saved[]>("/v1/views", { list: name }), staleTime: 60_000, retry: false });
   const all: (View & { note?: string })[] = [...views, ...(Array.isArray(saved.data) ? saved.data : []).flatMap((v) => {
     const q = new URLSearchParams(v.query), its = kinds && q.getAll("where").find((w) => w.startsWith(ofKind));
     if (kinds && !its?.slice(ofKind.length).split(",").every((k) => kinds.includes(k))) return [];

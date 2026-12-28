@@ -86572,7 +86572,8 @@
           "waiting_roles",
           "notices",
           "coach",
-          "has"
+          "has",
+          "lists"
         ],
         "properties": {
           "coach": {
@@ -86615,6 +86616,13 @@
           "kind": {
             "type": "string",
             "description": "`staff` or `key`."
+          },
+          "lists": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The lists a view can be saved of, and that can be written to a file, among those this person sees."
           },
           "name": {
             "type": "string"
