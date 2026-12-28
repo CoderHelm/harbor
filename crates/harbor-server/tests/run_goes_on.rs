@@ -405,7 +405,7 @@ async fn waits_for_its_next_try(app: &App, queue: &App) -> (World, Uuid) {
     let w = world(app.clone(), &["good", "good"]).await;
     breaks(&w, "billing.invoice", 0, "RAISE EXCEPTION 'broken';").await;
     let run = w.started().await;
-    works(&queue, Job::Bill(run)).await;
+    works(queue, Job::Bill(run)).await;
     mended(&w, "billing.invoice").await;
     assert!(seen(&w, run).await["tries_again_at"].is_string());
     (w, run)
