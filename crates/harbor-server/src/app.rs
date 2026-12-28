@@ -773,6 +773,7 @@ fn account_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::corrections::about))
         .routes(routes!(billing::accounts::use_gift_card))
         .routes(routes!(billing::accounts::sell_gift_card))
+        .routes(routes!(billing::accounts::look_at_card))
         .routes(routes!(billing::accounts::companies))
         .routes(routes!(billing::accounts::company_billing))
         .routes(routes!(billing::shares::read))

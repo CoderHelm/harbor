@@ -5,7 +5,7 @@ import api, { ask, Failure, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { clock, count, date, many, money } from "../../format";
 import type { List } from "../../lists";
-import { useScope } from "../../scope";
+import { useByRegion, useScope } from "../../scope";
 import { type Col, ColumnsButton, Icon, Page, Panel, Slow, State, Table, useLayout } from "../../ui";
 import { change } from "./numbers";
 import { Rows } from "./rows";
@@ -30,6 +30,7 @@ const pay = (s: Sums) => s.pay.map((p) => money(p.amount_minor, p.currency)).joi
 /** What coaches taught: their hours in class, what these come to, and how often they asked for cover. */
 export function CoachesReport() {
   const scope = useScope(), today = useToday(), [params, setParams] = useSearchParams();
+  useByRegion();
   const put = (next: Record<string, string | undefined>) => setParams((p) => { for (const [k, v] of Object.entries(next)) if (v) p.set(k, v); else p.delete(k); return p; }, { replace: true });
   const by: By = params.get("by") === "club" && scope.kind !== "club" ? "club" : "coach", asked = askedOf(params), chosen = params.has("days") || asked.from !== undefined;
   const sort = params.get("sort") ?? "name", search = params.get("search") ?? "", [typed, setTyped] = useState(search);

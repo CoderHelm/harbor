@@ -2907,6 +2907,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/desk/gift-cards/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What is left on a gift card, before it pays at the desk. Nothing is taken from it. Only a person can do this. */
+        post: operations["lookAtGiftCard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/desk/guests": {
         parameters: {
             query?: never;
@@ -10978,6 +10995,12 @@ export interface components {
             kind: string;
             value: string;
         };
+        CardAtDesk: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description The code on the gift card. */
+            code: string;
+        };
         CardProof: {
             /** Format: date-time */
             created_at: string;
@@ -10996,6 +11019,13 @@ export interface components {
             state: string;
             /** Format: int64 */
             total: number;
+        };
+        CardSeen: {
+            currency: string;
+            /** @description The last four signs of its code. */
+            ends_with: string;
+            /** Format: int64 */
+            left_minor: number;
         };
         CartLine: {
             /** Format: uuid */
@@ -18369,6 +18399,13 @@ export interface components {
         PayWith: {
             /** Format: int64 */
             amount_minor: number;
+            /** @description The code on the gift card that pays. Only its last four signs are kept. */
+            code?: string | null;
+            /**
+             * Format: uuid
+             * @description On a return, the gift card this goes back to. It is one that paid for the sale.
+             */
+            gift_card_id?: string | null;
             method: string;
             /**
              * Format: uuid
@@ -21121,6 +21158,11 @@ export interface components {
             /** Format: int64 */
             amount_minor: number;
             /**
+             * Format: uuid
+             * @description The gift card that paid.
+             */
+            gift_card_id?: string | null;
+            /**
              * Format: int64
              * @description How much of it can still go back the same way.
              */
@@ -21133,6 +21175,7 @@ export interface components {
              * @description Whose account was charged, or whose credit was used.
              */
             payer_id?: string | null;
+            /** @description The number of the check, the bank's reference, or the last four signs of the gift card. */
             reference?: string | null;
         };
         SampleMember: {
@@ -34014,6 +34057,66 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lookAtGiftCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardAtDesk"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardSeen"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -47656,6 +47759,8 @@ export interface operations {
             query?: {
                 /** @description Counts what needs someone at this club only. The rest stays about every club. */
                 club_id?: string;
+                /** @description Everything only about these clubs: `region:<id>`, `club:<id>` or `set:<id>`. */
+                scope?: string;
             };
             header?: never;
             path?: never;
@@ -47683,6 +47788,15 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -53018,7 +53132,7 @@ export interface operations {
     readReportAttendance: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
                 /** @description The first day. Left out it follows from `days`. */
                 from?: string;
@@ -53082,7 +53196,7 @@ export interface operations {
     readReportCoaches: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club where you may see reports or change the schedule. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club where you may see reports or change the schedule. */
                 scope?: string;
                 /** @description The first day. Left out it is as many days as `days` says. */
                 from?: string;
@@ -53146,7 +53260,7 @@ export interface operations {
     readReportMembers: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
                 /** @description The first day. Left out it follows from `days`. */
                 from?: string;
@@ -53210,7 +53324,7 @@ export interface operations {
     readReportOverview: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
                 /** @description The day to look at, at each club by its own clock. Left out is the last day that is over at all of them. */
                 day?: string;
@@ -53272,7 +53386,7 @@ export interface operations {
                 /** @description Only what one row of a report counts, with the id of that row in `key`. For classes `class`, `coach`, `room`, `hour`, `weekday` or `club`, and for people `plan` or `club`. */
                 by?: string;
                 key?: string;
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
                 /** @description What `next` said on the page before. */
                 after?: string;
@@ -53325,7 +53439,7 @@ export interface operations {
     readReportStaying: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
             };
             header?: never;
@@ -53375,7 +53489,7 @@ export interface operations {
     listReportUnusual: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
                 /** @description The day to look at. Left out is the last day that is over at all of them. */
                 day?: string;

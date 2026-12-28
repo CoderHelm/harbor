@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect as soon, type Page, test } from "@playwright/test";
 import { problems } from "../readable";
 import { world } from "./open";
-import { answer } from "./world";
+import { answer, clubs, regionRows } from "./world";
 
 // The app with an organization of 250 clubs and a million members. The answers are invented, so only the pages are tried here.
 test.setTimeout(150_000);
@@ -558,6 +558,42 @@ test("a sum that takes long comes after the rows, and is never shown as nothing"
   await row(page, 1).locator(".lead a").click();
   await expect(panel(page)).toBeVisible();
   expect((await foot.boundingBox())!.height).toBe(tall);
+});
+
+const shown = (page: Page) => page.getByRole("button", { name: /^Shown: / });
+for (const width of [1440, 390]) test(`a region is chosen at the top and holds for the overview and the lists, ${width} wide`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await world(page, { role: "administrator" });
+  // The Northeast lies in the East, which has one club of its own.
+  await page.route("**/v1/regions", (r) => r.fulfill({ json: [{ id: "region-0", name: "Northeast", inside: "region-9", clubs: regionRows[0]!.clubs.slice(1) }, { id: "region-9", name: "East", inside: null, clubs: regionRows[0]!.clubs.slice(0, 1) }] }));
+  const asked: string[] = [];
+  page.on("request", (r) => { const u = new URL(r.url()); if (/\/(overview|unusual|clubs\/page|people\/page)$/.test(u.pathname)) asked.push(u.searchParams.get("scope") ?? "every club"); });
+  await page.goto("/");
+  await shown(page).click();
+  await expect(page.getByRole("option", { name: /^Northeast/ })).toContainText(`${regionRows[0]!.clubs.length - 1} clubs, in East`);
+  await expect(page.getByRole("option", { name: /^East/ })).toContainText(`${regionRows[0]!.clubs.length} clubs`);
+  expect(await problems(page)).toEqual([]);
+  asked.length = 0;
+  await page.getByRole("option", { name: /^Northeast/ }).click();
+  await expect(shown(page)).toHaveAccessibleName("Shown: Northeast. Change");
+  await expect(page.locator(".how-many").first()).toHaveText(`${regionRows[0]!.clubs.length} clubs`);
+  await page.goto("/members");
+  await expect(row(page, 0)).toBeVisible();
+  await expect(shown(page)).toHaveAccessibleName("Shown: Northeast. Change");
+  // Nothing asks about every club while the regions are on their way.
+  expect([...new Set(asked)]).toEqual(["region:region-0"]);
+});
+
+test("a page that cannot show a region says so and offers none", async ({ page }) => {
+  await world(page, { role: "administrator", at: "region-0" });
+  await page.goto("/coaches/cover");
+  await expect(shown(page)).toHaveAccessibleName(`Shown: All ${clubs.length} clubs. Change`);
+  await shown(page).click();
+  await expect(page.getByRole("option").first()).toBeVisible();
+  await expect(page.getByRole("option", { name: /^Northeast/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.goto("/members");
+  await expect(shown(page)).toHaveAccessibleName("Shown: Northeast. Change");
 });
 
 test("an overdue invoice says for how long, and the foot what is not paid", async ({ page }) => {

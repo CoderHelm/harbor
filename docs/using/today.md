@@ -10,7 +10,7 @@ also: today dashboard home start tasks attention numbers yesterday kpi
 
 ![The overview with the numbers of a day, what needs attention and a table of the clubs](../images/today-wide-light.webp)
 
-1. Choose all clubs, a region or one club at the top left.
+1. Choose all clubs, a region or one club at the top left. The numbers, the table and what needs attention are then only about those clubs.
 2. Choose another day at the top right, if you want one.
 3. Press a number to see the people or classes it counts.
 
