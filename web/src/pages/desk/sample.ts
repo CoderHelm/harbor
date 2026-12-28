@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import api, { ask } from "../../api";
 import { DEMO } from "../demo";
 
@@ -11,7 +11,11 @@ async function code(club: string, n: number) {
     const items = await ask(api.GET("/v1/stock", { params: { query: { club_id: club } } }));
     return items.flatMap((i) => i.barcodes)[n % 5];
   }
-  const { people } = await ask(api.GET("/v1/people", { params: { query: { club_id: club, standing: turn, limit: 50 } } }));
+  return codeOf(club, turn, n);
+}
+
+async function codeOf(club: string, standing: "active" | "frozen" | "owes", n: number) {
+  const { people } = await ask(api.GET("/v1/people", { params: { query: { club_id: club, standing, limit: 50 } } }));
   const who = people[(n * 7) % Math.max(1, people.length)];
   return who && (await ask(api.GET("/v1/people/{id}/entry-code", { params: { path: { id: who.id } } }))).code;
 }
@@ -21,4 +25,34 @@ export function useSample(club: string, onScan: (value: string) => void, onError
   const n = useRef(0);
   if (!DEMO) return undefined;
   return () => void code(club, n.current++).then((value) => { if (value) onScan(value); }, onError);
+}
+
+/** What a visitor of the demo can hold in front of scan mode. */
+export const samples = {
+  yes: { name: "A member who may come in", note: "The answer is a yes" },
+  no: { name: "A member who may not", note: "Their membership is frozen, or a bill is open" },
+  again: { name: "Half a code", note: "The phone moved while it was read" },
+  four: { name: "Four people in a row", note: "Yes, yes, no, yes" },
+} as const;
+export type Sample = keyof typeof samples;
+
+let count = 0;
+export async function demoCodes(club: string, what: Sample) {
+  const wanted = { yes: ["yes"], no: ["no"], again: ["again"], four: ["yes", "yes", "no", "yes"] }[what];
+  const codes = await Promise.all(wanted.map(async (w) => { const n = ++count, code = await codeOf(club, w === "no" ? (n % 2 ? "frozen" : "owes") : "active", n); return w === "again" ? code?.slice(0, 100) : code; }));
+  return codes.filter((c) => c !== undefined);
+}
+
+const SAMPLE = "harbor-demo-sample";
+export const holdUp = (what: Sample) => window.dispatchEvent(new CustomEvent(SAMPLE, { detail: what }));
+/** Hears what a visitor chose in the bar of the demo. */
+export function useSamples(onSample: (what: Sample) => void) {
+  const now = useRef(onSample);
+  now.current = onSample;
+  useEffect(() => {
+    if (!DEMO) return;
+    const hear = (e: Event) => now.current((e as CustomEvent<Sample>).detail);
+    window.addEventListener(SAMPLE, hear);
+    return () => window.removeEventListener(SAMPLE, hear);
+  }, []);
 }

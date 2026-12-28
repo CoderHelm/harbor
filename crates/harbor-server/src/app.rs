@@ -29,7 +29,7 @@ use crate::reader::outside::{self, Outside};
 use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{
-    access, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, seal, signing, stock, stock_find, texts, webhooks,
+    access, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, scan_screen, seal, signing, stock, stock_find, texts, webhooks,
 };
 use crate::{
     adults, billing, blocks, bulk, change, club_find, club_page, club_sets, companies, company_find, content, events, export, family, imports, keys,
@@ -834,6 +834,9 @@ fn ledger_routes() -> OpenApiRouter<App> {
 fn desk_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(desk::scan))
+        .routes(routes!(scan_screen::setup))
+        .routes(routes!(scan_screen::scan))
+        .routes(routes!(scan_screen::since))
         .routes(routes!(desk::find))
         .routes(routes!(desk::read_card))
         .routes(routes!(desk::entries, desk::record_entry))

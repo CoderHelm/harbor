@@ -342,6 +342,9 @@ export const REFERENCE = [
   { name: "Front desk", resources: [
     { slug: "entries", name: "Entries", object: "EntryRow", about: "Everyone who came in or was turned away at a desk or a door.", routes: [
       ["scan", "Scan a code", "Reads a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. Only a person can do this."],
+      ["scanAtScreen", "Scan at a screen", "Reads a code or a card for a screen that stands apart from the desk, and returns one word with only what whoever sees that screen may know. The visit is written down as at the desk. Only a person can do this."],
+      ["readScreen", "Get what a screen needs", "Returns what a screen that stands apart from the desk has to know before the first scan."],
+      ["readScreenEntry", "Get what became of a refusal", "Returns whether somebody who was refused has been let in since."],
       ["recordEntry", "Create an entry", "Lets a person in without a card, lets them in although Harbor says no, or turns them away. Only a person can do this."],
       ["undoEntry", "Undo an entry", "Takes back an entry made by mistake at the desk, within ten minutes. It stays in the log, marked, and no longer counts. Only a person can do this."],
       ["listEntries", "List entries", "Lists who came in and who was refused, newest first, with cards that were not read or are nobody's."],
@@ -1074,6 +1077,7 @@ export const SAMPLES = {
 
   // The front desk: a sale of one can of tennis balls for 5.00 with 8 percent tax on top
   "Scan.text": "TB-3001", "MachineCheck.text": "TB-3001", "ScanAnswer.again": false,
+  "ScreenScan.text": "TB-3001", "ScreenScan.again": false, "ScreenScan.seen_by": "staff", "ScreenAnswer.answer": "yes", "ScreenAnswer.first_name": "June", "ForStaff.name": "June Harrow", "ForStaff.words": "One Club", "ForStaff.class": "Slow Yoga", "ForStaff.class_starts_local": "2030-01-15T18:30", "ForStaff.came_in_at": null, "LetInSince.let_in": true, "ScreenRule.card_lengths": [8],
   "EntryRow.how": "card", "EntryRow.reason": "ok", "EntryRow.words": "Come in", "EntryRow.offline": false, "EntryRow.overruled": false, "EntryRow.undone": false, "EntryDecision.words": "Come in",
   "MachineEntry.how": "card", "MachineEntry.reason": "ok", "MachineEntry.words": "Come in", "MachineEntry.offline": false, "MachineEntry.sequence": 42, "EntriesTaken.sequence": 42,
   "AtHome.name": "Emil Harrow", "AtHome.inside": false, "AtHome.reason": "ok", "FoundPerson.name": "June Harrow", "Payer.name": "June Harrow", "Payer.owes_minor": 17400, "Payer.credit_minor": 0, "Payer.overdue_minor": 4500, "Payer.overdue_since": "2030-01-01", "Todo.code": "note", "Todo.text": "Has a towel to collect", "DeskCard.visits_this_month": 6, "DeskCard.guests_left": 2,

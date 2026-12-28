@@ -13,7 +13,7 @@ import { AnswerBand } from "./answer";
 import { hasCamera, ScanWithCamera } from "./camera";
 import { ChangeNow } from "./change";
 import { NextClasses } from "./classes";
-import { clockThere, pointsOf, useOneClub, usePoints } from "./common";
+import { Clock, desksOf, POINT, pointsOf, useOneClub, usePoints } from "./common";
 import { DrawerDialog } from "./drawer";
 import { Found, guestHit, type Hit, itemHit, personHit } from "./found";
 import { EndFreeze, FreezeNow } from "./freeze";
@@ -33,7 +33,6 @@ import { AllWorks, NotWorking } from "./working";
 import "../desk.css";
 
 type Club = Schemas["Club"];
-const POINT = "harbor-desk-point";
 const phone = window.matchMedia("(max-width: 820px)"), turns = (tell: () => void) => { phone.addEventListener("change", tell); return () => phone.removeEventListener("change", tell); };
 /** Nobody's page stays open to the lobby for longer than this. */
 const LEFT_ALONE = 120_000;
@@ -91,14 +90,13 @@ function WhichClub({ clubs, onChoose }: { clubs: Club[]; onChoose: (id: string) 
 function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const client = useQueryClient();
   const [kept, setKept] = useState(() => localStorage.getItem(POINT));
-  const desks = (all?: Schemas["Point"][]) => (all ?? []).filter((p) => p.kind === "desk");
   const chosen = (of: Schemas["Point"][]) => of.find((p) => p.id === kept) ?? of[0];
-  const points = desks(usePoints(club.id).data), gone = useGone();
+  const points = desksOf(usePoints(club.id).data), gone = useGone();
   const point = chosen(points), small = useSyncExternalStore(turns, () => phone.matches);
   // On a phone the bar has no room for the name of the desk, so the choice stands under More.
   const choices = points.map((p) => ({ name: p.name, on: p === point, do: () => { localStorage.setItem(POINT, p.id); setKept(p.id); } }));
   // A card can be read before the desks are known. The visit needs its desk, and without an answer the person still comes in.
-  const atDesk = async () => (point ?? chosen(desks(await Promise.race([client.ensureQueryData(pointsOf(club.id)).catch(() => undefined), gone]))))?.id;
+  const atDesk = async () => (point ?? chosen(desksOf(await Promise.race([client.ensureQueryData(pointsOf(club.id)).catch(() => undefined), gone]))))?.id;
   const [text, setText] = useState("");
   const [now, setNow] = useState<Answer>();
   /** Whose card is on its way. Nobody else's stands there meanwhile, so no key reaches the wrong person. */
@@ -187,6 +185,15 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     for (const w of floor.data?.waiting ?? []) if (w.mine) holds.current.add(w.person_id);
     for (const id of [...holds.current]) if (id !== person && id !== coming.current) leave(id);
   }, [person, opening, calling, floor.data, heard, leave]);
+  // Whoever is refused at a door or at a screen nobody stands at is heard here. One that another desk has already is heard there.
+  const standing = useRef<Set<string>>(undefined), refused = useRef(new Set<string>());
+  useEffect(() => {
+    if (!floor.data) return;
+    const all = floor.data.waiting, before = standing.current;
+    standing.current = new Set(all.map((w) => w.person_id));
+    if (before && all.some((w) => !before.has(w.person_id) && !w.taken_by && w.reason !== "ok" && !refused.current.has(w.person_id) && here.current !== w.person_id)) void play("no");
+    for (const id of [...refused.current]) if (before?.has(id) && !standing.current.has(id)) refused.current.delete(id);
+  }, [floor.data]);
   const goNext = () => { if (!next.isPending) safely(() => next.mutate(person)); };
   // What was rung up before anybody stood there goes with whoever comes. Otherwise a sale is somebody's.
   const go = (id: string, name?: string, came?: Schemas["CameIn"]) => {
@@ -205,6 +212,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     answered();
     const cut = isOfCode(answer.entry?.reason);
     unread.current = answer.kind === "unknown" ? value : undefined;
+    if (answer.card && !answer.entry?.let_in) refused.current.add(answer.card.person_id);
     const a = answer.card, who = a ? `${a.first_name} ${a.last_name}` : answer.guest?.name;
     // A number that was typed is a search, and only a person has an answer.
     if (!answer.item && (who || !hand)) play(cut ? "again" : answer.guest ? (answer.guest.used_at || answer.guest.cancelled_at ? "no" : "yes") : answer.entry?.let_in ? "yes" : "no");
@@ -319,12 +327,13 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
           {points.length > 1 && !small
             ? <Menu label={`Desk: ${point?.name}. Change`} words={`${club.name}, ${point?.name}`} look="quiet" items={choices} />
             : <span className="quiet">{club.name}</span>}
+          {!small && <Button onClick={() => safely(() => navigate("/desk/scan"))}>Scan mode</Button>}
           <AllWorks club={club} />
           <button type="button" className="icon-button desk-sound" aria-pressed={loud} aria-label="Sound" title={loud ? "Sound on" : "Sound off"} onClick={switchSound}><Icon name={loud ? "sound" : "silent"} size={20} /></button>
           <Clock zone={club.time_zone} />
           <Menu words="More" items={[
             ...(sample ? [{ name: "Scan a sample card", do: sample }] : []),
-            { name: "Return items", do: () => setPanel("return") }, { name: "Cash drawer", do: () => setPanel("drawer") }, { name: "Check-ins", ...leaveTo("/entries") }, { name: "Sales", ...leaveTo("/sales") },
+            { name: "Return items", do: () => setPanel("return") }, { name: "Cash drawer", do: () => setPanel("drawer") }, ...(small ? [{ name: "Scan mode", ...leaveTo("/desk/scan") }] : []), { name: "Check-ins", ...leaveTo("/entries") }, { name: "Sales", ...leaveTo("/sales") },
             { name: dark ? "Light screen" : "Dark screen", line: true, do: () => { applyTheme(dark ? "light" : "dark"); setDark(!dark); } },
             ...(onLeave ? [{ name: "Another club", do: onLeave }] : []),
             ...(away ? [] : [{ name: "Your account", line: true, ...leaveTo("/account") }]),
@@ -357,12 +366,6 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
       {panel === "photo" && whole && <TakePhoto person={whole} onClose={close} onDone={again} />}
     </div>
   );
-}
-
-function Clock({ zone }: { zone: string }) {
-  const [now, setNow] = useState(() => new Date().toISOString());
-  useEffect(() => { const t = setInterval(() => setNow(new Date().toISOString()), 5_000); return () => clearInterval(t); }, []);
-  return <time className="desk-clock">{clockThere(now, zone)}</time>;
 }
 
 /** Between two people: who is expected, and what is on next. */

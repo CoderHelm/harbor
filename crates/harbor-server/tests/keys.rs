@@ -271,6 +271,7 @@ const FREE: &[&str] = &[
     "POST /v1/desk/notes/{id}/done",
     "PUT /v1/desk/pay-methods",
     "POST /v1/desk/scan",
+    "POST /v1/desk/screen/scan",
     "POST /v1/desk/waiting/leave",
     "POST /v1/desk/waiting/take",
     "PUT /v1/document-keeping",

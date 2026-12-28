@@ -513,13 +513,18 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
         return Err(Error::invalid("text", "Scan again."));
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/scan");
-    let tx = &mut change.tx;
-    let (club, now, actor) = (Club::read(tx, body.club_id).await?, Utc::now(), caller.actor());
+    let answer = Answer::unversioned(StatusCode::OK, &scanned(&mut change.tx, &caller.actor(), &body, true).await?)?;
+    change.finish(&app, answer).await
+}
+
+/// Reads what was scanned, and writes down that somebody came in or was refused. `sells` is where the barcode of an item is looked for too.
+pub async fn scanned(tx: &mut PgConnection, actor: &Value, body: &Scan, sells: bool) -> Result<ScanAnswer> {
+    let (club, now, text) = (Club::read(tx, body.club_id).await?, Utc::now(), body.text.trim());
     point_at(tx, body.point_id, club.id).await?;
     // The barcode of an item is looked for first where nobody has the number, so that it is not taken for a part of a card.
     let item = match who(tx, text, club.id, now).await? {
-        None => stock::by_barcode(tx, text, club.id).await?,
-        Some(_) => None,
+        None if sells => stock::by_barcode(tx, text, club.id).await?,
+        _ => None,
     };
     let found = match item {
         Some(item) => Err(item),
@@ -536,7 +541,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
             .bind(person)
             .bind(club.id)
             .bind(now - chrono::Duration::seconds(SAME_VISIT_SECONDS))
-            .fetch_optional(&mut **tx)
+            .fetch_optional(&mut *tx)
             .await?;
             let (entry, again) = match recent {
                 Some((id, _)) => (entry(tx, id).await?, true),
@@ -553,7 +558,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
                         overruled: false,
                         note: None,
                     };
-                    (record(tx, &actor, new).await?, false)
+                    (record(tx, actor, new).await?, false)
                 }
             };
             if again {
@@ -578,7 +583,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
                         overruled: false,
                         note: None,
                     };
-                    ScanAnswer { entry: Some(record(tx, &actor, new).await?), words: Some(decision.words), ..empty("unknown") }
+                    ScanAnswer { entry: Some(record(tx, actor, new).await?), words: Some(decision.words), ..empty("unknown") }
                 }
             }
         }
@@ -595,7 +600,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
                 overruled: false,
                 note: None,
             };
-            let entry = record(tx, &actor, new).await?;
+            let entry = record(tx, actor, new).await?;
             let card = match person {
                 // The card is no good, though the person may be.
                 Some(p) => Some(DeskCard { decision: decision.clone(), ..card(tx, p, &club, now).await? }),
@@ -613,8 +618,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
     if let Some(card) = answer.card.as_mut() {
         card.todos.sort_by_key(|t| ["note", "sign", "owes", "pay_expired"].iter().position(|c| *c == t.code).unwrap_or(9));
     }
-    let answer = Answer::unversioned(StatusCode::OK, &answer)?;
-    change.finish(&app, answer).await
+    Ok(answer)
 }
 
 /// Of people with the same few letters no more are looked at than this.
