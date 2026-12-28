@@ -104,6 +104,7 @@ const FREE: &[&str] = &[
     "POST /v1/message-kinds/{kind}/preview",
     "POST /v1/me/memberships/quote",
     "POST /v1/me/memberships/{id}/changes/preview",
+    "POST /v1/billing/by-itself/look",
     "POST /v1/billing/splits/preview",
     "POST /v1/content/{id}/check",
     "POST /v1/content/{id}/preview",

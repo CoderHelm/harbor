@@ -95,29 +95,37 @@ pub fn today(time_zone: &str) -> NaiveDate {
     Utc::now().with_timezone(&Zone::of_club(time_zone)).date_naive()
 }
 
-/// A club whose bills are worked on. One that decided nothing yet gets the settings a club starts with.
-pub async fn club(db: &mut PgConnection, id: Uuid) -> Result<Club> {
-    let made = sqlx::query("INSERT INTO billing.club_settings (club_id) SELECT id FROM platform.club WHERE id = $1 ON CONFLICT DO NOTHING")
-        .bind(id)
+/// Gives clubs that decided nothing yet the settings a club starts with.
+pub async fn begin(db: &mut PgConnection, clubs: &[Uuid]) -> Result<()> {
+    let made: Vec<Uuid> = sqlx::query_scalar(
+        "INSERT INTO billing.club_settings (club_id) SELECT id FROM platform.club WHERE id = ANY($1) ORDER BY id ON CONFLICT DO NOTHING RETURNING club_id",
+    )
+    .bind(clubs)
+    .fetch_all(&mut *db)
+    .await?;
+    if made.is_empty() {
+        return Ok(());
+    }
+    sqlx::query("INSERT INTO billing.tax_category (club_id, code, name) SELECT club, 'none', 'No tax' FROM unnest($1::uuid[]) club ON CONFLICT DO NOTHING")
+        .bind(&made)
         .execute(&mut *db)
-        .await?
-        .rows_affected();
-    if made > 0 {
-        sqlx::query("INSERT INTO billing.tax_category (club_id, code, name) VALUES ($1, 'none', 'No tax') ON CONFLICT DO NOTHING")
-            .bind(id)
+        .await?;
+    for (after, action, message) in STEPS {
+        sqlx::query("INSERT INTO billing.debt_step (id, club_id, after_days, action, message) SELECT id, club, $3, $4, $5 FROM unnest($1::uuid[], $2::uuid[]) x (id, club)")
+            .bind(made.iter().map(|_| Uuid::now_v7()).collect::<Vec<_>>())
+            .bind(&made)
+            .bind(after)
+            .bind(action)
+            .bind(message)
             .execute(&mut *db)
             .await?;
-        for (after, action, message) in STEPS {
-            sqlx::query("INSERT INTO billing.debt_step (id, club_id, after_days, action, message) VALUES ($1, $2, $3, $4, $5)")
-                .bind(Uuid::now_v7())
-                .bind(id)
-                .bind(after)
-                .bind(action)
-                .bind(message)
-                .execute(&mut *db)
-                .await?;
-        }
     }
+    Ok(())
+}
+
+/// A club whose bills are worked on. One that decided nothing yet gets the settings a club starts with.
+pub async fn club(db: &mut PgConnection, id: Uuid) -> Result<Club> {
+    begin(db, &[id]).await?;
     as_it_is(db, id).await
 }
 

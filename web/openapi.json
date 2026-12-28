@@ -2793,6 +2793,175 @@
         ]
       }
     },
+    "/v1/billing/by-itself": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Decide for many clubs at once whether Harbor bills them every month by itself, and on which day. All of them change or none. Needs a\nperson who signed in within the last ten minutes, with the rights at every club that is named, and what the look answered as `seen`.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "decideBillingDays",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideBillingDays"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingDays"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/by-itself/look": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "See at which clubs a decision about the monthly billing would change something, when each would be billed first, and which are\nleft out and why. Nothing is saved.",
+        "operationId": "lookAtBillingDays",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideBillingDays"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingDays"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/billing/clubs": {
       "get": {
         "tags": [
@@ -56045,6 +56214,54 @@
           }
         }
       },
+      "BillingDay": {
+        "type": "object",
+        "description": "Who bills a club, and when.",
+        "required": [
+          "bills",
+          "day",
+          "hour"
+        ],
+        "properties": {
+          "bills": {
+            "type": "boolean"
+          },
+          "day": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hour": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "BillingDays": {
+        "type": "object",
+        "required": [
+          "changes",
+          "left_out",
+          "seen"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClubBillingDay"
+            }
+          },
+          "left_out": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClubLeftOut"
+            }
+          },
+          "seen": {
+            "type": "string",
+            "description": "Send this with the save. It stands for exactly these changes."
+          }
+        }
+      },
       "BillingOverview": {
         "allOf": [
           {
@@ -57876,6 +58093,59 @@
         ],
         "description": "The billing of one club in a line."
       },
+      "ClubBillingDay": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "club",
+          "time_zone",
+          "after",
+          "paused",
+          "first_run"
+        ],
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/BillingDay"
+          },
+          "before": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BillingDay",
+                "description": "Null when nobody has decided yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "first_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When Harbor bills the club next. Null when a person starts each month."
+          },
+          "first_run": {
+            "type": "boolean",
+            "description": "The club moved to Harbor, and a person makes its first run."
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Billing is paused there, and stays paused."
+          },
+          "time_zone": {
+            "type": "string"
+          }
+        }
+      },
       "ClubBillingPage": {
         "allOf": [
           {
@@ -58267,6 +58537,37 @@
               "$ref": "#/components/schemas/WeekHours"
             },
             "description": "When it is open in an ordinary week, a part of it such as the pool included."
+          }
+        }
+      },
+      "ClubLeftOut": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "club",
+          "why"
+        ],
+        "properties": {
+          "before": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BillingDay"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "why": {
+            "type": "string",
+            "description": "`same` when nothing would change, `closed`, `other_system` when another system charges the members, `decided` when somebody\ndecided otherwise, `no_account` without a payment account that is on, or `refused` when the payment provider refuses the club."
           }
         }
       },
@@ -61699,6 +62000,56 @@
           },
           "reason": {
             "type": "string"
+          }
+        }
+      },
+      "DecideBillingDays": {
+        "type": "object",
+        "required": [
+          "clubs",
+          "bills"
+        ],
+        "properties": {
+          "also": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Clubs that are left out for one of these reasons change as well: `decided`, `no_account` or `refused`."
+          },
+          "bills": {
+            "type": "boolean",
+            "description": "Whether Harbor bills these clubs every month by itself. Otherwise a person starts each month."
+          },
+          "clubs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "From 1 to 28. Needed when Harbor bills by itself."
+          },
+          "hour": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "From 0 to 23, on the clock of each club. Needed when Harbor bills by itself."
+          },
+          "seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the look at this change answered as `seen`. The save needs it."
           }
         }
       },
