@@ -23352,7 +23352,7 @@ export interface components {
             latest?: components["schemas"]["Release"] | null;
             /** @description The release running now. */
             running?: string;
-            /** @description `current`, `available`, `updating`, `taken_back`, `busy` or `problem`. */
+            /** @description `current`, `available`, `updating`, `taken_back`, `needs_rights`, `stuck`, `busy` or `problem`. */
             state?: string | null;
             target?: string | null;
             /** @description The rules of the time zones Harbor goes by. */
