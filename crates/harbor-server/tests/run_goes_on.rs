@@ -2,12 +2,15 @@
 //! docs/spec/10-billing.md.
 #![allow(clippy::unwrap_used)]
 
+mod adyen_help;
 mod billing_help;
 mod common;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
+use adyen_help::{ACCOUNT, Fake};
 use axum::http::StatusCode;
 use billing_help::{World, club, send, world};
 use chrono::{Days, Months, NaiveDate, Utc};
@@ -17,6 +20,7 @@ use harbor::billing::{payments, runs, stops};
 use harbor_core::membership::What;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 const PRICE: i64 = 12_900;
@@ -284,6 +288,116 @@ async fn whoever_it_goes_wrong_with_holds_up_nobody_else(pool: PgPool) {
     let one = |state: &str, tries| (state.to_string(), tries);
     assert_eq!(all, [vec![one("new", 1); 4], vec![one("paid", 0); 20]].concat(), "{:?}", items(&w, run).await);
     assert_eq!(w.provider_took().await, PRICE * 20);
+    w.app.pool.close().await;
+}
+
+async fn payments_that_are(w: &World, state: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state = $2").bind(w.club).bind(state).fetch_one(&w.pool).await.unwrap()
+}
+
+/// The provider has taken the money of eight payers and holds its answers. When they come, no connection is free to write them down.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_answer_that_nobody_can_write_down_leaves_the_payment_open(pool: PgPool) {
+    let few = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .acquire_timeout(Duration::from_secs(3))
+        .connect_lazy_with(pool.connect_options().as_ref().clone());
+    let mut w = world(app(pool), &["good"; 24]).await;
+    let fake = Fake::start().await;
+    sqlx::query("UPDATE billing.provider_account SET state = 'off'").execute(&w.pool).await.unwrap();
+    for (n, account) in w.accounts.iter().enumerate() {
+        let (payer, token) = (format!("SHOP{n}"), format!("TOK{n}"));
+        fake.holds(ACCOUNT, &payer, &token, "1001");
+        let sql = "UPDATE billing.payment_method SET provider = 'adyen', token_ref = $2, payer_ref = $3 WHERE account_id = $1";
+        sqlx::query(sql).bind(account).bind(&token).bind(&payer).execute(&w.pool).await.unwrap();
+    }
+    fake.switch_on(&w.pool, w.club, ACCOUNT, &["card", "bank"]).await;
+    let wrong = w.accounts[..4].iter().map(|a| format!("'{a}'")).collect::<Vec<_>>().join(", ");
+    breaks(&w, "billing.invoice", 0, &format!("END IF; IF NEW.account_id IN ({wrong}) THEN RAISE EXCEPTION 'broken';")).await;
+    let run = w.started().await;
+    w.app.pool = few;
+    let answers = Arc::new(Semaphore::new(0));
+    fake.books.lock().unwrap().all_late = Some(answers.clone());
+
+    let program = crate::common::program(&w.app).await;
+    let no_connection = async {
+        let noted = "SELECT count(*) FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1 AND i.tries = 1";
+        for n in 0.. {
+            if fake.taken().len() == 8 && w.number(noted).await == 4 {
+                break;
+            }
+            assert!(n < 600, "{} at the provider, and {:?}", fake.taken().len(), items(&w, run).await);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let mut all = Vec::new();
+        for _ in 0..4 {
+            all.push(program.pool.acquire().await.unwrap());
+        }
+        answers.close();
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let charging = states(&w, run).await.iter().filter(|s| *s == "charging").count();
+        assert_eq!((payments_that_are(&w, "sent").await, charging, fake.taken().len()), (8, 8, 8), "taken, open, and nothing else is said of them");
+    };
+    tokio::join!(bill(&w, run), no_connection);
+    assert!(payments_that_are(&w, "sent").await > 0, "nobody has asked again so far");
+    assert_eq!((payments_that_are(&w, "declined").await, states(&w, run).await.iter().filter(|s| *s == "declined").count()), (0, 0));
+
+    mended(&w, "billing.invoice").await;
+    for _ in 0..4 {
+        if seen(&w, run).await["state"] == "running" {
+            bill(&w, run).await;
+        }
+    }
+    let page = seen(&w, run).await;
+    assert_eq!((page["state"].as_str(), &page["failure"]), (Some("done"), &Value::Null), "{:?}", items(&w, run).await);
+    let taken = fake.taken();
+    let payers: std::collections::HashSet<_> = taken.iter().map(|t| &t.payer).collect();
+    assert_eq!((taken.len(), payers.len(), taken.iter().map(|t| t.amount).sum::<i64>()), (24, 24, PRICE * 24), "each is charged once");
+    let made = "SELECT count(*) FROM billing.payment WHERE club_id = $1";
+    assert_eq!((w.number(made).await, payments_that_are(&w, "paid").await), (24, 24), "and nobody has a second payment");
+    w.sound().await;
+    w.app.pool.close().await;
+}
+
+/// On AWS an answer is a file. It stays until it is written down, and the provider is not asked again.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_answer_in_the_bucket_waits_for_a_connection(pool: PgPool) {
+    let few = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .acquire_timeout(Duration::from_secs(2))
+        .connect_lazy_with(pool.connect_options().as_ref().clone());
+    let mut w = world(app(pool), &["good"; 8]).await;
+    let run = w.started().await;
+    w.app.pool = few;
+    let queue = queue(&w.app).await;
+    queue.run(Job::Bill(run), TIME).await.unwrap();
+    for question in queue.files.list("payments/asks").await.unwrap() {
+        payments::tell(&queue.files, &HashMap::new(), &question).await.unwrap();
+    }
+    let answers = queue.files.list("payments/answers").await.unwrap();
+    assert_eq!((answers.len(), w.provider_took().await), (8, PRICE * 8));
+    let mut heard = Vec::new();
+    for name in queue.files.list("jobs").await.unwrap() {
+        let job: Job = serde_json::from_slice(&queue.files.get(&name).await.unwrap().unwrap()).unwrap();
+        heard.extend(matches!(job, Job::Heard(_)).then_some(job));
+    }
+    assert_eq!(heard.len(), 8);
+
+    let mut all = Vec::new();
+    for _ in 0..4 {
+        all.push(queue.pool.acquire().await.unwrap());
+    }
+    for job in &heard[..2] {
+        assert!(queue.run(*job, TIME).await.is_err(), "so the queue brings it again");
+    }
+    assert_eq!((queue.files.list("payments/answers").await.unwrap(), payments_that_are(&w, "sent").await), (answers, 8));
+    drop(all);
+    for job in heard {
+        queue.run(job, TIME).await.unwrap();
+    }
+    all_once(&w, run).await;
+    let asked = "SELECT count(*) FROM billing.provider_ask k JOIN billing.payment p ON p.id = k.subject_id WHERE p.club_id = $1";
+    assert_eq!((w.number(asked).await, queue.files.list("payments/answers").await.unwrap().len()), (8, 0));
     w.app.pool.close().await;
 }
 
