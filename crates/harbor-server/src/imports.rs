@@ -674,6 +674,33 @@ async fn mark_gone(db: &mut PgConnection, checked: &Checked, file: &str, rows: &
     Ok(())
 }
 
+/// Marks the bookings that are missing from classes of which an update has every booking. A refused row is still a booking.
+async fn gone_from_classes(db: &mut PgConnection, checked: &Checked, taken: DateTime<Utc>) -> Result<bool> {
+    let read: Vec<&str> =
+        rows_of(checked, "class_sessions").iter().filter(|r| r.values.get("all_bookings") == Some(&json!(true))).map(|r| r.id.as_str()).collect();
+    let refused: Vec<Option<&str>> =
+        checked.problems.iter().filter(|p| p.file == "class_bookings" && p.severity == Severity::Refused).map(|p| p.old_id.as_deref()).collect();
+    // A booking that came without its number can be any of them.
+    if read.is_empty() || refused.contains(&None) {
+        return Ok(false);
+    }
+    let there: Vec<&str> = rows_of(checked, "class_bookings").iter().map(|r| r.id.as_str()).chain(refused.into_iter().flatten()).collect();
+    let gone = sqlx::query(
+        "UPDATE platform.import_record r SET gone_at = now() FROM bookings.booking b JOIN platform.import_record s ON s.target_id = b.session_id AND s.file = 'class_sessions'
+         WHERE r.source = $1 AND r.file = 'class_bookings' AND r.target_id = b.id AND r.gone_at IS NULL AND s.source = $1 AND s.source_key = ANY($2)
+           AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE k = r.source_key)
+           AND NOT EXISTS (SELECT 1 FROM platform.command c WHERE c.id = r.command_id AND c.decided_at > $4)",
+    )
+    .bind(&checked.source)
+    .bind(read)
+    .bind(there)
+    .bind(taken)
+    .execute(db)
+    .await?
+    .rows_affected();
+    Ok(gone > 0)
+}
+
 // -------------------------------------------------------------------- writing
 
 /// The statements that write a chunk of one file. Each takes the rows as JSON.
@@ -1902,6 +1929,15 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             tx.commit().await?;
         }
         start = end;
+        // Before the bookings, so that whoever moved up finds the place free. A turn that goes on does it once more, which changes nothing.
+        if file.spec.name == "class_sessions" && !around.whole {
+            let mut tx = app.pool.begin().await?;
+            follow(&mut tx).await?;
+            if gone_from_classes(&mut tx, &checked, around.taken).await? {
+                classes::gone(&mut tx, &classes::quiet(&actor), "class_bookings", source).await?;
+            }
+            tx.commit().await?;
+        }
     }
     if !crate::moving_payments::settling::settle(app, source, deadline).await? {
         return Ok(false);
