@@ -13,7 +13,7 @@ type Said = { answer: string; words?: string; hold?: number; status?: number; mo
 const cards: Record<string, Said> = {
   "10000001": { answer: "yes", words: "One Club" }, "10000002": { answer: "yes", words: "One Club", more: { class: "Strength Hour", class_starts_local: `${NOW}T18:00`, came_in_at: `${NOW}T11:07:00Z` } },
   "10000003": { answer: "no", words: "Overdue: 45.00 USD since 2026-12-01." }, "10000004": { answer: "yes", words: "One Club" }, "10000005": { answer: "ask", words: "Guests check in at the desk." },
-  "10000006": { answer: "yes", words: "One Club", hold: 2_200 }, "10000007": { answer: "no", status: 503 }, "10000008": { answer: "no", status: 401 }, "20000001": { answer: "again", words: "This code is old. Ask them to open it again." },
+  "10000006": { answer: "yes", words: "One Club", hold: 2_200 }, "10000007": { answer: "no", status: 503 }, "10000008": { answer: "no", status: 401 }, "20000001": { answer: "again", words: "This code is old. Ask them to open the app again." },
 };
 const first = (n: number) => someone(n).name.split(" ")[0]!;
 

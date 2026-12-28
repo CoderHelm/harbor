@@ -17,5 +17,5 @@ export const problemOf = (standing: string, n: number) => ({ count: count(n), wh
 /** Lists of who owes and who has no way to pay are about the money of a club. */
 export const aboutMoney = (standing: string) => ["owes", "no_payment_method"].includes(standing);
 
-/** How the clubs stand, and who needs someone at `club` or at all of them. */
-export const useOverview = (club = "", enabled = true) => useQuery({ queryKey: ["overview", club], enabled, queryFn: () => ask(api.GET("/v1/overview", { params: { query: { club_id: club || undefined } } })) });
+/** How the clubs stand, and who needs someone at `club` or at all of them. With `scope` everything is only about those clubs. */
+export const useOverview = (club = "", enabled = true, scope?: string) => useQuery({ queryKey: ["overview", club, scope], enabled, queryFn: () => ask(api.GET("/v1/overview", { params: { query: { club_id: club || undefined, scope } } })) });

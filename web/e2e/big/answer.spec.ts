@@ -15,7 +15,7 @@ const cards: Record<string, Said> = {
   "10000001": {}, "10000002": {}, "10000003": { reason: "owes", words: "Overdue: 45.00 USD since 2026-12-01.", card: { classes: [klass], payers: [{ person_id: someone(3).id, name: someone(3).name, owes_minor: 4500, overdue_minor: 4500, overdue_since: "2026-12-01", credit_minor: 0 }] } },
   "10000004": {}, "10000005": { reason: "ended", words: "One Club ended on 2026-12-14." }, "10000006": { reason: "blocked", words: "Blocked from coming in. Unpaid damage.", card: { classes: [klass] } },
   "10000007": { again: true }, "10000008": { hold: 1_500 }, "10000009": { status: 503 },
-  "20000001": { kind: "unknown", reason: "code_old", words: "This code is old. Ask them to open it again." }, "20000002": { kind: "unknown", reason: "unknown", words: "Nothing matches that code." },
+  "20000001": { kind: "unknown", reason: "code_old", words: "This code is old. Ask them to open the app again." }, "20000002": { kind: "unknown", reason: "unknown", words: "Nothing matches that code." },
 };
 async function open(page: Page, role: Parameters<typeof desk>[4] = "front-desk") {
   await page.addInitScript(() => {

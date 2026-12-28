@@ -47780,6 +47780,8 @@ export interface operations {
             query?: {
                 /** @description Counts what needs someone at this club only. The rest stays about every club. */
                 club_id?: string;
+                /** @description Everything only about these clubs: `region:<id>`, `club:<id>` or `set:<id>`. */
+                scope?: string;
             };
             header?: never;
             path?: never;
@@ -47807,6 +47809,15 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -53142,7 +53153,7 @@ export interface operations {
     readReportAttendance: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
                 /** @description The first day. Left out it follows from `days`. */
                 from?: string;
@@ -53206,7 +53217,7 @@ export interface operations {
     readReportCoaches: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club where you may see reports or change the schedule. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club where you may see reports or change the schedule. */
                 scope?: string;
                 /** @description The first day. Left out it is as many days as `days` says. */
                 from?: string;
@@ -53270,7 +53281,7 @@ export interface operations {
     readReportMembers: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
                 /** @description The first day. Left out it follows from `days`. */
                 from?: string;
@@ -53334,7 +53345,7 @@ export interface operations {
     readReportOverview: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
                 /** @description The day to look at, at each club by its own clock. Left out is the last day that is over at all of them. */
                 day?: string;
@@ -53396,7 +53407,7 @@ export interface operations {
                 /** @description Only what one row of a report counts, with the id of that row in `key`. For classes `class`, `coach`, `room`, `hour`, `weekday` or `club`, and for people `plan` or `club`. */
                 by?: string;
                 key?: string;
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
                 /** @description What `next` said on the page before. */
                 after?: string;
@@ -53449,7 +53460,7 @@ export interface operations {
     readReportStaying: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
             };
             header?: never;
@@ -53499,7 +53510,7 @@ export interface operations {
     listReportUnusual: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                /** @description `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see. */
                 scope?: string;
                 /** @description The day to look at. Left out is the last day that is over at all of them. */
                 day?: string;

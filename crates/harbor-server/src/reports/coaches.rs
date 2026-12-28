@@ -23,7 +23,7 @@ const MOST_DAYS: i64 = 1_750;
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ReportCoachesAsked {
-    /// `club:<id>` for one club. Left out is every club where you may see reports or change the schedule.
+    /// `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club where you may see reports or change the schedule.
     pub scope: Option<String>,
     /// The first day. Left out it is as many days as `days` says.
     pub from: Option<NaiveDate>,
@@ -210,7 +210,7 @@ pub async fn report_coaches(State(app): State<App>, caller: Caller, Query(q): Qu
     let mut tx = moment(&app).await?;
     let only = scope(&mut tx, q.scope.as_deref(), |club| reaches(&reach, club)).await?;
     let clubs: Vec<(Uuid, String, NaiveDate)> =
-        sqlx::query_as("SELECT id, name, (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE $1::uuid IS NULL OR id = $1")
+        sqlx::query_as("SELECT id, name, (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1)")
             .bind(only)
             .fetch_all(&mut *tx)
             .await?;

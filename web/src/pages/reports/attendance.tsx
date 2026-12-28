@@ -5,7 +5,7 @@ import api, { ask, Failure, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { clock, count, date, many } from "../../format";
 import type { List } from "../../lists";
-import { useScope } from "../../scope";
+import { useByRegion, useScope } from "../../scope";
 import { useMay } from "../../session";
 import { type Col, ColumnsButton, Icon, Page, Panel, Slow, State, Table, useLayout } from "../../ui";
 import { change } from "./numbers";
@@ -38,6 +38,7 @@ function cameOf(compared: boolean) {
 /** Who came to the classes of a span, split one way, against an earlier span. */
 export function Attendance() {
   const scope = useScope(), today = useToday(), leads = useMay("schedule.write");
+  useByRegion();
   const [params, setParams] = useSearchParams();
   const put = (next: Record<string, string | undefined>) => setParams((p) => { for (const [k, v] of Object.entries(next)) if (v) p.set(k, v); else p.delete(k); return p; }, { replace: true });
   const known = (params.get("by") ?? "class") as By, by: By = known in ways && (known !== "coach" || leads) ? known : "class";

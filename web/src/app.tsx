@@ -4,6 +4,7 @@ import { Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { Failure } from "./api";
 import { areasFor, firstOf, placeOf, places } from "./areas";
 import { KnownClubs, useClubList } from "./club";
+import { useRegionWaits } from "./scope";
 import { Blank, Frame } from "./frame";
 import { HOSTED, HOSTING } from "./hosting";
 import { Sign } from "./pages/desk/sign";
@@ -79,7 +80,8 @@ function Fresh({ page: Its }: { page: ComponentType }) {
 /** Pages write days and hours of a club, so they wait until the clubs and their clocks are known. */
 function WithClubs({ children }: { children: ReactNode }) {
   const clubs = useClubList();
-  if (clubs.data) return <KnownClubs value={clubs.data}>{children}</KnownClubs>;
+  const waits = useRegionWaits(clubs.data?.length ?? 0);
+  if (clubs.data && !waits) return <KnownClubs value={clubs.data}>{children}</KnownClubs>;
   return clubs.error ? <Failed error={clubs.error} again={() => clubs.refetch()} /> : <Loading rows={6} />;
 }
 

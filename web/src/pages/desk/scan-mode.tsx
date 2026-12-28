@@ -129,7 +129,7 @@ function ToMembers({ said }: { said: Said }) {
   const name = said.first_name && <b>{said.first_name}</b>;
   switch (said.answer) {
     case "yes": return <><Shape of="yes" /><div><strong>Come in</strong>{name}</div></>;
-    case "again": return <><Shape of="again" /><strong>Scan again</strong><p>Open your code again and hold it to the scanner</p></>;
+    case "again": return <><Shape of="again" /><strong>Scan again</strong><p>Hold your card to the scanner once more, or open the app again</p></>;
     case "no": return <><Shape of="no" /><strong className="long">Please see the front desk</strong>{name}</>;
     case "ask": return <><strong className="long">Please see the front desk</strong>{name}</>;
   }
