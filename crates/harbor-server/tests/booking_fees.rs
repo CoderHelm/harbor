@@ -84,6 +84,7 @@ async fn killed_at_any_step_a_fee_is_charged_once(pool: PgPool) {
         let run = w.started().await;
         let finished = stops::run(n, runs::bill(&crate::common::program(&app).await, run, None)).await;
         if finished.is_none() {
+            w.nobody_at_a_run().await;
             assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
         }
         payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
