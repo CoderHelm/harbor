@@ -139,7 +139,7 @@ test("no switch in the middle of a payment, and it is taken once", async () => {
   await page.goto(`/move/club/${move}/switch`);
   await page.getByRole("button", { name: "Switch", exact: true }).click();
   await page.getByRole("button", { name: "Switch now" }).click();
-  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("A payment or membership request for Ivy Nolan has no confirmed result in the current system. Nothing was switched.");
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("A payment or membership request for Ivy Nolan has no confirmed result in the current system, or a membership still has to be ended there. Nothing was switched.");
   await fine("payment-open");
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   await expect.poll(async () => (await get<unknown[]>(`/v1/requests?club_id=${club}&open=true`)).length, { timeout: 60_000 }).toBe(0);

@@ -12,7 +12,7 @@ use chrono::{DateTime, Days, Duration, SubsecRound, Utc};
 use common::front::{Front, followed_with};
 use common::members::{Device, HOME, Reply, World};
 use common::program;
-use harbor::app::router_with;
+use harbor::app::behind;
 use harbor::connected::command::due;
 use harbor::developer::parts::{CancelOption, ChangeAsk, ChangeEffect, ChangeOptions, FreezeOption, Later, MemberBooking, Money, Parts};
 use harbor::error::Error;
@@ -156,7 +156,7 @@ impl Phone {
             Some(b) => r.header("content-type", "application/json").body(Body::from(b.to_string())),
             None => r.body(Body::empty()),
         };
-        let (parts, body) = router_with(self.f.app.clone(), Arc::new(OnlyReads)).oneshot(r.unwrap()).await.unwrap().into_parts();
+        let (parts, body) = behind(self.f.app.clone(), Arc::new(OnlyReads)).oneshot(r.unwrap()).await.unwrap().into_parts();
         let text = String::from_utf8_lossy(&body.collect().await.unwrap().to_bytes()).into_owned();
         Reply { status: parts.status.as_u16(), headers: parts.headers, body: serde_json::from_str(&text).unwrap_or(Value::Null), text }
     }
@@ -172,7 +172,7 @@ impl Phone {
         let body = json!({ "club_id": self.f.club, "move_here": move_here }).to_string();
         let r = Request::builder().method("POST").uri(path).header("authorization", format!("DPoP {token}")).header("dpop", proof);
         let r = r.header("content-type", "application/json").body(Body::from(body)).unwrap();
-        let (parts, body) = router_with(self.f.app.clone(), Arc::new(OnlyReads)).oneshot(r).await.unwrap().into_parts();
+        let (parts, body) = behind(self.f.app.clone(), Arc::new(OnlyReads)).oneshot(r).await.unwrap().into_parts();
         let text = String::from_utf8_lossy(&body.collect().await.unwrap().to_bytes()).into_owned();
         Reply { status: parts.status.as_u16(), headers: parts.headers, body: serde_json::from_str(&text).unwrap_or(Value::Null), text }
     }
@@ -459,7 +459,7 @@ async fn a_club_that_works_in_harbor_is_shown_on_its_own_site(pool: PgPool) {
     let p = phone(pool).await;
     let site = async |path: &str| {
         let r = Request::builder().uri(path).header("x-harbor-key", &p.w.key).body(Body::empty()).unwrap();
-        let (parts, body) = router_with(p.f.app.clone(), Arc::new(OnlyReads)).oneshot(r).await.unwrap().into_parts();
+        let (parts, body) = behind(p.f.app.clone(), Arc::new(OnlyReads)).oneshot(r).await.unwrap().into_parts();
         let text = String::from_utf8_lossy(&body.collect().await.unwrap().to_bytes()).into_owned();
         (parts.status.as_u16(), serde_json::from_str::<Value>(&text).unwrap_or(Value::Null))
     };
