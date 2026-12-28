@@ -4,6 +4,7 @@
 mod common;
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use chrono::{DateTime, Datelike, Utc};
 use common::{Browser, Client, app, with_key};
@@ -110,7 +111,10 @@ async fn two_hundred_and_fifty_clubs_are_decided_about_at_once(pool: PgPool) {
     let began = std::time::Instant::now();
     let saved = asks(&ada, SAVE, &body).await;
     assert_eq!(saved.status, 200, "{}", saved.body);
-    eprintln!("saving {} clubs took {:?}", changes.len(), began.elapsed());
+    let took = began.elapsed();
+    eprintln!("saving {} clubs took {took:?}", changes.len());
+    // Nobody else can save at any of these clubs meanwhile, and no run begins there.
+    assert!(took < Duration::from_secs(3), "a save for all clubs took {took:?}");
 
     let now = Utc::now();
     for c in changes {
@@ -141,6 +145,18 @@ async fn two_hundred_and_fifty_clubs_are_decided_about_at_once(pool: PgPool) {
     body["seen"] = again["seen"].clone();
     assert_eq!(asks(&ada, SAVE, &body).await.status, 409);
     assert_eq!(number(&pool, LINES).await, 250);
+
+    // And back to a person. The time in which Harbor billed ends at every club.
+    const OPEN: &str = "SELECT count(*) FROM billing.by_itself_time WHERE until_month IS NULL";
+    assert_eq!(number(&pool, OPEN).await, 248);
+    let off = saves(&ada, &json!({ "clubs": all, "bills": false, "also": ["decided"] })).await;
+    assert_eq!(off["changes"].as_array().unwrap().len(), 248);
+    assert_eq!(number(&pool, OPEN).await, 0);
+    assert_eq!(number(&pool, "SELECT count(*) FROM platform.audit_log WHERE action = 'billing_by_itself.off'").await, 248);
+    assert_eq!(
+        number(&pool, "SELECT count(*) FROM platform.outbox_event e JOIN billing.by_itself b ON b.club_id = e.subject_id AND b.version = e.sequence WHERE e.type = 'billing_by_itself.off' AND NOT e.actor ? 'name'").await,
+        248
+    );
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

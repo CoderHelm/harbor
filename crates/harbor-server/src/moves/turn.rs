@@ -726,7 +726,7 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
         }
         if let Some(bills) = body.bills_by_itself.filter(|_| now.what == "club") {
             let choice = DecideByItself { bills: Some(bills), day: None, hour: None, limit_percent: None };
-            by_itself::decide(tx, about.club()?, &choice, &caller.actor(), None).await?;
+            by_itself::decide(tx, about.club()?, &choice, &caller.actor()).await?;
         }
         audit(tx, &caller.actor(), "move.off_billing_confirmed", ("move", id), None, None, Some(json!({ "turn": at, "payers": listed }))).await?;
         event(tx, &caller.actor(), "move.off_billing_confirmed", ("move", id), 1, json!({ "turn": at, "club_id": about.club_id })).await?;

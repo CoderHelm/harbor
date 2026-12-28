@@ -29,7 +29,7 @@ use super::slips::{NOTE, SHARES, SLIPS};
 use super::{harbor, on_record};
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin_change, etag, event, expected_version};
+use crate::change::{Answer, Done, all_done, audit, begin_change, etag, event, expected_version};
 use crate::db::not_long;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::moving_payments::nobody;
@@ -63,6 +63,7 @@ pub fn due_at(month: NaiveDate, day: i32, hour: i32, zone: Zone) -> DateTime<Utc
 /// What a club decided.
 #[derive(FromRow)]
 struct Kept {
+    club_id: Uuid,
     day: i32,
     hour: i32,
     limit_percent: i32,
@@ -80,10 +81,10 @@ struct Kept {
     version: i32,
 }
 
-const KEPT: &str = "SELECT day, hour, limit_percent, bills, decided_by, decided_at, month, once_at, paused_by, paused_at, paused_why, looked_at, said_month, said_late, version FROM billing.by_itself WHERE club_id = $1";
+const KEPT: &str = "SELECT club_id, day, hour, limit_percent, bills, decided_by, decided_at, month, once_at, paused_by, paused_at, paused_why, looked_at, said_month, said_late, version FROM billing.by_itself WHERE club_id = ANY($1)";
 
 async fn kept(db: &mut PgConnection, club: Uuid) -> Result<Option<Kept>> {
-    Ok(sqlx::query_as(KEPT).bind(club).fetch_optional(db).await?)
+    Ok(sqlx::query_as(KEPT).bind([club]).fetch_optional(db).await?)
 }
 
 async fn zone(db: &mut PgConnection, club: Uuid) -> Result<Zone> {
@@ -91,28 +92,42 @@ async fn zone(db: &mut PgConnection, club: Uuid) -> Result<Zone> {
     Ok(Zone::of_club(&name))
 }
 
-/// The first month from this one on that no run has begun to bill, whoever started it.
-async fn not_begun(db: &mut PgConnection, club: Uuid, from: NaiveDate) -> Result<NaiveDate> {
-    let begun: Vec<NaiveDate> = sqlx::query_scalar(
-        "SELECT period_start FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND rest_of IS NULL AND started_at IS NOT NULL AND state IN ('running', 'paused', 'done') AND period_start >= $2",
+/// The months of each club, from the one it is there now, that a run has begun to bill, whoever started it.
+async fn begun(db: &mut PgConnection, clubs: &[Uuid]) -> Result<HashMap<Uuid, Vec<NaiveDate>>> {
+    let rows: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
+        "SELECT club_id, period_start FROM billing.run WHERE club_id = ANY($1) AND kind = 'bill' AND rest_of IS NULL AND started_at IS NOT NULL AND state IN ('running', 'paused', 'done') AND period_start >= $2",
     )
-    .bind(club)
-    .bind(from)
+    .bind(clubs)
+    // Somewhere it is still the last day of the month before.
+    .bind(month_of((Utc::now() - Duration::days(1)).date_naive()).0)
     .fetch_all(db)
     .await?;
+    let mut begun = HashMap::<Uuid, Vec<NaiveDate>>::new();
+    for (club, month) in rows {
+        begun.entry(club).or_default().push(month);
+    }
+    Ok(begun)
+}
+
+async fn begun_at(db: &mut PgConnection, club: Uuid) -> Result<Vec<NaiveDate>> {
+    Ok(begun(db, &[club]).await?.remove(&club).unwrap_or_default())
+}
+
+/// The first month from this one on that no run has begun to bill.
+fn not_begun(begun: &[NaiveDate], from: NaiveDate) -> NaiveDate {
     let mut month = from;
     while begun.contains(&month) {
         month = month + Months::new(1);
     }
-    Ok(month)
+    month
 }
 
 /// The month to bill next and its hour. A month that went by is taken in by the run of this one, which looks one month back.
-async fn next(db: &mut PgConnection, club: Uuid, kept: &Kept, zone: Zone) -> Result<(NaiveDate, DateTime<Utc>)> {
+fn next(begun: &[NaiveDate], kept: &Kept, zone: Zone) -> (NaiveDate, DateTime<Utc>) {
     let this = month_of(Utc::now().with_timezone(&zone).date_naive()).0;
-    let month = not_begun(db, club, kept.month.max(this)).await?;
+    let month = not_begun(begun, kept.month.max(this));
     let at = kept.once_at.filter(|_| month == kept.month).unwrap_or_else(|| due_at(month, kept.day, kept.hour, zone));
-    Ok((month, at))
+    (month, at)
 }
 
 /// A month whose day has passed and that no run has begun to bill, although Harbor bills the club by itself.
@@ -193,6 +208,10 @@ pub struct BillingByItself {
     pub version: i32,
 }
 
+fn why_not(there: bool, first: bool) -> Option<&'static str> {
+    if there { Some("other_system") } else { first.then_some("first_run") }
+}
+
 /// Why Harbor starts nothing at a club, whatever was decided.
 async fn not_yet(db: &mut PgConnection, club: Uuid) -> Result<Option<&'static str>> {
     let (there, first): (bool, bool) = sqlx::query_as(
@@ -201,17 +220,18 @@ async fn not_yet(db: &mut PgConnection, club: Uuid) -> Result<Option<&'static st
     .bind(club)
     .fetch_one(db)
     .await?;
-    Ok(if there { Some("other_system") } else { first.then_some("first_run") })
+    Ok(why_not(there, first))
 }
 
 pub(super) async fn about(db: &mut PgConnection, club: Uuid) -> Result<BillingByItself> {
     let zone = zone(db, club).await?;
     let not_yet = not_yet(db, club).await?.map(str::to_owned);
+    let begun = begun_at(db, club).await?;
     let name = |v: &Value| v["name"].as_str().map(str::to_owned);
     Ok(match kept(db, club).await? {
         Some(k) => {
             let late = if not_yet.is_none() { late(db, club, &k, zone).await? } else { Vec::new() };
-            let (month, next_at) = if k.bills { next(db, club, &k, zone).await? } else { upcoming(db, club, k.day, k.hour, zone).await? };
+            let (month, next_at) = if k.bills { next(&begun, &k, zone) } else { upcoming(&begun, k.day, k.hour, zone) };
             BillingByItself {
                 club_id: club,
                 bills: Some(k.bills),
@@ -231,7 +251,7 @@ pub(super) async fn about(db: &mut PgConnection, club: Uuid) -> Result<BillingBy
             }
         }
         None => {
-            let (month, next_at) = upcoming(db, club, 1, 6, zone).await?;
+            let (month, next_at) = upcoming(&begun, 1, 6, zone);
             BillingByItself {
                 club_id: club,
                 bills: None,
@@ -254,12 +274,12 @@ pub(super) async fn about(db: &mut PgConnection, club: Uuid) -> Result<BillingBy
 }
 
 /// The first month whose hour is still to come, for a club that switches this on now.
-async fn upcoming(db: &mut PgConnection, club: Uuid, day: i32, hour: i32, zone: Zone) -> Result<(NaiveDate, DateTime<Utc>)> {
+fn upcoming(begun: &[NaiveDate], day: i32, hour: i32, zone: Zone) -> (NaiveDate, DateTime<Utc>) {
     let now = Utc::now();
     let this = month_of(now.with_timezone(&zone).date_naive()).0;
     let from = if due_at(this, day, hour, zone) <= now { this + Months::new(1) } else { this };
-    let month = not_begun(db, club, from).await?;
-    Ok((month, due_at(month, day, hour, zone)))
+    let month = not_begun(begun, from);
+    (month, due_at(month, day, hour, zone))
 }
 
 /// Whether Harbor bills this club by itself, and when it does so next.
@@ -297,8 +317,8 @@ struct Chosen {
     next_at: DateTime<Utc>,
 }
 
-/// Only reads, so that a choice can be shown before it is made.
-async fn chosen(db: &mut PgConnection, club: Uuid, before: Option<&Kept>, body: &DecideByItself, zone: Zone) -> Result<Chosen> {
+/// Saves nothing, so that a choice can be shown before it is made.
+fn chosen(before: Option<&Kept>, body: &DecideByItself, zone: Zone, begun: &[NaiveDate]) -> Result<Chosen> {
     let within = |field: &str, n: Option<i32>, from: i32, to: i32| {
         if n.is_some_and(|n| !(from..=to).contains(&n)) { Err(Error::invalid(field, format!("Choose between {from} and {to}."))) } else { Ok(()) }
     };
@@ -310,74 +330,103 @@ async fn chosen(db: &mut PgConnection, club: Uuid, before: Option<&Kept>, body: 
     let (month, once_at, next_at) = match before.filter(|k| k.bills && bills) {
         Some(k) => {
             // A month that waits for its hour keeps it when the new one has passed, so that no choice of a day bills at once.
-            let (month, at) = next(db, club, k, zone).await?;
+            let (month, at) = next(begun, k, zone);
             let due = due_at(month, day, hour, zone);
             if due <= Utc::now() { (month, Some(at), at) } else { (month, None, due) }
         }
         None => {
-            let (month, at) = upcoming(db, club, day, hour, zone).await?;
+            let (month, at) = upcoming(begun, day, hour, zone);
             (month, None, at)
         }
     };
     Ok(Chosen { day, hour, bills, month, once_at, next_at })
 }
 
-/// Writes down what a person decided. Whoever calls this has asked for a fresh sign in. `part_of` is the same for all clubs that
-/// were decided about at once.
-pub(crate) async fn decide(tx: &mut PgConnection, club: Uuid, body: &DecideByItself, actor: &Value, part_of: Option<Uuid>) -> Result<BillingByItself> {
-    hold(tx, club).await?;
+/// Writes down what a person decided. Whoever calls this has asked for a fresh sign in.
+pub(crate) async fn decide(tx: &mut PgConnection, club: Uuid, body: &DecideByItself, actor: &Value) -> Result<BillingByItself> {
+    hold(tx, &[club]).await?;
     let zone = zone(tx, club).await?;
     let before = kept(tx, club).await?;
-    let Chosen { day, hour, bills, month, once_at, .. } = chosen(tx, club, before.as_ref(), body, zone).await?;
-    sqlx::query(
-        "INSERT INTO billing.by_itself AS b (club_id, day, hour, limit_percent, bills, decided_by, month, once_at) VALUES ($1, $2, $3, coalesce($4, 25), $5, $6, $7, $8)
-         ON CONFLICT (club_id) DO UPDATE SET day = excluded.day, hour = excluded.hour, limit_percent = coalesce($4, b.limit_percent), bills = excluded.bills,
+    let to = chosen(before.as_ref(), body, zone, &begun_at(tx, club).await?)?;
+    write(tx, &[Decided { club, zone, before, to }], body.limit_percent, actor, None).await?;
+    about(tx, club).await
+}
+
+/// What a person decided about one club.
+struct Decided {
+    club: Uuid,
+    zone: Zone,
+    before: Option<Kept>,
+    to: Chosen,
+}
+
+/// Writes it down for all of them with one statement each, however many they are. `part_of` is the same for all clubs that were
+/// decided about at once.
+async fn write(tx: &mut PgConnection, all: &[Decided], limit_percent: Option<i32>, actor: &Value, part_of: Option<Uuid>) -> Result<()> {
+    let clubs: Vec<Uuid> = all.iter().map(|d| d.club).collect();
+    let now_holds: Vec<(Uuid, i32, i32)> = sqlx::query_as(
+        "INSERT INTO billing.by_itself AS b (club_id, day, hour, limit_percent, bills, decided_by, month, once_at)
+           SELECT club, day, hour, coalesce($7, 25), bills, $8, month, once_at FROM unnest($1::uuid[], $2::int[], $3::int[], $4::bool[], $5::date[], $6::timestamptz[]) x (club, day, hour, bills, month, once_at)
+         ON CONFLICT (club_id) DO UPDATE SET day = excluded.day, hour = excluded.hour, limit_percent = coalesce($7, b.limit_percent), bills = excluded.bills,
            decided_by = CASE WHEN b.bills = excluded.bills THEN b.decided_by ELSE excluded.decided_by END, decided_at = CASE WHEN b.bills = excluded.bills THEN b.decided_at ELSE now() END,
-           month = excluded.month, once_at = excluded.once_at, version = b.version + 1, updated_at = now()",
+           month = excluded.month, once_at = excluded.once_at, version = b.version + 1, updated_at = now()
+         RETURNING club_id, limit_percent, version",
     )
-    .bind(club)
-    .bind(day)
-    .bind(hour)
-    .bind(body.limit_percent)
-    .bind(bills)
+    .bind(&clubs)
+    .bind(all.iter().map(|d| d.to.day).collect::<Vec<_>>())
+    .bind(all.iter().map(|d| d.to.hour).collect::<Vec<_>>())
+    .bind(all.iter().map(|d| d.to.bills).collect::<Vec<_>>())
+    .bind(all.iter().map(|d| d.to.month).collect::<Vec<_>>())
+    .bind(all.iter().map(|d| d.to.once_at).collect::<Vec<_>>())
+    .bind(limit_percent)
     .bind(actor)
-    .bind(month)
-    .bind(once_at)
-    .execute(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
-    let was_on = before.as_ref().filter(|k| k.bills);
-    if let (Some(k), false) = (was_on, bills) {
-        // This month belongs to the time that ends when its day has passed.
-        let this = month_of(Utc::now().with_timezone(&zone).date_naive()).0;
-        let until = if due_at(this, k.day, k.hour, zone) <= Utc::now() { this + Months::new(1) } else { this };
-        sqlx::query("UPDATE billing.by_itself_time SET until_month = greatest(from_month, $2) WHERE club_id = $1 AND until_month IS NULL")
-            .bind(club)
-            .bind(until)
-            .execute(&mut *tx)
-            .await?;
-    } else if was_on.is_none() && bills {
+    let now_holds: HashMap<Uuid, (i32, i32)> = now_holds.into_iter().map(|(club, limit, version)| (club, (limit, version))).collect();
+    let (mut began, mut ended, mut done) = ((Vec::new(), Vec::new()), (Vec::new(), Vec::new()), Vec::new());
+    for Decided { club, zone, before, to } in all {
+        let what = match (before.as_ref().filter(|k| k.bills), to.bills) {
+            (Some(k), false) => {
+                // This month belongs to the time that ends when its day has passed.
+                let this = month_of(Utc::now().with_timezone(zone).date_naive()).0;
+                ended.0.push(*club);
+                ended.1.push(if due_at(this, k.day, k.hour, *zone) <= Utc::now() { this + Months::new(1) } else { this });
+                "billing_by_itself.off"
+            }
+            (None, true) => {
+                began.0.push(*club);
+                began.1.push(to.month);
+                "billing_by_itself.on"
+            }
+            _ => "billing_by_itself.changed",
+        };
+        let (limit_percent, version) = now_holds[club];
+        let was = before.as_ref().map(|k| json!({ "bills": k.bills, "day": k.day, "hour": k.hour, "limit_percent": k.limit_percent }));
+        let mut is = json!({ "bills": to.bills, "day": to.day, "hour": to.hour, "limit_percent": limit_percent });
+        if let Some(part) = part_of {
+            is["part_of"] = json!(part);
+        }
+        done.push(Done { what, subject: *club, version, before: was, after: Some(is) });
+    }
+    if !ended.0.is_empty() {
         sqlx::query(
-            "INSERT INTO billing.by_itself_time (club_id, from_month) VALUES ($1, $2) ON CONFLICT (club_id, from_month) DO UPDATE SET until_month = NULL",
+            "UPDATE billing.by_itself_time t SET until_month = greatest(t.from_month, x.until) FROM unnest($1::uuid[], $2::date[]) x (club, until) WHERE t.club_id = x.club AND t.until_month IS NULL",
         )
-        .bind(club)
-        .bind(month)
+        .bind(ended.0)
+        .bind(ended.1)
         .execute(&mut *tx)
         .await?;
     }
-    let after = about(tx, club).await?;
-    let what = match (before.as_ref().is_some_and(|k| k.bills), bills) {
-        (false, true) => "billing_by_itself.on",
-        (true, false) => "billing_by_itself.off",
-        _ => "billing_by_itself.changed",
-    };
-    let was = before.map(|k| json!({ "bills": k.bills, "day": k.day, "hour": k.hour, "limit_percent": k.limit_percent }));
-    let mut is = json!({ "bills": bills, "day": day, "hour": hour, "limit_percent": after.limit_percent });
-    if let Some(part) = part_of {
-        is["part_of"] = json!(part);
+    if !began.0.is_empty() {
+        sqlx::query(
+            "INSERT INTO billing.by_itself_time (club_id, from_month) SELECT * FROM unnest($1::uuid[], $2::date[]) ON CONFLICT (club_id, from_month) DO UPDATE SET until_month = NULL",
+        )
+        .bind(began.0)
+        .bind(began.1)
+        .execute(&mut *tx)
+        .await?;
     }
-    audit(tx, actor, what, ("club", club), None, was, Some(is)).await?;
-    event(tx, actor, what, ("club", club), after.version, json!({})).await?;
-    Ok(after)
+    all_done(tx, actor, "club", done).await
 }
 
 /// Decide whether Harbor bills this club every month by itself, on which day, and when it has to ask. Needs a person who signed in
@@ -394,14 +443,14 @@ pub async fn set(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/clubs/{id}/billing/by-itself {expected}"));
     let tx = &mut change.tx;
-    hold(tx, id).await?;
+    hold(tx, &[id]).await?;
     if about(tx, id).await?.version != expected {
         return Err(Error::stale());
     }
     if body.bills == Some(true) && not_yet(tx, id).await? == Some("other_system") {
         return Err(Error::conflict("Another system charges the members of this club. You decide this when you confirm that its billing has stopped."));
     }
-    let after = decide(tx, id, &body, &caller.actor(), None).await?;
+    let after = decide(tx, id, &body, &caller.actor()).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
 }
@@ -431,7 +480,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/billing/by-itself"));
     let tx = &mut change.tx;
-    hold(tx, id).await?;
+    hold(tx, &[id]).await?;
     let now = kept(tx, id).await?.filter(|k| k.bills).ok_or_else(|| Error::conflict("Harbor does not bill this club by itself."))?;
     let actor = caller.actor();
     if pause != now.paused_at.is_some() {
@@ -456,10 +505,11 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
 }
 
 /// Whoever decides, and the regular work, take turns at a club. The settings of the club are what a new run takes first as well.
-pub(super) async fn hold(tx: &mut PgConnection, club: Uuid) -> Result<()> {
-    settings::club(tx, club).await?;
-    sqlx::query("SELECT club_id FROM billing.club_settings WHERE club_id = $1 FOR UPDATE").bind(club).execute(tx).await?;
-    Ok(())
+/// Many are taken in one order, so that two who decide at once wait for each other and never both.
+pub(super) async fn hold(tx: &mut PgConnection, clubs: &[Uuid]) -> Result<()> {
+    settings::begin(tx, clubs).await?;
+    let held = sqlx::query("SELECT club_id FROM billing.club_settings WHERE club_id = ANY($1) ORDER BY club_id FOR UPDATE").bind(clubs).execute(tx).await?;
+    if held.rows_affected() < clubs.len() as u64 { Err(Error::not_found("club")) } else { Ok(()) }
 }
 
 /// Something a person has to hear of. On AWS it becomes an email, and it is written once. It names the club and the month, and
@@ -619,7 +669,7 @@ async fn what_is_due(app: &App, tx: &mut PgConnection, id: Uuid) -> Result<Does>
     if not_yet == Some("other_system") && !unclear {
         return Ok(nothing());
     }
-    let (month, due) = next(tx, id, &plan, zone).await?;
+    let (month, due) = next(&begun_at(tx, id).await?, &plan, zone);
     let early = now < due;
     let first = not_yet == Some("first_run");
     if first && early {
