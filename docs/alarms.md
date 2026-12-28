@@ -121,12 +121,15 @@ Harbor looks for work that should be done once an hour and writes down what is n
 
 | Word | What it means | What to do |
 | --- | --- | --- |
-| `billing_stopped` | A billing run has not moved for two hours | Open the run under **Billing**. If it stands still, look at the log of `worker` |
+| `billing_stopped` | A monthly run did not start by itself, or paused, or another one stands in its way, or it has not moved for two hours. The line names the club and the month | Open the run under **Billing**. It says why. Put right what it names or start it yourself. If it stands still without a reason, look at the log of `worker`. When it paused in the middle, whoever was charged before that stays charged, and going on charges only the others |
+| `billing_waits` | A monthly run waits for approval, asks whether a price far above the usual is right, left out some payers, or the day of a month passed without a run | Open **Billing**. Approve the run, answer the question, look at the payers under **Needs attention**, or let billing go on when it is paused |
+| `billing_below` | A monthly run came to far less than the month before | Open the run under **Billing**. It names the reasons. See whether anybody is missing |
 | `charging_refused` | The payment provider does not accept the key of so many clubs, and nobody there is charged | Put the key right, test it in **Billing setup**, **Payment provider**, and say there that it works again |
+| `stands_still` | A price increase or an export was begun three times and never came to its end. Harbor leaves it alone until somebody goes on with it | For a price increase, open **Products**, **Price changes** and press **Go on**. For an export, ask for it again. If it stops once more, search the log of `worker` for `did not come to its end` |
 | `memberships_late` | Memberships whose day has come were not changed | Search the log of `worker` for `could not be brought up to date` |
 | `zone_rules` | The program and its database do not agree on the clock of a club | [The clock of a club is not certain](updating.md#time-zones) |
 | `events_late` | Your other software has not heard of changes for two hours | Look at the log of `worker` |
-| `who_owes` | The list of who owes was not what the ledger says, and was put right. Nobody was charged by it | The line says which club and how many payers. [Open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
+| `who_owes` | The list of who owes was not what the ledger says, and was put right. Nobody was charged by it | The line says which club and how many payers, or which invoice, what was kept and what is open. [Open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
 | `not_held` | A payment had failed, and its card or bank account was not kept from being charged. That is put right | The line says which payment. Open it, look whether the same way to pay was charged since, and [open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
 | `not_banked` | The list of payments that are not in the bank yet was not what the payouts say, and was put right. No money was moved by it | The line says which club and how many rows. [Open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
 | `team_update`, `team_copy`, `team_restore`, `team_end` | Only with many teams: a team could not be updated, copied, put back or thrown away | The line says which team and why |

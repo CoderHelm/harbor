@@ -91,7 +91,7 @@ function TakeOut() {
   return (
     <Section title="Take data out">
       <p>One zip with everything in Harbor, in the same kind of files you bring in.</p>
-      {(start.error || q.error || q.data?.state === "failed") && <Failed error={start.error ?? q.error ?? new Failure("The copy could not be made. Try again.", 0)} />}
+      {(start.error || q.error || q.data?.state === "failed") && <Failed error={start.error ?? q.error ?? new Failure(q.data?.reason ?? "The copy could not be made. Try again.", 0)} />}
       {q.data?.url ? (
         <>
           <p>{many(q.data.rows ?? 0, "row")}, {size(q.data.size ?? 0)}. Kept for a day.</p>

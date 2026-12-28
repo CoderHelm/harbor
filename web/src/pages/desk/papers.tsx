@@ -132,7 +132,7 @@ export function Keeping({ person: p, hold, forget: asked }: { person: Person; ho
 
 function Ready({ id }: { id: string }) {
   const q = useQuery({ queryKey: ["person-export", id], gcTime: 0, refetchInterval: (s) => (s.state.data?.state === "writing" || !s.state.data ? 1_500 : false), queryFn: () => ask(api.GET("/v1/exports/{id}", { params: { path: { id } } })) });
-  if (q.error || q.data?.state === "failed") return <span className="wrong">It did not work. Try again.</span>;
+  if (q.error || q.data?.state === "failed") return <span className="wrong">{q.data?.reason ?? "It did not work. Try again."}</span>;
   return q.data?.url ? <LinkButton small to={q.data.url} reloadDocument>Download</LinkButton> : <span className="quiet" role="status">Preparing</span>;
 }
 

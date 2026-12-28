@@ -100,7 +100,8 @@ pub async fn marks(State(app): State<App>, caller: Caller, ask: Ask) -> Result<J
 /// Where a price increase stands. Once its day has come it is no longer only planned.
 macro_rules! status {
     () => {
-        "CASE WHEN r.state = 'done' THEN CASE WHEN r.effective_on <= platform.today(r.club_id) THEN 'in_effect' ELSE 'planned' END ELSE r.state END"
+        "CASE WHEN r.state = 'done' THEN CASE WHEN r.effective_on <= platform.today(r.club_id) THEN 'in_effect' ELSE 'planned' END
+         WHEN r.state = 'scheduling' AND EXISTS (SELECT 1 FROM platform.job_try WHERE kind = 'price_increase' AND job_id = r.id AND given_up_at IS NOT NULL) THEN 'stands_still' ELSE r.state END"
     };
 }
 
@@ -118,7 +119,7 @@ const INCREASES: List = List {
         Field::new("name", Holds::Text).sort(&["lower(p.name)"]),
         Field::new("club", Holds::Text).sort(&["coalesce(lower(c.name), '')"]),
         Field::new("effective_on", Holds::Day).is("r.effective_on").sort(&["r.effective_on"]),
-        Field::new("status", Holds::OneOf(&["draft", "scheduling", "planned", "in_effect"])).is(concat!(status!(), " = ANY({})")),
+        Field::new("status", Holds::OneOf(&["draft", "scheduling", "stands_still", "planned", "in_effect"])).is(concat!(status!(), " = ANY({})")),
         Field::new("club_id", Holds::Id).is("r.club_id = ANY({})").empty("r.club_id IS NULL"),
         Field::new("plan_id", Holds::Id).is("r.plan_id = ANY({})"),
     ],
@@ -131,7 +132,7 @@ pub struct ListedIncrease {
     #[serde(flatten)]
     #[sqlx(flatten)]
     pub about: IncreaseRow,
-    /// `draft`, `scheduling`, `planned`, or `in_effect` from its day on.
+    /// `draft`, `scheduling`, `stands_still` until a person goes on with it, `planned`, or `in_effect` from its day on.
     pub status: String,
 }
 

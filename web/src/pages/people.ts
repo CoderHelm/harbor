@@ -18,4 +18,4 @@ export const problemOf = (standing: string, n: number) => ({ count: count(n), wh
 export const aboutMoney = (standing: string) => ["owes", "no_payment_method"].includes(standing);
 
 /** How the clubs stand, and who needs someone at `club` or at all of them. */
-export const useOverview = (club = "") => useQuery({ queryKey: ["overview", club], queryFn: () => ask(api.GET("/v1/overview", { params: { query: { club_id: club || undefined } } })) });
+export const useOverview = (club = "", enabled = true) => useQuery({ queryKey: ["overview", club], enabled, queryFn: () => ask(api.GET("/v1/overview", { params: { query: { club_id: club || undefined } } })) });
