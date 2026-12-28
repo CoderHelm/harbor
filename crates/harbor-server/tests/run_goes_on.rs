@@ -266,6 +266,27 @@ async fn small_troubles_in_a_large_run_do_not_add_up(pool: PgPool) {
     assert_eq!(troubles(&w, run).await, 0);
 }
 
+/// A worker has fewer connections than payers it works on at once, so whoever goes on has to give theirs back while others are noted.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_it_goes_wrong_with_holds_up_nobody_else(pool: PgPool) {
+    let few = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect_lazy_with(pool.connect_options().as_ref().clone());
+    let mut w = world(app(pool), &["good"; 24]).await;
+    let wrong = w.accounts[..4].iter().map(|a| format!("'{a}'")).collect::<Vec<_>>().join(", ");
+    breaks(&w, "billing.invoice", 0, &format!("END IF; IF NEW.account_id IN ({wrong}) THEN RAISE EXCEPTION 'broken';")).await;
+    let run = w.started().await;
+    w.app.pool = few;
+    bill(&w, run).await;
+    let all: Vec<(String, i32)> =
+        sqlx::query_as("SELECT state, tries FROM billing.run_item WHERE run_id = $1 ORDER BY state, tries").bind(run).fetch_all(&w.pool).await.unwrap();
+    let one = |state: &str, tries| (state.to_string(), tries);
+    assert_eq!(all, [vec![one("new", 1); 4], vec![one("paid", 0); 20]].concat(), "{:?}", items(&w, run).await);
+    assert_eq!(w.provider_took().await, PRICE * 20);
+    w.app.pool.close().await;
+}
+
 /// Two payers, of whom one was billed, and a run that waits for its next try.
 async fn waits_for_its_next_try(app: &App, queue: &App) -> (World, Uuid) {
     let w = world(app.clone(), &["good", "good"]).await;
