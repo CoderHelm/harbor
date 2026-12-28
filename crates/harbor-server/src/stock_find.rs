@@ -3,7 +3,8 @@
 use axum::Json;
 use axum::extract::State;
 use serde::Serialize;
-use sqlx::FromRow;
+use serde_json::{Value, json};
+use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -13,7 +14,7 @@ use crate::error::{Problem, Result};
 use crate::lists::{Ask, Field, Holds, List, ListMarks, ListPlace};
 use crate::stock::{SHELF, Shelf};
 
-const STOCK: List = List {
+pub(crate) static STOCK: List = List {
     name: "stock",
     from: "desk.item_club r JOIN desk.item i ON i.id = r.item_id AND i.retired_at IS NULL",
     mine: "r.club_id = ANY({})",
@@ -67,14 +68,29 @@ pub struct ListedItems {
 pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListedItems>> {
     let asked = STOCK.read(&mut *app.pool.acquire().await?, &ask, caller.clubs("desk.use")?).await?;
     let (ids, place) = asked.page(&app.pool).await?;
-    let rows = sqlx::query_as(crate::db::fixed(format!(
+    let rows = rows(&mut *app.pool.acquire().await?, &ids).await?;
+    Ok(Json(ListedItems { rows, place }))
+}
+
+async fn rows(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<ListedItem>> {
+    Ok(sqlx::query_as(crate::db::fixed(format!(
         "SELECT x.id AS row_id, v.name AS club, v.time_zone, s.* FROM unnest($1::uuid[]) WITH ORDINALITY x (id, n) JOIN desk.item_club k ON k.id = x.id
            JOIN platform.club v ON v.id = k.club_id CROSS JOIN LATERAL ({SHELF} WHERE c.item_id = k.item_id AND c.club_id = k.club_id) s ORDER BY x.n"
     )))
     .bind(ids)
-    .fetch_all(&app.pool)
-    .await?;
-    Ok(Json(ListedItems { rows, place }))
+    .fetch_all(db)
+    .await?)
+}
+
+/// The same for a file. What is not counted has no number there either.
+pub(crate) async fn rows_in_words(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Value>> {
+    let rows = rows(db, ids).await?.into_iter().map(|r| {
+        let (club, i) = (r.club, r.item);
+        let (on_hand, missing) = if i.counted { (Some(i.on_hand), Some((i.low_at.unwrap_or(0) - i.on_hand).max(0))) } else { (None, None) };
+        json!({ "name": i.name, "category": i.category, "club": club, "barcodes": i.barcodes, "price_minor": i.price_minor, "currency": i.currency,
+            "on_hand": on_hand, "low_at": i.low_at, "missing": missing })
+    });
+    Ok(rows.collect())
 }
 
 /// Places spread over the list of items, for moving through it quickly.

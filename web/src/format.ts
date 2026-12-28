@@ -126,3 +126,5 @@ export const dayOf = (moment: string) => {
   const d = new Date(moment);
   return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())).toISOString().slice(0, 10);
 };
+/** The time for a moment of today and the day for an earlier one, so that a column of them can be compared. */
+export const dayOrTime = (text: string) => (dayOf(text) === today() ? clock(text) : date(dayOf(text)));
