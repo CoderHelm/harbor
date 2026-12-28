@@ -367,6 +367,14 @@ pub async fn audit(
     Ok(())
 }
 
+/// Says in the activity list that somebody downloaded a file about people of this club. It is written before they get it.
+pub async fn fetched(app: &App, caller: &Caller, what: &str, club: Uuid, mut about: Value) -> Result<()> {
+    let mut db = app.pool.acquire().await?;
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM platform.club WHERE id = $1").bind(club).fetch_optional(&mut *db).await?;
+    about["name"] = name.ok_or_else(|| Error::not_found("club"))?.into();
+    audit(&mut db, &caller.actor(), what, ("club", club), None, None, Some(about)).await
+}
+
 /// Somebody looked at something that is not for everybody, or was refused. The same again within the hour adds no line.
 /// Call it inside a transaction.
 pub async fn looked(tx: &mut PgConnection, actor: &Value, action: &str, subject: (&str, Uuid), person: Uuid, after: Value) -> Result<()> {
