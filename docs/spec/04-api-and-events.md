@@ -47,6 +47,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `bookings.write` | Booking, cancelling, checking in and enrolling |
 | `health.read` | Reading answers about health and opening private files. A key gets it only from someone who may do everything |
 | `imports.run` | Checking and running imports |
+| `imports.deliver` | Handing over the files of one system. Harbor makes such a key itself |
 | `export.read` | Exporting lists. Together with `settings.manage`, both at every club, taking all data out. A key takes all data out with this one alone |
 | `audit.read` | Reading the audit log |
 | `reports.read` | Reading reports, which count whole clubs, beside the permission for what they count: `memberships.read` or `schedule.read`. Rows about members also take `people.read`. The hours of coaches take this or `schedule.write` |
@@ -69,7 +70,7 @@ At the desk a key reads, counts the stock and writes down deliveries. Selling, t
 
 A machine beside a desk or a door has its own key, and reads codes with it. It can open only `/v1/machine`, for its own club, until it is switched off.
 
-In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
+In a move, a key delivers files and reads. Switching, going back, saying that the other system stopped, letting Harbor charge, saying that nobody shares a bill, that somebody was never billed or that Harbor is right about a payer or a price, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
 
 ## Events
 
@@ -97,6 +98,10 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 
 - `content.published` says that a version was published and from which date. `content.in_effect` says, once for each club, that its day has come there. A website that keeps its own copy listens for the second.
 
+### The price of a sale
+
+A preview of a sale, of a change of plan or of a move that takes the price of the new club gives a `plan_price`: the published price from that day on, any lower price at first and until when, and the versions it was taken from. Send it back as `shown` to save. It is compared with what is published at that moment. If what somebody would pay is not the same, nothing is saved, and the answer is a 409 of the type `price_changed`. A plan with no published price for the club and day is a 409 of the type `no_price`. `GET /v1/plans-for-sale` lists the plans of a club on a day with their prices, and says why one has none. The versions stay with the membership.
+
 ### Published content
 
 `GET /v1/published` answers what a club sells and says today, for its website and apps. A key with only `content.read` can call it and sees nothing that is not published. Prices come with it when one club is asked about. Codes, accounts and notes for staff never do.
@@ -113,7 +118,6 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 | `membership.change_made` | A change was made or planned. `data` has its `kind` and `effective_on` |
 | `membership.change_applied` | Its day came |
 | `membership.change_undone`, `membership.change_passed_over` | It was undone, or the membership had ended by then |
-| `membership.exception_waits`, `membership.exception_answered` | A change that goes far against the rules was asked for, and a second person said yes or no. Until then nothing about the membership changes |
 | `membership.state_changed` | From and to `pending`, `active`, `frozen` or `ended`, with the day |
 | `membership.month_billed`, `membership.month_not_billed` | A month that no run bills any more was billed by hand, with the `invoice_ids`, or somebody decided not to bill it |
 | `price_increase.committed`, `price_increase.dropped` | A price increase was decided |
@@ -126,12 +130,13 @@ A reader that keeps its own copy of members needs `person.merged`.
 
 | Event | Written when |
 | --- | --- |
-| `import.held`, `import.late` | A delivery looks odd and waits for a person, or none came in twice the expected time. The second is written once for each silence |
+| `import.held`, `import.late` | A delivery looks odd and waits for a person, or none was loaded in twice the expected time. The second is written once for each silence, and `why` says `none_came`, `not_checked` when one came whose check or load did not come to its end, or `waits` for a person |
 | `move.started`, `move.closed` | A club's move begins and ends |
 | `move.gate_passed_over` | A club may switch without one of the five gates |
 | `move.billing_compared` | A month was compared |
 | `move.switched`, `move.rehearsed`, `move.returned` | Harbor runs a club, some people or some classes, practised it, or gave them back |
-| `move.off_billing_confirmed` | Somebody confirmed that the old system bills these payers no more. Harbor may charge from here |
+| `move.stands_still` | A switch or a way back was cut off three times, and a person has to go on with it |
+| `move.off_billing_confirmed` | Somebody let Harbor charge these payers, after the old system stopped and a later import agreed. Harbor may charge from here |
 
 ### Events about the schedule
 
