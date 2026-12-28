@@ -19,7 +19,8 @@ use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::lock_key;
 use crate::error::{Error, Problem, Result, Sent};
 
-/// Publishes these drafts as one. The caller holds them, and has checked nothing yet. `part` is the work on many rows it belongs to.
+/// Publishes these drafts as one. The caller holds them, and has checked nothing yet. `part` is the larger work they belong to,
+/// when that is no release.
 pub(super) async fn go(
     tx: &mut PgConnection,
     caller: &Caller,
@@ -75,6 +76,9 @@ pub(super) async fn go(
             json!({ "kind": d.kind, "version_id": version, "number": number, "starts_on": on, "retires": d.retires }),
         )
         .await?;
+    }
+    if set.iter().any(|d| matches!(d.kind.as_str(), "plan" | "price")) {
+        super::new_members::tidy(tx).await?;
     }
     arrived(tx).await?;
     Ok(on)

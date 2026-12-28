@@ -83,7 +83,7 @@ test("sign up is off, and needs the terms people agree to", () => {
 });
 
 test("on a server with many teams a function reaches a team's files only by becoming that team", () => {
-  const kinds = /\/(imports|exports|incoming|moves|photos|images|documents|events|outgoing|sent|directory\/[a-z]+)\//;
+  const kinds = /\/(imports|exports|incoming|moves|photos|images|documents|events|outgoing|sent|(directory|reading)\/[a-z]+)\//;
   for (const id of ["Api", "Worker", "Keeper", "Migrate", "Operator"]) {
     const own = where(t.Resources[`${id}Role`].Properties.Policies, "HoldsMany").flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow");
     assert.ok(!own.some((s) => [s.Resource].flat().some((r) => kinds.test(text(r)))), id);
@@ -95,12 +95,35 @@ test("on a server with many teams a function reaches a team's files only by beco
   assert.deepEqual(door.Properties.PolicyDocument.Statement.map((s) => [s.Action, s.Resource]), [["sts:AssumeRole", { "Fn::GetAtt": ["TeamFilesRole", "Arn"] }]]);
 });
 
+// The policy put on for one team lets kinds of one length share a place, so the role itself has to name each kind.
+test("the role for a team's files names every kind of file in full, and nothing else", () => {
+  const list = readFileSync(new URL("../../crates/harbor-server/src/files.rs", import.meta.url), "utf8").match(/const TEAM_KINDS[^=]*= &\[([^\]]*)\]/)[1];
+  const kinds = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(kinds.length > 15);
+  const [read, write, kept, ...more] = t.Resources.TeamFilesRole.Properties.Policies[0].PolicyDocument.Statement;
+  assert.deepEqual([t.Resources.TeamFilesRole.Properties.Policies.length, more], [1, []]);
+  const places = (s) => [s.Resource].flat().map((r) => r["Fn::Sub"][0]).toSorted();
+  const every = (names) => names.map((k) => `arn:\${AWS::Partition}:s3:::harbor-\${Stage}-files-\${Own}/${k}/*`).toSorted();
+  assert.deepEqual(places(read), every(kinds));
+  assert.deepEqual(places(write), every(kinds.filter((k) => !/answers|public|incoming/.test(k))));
+  assert.deepEqual(places(kept), ["arn:${AWS::Partition}:s3:::harbor-${Stage}-kept-${Own}/kept/*"]);
+});
+
 test("what CloudFront keeps is kept for each address apart", () => {
   const many = where(t.Resources.Edge.Properties.DistributionConfig, "HoldsMany", "MakesDatabases", "HasHostname");
   assert.equal(many.DefaultCacheBehavior.CachePolicyId, "4135ea2d-6df8-44a3-9df3-4b5a84be39ad");
   assert.deepEqual(many.CacheBehaviors.map((b) => b.CachePolicyId), [{ Ref: "CacheForEach" }]);
   const key = t.Resources.CacheForEach.Properties.CachePolicyConfig.ParametersInCacheKeyAndForwardedToOrigin;
   assert.deepEqual(key.HeadersConfig, { HeaderBehavior: "whitelist", Headers: ["x-harbor-host"] });
+});
+
+test("CloudFront hands on the headers of Harbor as they are", () => {
+  // The program says what a page may load and that only its own pages may use the camera. Nothing in front of it says otherwise.
+  assert.deepEqual(of("AWS::CloudFront::ResponseHeadersPolicy"), []);
+  for (const kind of ["HoldsOne", "HoldsMany"]) {
+    const edge = where(t.Resources.Edge.Properties.DistributionConfig, kind, "MakesDatabases", "HasHostname");
+    for (const b of [edge.DefaultCacheBehavior, ...(edge.CacheBehaviors ?? [])]) assert.equal(b.ResponseHeadersPolicyId, undefined, kind);
+  }
 });
 
 test("the limits AWS sets for policies are kept in every kind of install", () => {
@@ -122,7 +145,7 @@ test("the limits AWS sets for policies are kept in every kind of install", () =>
 
 test("the web function can put a file in every folder it hands work over in", () => {
   const may = statements(t.Resources.ApiRole).filter((s) => [s.Action].flat().includes("s3:PutObject")).flatMap((s) => [s.Resource].flat()).map(text);
-  for (const folder of ["jobs", "events", "updates/requests", "directory/requests", "payments/asks"]) assert.ok(may.some((r) => r.includes(`/${folder}/*`)), folder);
+  for (const folder of ["jobs", "events", "updates/requests", "directory/requests", "reading/requests", "payments/asks"]) assert.ok(may.some((r) => r.includes(`/${folder}/*`)), folder);
 });
 
 test("the worker can send the payments of a monthly run and take in the answers", () => {
@@ -199,8 +222,11 @@ test("the deploy role cannot loosen itself or the boundary", () => {
 });
 
 test("functions that reach the database have no way out, and the others cannot reach it", () => {
-  assert.equal(of("AWS::EC2::NatGateway").length + of("AWS::EC2::InternetGateway").length + of("AWS::EC2::Route").length, 0);
-  const inside = of("AWS::Lambda::Function").filter(([, f]) => f.Properties.VpcConfig).map(([id]) => id).toSorted();
+  const out = ["NatGateway", "InternetGateway", "Route", "VPCGatewayAttachment", "VPCPeeringConnection"].flatMap((kind) => of(`AWS::EC2::${kind}`));
+  // The only ways out belong to the reader's own network, and are there only while it has a fixed address.
+  assert.deepEqual(out.map(([id, r]) => [id, r.Condition]).toSorted(), ["ReaderEdgeOut", "ReaderGateway", "ReaderGatewayAttached", "ReaderInnerOut", "ReaderNat"].map((id) => [id, "HasReaderAddress"]));
+  assert.ok(out.every(([, r]) => !/"(Network|Routes|Subnet1|Subnet2)"/.test(JSON.stringify(r.Properties))));
+  const inside = of("AWS::Lambda::Function").filter(([, f]) => f.Properties.VpcConfig?.SubnetIds).map(([id]) => id).toSorted();
   assert.deepEqual(inside, ["Api", "Keeper", "Migrate", "Operator", "Worker"]);
   assert.equal(t.Resources.DatabaseWriter.Properties.PubliclyAccessible, false);
 });
@@ -240,11 +266,40 @@ test("only the directory function can read a client secret, and only it can answ
   const can = (action, on) => of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole")
     .filter(([, r]) => statements(r).some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && text(s.Resource).includes(on))).map(([id]) => id);
   assert.deepEqual(can("ssm:GetParameter", "/directory"), ["DirectoryRole"]);
-  assert.deepEqual(can("kms:Decrypt", "key"), ["DirectoryRole"]);
+  assert.deepEqual(can("kms:Decrypt", "key").toSorted(), ["DirectoryRole", "ReaderRole"]);
   assert.deepEqual(can("s3:PutObject", "/directory/answers"), ["DirectoryRole"]);
   assert.deepEqual(can("cognito-idp:AdminCreateUser", "People"), ["DirectoryRole"]);
   assert.deepEqual(can("rds-db:connect", "harbor_app").includes("DirectoryRole"), false);
   assert.equal(t.Resources.Directory.Properties.VpcConfig, undefined);
+});
+
+test("only the reader holds the password of a club's current system, and it cannot reach Harbor's database", () => {
+  const can = (action, on) => of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole")
+    .filter(([, r]) => statements(r).some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && text(s.Resource).includes(on))).map(([id]) => id);
+  assert.deepEqual(can("ssm:GetParameter", "/connections"), ["ReaderRole"]);
+  assert.deepEqual(can("s3:PutObject", "/reading/answers"), ["ReaderRole"]);
+  const own = statements(t.Resources.ReaderRole);
+  assert.ok(!text(own).includes("rds-db") && !text(own).includes("/directory"));
+  // What it handed over it cannot read again.
+  assert.ok(own.filter((s) => [s.Action].flat().includes("s3:GetObject")).every((s) => !text(s.Resource).includes("/incoming")));
+  assert.ok(!text(own.filter((s) => text(s.Action).includes("PutObject"))).includes("/jobs"));
+});
+
+test("an address that never changes is off unless asked for, and is whole when it is", () => {
+  assert.equal(t.Parameters.ReaderAddress.Default, "off");
+  const only = Object.entries(t.Resources).filter(([, r]) => r.Condition === "HasReaderAddress").map(([id]) => id);
+  assert.ok(only.includes("ReaderNat") && only.includes("ReaderIp"));
+  const loose = (value) => {
+    if (Array.isArray(value)) return value.flatMap(loose);
+    if (!value || typeof value !== "object") return [];
+    if (value["Fn::If"]?.[0] === "HasReaderAddress") return loose(value["Fn::If"][2]);
+    return [...(only.includes(value.Ref ?? value["Fn::GetAtt"]?.[0]) ? [value] : []), ...Object.values(value).flatMap(loose)];
+  };
+  for (const [id, r] of Object.entries(t.Resources)) if (r.Condition !== "HasReaderAddress") assert.deepEqual(loose(r.Properties), [], id);
+  const [cond, on, off] = t.Resources.Reader.Properties.VpcConfig["Fn::If"];
+  assert.deepEqual([cond, on.SubnetIds, off], ["HasReaderAddress", [{ Ref: "ReaderInnerSubnet" }], { Ref: "AWS::NoValue" }]);
+  // The program learns the address from the stack, so it can only name one that is there.
+  for (const id of ["Api", "Worker"]) assert.deepEqual(t.Resources[id].Properties.Environment.Variables.HARBOR_READER_ADDRESS, { "Fn::If": ["HasReaderAddress", { Ref: "ReaderIp" }, ""] });
 });
 
 test("only the program that looks after teams reaches the copies of them", () => {

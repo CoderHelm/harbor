@@ -98,6 +98,8 @@ async fn a_row_the_database_refuses_does_not_hold_back_the_rest(pool: PgPool) {
     run_folder(&app, &folder(&[("payment_methods", "id,payer_person_id,club_id,provider,token_ref,kind\nT1,P1,C1,demo,tok_1,card\n")]), "one", false, &actor())
         .await
         .unwrap();
+    // Files say how payers pay only while another system charges them.
+    common::charged_elsewhere(&pool, true).await;
     // T2 repeats a reference that is only known to the database.
     let next = folder(&[("payment_methods", "id,payer_person_id,club_id,provider,token_ref,kind\nT2,P1,C1,demo,tok_1,card\nT3,P1,C1,demo,tok_3,card\n")]);
     let done = run_folder(&app, &next, "two", false, &actor()).await.unwrap();
@@ -123,6 +125,30 @@ async fn a_changed_balance_posts_to_the_ledger_and_edits_nothing(pool: PgPool) {
         assert_eq!(number(&pool, "SELECT count(*) FROM billing.ledger_entry").await, lines);
         assert_eq!(number(&pool, "SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_entry").await, 0);
     }
+}
+
+/// A balance that is brought along is due on the day its file gives. Brought again it keeps that day, and only what is new begins
+/// on the new one.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_balance_brought_along_is_due_on_the_day_in_its_file(pool: PgPool) {
+    let app = app(pool.clone());
+    let bring = async |name: &str, amount: &str, days: u64| {
+        let on = day() - chrono::Days::new(days);
+        let files = folder(&[("balances", &format!("id,person_id,club_id,amount,currency,as_of\nB1,P1,C1,{amount},USD,{on}\n"))]);
+        assert!(run_folder(&app, &files, name, false, &actor()).await.unwrap().reconcile.unwrap().agrees, "{name}");
+    };
+    // What is late once so many days have passed since.
+    let late = async |days: i32| -> i64 {
+        sqlx::query_scalar("SELECT billing.overdue(id, $1 - $2) FROM billing.account").bind(day()).bind(days).fetch_one(&pool).await.unwrap()
+    };
+    bring("first", "40.00", 5).await;
+    assert_eq!((late(5).await, late(4).await), (0, 4_000));
+    bring("the same a day later", "40.00", 4).await;
+    assert_eq!((late(5).await, late(4).await), (0, 4_000), "no new day for the same balance");
+    bring("more of it", "55.00", 1).await;
+    assert_eq!((late(4).await, late(1).await, late(0).await), (4_000, 4_000, 5_500));
+    bring("less of it", "15.00", 0).await;
+    assert_eq!((late(4).await, late(1).await, late(0).await), (0, 0, 1_500), "the oldest is paid first");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -223,18 +249,23 @@ async fn uploaded_files_go_after_a_week(pool: PgPool) {
     let app = app(pool.clone());
     let done = run_folder(&app, &folder(&[]), "one", false, &actor()).await.unwrap();
     let key = format!("imports/{}/0", done.id);
+    // A program died here while it stored a file.
+    let harbor::files::Files::Folder(root) = &app.files else { unreachable!() };
+    let half = root.join(format!("imports/{}/.{}", done.id, uuid::Uuid::now_v7()));
+    std::fs::write(&half, b"half").unwrap();
     crate::common::program(&app).await.run(Job::Tidy, None).await.unwrap();
-    assert!(app.files.get(&key).await.unwrap().is_some());
+    assert!(app.files.get(&key).await.unwrap().is_some() && half.exists());
+    std::fs::File::options().write(true).open(&half).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(90_000)).unwrap();
     sqlx::query("UPDATE platform.import_batch SET updated_at = now() - interval '8 days'").execute(&pool).await.unwrap();
     crate::common::program(&app).await.run(Job::Tidy, None).await.unwrap();
-    assert!(app.files.get(&key).await.unwrap().is_none());
+    assert!(app.files.get(&key).await.unwrap().is_none() && !half.exists());
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: PgPool) {
     let app = app(pool.clone());
     let boss = with_key(&app, &["imports.run", "people.read"]).await;
-    let text = "Member ID,First Name,Last Name,Email,Membership Type,Start Date,Dues,Membership Status\n1,Ada,Moss,ada@example.com,Swim,01/15/2030,$80.00,Active\n2,Ben,Reed,,Swim,02/01/2030,free,Active\n3,Cy,Ito,,Swim,02/01/2030,$80.00,Trial\n";
+    let text = "Member ID,First Name,Last Name,Email,Membership Type,Start Date,Dues,Membership Status,Paid Through\n1,Ada,Moss,ada@example.com,Swim,01/15/2030,$80.00,Active,02/14/2030\n2,Ben,Reed,,Swim,02/01/2030,free,Active,\n3,Cy,Ito,,Swim,02/01/2030,$80.00,Trial,\n";
     let bring = async |name: &str| {
         let made = boss.send("POST", "/v1/imports", Some(json!({ "files": [{ "name": name, "size": text.len() }] }))).await;
         assert_eq!(made.status, 201, "{}", made.body);

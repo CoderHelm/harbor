@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { type Key, once, spent } from "./api";
 
@@ -22,6 +22,13 @@ export function useGoAfter() {
   const go = useNavigate(), here = useRef(false);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   return useCallback((to: string, how?: { replace?: boolean }) => { if (here.current) void go(to, how); }, [go]);
+}
+
+/** Whether the form that asks this is still open. It belongs in the form, because the page around it stays when only the form is closed. */
+export function useOpen() {
+  const open = useRef(false);
+  useLayoutEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
+  return useCallback(() => open.current, []);
 }
 
 /** The same for many changes that go one after another. Each has a key of its own under its id, and keeps it until Harbor has answered that one. */

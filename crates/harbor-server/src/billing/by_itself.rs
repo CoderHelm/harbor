@@ -193,12 +193,9 @@ pub struct BillingByItself {
 
 /// Why Harbor starts nothing at a club, whatever was decided.
 async fn not_yet(db: &mut PgConnection, club: Uuid) -> Result<Option<&'static str>> {
-    let (there, first): (bool, bool) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM platform.run_by WHERE club_id = $1 AND area = 'payments' AND runner = 'there'), billing.first_run_due($1)",
-    )
-    .bind(club)
-    .fetch_one(db)
-    .await?;
+    // In a rehearsal the other system goes on charging.
+    let (there, first): (bool, bool) =
+        sqlx::query_as("SELECT NOT platform.billed_by_harbor($1, NULL), billing.first_run_due($1)").bind(club).fetch_one(db).await?;
     Ok(if there { Some("other_system") } else { first.then_some("first_run") })
 }
 
@@ -362,6 +359,7 @@ pub async fn set(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     for permission in caller.bills_a_club() {
         caller.need_at(permission, id)?;
     }
+    caller.need_at("settings.manage", id)?;
     caller.proved_person()?;
     let Json(body) = body?;
     let expected = expected_version(&headers)?;
@@ -372,7 +370,7 @@ pub async fn set(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         return Err(Error::stale());
     }
     if body.bills == Some(true) && not_yet(tx, id).await? == Some("other_system") {
-        return Err(Error::conflict("Another system charges the members of this club. You decide this when you confirm that its billing has stopped."));
+        return Err(Error::conflict("Another system charges the members of this club. You decide this when you let Harbor charge them."));
     }
     let after = decide(tx, id, &body, &caller.actor()).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
@@ -587,8 +585,11 @@ async fn what_is_due(app: &App, tx: &mut PgConnection, id: Uuid) -> Result<Does>
     let zone = zone(tx, id).await?;
     let now = Utc::now();
     // Another system may have charged and stopped without anybody saying who does it now. That one is not passed over in silence.
-    let unclear = !nobody::found(tx, Some(&[id])).await?.is_empty();
     let not_yet = not_yet(tx, id).await?;
+    let unclear = match not_yet {
+        Some("other_system") => !nobody::found(tx, Some(&[id])).await?.is_empty(),
+        _ => !sqlx::query_scalar::<_, bool>("SELECT platform.harbor_began($1, NULL)").bind(id).fetch_one(&mut *tx).await?,
+    };
     if not_yet == Some("other_system") && !unclear {
         return Ok(nothing());
     }
@@ -614,9 +615,12 @@ async fn what_is_due(app: &App, tx: &mut PgConnection, id: Uuid) -> Result<Does>
     .await?;
     if first {
         // Harbor looks whether anybody has to pay at all. A month with nothing to bill ends by itself, and any other one is a person's.
+        // What was worked out before somebody let it charge says nothing about that.
+        let began: Option<DateTime<Utc>> =
+            sqlx::query_scalar("SELECT max(charge_from) FROM platform.run_by WHERE club_id = $1 AND area = 'payments'").bind(id).fetch_one(&mut *tx).await?;
         return match live {
             Some(l) if l.state == "previewing" || l.state == "running" => Ok(nothing()),
-            Some(l) if l.by_itself && l.state == "ready" && l.period_start == month && l.previewed_at >= Some(due) => {
+            Some(l) if l.by_itself && l.state == "ready" && l.period_start == month && l.previewed_at >= Some(due).max(began) => {
                 start(app, tx, &club, &plan, l, unclear, true).await
             }
             _ if plan.said_month == Some(month) => Ok(nothing()),
@@ -798,13 +802,17 @@ async fn in_vain(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Result<
 
 /// Starts a run that is worked out, or says why not.
 async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: Live, unclear: bool, first: bool) -> Result<Does> {
+    // The regular work finishes the import, and the run starts after it.
+    if sqlx::query_scalar("SELECT platform.import_open($1)").bind(club.id).fetch_one(&mut *tx).await? {
+        return Ok(Does::default());
+    }
     let nothing = comes_to_nothing(tx, run.id).await?;
     if first && !nothing {
         sqlx::query("UPDATE billing.run SET stopped = $2 WHERE id = $1").bind(run.id).bind(ONLY_LOOKED).execute(&mut *tx).await?;
         runs::goes_to(tx, run.id, "dropped", "billing_run.dropped", &harbor(), Some(json!({ "reason": ONLY_LOOKED }))).await?;
         return in_the_way(tx, club, plan, run.period_start, None, FIRST).await;
     }
-    let sums = sums(tx, club, run.id, run.approved).await?;
+    let sums = sums(tx, club, run.id).await?;
     if run.rest_of.is_some() && sums.payers == 0 {
         runs::goes_to(tx, run.id, "dropped", "billing_run.dropped", &harbor(), None).await?;
         return Ok(Does::default());
@@ -872,13 +880,7 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
         sqlx::query(sql).bind(run.id).bind(words).execute(&mut *tx).await?;
         return Ok(Does::default());
     }
-    // Nobody has looked at what is far above the usual, so those payers wait, and the others are billed.
-    if !run.approved {
-        let sql = format!(
-            "UPDATE billing.run_item SET state = 'held', note = CASE WHEN odd && {SLIPS} THEN $2 ELSE $3 END, updated_at = now() WHERE run_id = $1 AND {ASIDE}"
-        );
-        sqlx::query(crate::db::fixed(sql)).bind(run.id).bind(NOTE).bind(SHARES).execute(&mut *tx).await?;
-    }
+    set_aside(tx, run.id).await?;
     if nothing {
         sqlx::query("UPDATE billing.run SET needs_approval = needs_approval AND approved_by IS NOT NULL, first_only = $2 WHERE id = $1")
             .bind(run.id)
@@ -911,6 +913,20 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
         }
     }
     Ok(Does { job: Some(Job::Bill(run.id)), say })
+}
+
+/// Nobody has answered for what is far above the usual, so those payers wait, and the others are billed. Neither a start nor an
+/// approval by a person is an answer. True when somebody waits and nobody is left to bill.
+pub(super) async fn set_aside(tx: &mut PgConnection, run: Uuid) -> Result<bool> {
+    let sql = format!(
+        "UPDATE billing.run_item SET state = 'held', note = CASE WHEN odd && {SLIPS} THEN $2 ELSE $3 END, credit_used_minor = 0, updated_at = now() WHERE run_id = $1 AND state = 'new' AND {ASIDE}"
+    );
+    let wait = sqlx::query(crate::db::fixed(sql)).bind(run).bind(NOTE).bind(SHARES).execute(&mut *tx).await?.rows_affected();
+    let nobody: bool = sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = $1 AND state = 'new' AND total_minor > 0)")
+        .bind(run)
+        .fetch_one(tx)
+        .await?;
+    Ok(wait > 0 && nobody)
 }
 
 const STOOD_STILL: &str = "The database was put back to an earlier state, and Harbor has billed since. Whoever paid since then would be charged again. Compare the payments with your payment provider, and then let it go on.";
@@ -993,9 +1009,9 @@ struct Sums {
 const ASIDE: &str =
     "group_no > 0 AND group_no IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND odd && '{large,raised}' AND confirmed_at IS NULL)";
 
-async fn sums(db: &mut PgConnection, club: &Club, run: Uuid, approved: bool) -> Result<Sums> {
-    // An approved run bills everybody in it. Otherwise whoever is set aside does not count.
-    let mine = if approved { "true".to_owned() } else { format!("NOT ({ASIDE})") };
+async fn sums(db: &mut PgConnection, club: &Club, run: Uuid) -> Result<Sums> {
+    // Whoever is set aside does not count.
+    let mine = format!("NOT ({ASIDE})");
     let sql = format!(
         "SELECT count(*) FILTER (WHERE i.total_minor > 0 AND i.mine), count(*) FILTER (WHERE i.previous_minor + r.why <> n.lines),
            coalesce(sum(i.previous_minor) FILTER (WHERE i.mine), 0)::bigint, count(*) FILTER (WHERE i.previous_minor > 0 AND i.mine)

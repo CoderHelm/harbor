@@ -76,11 +76,23 @@ const fitting = async (p) => {
   await p.keyboard.press("Escape");
 };
 
+/** Somebody who owes money and is not let in for it stands at the desk. Whoever has a photo is taken first. */
+const turnedAway = async (p) => {
+  const owe = (await get(`/v1/people?standing=owes&club_id=${harbour}&limit=100`)).people;
+  const cards = (await Promise.all(owe.map((x) => get(`/v1/desk/people/${x.id}?club_id=${harbour}`)))).filter((c) => !c.decision.allowed && c.decision.reason === "owes");
+  const who = cards.find((c) => c.photo) ?? cards[0];
+  await p.getByRole("combobox").first().fill(`${who.first_name} ${who.last_name}`);
+  await p.locator(".desk [role=option]").first().waitFor();
+  await p.keyboard.press("Enter");
+  await p.locator(".desk-person").waitFor();
+};
+
 /**
  * The page to open, what to do there, and what to show: the screen from its top to a height, or the part `show` gives.
  * `every` shows all clubs and not one, and `folded` folds the menu. A `phone` is a picture of the same page on a phone, to that height.
  */
 const SHOTS = {
+  desk: { at: "/desk", go: turnedAway, wide: 1344, high: 860, phone: 860 },
   week: { at: `/schedule?view=week&day=${monday}`, wide: 1344, high: 860, phone: 860 },
   members: { at: "/members", every: true, go: fitting, wide: 1344, high: 800, phone: 700 },
   member: { at: `/members/${family.id}`, show: (p) => downTo(main(p).getByText("Commitment", { exact: true }).first().locator("xpath=.."), 904, 1), wide: 904, tall: 1200, phone: 700 },
@@ -88,7 +100,7 @@ const SHOTS = {
   run: { at: "/billing", show: (p) => downTo(main(p).getByRole("table", { name: "Needs attention" }).or(main(p).getByRole("list", { name: "Needs attention" })).first(), 860), wide: 860, tall: 1400, phone: 700 },
   day: { at: `/schedule?view=day&day=${monday}&class=${smallest.id}`, folded: true, wide: 1344, high: 860 },
   "day-list": { at: `/schedule?view=day&day=${monday}`, phone: 700 },
-  steps: { at: moves, show: (p) => between(heading(p, "The ten steps"), main(p).getByText("10. Close", { exact: true }).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]"), 18), wide: 1490, tall: 1400, phone: 610 },
+  steps: { at: moves, show: (p) => between(heading(p, "The steps"), main(p).getByText(/^\d+\. Close$/).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]"), 18), wide: 1490, tall: 1700, phone: 610 },
 };
 
 const webp = await encoder(browser, 0.86);

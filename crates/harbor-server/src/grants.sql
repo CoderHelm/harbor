@@ -2,10 +2,10 @@
 -- changes tables, and it can never edit the ledger or the audit log.
 GRANT USAGE ON SCHEMA platform, people, catalog, memberships, billing, bookings TO harbor_app;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA platform, people, catalog, memberships, billing, bookings TO harbor_app;
-GRANT DELETE ON platform.request_key, platform.sign_in_link, platform.staff_session, platform.sign_in_attempt, platform.role_grant, platform.group_rule, platform.role, platform.role_over, platform.group_over, platform.region, platform.club_region, platform.club_set, platform.club_in_set, platform.outbox_event, platform.import_problem, platform.bulk_look, platform.list_view, platform.long_job, billing.switch_exception, billing.split TO harbor_app;
+GRANT DELETE ON platform.bulk_look, platform.request_key, platform.sign_in_link, platform.staff_session, platform.sign_in_attempt, platform.role_grant, platform.group_rule, platform.role, platform.role_over, platform.group_over, platform.region, platform.club_region, platform.club_set, platform.club_in_set, platform.outbox_event, platform.import_problem, platform.connection, platform.payers_told, platform.list_view, platform.long_job, billing.switch_exception, billing.split TO harbor_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA platform TO harbor_app;
 GRANT EXECUTE ON FUNCTION billing.forget_old_days, billing.undo_try TO harbor_app;
-GRANT DELETE ON catalog.draft, catalog.due, catalog.plan_reach TO harbor_app;
+GRANT DELETE ON catalog.draft, catalog.due, catalog.plan_reach, catalog.price_from_import TO harbor_app;
 REVOKE UPDATE ON billing.ledger_entry, platform.audit_log, catalog.version, catalog.approval, catalog.called_off FROM harbor_app;
 REVOKE UPDATE ON catalog.website_record FROM harbor_app;
 -- the front desk, access, documents and messages
@@ -24,6 +24,7 @@ GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA members TO harbor_app;
 GRANT DELETE ON members.attempt, members.session, members.token, members.rate TO harbor_app;
 -- These rows are worked out from a membership's changes, which are never removed.
 GRANT DELETE ON memberships.membership_price_line, memberships.membership_person, memberships.membership_freeze, memberships.membership_addon, memberships.membership_share, memberships.brought_price TO harbor_app;
+-- An import that has them otherwise writes the parts of a membership anew.
 REVOKE UPDATE ON memberships.membership_start, people.person_merge FROM harbor_app;
 -- What lists are found by. All of it is worked out from other tables, and again when they change.
 GRANT DELETE ON people.listed, people.touched, people.touching, people.list_later, billing.unpaid, catalog.plan_count, catalog.plan_stale TO harbor_app;

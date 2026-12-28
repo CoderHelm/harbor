@@ -541,6 +541,8 @@ async fn what_the_old_system_really_took_is_held_against_what_harbor_would(pool:
     f[4].1 += &format!("T3x,P3,C1,adyen,TOK3x,SHOP3,card,Visa ending 2003,2003,false,{ACCOUNT}\n");
     f.push(("price_changes", format!("id,membership_id,starts_on,ends_on,amount,currency\nF6,M6,{last},{before},0,USD\n")));
     f[5].1 += &format!("Y7,P7,C1,M7,{},{},{before},card,recurring,paid,387.00,USD,T7,adyen,OLD7\n", first - Months::new(3), first - Months::new(3));
+    // Whoever paid less than the price could share the bill, so a file has to say that 2 pays alone.
+    f.push(("membership_payers", "id,membership_id,person_id,company_id,pays,amount,currency,percent\nS2,M2,P2,,rest,,,\n".into()));
     let m = moved(app(pool), f, 7).await;
     m.fake.holds(ACCOUNT, "SHOP3", "TOK3x", "2003");
     m.proved().await;
@@ -812,6 +814,33 @@ async fn a_settlement_report_is_matched_to_the_line(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_file_of_stored_cards_needs_a_person_and_a_fresh_sign_in(pool: PgPool) {
+    let m = moved(app(pool), files(3), 0).await;
+    let key = common::with_key(&m.app, billing_help::EVERYTHING).await;
+    let signed_in = async |minutes: i32, path: &str| {
+        sqlx::query("UPDATE platform.staff_session SET proved_at = now() - make_interval(mins => $1)").bind(minutes).execute(&m.pool).await.unwrap();
+        m.desk.get(path).await
+    };
+    let downloads = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action IN ('payment_methods.fetched', 'cards_to_move.fetched') AND subject_id = $1 AND after ->> 'count' = '3' AND after ->> 'name' = (SELECT name FROM platform.club WHERE id = $1)")
+            .bind(m.club)
+            .fetch_one(&m.pool)
+            .await
+            .unwrap()
+    };
+    for (before, path) in ["proving/methods.csv", "moving/to-send.csv"].map(|p| m.at(p)).iter().enumerate() {
+        let before = before as i64;
+        assert_eq!(key.get(path).await.status, StatusCode::FORBIDDEN, "{path}");
+        let old = signed_in(11, path).await;
+        assert_eq!((old.status, &old.body["type"]), (StatusCode::FORBIDDEN, &json!("prove_again")), "{path}");
+        assert_eq!(downloads().await, before, "{path}");
+        let file = signed_in(0, path).await;
+        assert_eq!((file.status, String::from_utf8(file.bytes).unwrap().lines().count()), (StatusCode::OK, 4), "{path}");
+        assert_eq!(downloads().await, before + 1, "{path}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     let mut f = files(3);
     f[4].1 = f[4].1.replace(",adyen,", ",otherpay,");
@@ -1074,6 +1103,37 @@ async fn a_club_nobody_charges_is_said_from_the_first_day(pool: PgPool) {
     assert_eq!(overview["nobody_charges"], json!([]));
     let club = overview["clubs"].as_array().unwrap().iter().find(|c| c["id"] == json!(m.club)).unwrap();
     assert_eq!(club["monthly_minor"], json!(PRICE * 3), "{club}");
+}
+
+/// The front page asks for this on every visit, and it is one question for all the clubs.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn clubs_nobody_charges_are_found_at_once_among_many_members(pool: PgPool) {
+    let m = moved(app(pool), files(3), 3).await;
+    sqlx::raw_sql(
+        "INSERT INTO platform.club (id, name, time_zone, currency, country) SELECT gen_random_uuid(), 'Tidewater ' || n, 'America/New_York', 'USD', 'US' FROM generate_series(1, 6) n;
+         INSERT INTO platform.run_by (id, club_id, area, runner) SELECT gen_random_uuid(), id, 'payments', 'there' FROM platform.club ON CONFLICT DO NOTHING;
+         BEGIN; SET LOCAL session_replication_role = replica;
+         WITH one AS (SELECT m.plan_id, m.starts_on, l.amount_minor FROM memberships.membership m JOIN memberships.membership_price_line l ON l.membership_id = m.id LIMIT 1),
+           n AS MATERIALIZED (SELECT gen_random_uuid() AS person, gen_random_uuid() AS account, gen_random_uuid() AS membership, id AS club_id FROM platform.club, generate_series(1, 300) WHERE name LIKE 'Tidewater _'),
+           p AS (INSERT INTO people.person (id, first_name, last_name) SELECT person, 'Ada', 'Moss' FROM n),
+           a AS (INSERT INTO billing.account (id, person_id, club_id, currency) SELECT account, person, club_id, 'USD' FROM n),
+           m AS (INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on) SELECT membership, account, plan_id, club_id, 'active', starts_on FROM n, one)
+         INSERT INTO memberships.membership_price_line (id, membership_id, amount_minor, currency, reason, starts_on) SELECT gen_random_uuid(), membership, amount_minor, 'USD', 'imported', starts_on FROM n, one;
+         COMMIT;",
+    )
+    .execute(&m.pool)
+    .await
+    .unwrap();
+    for analyzed in [false, true] {
+        if analyzed {
+            sqlx::raw_sql("ANALYZE memberships.membership, memberships.membership_price_line, billing.account").execute(&m.pool).await.unwrap();
+        }
+        // It takes far less than a second. Worked out again for every member it takes half a minute.
+        let found = tokio::time::timeout(std::time::Duration::from_secs(5), m.get("/v1/billing/nobody-charges")).await;
+        let found = found.unwrap_or_else(|_| panic!("no answer after five seconds, analyzed: {analyzed}"));
+        let many: Vec<_> = found.as_array().unwrap().iter().filter(|c| c["memberships"] == json!(300) && c["monthly_minor"] == json!(PRICE * 300)).collect();
+        assert_eq!((found.as_array().unwrap().len(), many.len()), (7, 6), "{found}");
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1881,9 +1941,10 @@ async fn another_run(m: &adyen_help::Mover) {
 async fn whoever_paid_the_old_system_first_is_held_back_and_listed(pool: PgPool) {
     let m = moved(app(pool), files(4), 4).await;
     m.proved().await;
-    // It ran after its last files and before somebody said that it was off.
-    let early = chrono::Utc::now();
     assert_eq!(m.take_over().await.status, StatusCode::OK);
+    // It ran after its last files and before Harbor began to charge.
+    let files: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT max(taken_at) FROM platform.import_batch").fetch_one(&m.pool).await.unwrap();
+    let early = files + chrono::Duration::milliseconds(1);
     // Long before the files, which have it.
     let known = early - chrono::Duration::days(20);
     for _ in 0..2 {

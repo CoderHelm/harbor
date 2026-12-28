@@ -32,7 +32,7 @@ pub struct DeskPlan {
     pub cadence: String,
     pub commitment_months: Option<i32>,
     pub people_covered: i32,
-    /// What it costs somebody who joins at this club today.
+    /// The price published at this club today. An offer may make it less, which the preview of the sale says. None cannot be sold.
     #[sqlx(skip)]
     pub price_minor: Option<i64>,
     #[sqlx(skip)]
@@ -74,9 +74,10 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<DeskPl
     .bind(SHOWN)
     .fetch_all(&mut *db)
     .await?;
-    for p in &mut plans {
-        let terms = terms::of(&mut db, p.id, q.club_id, today).await?;
-        (p.price_minor, p.currency) = (terms.price_minor, terms.currency);
+    let ids: Vec<Uuid> = plans.iter().map(|p| p.id).collect();
+    let (currency, prices) = terms::listed(&mut db, q.club_id, today, &ids).await?;
+    for (p, price) in plans.iter_mut().zip(prices) {
+        (p.price_minor, p.currency) = (price, currency.clone());
     }
     let total = plans.first().map_or(0, |p| p.total);
     Ok(Json(DeskPlans { plans, total }))

@@ -80,10 +80,12 @@ A field in bold can also be used in `sort`.
 
 ### Who owes
 
-One row for each person who owes. What a company owes is at `/v1/billing/debts`. The list has the fields of the members, and these.
+One row for each person and each company that owes. `kind` says which it is. A company has a name, the email of its contact and what is said about the debt, and nothing that only a person has. `scope` asks where the money is owed. The list has the fields of the members, and these.
 
 | Field | Operators |
 | --- | --- |
+| **`kind`** | `any`, `none`: `person`, `company` |
+| **`club_id`** | `any`, `none`: where a person is at home, or where a company owes |
 | **`late_days`** | `over`, `under`: days since the oldest open part was due |
 | **`why`** | `any`, `none`, `empty`: `no_method`, `closed`, `expired`, `funds`, `declined`, `invoice` |
 | **`tries`** | `over`, `under`: how often a card or bank account was tried |
@@ -176,7 +178,7 @@ One row for each club that is not closed.
 | **`name`**, **`country`** | Only to sort by |
 | `state` | `any`, `none`: `planned`, `open`, `closed` |
 | **`active`**, **`frozen`** | `over`, `under`: memberships. They need the permission `people.read` |
-| **`owing`**, **`no_way_to_pay`** | `over`, `under`: people who owe, and those without a payment method. They need the permission `billing.read` |
+| **`owing`**, **`no_way_to_pay`** | `over`, `under`: people and companies who owe, and the members at home there without a payment method. They need the permission `billing.read` |
 | **`overdue`**, **`monthly`** | Only to sort by: what should have been paid by now, and what is billed a month. They need the permission `billing.read` |
 
 `sort=-overdue` begins with the clubs of the currency most clubs use, then come those of the next. Clubs where Harbor bills nobody and has nothing open come last. `billed_by` says who bills there. It is `some_members` where Harbor bills only some, and then the amounts are what Harbor itself bills and is owed.
@@ -331,7 +333,7 @@ Views, exports, jobs and work on many rows belong to a person who signed in. An 
 | Check-ins | `happened_at`, `name`, `number`, `answer`, `reason`, `note`, `point`, `how`, `club`, `by` |
 | Stock | `name`, `category`, `club`, `barcode`, `price`, `on_hand`, `low_at`, `missing` |
 
-`name` brings the number of the person with it, and a column with an amount brings its currency.
+`name` brings the number of the person with it, and a column with an amount brings its currency. In the list of who owes it also says whether the payer is a person or a company. A company has no number, phone or membership there.
 
 ## Find one while somebody types
 

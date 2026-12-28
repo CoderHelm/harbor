@@ -26,13 +26,14 @@ const known: Record<string, { name: string; to?: Go; parts?: Record<string, Go>;
   data: { name: "Your data", to: ["/move", "Bring your data"] },
   payments: { name: "Payment provider", to: ["/billing-setup/provider", "Open payment provider"], parts: { club: ["/settings/clubs/new", "Add a club"] } },
   test_payment: { name: "A test payment", to: ["/members/join", "Sell a membership"], parts: { payments: ["/payments", "Open Payments"] } },
+  billing: { name: "Monthly billing", to: ["/billing-setup", "Choose the billing day"], parts: { club: ["/settings/clubs/new", "Add a club"], runs: ["/billing", "Open Billing runs"] } },
   doors: { name: "Desks and doors", to: ["/access/doors", "Add a desk or a door"], parts: { club: ["/settings/clubs/new", "Add a club"], machines: ["/access/machines", "Open Machines"] } },
   pay_ways: { name: "Ways to pay", to: ["/sales?show=ways", "Choose ways to pay"], parts: { club: ["/settings/clubs/new", "Add a club"] } },
   papers: { name: "Waivers and contracts", to: ["/documents/texts", "Write a text"], parts: { texts: ["/documents/texts", "Open Texts"], rules: ["/documents/rules", "Choose who signs"] } },
   messages: { name: "Messages to members", to: ["/messages/setup", "Set up messages"], parts: { club: ["/settings/clubs/new", "Add a club"] } },
 };
 const groups: [name: string, codes: string[]][] = [
-  ["Your AWS account", ["address", "alarms", "backups"]], ["Your people", ["password", "administrator", "sign_in"]], ["Your club", ["club", "plans", "data", "payments", "test_payment"]],
+  ["Your AWS account", ["address", "alarms", "backups"]], ["Your people", ["password", "administrator", "sign_in"]], ["Your club", ["club", "plans", "data", "payments", "test_payment", "billing"]],
   ["Your front desk", ["doors", "pay_ways", "papers", "messages"]],
 ];
 const nameOf = (code: string) => known[code]?.name ?? code;

@@ -118,8 +118,8 @@ impl Land {
     /// The text of the emails left for somebody.
     fn mails(&self, to: &str) -> Vec<String> {
         let Files::Folder(folder) = &self.app.files else { panic!("not a folder") };
-        let Ok(all) = std::fs::read_dir(folder.join("mail/requests")) else { return vec![] };
-        let read = all.map(|f| serde_json::from_slice::<Value>(&std::fs::read(f.unwrap().path()).unwrap()).unwrap());
+        let all = common::whole(&folder.join("mail/requests"));
+        let read = all.iter().map(|f| serde_json::from_slice::<Value>(&std::fs::read(f).unwrap()).unwrap());
         read.filter(|m| m["to"] == to).map(|m| m["text"].as_str().unwrap().to_string()).collect()
     }
 }
@@ -735,8 +735,40 @@ async fn a_list_can_be_asked_for_a_region_or_a_set(pool: PgPool) {
     let named: Vec<(&str, &Value, i64)> =
         regions.as_array().unwrap().iter().map(|r| (r["name"].as_str().unwrap(), &r["whole"], r["club_count"].as_i64().unwrap())).collect();
     assert_eq!(named, [("Coast", &json!(false), 1), ("East", &json!(true), 1)]);
+    // The overview is about the clubs of the region alone, and never about more than Maya's.
+    let clubs = async |who: &Browser, scope: String| -> Vec<Value> {
+        let r = who.get(&format!("/v1/overview?scope={scope}")).await;
+        assert_eq!(r.status, 200, "{scope}: {}", r.body);
+        r.body["clubs"].as_array().unwrap().iter().map(|c| c["id"].clone()).collect()
+    };
+    assert_eq!(clubs(&l.ada, format!("region:{}", l.coast)).await, [json!(l.north), json!(l.south)]);
+    assert_eq!(clubs(&l.ada, format!("region:{}", l.east)).await, [json!(l.north)]);
+    assert_eq!(clubs(&maya, format!("region:{}", l.coast)).await, [json!(l.north)]);
+    assert_eq!(maya.get(&format!("/v1/overview?scope=club:{}", l.west)).await.status, 422);
     assert_eq!(maya.get("/v1/find/regions?search=ea").await.body["rows"].as_array().unwrap().len(), 1);
     assert_eq!(maya.get("/v1/clubs").await.body[0]["region_id"], json!(l.east));
+
+    // Who has no way to pay is counted where they are at home, and the line opens the list with exactly these.
+    for (name, home) in [("Ines", l.north), ("Omar", l.west)] {
+        sqlx::query("INSERT INTO people.person (id, first_name, last_name, home_club_id) VALUES (gen_random_uuid(), $1, 'Reed', $2)")
+            .bind(name)
+            .bind(home)
+            .execute(&l.app.pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE people.listed SET lacks_way = true, clubs = ARRAY[$1, $2]").bind(l.north).bind(l.west).execute(&l.app.pool).await.unwrap();
+    for (scope, filters, n) in [
+        (format!("region:{}", l.coast), vec!["needs:any:way_to_pay".to_string(), format!("region_id:any:{}", l.coast)], 1),
+        (format!("club:{}", l.north), vec!["needs:any:way_to_pay".into(), format!("club_id:any:{}", l.north)], 1),
+        (format!("set:{pools}"), vec!["needs:any:way_to_pay".into()], 2),
+    ] {
+        let today = l.ada.get(&format!("/v1/overview?scope={scope}")).await.body;
+        let line = today["attention"].as_array().unwrap().iter().find(|a| a["code"] == "no_payment_method").unwrap();
+        assert_eq!((&line["filters"], &line["count"]), (&json!(filters), &json!(n)), "{scope}");
+        let list = l.ada.get(&format!("/v1/people/page?scope={scope}&where={}", filters.join("&where="))).await.body;
+        assert_eq!(list["total"]["count"], n, "{scope}");
+    }
 
     // No role can name a set, and a set is no region.
     let desk = l.role("Front desk").await;
