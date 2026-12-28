@@ -135,7 +135,7 @@ async fn sent(w: &World) -> Vec<(String, String)> {
 /// The main run of the month.
 async fn run(w: &World) -> Value {
     let all = w.get(&format!("/v1/billing/runs?club_id={}", w.club)).await;
-    let id = all.as_array().unwrap().iter().filter(|r| r["rest_of"].is_null()).next_back().unwrap()["id"].as_str().unwrap().to_owned();
+    let id = all.as_array().unwrap().iter().rfind(|r| r["rest_of"].is_null()).unwrap()["id"].as_str().unwrap().to_owned();
     w.get(&format!("/v1/billing/runs/{id}")).await
 }
 
