@@ -241,6 +241,31 @@ test("staff are invited, and sign in with two steps", () => {
   assert.deepEqual([pool.UserPoolTier, pool.WebAuthnUserVerification, pool.WebAuthnFactorConfiguration], ["ESSENTIALS", "required", "MULTI_FACTOR_WITH_USER_VERIFICATION"]);
 });
 
+test("the update role is asked about before it, or anything after it, is touched", () => {
+  const { Enough, DeployRole } = t.Resources;
+  assert.ok([DeployRole.DependsOn].flat().includes("Enough"));
+  const { Rights, UpdateRole } = Enough.Properties;
+  assert.match(Rights[0], /^[0-9a-f]{64}$/);
+  assert.deepEqual(UpdateRole["Fn::If"][0], "UpdatesItself");
+  // Everything in the two texts that an administrator can change on a stack that stands. A new one has to be said there too.
+  const settings = Object.keys(t.Parameters), found = new Set();
+  const look = (v) => {
+    if (Array.isArray(v)) return v.forEach(look);
+    if (!v || typeof v !== "object") return;
+    const inText = [v["Fn::Sub"]].flat().filter((x) => typeof x === "string").flatMap((x) => [...x.matchAll(/\$\{(\w+)\}/g)].map((m) => m[1]));
+    for (const n of [v.Ref, ...inText]) if (settings.includes(n)) found.add(n);
+    if (v["Fn::If"]) look(t.Conditions[v["Fn::If"][0]]);
+    if (v.Condition && typeof v.Condition === "string") look(t.Conditions[v.Condition]);
+    Object.values(v).forEach(look);
+  };
+  look([t.Resources.Boundary.Properties, DeployRole.Properties]);
+  const fixed = ["Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot"];
+  assert.deepEqual([...found].filter((n) => !fixed.includes(n)).toSorted(), Rights.slice(1).map((r) => r.Ref).toSorted());
+  // Another text gives another mark, and another version alone does not.
+  const next = build({ version: "v9.9.9", program: "b".repeat(64) });
+  assert.equal(next.Resources.Enough.Properties.Rights[0], Rights[0]);
+});
+
 test("the database and the files outlive the stack", () => {
   assert.equal(t.Resources.Database.DeletionPolicy, "Snapshot");
   assert.equal(t.Resources.Database.UpdateReplacePolicy, "Snapshot");

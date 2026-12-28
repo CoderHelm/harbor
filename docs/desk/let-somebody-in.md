@@ -2,7 +2,7 @@
 description: Scan a card or type a name, and read what Harbor says before somebody walks in.
 order: 10
 who: Any role that can check members in, such as Front desk or Club manager
-also: offline connection door controller turnstile not working check in scan card barcode code phone entry visit gate reception come in check first no entry turn away scanner keyboard keys line queue lend towel photo
+also: offline connection door controller turnstile not working check in scan card barcode code phone entry visit gate reception come in let in refused turn away sound mute loud leave exit front desk scanner keyboard keys line queue lend towel photo
 ---
 
 # Let somebody in
@@ -12,23 +12,32 @@ You see at once whether somebody may come in, and the visit is written down.
 1. Open **Front desk**. The first time, type the name of the club this desk is in. This computer keeps it.
 2. Scan the card, or the code on the phone. You do not have to click anywhere first, and a scan works at any moment. Without a scanner, [use the camera](scan-with-a-camera.md).
 3. Without a card, type a few letters of the name, a phone number or an email, and press Enter. Whoever came in today stands first, then the members of this club. The photo, the birth date and the plan tell two people with one name apart.
-4. Read the band below the name.
+4. Read the band at the top. It is green for a yes and red with a white frame for a no.
 
-![Somebody was found by name: the name, the plan, the green band May come in and the button Check in, with who waits and who came in at the left](../images/desk-wide-light.webp)
+![Somebody was found by name: the green band Let in with the button Check in, the name and the plan below it, with who waits and who came in at the left](../images/desk-wide-light.webp)
 
 | The desk says | What to do |
 | --- | --- |
-| **Checked in** | Nothing. The visit is written down. |
-| **May come in** | You found them by name. Press **Check in**, or Enter. |
-| **Check first** | Something has to be settled: a paper to sign, a bill that is not paid or a plan for other hours. The first button settles it, such as **Sign here** or **Charge** with the name of the card. |
-| **Scan it again** | Only a part of the card may have arrived. Nobody is let in and nobody is refused. |
-| **No entry** | No plan opens this club now, or somebody at the club blocked the person. The reason is there, and the button that solves it, such as **Renew** or **End the freeze**. |
+| **Let in** | Nothing after a scan. The visit is written down, with the time under the word. When you found them by name it says **Not checked in yet**. Press **Check in**, or Enter. |
+| **Don’t let in yet** | Something has to be settled: a paper to sign, a bill that is not paid, a freeze or a plan for other hours. The first button settles it, such as **Sign here**, **End the freeze** or **Charge** with the name of the card. |
+| **Don’t let in** | No plan opens this club now, or somebody at the club blocked the person. The reason is there, and the button that solves it, such as **Renew**. |
+| **Scan again** | Only a part of the card arrived, or the code on the phone is old. Nobody is let in and nobody is refused. |
+
+The class somebody is booked into today stands beside the reason. When the answer takes longer, the band says **Checking** until it is there.
 
 Whoever is booked into a class comes in for it from 30 minutes before it begins until it ends, whatever the hours of their plan, also with a pack and no plan. A bill that is overdue, a paper to sign or a block still stops them, and the wait list holds no place.
 
 To let somebody in although Harbor says no, press **Let in anyway** and choose the reason. Your name stays with it. It takes the right to make exceptions. Without it the desk says that a manager can let them in.
 
 Under the classes stand the **Last entries** of this person: when, through which door or at which desk, and why not when they were not let in.
+
+## Hear the answer
+
+Two short rising notes are a yes, three low ones a no, and one dull click means scan again. The loudspeaker in the bar switches the sound off and on, on a phone it is under **More**. This computer keeps it.
+
+## Leave the front desk
+
+The arrow at the top left leads to the page it names, such as **Overview**. If something is in the basket, Harbor asks first. Without a page outside the desk, there is no arrow.
 
 ## When there is a line
 
@@ -81,10 +90,11 @@ You see what your role allows. The last three need a role that can change member
 | --- | --- |
 | 8 of 1,204. Keep typing. | Many people match. Add letters, or use the phone number. |
 | There is no birth date | Your role may not look at members. The photo and the plan still tell them apart. |
-| **Scan it again** | The scanner did not send the whole number. It says nothing about the person. Scan the card once more, slowly. |
+| **Scan again** | The scanner did not send the whole number, or the code is old. Scan the card once more, slowly, or ask them to open the app again. |
 | Nothing matches that code. | The card was read whole and is nobody's. Type the name, open the person and press **Give it to** and their name. |
+| There is no sound | Look at the loudspeaker in the bar, then at the volume of the computer. A browser is silent until a key or a button was pressed on the page. |
 | The wrong person was let in | Open them under **Came in** and press **Undo**. It works for ten minutes. |
-| **No entry**, because of a block | The desk cannot get past a block. Somebody who may edit members [lifts it](../members/block.md). |
+| **Don’t let in**, because of a block | The desk cannot get past a block. Somebody who may edit members [lifts it](../members/block.md). |
 
 ## When a door or a machine does not work
 

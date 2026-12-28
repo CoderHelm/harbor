@@ -54,18 +54,23 @@ If you deploy Harbor with a pipeline of your own, fill in `RolesBoundary` with a
 
 ## Releases that need more permission
 
-The update role cannot give itself more permission. If a release needs more, its notes say so, and an administrator applies it once:
+The update role cannot give itself more permission. If a release needs more, Harbor changes nothing, and **Updates** says that an administrator of AWS has to do it once. Automatic updates wait too, and go on with the release after it.
 
-1. In IAM, find or make a role that CloudFormation may take and that may change IAM in this account. The one your company uses for its own stacks will do.
-2. Run the update with it:
+1. In AWS, sign in as an administrator. Under [IAM, Roles](https://console.aws.amazon.com/iam/home#/roles), use a role that CloudFormation may use and that has administrator rights. To make one, choose **Create role**, **AWS service**, **CloudFormation**, and the policy **AdministratorAccess**.
+2. Download `harbor.json` of the new version from the [releases](https://github.com/CoderHelm/harbor/releases).
+3. Open the stack `harbor-<name>` in [CloudFormation](https://console.aws.amazon.com/cloudformation/home) and choose **Update**, **Replace existing template**, **Upload a template file**.
+4. Leave the parameters as they are. Under **Permissions**, choose the role from step 1. With Harbor's own update role, AWS refuses the update and cannot always put everything back.
+5. Tick the box about IAM, and press **Submit**.
 
-   ```sh
-   npx -y github:CoderHelm/harbor update --role arn:aws:iam::<account>:role/<role>
-   ```
+From a terminal, one command does steps 2 to 5:
 
-3. From then on update from Harbor as before. It goes back to its own role by itself.
+```sh
+npx -y github:CoderHelm/harbor update --role arn:aws:iam::<account>:role/<role>
+```
 
-If you have never updated from Harbor, leave `--role` out. AWS then works with your own sign-in. After the first update from Harbor, AWS uses the update role for this stack, also when an administrator is signed in, so `--role` is needed.
+If you have never updated from Harbor, leave the role out in both ways. AWS then works with your own sign-in.
+
+The stack keeps the role you chose until Harbor updates itself again. Delete the role only after that: CloudFormation could not change or delete the stack without it.
 
 ## Time zones
 
@@ -78,3 +83,12 @@ Once an hour Harbor compares the clock of every club in the program and in the d
 ## Failed updates
 
 Harbor keeps running the release it had, and **Updates** says what happened. Alarms go to the email you installed with. Look at the stack's events in the CloudFormation console for the first thing that failed, and [open an issue](https://github.com/CoderHelm/harbor/issues) with it.
+
+### The stack says UPDATE_ROLLBACK_FAILED
+
+AWS could not put one part back. Harbor goes on running, but the stack takes no update until this is done:
+
+1. Open the stack in [CloudFormation](https://console.aws.amazon.com/cloudformation/home), then **Events**, and find the lines with **UPDATE_FAILED** that came after **UPDATE_ROLLBACK_IN_PROGRESS**. They name the part.
+2. If the part is **DeployRole** or **Boundary**, choose **Stack actions**, **Continue update rollback**. Open the advanced settings, and under **Resources to skip** choose the one that the events name and nothing else. AWS refused to change it, so it still says what it said before and nothing is lost.
+3. For any other part, [open an issue](https://github.com/CoderHelm/harbor/issues) before you skip it.
+4. Wait until the stack says **UPDATE_ROLLBACK_COMPLETE**. Then start the change again with a role of your own, as [above](#releases-that-need-more-permission).

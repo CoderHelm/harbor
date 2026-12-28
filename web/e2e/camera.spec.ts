@@ -39,7 +39,7 @@ test("the camera of the desk reads the code on a phone and the number on a card,
   const name = `${member!.first_name} ${member!.last_name}`;
   const isIn = async (desk: Page) => {
     await expect(desk.getByRole("article", { name, exact: true })).toBeVisible();
-    await expect(desk.getByRole("article", { name, exact: true }).getByText(/^(Checked|Already checked) in, /)).toBeVisible();
+    await expect(desk.getByRole("article", { name, exact: true }).getByText(/^(Checked|Came) in at /)).toBeVisible();
   };
   const { code } = await get<{ code: string }>(`/v1/people/${member!.person_id}/entry-code`);
   await sees(page, club, "qr", code, info.outputPath("phone.y4m"), isIn);
@@ -49,7 +49,7 @@ test("the camera of the desk reads the code on a phone and the number on a card,
   await sees(page, club, "code128", number, info.outputPath("card.y4m"), isIn);
   // A number of nobody is asked for twice, as with a scanner.
   await sees(page, club, "ean13", "4006381333931", info.outputPath("nobody.y4m"), async (desk) => {
-    await expect(desk.getByText("Scan it again", { exact: true })).toBeVisible();
+    await expect(desk.getByText("Scan again", { exact: true })).toBeVisible();
     await desk.getByRole("button", { name: "Scan with the camera" }).click();
     await expect(desk.getByText("Nothing matches that code.").first()).toBeVisible();
   });
