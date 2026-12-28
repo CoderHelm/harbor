@@ -1,8 +1,6 @@
 //! The plans a club has published, as its website and app show them.
 
 use chrono::NaiveDate;
-use harbor_core::content;
-use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -16,8 +14,6 @@ pub async fn on_sale(db: &mut PgConnection, club: Uuid, on: NaiveDate) -> Result
     let shelf = Shelf::load(db, club, on).await?;
     let number = |n: Option<i64>| n.and_then(|n| i32::try_from(n).ok());
     let plan = |v: &Version| {
-        let own = v.rows("at_clubs").find(|line| content::clubs(line).contains(&club));
-        let term = |name| number(own.and_then(|line| line.get(name)).and_then(Value::as_i64).or_else(|| v.number(name)));
         let price = shelf.price(v.item_id, None, None).map(|p| Money { amount_minor: p.amount_minor, currency: p.currency });
         PublicPlan {
             id: v.item_id,
@@ -25,8 +21,8 @@ pub async fn on_sale(db: &mut PgConnection, club: Uuid, on: NaiveDate) -> Result
             description: v.text("description").map(Into::into),
             billing_cadence: v.text("billing_cadence").unwrap_or("monthly").into(),
             people_covered: number(v.number("people_covered")).unwrap_or(1),
-            commitment_months: term("commitment_months").filter(|m| *m > 0),
-            notice_days: term("notice_days"),
+            commitment_months: number(v.number("commitment_months")).filter(|m| *m > 0),
+            notice_days: number(v.number("notice_days")),
             includes: shelf.entitlements(v.item_id).iter().filter_map(|e| e.text("name")).map(Into::into).collect(),
             can_join: v.yes("join_online") && price.is_some(),
             price,

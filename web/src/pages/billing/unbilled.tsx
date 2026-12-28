@@ -23,21 +23,20 @@ type Line = Month & { id: string };
 /** What a person was asked about it and nobody has answered yet. */
 const asks = (m: Month) => [...m.raised.map((p) => priceWords(p, m.currency)), ...(m.large ? ["Far more than others pay"] : [])].join(", ");
 const who = (m: Month) => m.person ?? m.payer ?? "Unknown";
-const what = (m: Month) => (m.joining_fee ? `${m.plan}, joining fee` : m.plan);
 const columns: Col<Line>[] = [
   { key: "month", name: "Month", width: 150, sort: "month", cell: (m) => month(m.month, true), phone: "below", small: (m) => <>{month(m.month, true)}{m.cannot_bill && <span className="late">, Harbor cannot bill it</span>}{asks(m) && <span className="late">, {asks(m)}</span>}</> },
-  { key: "plan", name: "Membership", width: 160, spare: 2, cell: what },
+  { key: "plan", name: "Membership", width: 160, spare: 2, cell: (m) => m.plan },
   { key: "payer", name: "Paid by", width: 200, spare: 1, sort: "payer", cell: (m) => (m.payer === m.person ? <span className="quiet">The member</span> : m.payer ?? "Unknown") },
   { key: "why", name: "Look at", width: 340, held: (m) => m.cannot_bill || asks(m), cell: (m) => (m.cannot_bill || asks(m)) && <span className="late">{[m.cannot_bill, asks(m)].filter(Boolean).join(" ")}</span> },
   { key: "amount", name: "Amount", width: 120, right: true, sort: "amount", cell: (m) => money(m.amount_minor, m.currency), phone: "right" },
 ];
 const by = { name: who, month: (m: Line) => m.month, payer: (m: Line) => m.payer, amount: (m: Line) => m.amount_minor };
-const words = (m: Line) => `${who(m)} ${m.payer ?? ""} ${what(m)}`;
+const words = (m: Line) => `${who(m)} ${m.payer ?? ""} ${m.plan}`;
 
 function Those({ club }: { club: Schemas["Club"] }) {
   const can = useCan(club.id), [params, setParams] = useSearchParams(), only = params.get("month"), open = params.get("open");
   const q = useQuery({ queryKey: ["billing", "unbilled", club.id], queryFn: () => ask(api.GET("/v1/billing/unbilled", { params: { query: { club_id: club.id } } })) });
-  const all = useMemo(() => q.data?.months.map((m): Line => ({ ...m, id: `${m.membership_id} ${m.month}${m.joining_fee ? " fee" : ""}` })) ?? [], [q.data]);
+  const all = useMemo(() => q.data?.months.map((m): Line => ({ ...m, id: `${m.membership_id} ${m.month}` })) ?? [], [q.data]);
   const months = [...new Set(all.map((m) => m.month))].sort(), chosen = only && months.includes(only) ? only : null;
   const rows = useMemo(() => (chosen ? all.filter((m) => m.month === chosen) : all), [all, chosen]);
   if (q.error) return <Page title="Months not billed"><Failed error={q.error} again={() => q.refetch()} /></Page>;
@@ -62,24 +61,23 @@ function Those({ club }: { club: Schemas["Club"] }) {
 
 function Decide({ row: m, may, onClose }: { row: Month; may: boolean; onClose: () => void }) {
   const [letGo, setLetGo] = useState(false), [reason, setReason] = useState("");
-  const amount = money(m.amount_minor, m.currency), path = { membership_id: m.membership_id, month: m.month }, name = who(m), sent = { amount_minor: m.amount_minor, joining_fee: m.joining_fee };
-  const it = m.joining_fee ? "the joining fee" : month(m.month, true), It = m.joining_fee ? "The joining fee" : it, these = m.joining_fee ? "the joining fee" : "this month";
-  const bill = useDo((_: void, key) => sure(() => api.POST("/v1/billing/unbilled/{membership_id}/{month}/bill", { params: { path }, headers: key, body: sent })), (made) => { toast(`Billed on ${many(made.invoices.length, "invoice")}.`); onClose(); });
-  const drop = useDo((_: void, key) => sure(() => api.POST("/v1/billing/unbilled/{membership_id}/{month}/let-go", { params: { path }, headers: key, body: { ...sent, reason } })), () => { toast(`${It} will not be billed.`); onClose(); });
-  const facts = <p>{m.person_id ? <Link to={`/members/${m.person_id}/payments`}>{name}</Link> : name}, {what(m)}, {date(m.from)}{m.to !== m.from && ` to ${date(m.to)}`}: {amount}, before any tax that is added.</p>;
+  const amount = money(m.amount_minor, m.currency), path = { membership_id: m.membership_id, month: m.month }, name = who(m);
+  const bill = useDo((_: void, key) => sure(() => api.POST("/v1/billing/unbilled/{membership_id}/{month}/bill", { params: { path }, headers: key, body: { amount_minor: m.amount_minor } })), (made) => { toast(`Billed on ${many(made.invoices.length, "invoice")}.`); onClose(); });
+  const drop = useDo((_: void, key) => sure(() => api.POST("/v1/billing/unbilled/{membership_id}/{month}/let-go", { params: { path }, headers: key, body: { amount_minor: m.amount_minor, reason } })), () => { toast(`${month(m.month, true)} will not be billed.`); onClose(); });
+  const facts = <p>{m.person_id ? <Link to={`/members/${m.person_id}/payments`}>{name}</Link> : name}, {m.plan}, {date(m.from)} to {date(m.to)}: {amount}, before any tax that is added.</p>;
   if (letGo) return (
-    <Dialog title={`Do not bill ${it}?`} onClose={onClose}>
+    <Dialog title={`Do not bill ${month(m.month, true)}?`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!drop.isPending) drop.mutate(); }}>
         {facts}
-        <p>Nobody is billed for {m.joining_fee ? "it" : "these days"}, now or later. This cannot be taken back. Your name and the reason are kept in Activity.</p>
+        <p>Nobody is billed for these days, now or later. This cannot be taken back. Your name and the reason are kept in Activity.</p>
         <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(drop.error, "reason")} />
         <Wrong error={drop.error} fields={["reason"]} />
-        <footer><Button onClick={() => setLetGo(false)}>Back</Button><Button type="submit" kind="main" busy={drop.isPending} disabled={!reason.trim()}>Do not bill {these}</Button></footer>
+        <footer><Button onClick={() => setLetGo(false)}>Back</Button><Button type="submit" kind="main" busy={drop.isPending} disabled={!reason.trim()}>Do not bill this month</Button></footer>
       </form>
     </Dialog>
   );
   return (
-    <Dialog title={`${It} is not billed`} onClose={onClose}>
+    <Dialog title={`${month(m.month, true)} is not billed`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!bill.isPending) bill.mutate(); }}>
         {facts}
         {asks(m) && <>
@@ -89,7 +87,7 @@ function Decide({ row: m, may, onClose }: { row: Month; may: boolean; onClose: (
         {m.cannot_bill ? <p><Problem>{m.cannot_bill}</Problem></p> : may && <p>Billing it makes an invoice for whoever pays. No card or bank account is charged now.</p>}
         <Wrong error={bill.error} />
         <footer>
-          {may ? <Button onClick={() => setLetGo(true)}>Do not bill {these}</Button> : <Button onClick={onClose}>Close</Button>}
+          {may ? <Button onClick={() => setLetGo(true)}>Do not bill this month</Button> : <Button onClick={onClose}>Close</Button>}
           {may && !m.cannot_bill && <Button type="submit" kind="main" busy={bill.isPending}>Bill {amount}</Button>}
         </footer>
       </form>
