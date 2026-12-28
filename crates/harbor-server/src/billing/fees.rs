@@ -22,6 +22,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result, Sent};
+use crate::imports::{HALF_WRITTEN, half_written};
 
 pub(super) const KEY: &str = "booking:";
 
@@ -219,9 +220,10 @@ pub struct BookingFee {
     /// - `before_harbor`: from before Harbor began to charge this payer.
     /// - `went_back`: another system charges the payer again since.
     /// - `theirs`: another system runs and charges this payer.
+    /// - `credit_waits`: an import could not bring credit of this payer, and nobody has decided about it.
     /// - `give_back`: it was billed, and the booking has no fee any more.
     ///
-    /// Harbor never bills the three in the middle by itself. Somebody bills them once, or lets them go.
+    /// Harbor never bills those in the middle by itself. Somebody bills them once, or lets them go.
     pub reason: String,
     /// Why one that is to be given back has to wait, and what settles it: what was paid for the bill is disputed or on its way back.
     pub waits: Option<String>,
@@ -301,6 +303,10 @@ pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let fee = fee.ok_or_else(|| Error::conflict("There is no fee on this booking, or it is on a bill already."))?;
     if fee.reason == "not_billed" {
         return Err(Error::conflict("This fee comes with the next bill by itself."));
+    }
+    // The membership that pays for this person may still be on its way.
+    if half_written(tx, fee.club_id).await? {
+        return Err(Error::conflict(HALF_WRITTEN));
     }
     let club = settings::to_bill(tx, fee.club_id).await?;
     let (line, why) = (fee.line(&club), fee.reason.clone());

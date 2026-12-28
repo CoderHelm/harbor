@@ -1,11 +1,11 @@
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
-import api, { ask, type Schemas } from "../../api";
+import { type FormEvent, useEffect, useState } from "react";
+import api, { ask, Failure, type Schemas } from "../../api";
 import { age, count, date, local, money } from "../../format";
 import { useOpen } from "../../kept";
 import { useCan } from "../billing/shared";
 import { Button, DateField, Failed, Field, Loading, PersonField, Problem, type Someone, toast } from "../../ui";
-import { price, useSettled } from "../memberships/data";
+import { atFirst, price, useSettled } from "../memberships/data";
 import { Face, Sure, todayThere, useChange } from "./common";
 
 type Club = Schemas["Club"];
@@ -82,10 +82,13 @@ function Buys({ club, person, onDone }: { club: Club; person: { id: string; name
   const quote = useQuery({ queryKey: ["preview", "join", settled], enabled: settled !== null, placeholderData: keepPreviousData, retry: false, staleTime: 0, queryFn: () => ask(api.POST("/v1/memberships/preview", { body: JSON.parse(settled!) })) });
   const q = wish && !quote.error ? quote.data : undefined;
   const first = q?.outlook.next_payment;
-  const start = useChange((_: null, key) => ask(api.POST("/v1/memberships", { headers: key, body: { ...JSON.parse(wish!), reason: "Joined at the front desk" } })), { fresh: ["people", "person", "held", "overview", "floor"], done: onDone });
+  const start = useChange((_: null, key) => ask(api.POST("/v1/memberships", { headers: key, body: { ...JSON.parse(wish!), reason: "Joined at the front desk", shown: q!.plan_price } })), { fresh: ["people", "person", "held", "overview", "floor"], done: onDone });
+  // The price that counts now has to be on the page before somebody presses again.
+  const { refetch } = quote, late = start.error instanceof Failure && start.error.kind === "price_changed";
+  useEffect(() => { if (late) void refetch(); }, [late, refetch]);
   const failed = start.error ?? (wish ? quote.error : null);
   return (
-    <form className="buys" noValidate onSubmit={(e) => { e.preventDefault(); if (q && settled === wish) start.go(null); }}>
+    <form className="buys" noValidate onSubmit={(e) => { e.preventDefault(); if (q && settled === wish && !quote.isPlaceholderData) start.go(null); }}>
       <fieldset className="desk-plans"><legend>Membership</legend>
         {(found.data ? wanted !== "" || found.data.total > listed.length : false) && <input type="search" aria-label="Find a membership" placeholder={`Find one of ${count(Math.max(found.data!.total, listed.length))}`} autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (listed[0] && !found.isPlaceholderData && wanted === text.trim()) setChosen(listed[0]); } }} />}
         {found.error ? <Failed error={found.error} again={() => found.refetch()} /> : !found.data && <Loading rows={4} />}
@@ -106,7 +109,7 @@ function Buys({ club, person, onDone }: { club: Club; person: { id: string; name
             {first && first.parts.length > 1 && <div className="total"><dt>Together</dt><dd>{money(first.amount_minor, q.currency)}</dd></div>}
           </dl>
           {first?.tax_included_minor != null && <p className="quiet">Includes {money(first.tax_included_minor, q.currency)} tax</p>}
-          <p className="quiet">{[first ? "It goes out with the next billing run. Nothing is charged now." : "There is nothing to pay.", q.cadence !== "once" && `After that ${price(q.price_minor, q.currency, q.cadence)}.`, q.commitment_ends_on && `It runs at least until ${date(q.commitment_ends_on)}.`].filter(Boolean).join(" ")}</p>
+          <p className="quiet">{[first ? "It goes out with the next billing run. Nothing is charged now." : "There is nothing to pay.", q.cadence !== "once" && `After that ${[...atFirst(q.plan_price, q.cadence), price(q.price_minor, q.currency, q.cadence)].join(", then ")}.`, q.commitment_ends_on && `It runs at least until ${date(q.commitment_ends_on)}.`].filter(Boolean).join(" ")}</p>
         </section>
       )}
       {q?.warnings.map((w) => <p key={w}><Problem>{local(w)}</Problem></p>)}

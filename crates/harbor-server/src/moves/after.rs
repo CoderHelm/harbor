@@ -11,10 +11,10 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{Move, MoveRow, Why, hold, joins, one, whole};
+use super::{Move, MoveRow, Why, hold, joins, noted, one, whole};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin_change, event};
+use crate::change::{Answer, begin_change, event};
 use crate::error::{Error, Problem, Result, Sent};
 
 /// How long somebody looks every day.
@@ -62,11 +62,11 @@ pub(crate) async fn left(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<
     }
     let open = super::turn::unanswered(db, about).await?;
     if open > 0 {
-        left.push(format!("Days nobody has billed: {open} still to answer for."));
+        left.push(format!("Unbilled days: {open} still to answer for."));
     }
     let parts = super::shares::open(db, about.id).await?;
     if parts > 0 {
-        left.push(format!("Parts of bills nobody has billed: {parts} still to bill or to let go."));
+        left.push(format!("Open shares of bills: {parts} still to bill or to waive."));
     }
     let evidence = if left.is_empty() {
         "Everything is done. Somebody can close the move.".into()
@@ -147,7 +147,7 @@ pub async fn look(State(app): State<App>, caller: Caller, Path((id, day)): Path<
         .bind(caller.actor())
         .execute(&mut **tx)
         .await?;
-    audit(tx, &caller.actor(), "move.day_checked", ("move", id), None, None, Some(json!({ "day": day }))).await?;
+    noted(tx, &caller.actor(), "move.day_checked", id, None, None, Some(json!({ "day": day }))).await?;
     let answer = Answer::new(StatusCode::OK, 1, &body)?;
     change.finish(&app, answer).await
 }
@@ -156,6 +156,7 @@ pub async fn look(State(app): State<App>, caller: Caller, Path((id, day)): Path<
 #[utoipa::path(post, path = "/v1/moves/{id}/close", operation_id = "closeMove", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Why, responses((status = 200, body = Move), (status = 409, body = Problem)))]
 pub async fn close(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Why>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    caller.proved_person()?;
     let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/close"));
     let tx = &mut change.tx;
@@ -165,7 +166,7 @@ pub async fn close(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     }
     let parts = super::shares::open(tx, id).await?;
     if parts > 0 {
-        return Err(Error::conflict(format!("Parts of bills nobody has billed: {parts}. Bill each of them, or let it go with a reason. Then close the move.")));
+        return Err(Error::conflict(format!("Open shares of bills: {parts}. Bill each of them, or waive it with a reason. Then close the move.")));
     }
     let (left, _) = left(tx, &about).await?;
     if let (Some(first), true) = (left.first(), body.reason.trim().chars().count() < 10) {
@@ -177,7 +178,7 @@ pub async fn close(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .await?;
     sqlx::query("UPDATE platform.move_turn SET state = 'closed' WHERE move_id = $1 AND state = 'switched'").bind(id).execute(&mut **tx).await?;
     let told: Value = json!({ "reason": body.reason.trim(), "left": left });
-    audit(tx, &caller.actor(), "move.closed", ("move", id), None, None, Some(told)).await?;
+    noted(tx, &caller.actor(), "move.closed", id, None, None, Some(told)).await?;
     event(tx, &caller.actor(), "move.closed", ("move", id), 1, json!({ "club_id": about.club_id })).await?;
     let about = one(tx, &caller, "settings.manage", id).await?;
     let answer = Answer::new(StatusCode::OK, about.version, &whole(tx, about).await?)?;
