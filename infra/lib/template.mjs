@@ -553,7 +553,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     Policies: { SignInPolicy: { AllowedFirstAuthFactors: ["PASSWORD", "WEB_AUTHN"] }, PasswordPolicy: { MinimumLength: 12, RequireLowercase: false, RequireUppercase: false, RequireNumbers: false, RequireSymbols: false, TemporaryPasswordValidityDays: 7 } },
     AccountRecoverySetting: { RecoveryMechanisms: [{ Name: "verified_email", Priority: 1 }] }, DeletionProtection: "INACTIVE",
     UserPoolTags: { "harbor:install": sub(NAME) },
-  }, { ...oneOnly, UpdateReplacePolicy: "Retain" });
+  }, { ...oneOnly, DeletionPolicy: "Delete", UpdateReplacePolicy: "Retain" });
   add("SignInDomain", "AWS::Cognito::UserPoolDomain", { UserPoolId: ref("People"), Domain: signInName, ManagedLoginVersion: 2 }, oneOnly);
   add("SignInLook", "AWS::Cognito::ManagedLoginBranding", { UserPoolId: ref("People"), ClientId: ref("SignInClient"), UseCognitoProvidedValues: true }, oneOnly);
   add("SignInClient", "AWS::Cognito::UserPoolClient", {
