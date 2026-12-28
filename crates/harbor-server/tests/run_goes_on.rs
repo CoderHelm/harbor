@@ -752,10 +752,13 @@ async fn a_run_is_free_as_soon_as_its_worker_is_done(pool: PgPool) {
 /// connections of a team, here after a second.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_run_that_is_quiet_for_long_keeps_its_lock(pool: PgPool) {
-    let quiet = pool.connect_options().as_ref().clone().options([("idle_session_timeout", "1s")]);
-    let pool = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect_with(quiet).await.unwrap();
-    let w = world(app(pool), &["good", "good", "good"]).await;
+    let short = pool.connect_options().as_ref().clone().options([("idle_session_timeout", "1s")]);
+    let mut w = world(app(pool), &["good", "good", "good"]).await;
     let run = w.started().await;
+    // Only the run works with the short time. Another number of connections keeps its pool apart from the one of the test.
+    let short = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect_with(short).await.unwrap();
+    assert_ne!(w.pool.options().get_max_connections(), 8);
+    w.app.pool = short;
     let mut tx = w.pool.begin().await.unwrap();
     sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(w.accounts[0]).execute(&mut *tx).await.unwrap();
     let others = async {
@@ -771,6 +774,7 @@ async fn a_run_that_is_quiet_for_long_keeps_its_lock(pool: PgPool) {
     all_once(&w, run).await;
     let tries: i32 = sqlx::query_scalar("SELECT tries FROM billing.run_work WHERE run_id = $1").bind(run).fetch_one(&w.pool).await.unwrap();
     assert_eq!((tries, troubles(&w, run).await), (1, 0));
+    w.app.pool.close().await;
 }
 
 /// Then two workers are at the run for a moment, and each payer is still held by one of them at a time.
