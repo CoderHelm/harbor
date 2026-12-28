@@ -90,6 +90,7 @@ export function access() {
     allow(["events:*"], [arn("events", `event-bus/${NAME}`), arn("events", `rule/${NAME}-*`)]),
     allow(["ses:CreateConfigurationSet", "ses:GetConfigurationSet*", "ses:DeleteConfigurationSet*", "ses:PutConfigurationSet*", "ses:CreateConfigurationSetEventDestination", "ses:UpdateConfigurationSetEventDestination", "ses:TagResource", "ses:UntagResource", "ses:ListTagsForResource"], arn("ses", `configuration-set/${NAME}`)),
     allow(["logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy", "logs:TagResource", "logs:UntagResource", "logs:ListTagsForResource"], [arn("logs", `log-group:/aws/lambda/${NAME}-*`), arn("logs", `log-group:/aws/apigateway/${NAME}*`), wallLog]),
+    // AWS also asks for logs:DescribeIndexPolicies here and goes on without it, so a refusal of that one in CloudTrail harms nothing.
     allow(["logs:DescribeLogGroups", "logs:CreateLogDelivery", "logs:GetLogDelivery", "logs:UpdateLogDelivery", "logs:DeleteLogDelivery", "logs:ListLogDeliveries", "logs:PutResourcePolicy", "logs:DescribeResourcePolicies"], "*"),
     allow(["cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:TagResource", "cloudwatch:UntagResource", "cloudwatch:ListTagsForResource"], arn("cloudwatch", `alarm:${NAME}-*`)),
     allow("cloudwatch:DescribeAlarms", "*"),
