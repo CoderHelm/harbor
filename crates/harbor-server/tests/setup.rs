@@ -188,7 +188,10 @@ async fn outside_aws_there_is_nothing_to_look_at_from_outside(pool: PgPool) {
     let app = app(pool);
     let ada = administrator(&app, "Ada").await;
     let all = setup(&ada).await;
-    assert_eq!(codes(&all), ["administrator", "sign_in", "club", "plans", "data", "payments", "test_payment", "doors", "pay_ways", "papers", "messages"]);
+    assert_eq!(
+        codes(&all),
+        ["administrator", "sign_in", "club", "plans", "data", "payments", "test_payment", "billing", "doors", "pay_ways", "papers", "messages"]
+    );
     assert_eq!((&all["can_look"], &all["checked_at"], &all["next"]), (&json!(false), &Value::Null, &json!("administrator")));
     assert_eq!(ada.send("POST", "/v1/setup/look", None).await.status, StatusCode::CONFLICT);
     assert_eq!(ada.send("PUT", "/v1/setup/steps/address", Some(json!({ "later": true }))).await.status, StatusCode::NOT_FOUND);
@@ -420,6 +423,7 @@ async fn a_step_that_is_left_goes_from_the_first_page_and_two_of_them_do_not(poo
             "data",
             "payments",
             "test_payment",
+            "billing",
             "doors",
             "pay_ways",
             "papers",
@@ -433,7 +437,7 @@ async fn a_step_that_is_left_goes_from_the_first_page_and_two_of_them_do_not(poo
     assert_eq!(now["next"], "sign_in");
     let left = step(&ada, "administrator").await;
     assert_eq!((&left["later"]["by"], &left["on_today"]), (&json!("ada"), &json!(true)));
-    for code in ["sign_in", "club", "plans", "data", "payments", "doors", "pay_ways", "papers", "messages"] {
+    for code in ["sign_in", "club", "plans", "data", "payments", "billing", "doors", "pay_ways", "papers", "messages"] {
         leave(code, true).await;
     }
     let now = leave("test_payment", true).await;
@@ -519,10 +523,12 @@ async fn when_every_step_is_done_nothing_is_left_until_one_breaks(pool: PgPool) 
     assert!(out.status.is_success(), "{}", out.body);
     desk_is_ready(&ada, w.club).await;
     assert_eq!(setup(&ada).await["next"], "test_payment");
-    assert_eq!(said().await, (Some(1), Some(false)));
+    assert_eq!(said().await, (Some(2), Some(false)));
 
     w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[0], "lines": [{ "description": "Locker", "amount_minor": 1_000 }] })).await;
     w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 1_000, "how": "stored" })).await;
+    assert_eq!(setup(&ada).await["next"], "billing");
+    decides(&ada, w.club, 0, json!({ "bills": true })).await;
     let all = setup(&ada).await;
     assert_eq!(all["next"], Value::Null, "{all}");
     assert_eq!(said().await, (Some(0), Some(true)));
@@ -530,6 +536,52 @@ async fn when_every_step_is_done_nothing_is_left_until_one_breaks(pool: PgPool) 
     sqlx::query("UPDATE platform.sign_in_provider SET problem = 'The secret has run out.'").execute(&pool).await.unwrap();
     harbor::setup::keep(&program(&w.app).await).await.unwrap();
     assert_eq!(said().await, (Some(1), Some(false)));
+}
+
+/// Who bills a club, and on which day.
+async fn decides(ada: &Client, club: Uuid, version: i32, body: Value) {
+    let who = Client { app: ada.app.clone(), headers: ada.headers.clone() }.with("if-match", &format!("\"{version}\""));
+    sends(&who, "PUT", &format!("/v1/clubs/{club}/billing/by-itself"), body).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn every_club_says_who_bills_it_and_on_which_day(pool: PgPool) {
+    let app = app(pool.clone());
+    let ada = administrator(&app, "Ada").await;
+    let says = async |state: &str, words: &str| is(&ada, "billing", state, words).await;
+    says("todo", "Add a club first").await;
+    assert_eq!(step(&ada, "billing").await["part"], "club");
+    let north = add_club(&ada, "Tidewater North", "EUR").await;
+    says("todo", "Nobody has decided who bills Tidewater North.").await;
+    decides(&ada, north, 0, json!({ "bills": false })).await;
+    says("done", "A person starts the billing of each month.").await;
+    decides(&ada, north, 1, json!({ "bills": true, "day": 5 })).await;
+    says("done", "Harbor bills Tidewater North by itself on day 5 of each month.").await;
+
+    let south = add_club(&ada, "Tidewater South", "EUR").await;
+    says("todo", "Nobody has decided who bills Tidewater South.").await;
+    decides(&ada, south, 0, json!({ "bills": true, "day": 5 })).await;
+    says("done", "Harbor bills 2 clubs by itself on day 5 of each month.").await;
+    decides(&ada, south, 1, json!({ "bills": true, "day": 8 })).await;
+    says("done", "Harbor bills 2 clubs by itself, each on its own day.").await;
+    decides(&ada, south, 2, json!({ "bills": false })).await;
+    says("done", "Harbor bills Tidewater North by itself on day 5 of each month. A person starts the billing of one club.").await;
+
+    // A pause of a person is meant, and one of Harbor needs somebody.
+    let pause = "UPDATE billing.by_itself SET paused_at = now(), paused_by = '{}', paused_why = $2 WHERE club_id = $1";
+    sqlx::query(pause).bind(north).bind(None::<String>).execute(&pool).await.unwrap();
+    says("done", "Harbor bills Tidewater North").await;
+    sqlx::query(pause).bind(north).bind("Most cards were declined.").execute(&pool).await.unwrap();
+    says("wrong", "Harbor paused billing for Tidewater North.").await;
+    assert_eq!(step(&ada, "billing").await["part"], "runs");
+
+    // Where another system charges the members nobody has to decide, and a decision of before says nothing.
+    let there = "INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'payments', 'there')
+      ON CONFLICT (club_id, area, activity_id) DO UPDATE SET runner = 'there', charge_from = NULL";
+    for club in [north, south] {
+        sqlx::query(there).bind(club).execute(&pool).await.unwrap();
+    }
+    says("done", "Another system charges the members. Harbor bills nobody.").await;
 }
 
 /// Sends with a key of its own, as a page does.
