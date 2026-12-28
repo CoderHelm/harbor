@@ -698,7 +698,7 @@ test("the switch says how to see the clubs it leaves out", async ({ page }) => {
   await world(page, { role: "administrator" });
   await page.goto("/");
   await page.getByRole("button", { name: /^Shown: / }).click();
-  const foot = page.locator(".finder footer"), find = page.getByRole("combobox", { name: /^Find: / });
+  const foot = page.locator(".finder-end"), find = page.getByRole("combobox", { name: /^Find: / });
   await expect(foot).toHaveText("Type to see others");
   await find.fill("tidewater");
   await expect(foot).toHaveText("Type more to see others");
