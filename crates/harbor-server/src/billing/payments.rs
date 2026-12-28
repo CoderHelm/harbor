@@ -1583,15 +1583,18 @@ fn besides_twice(look: &str) -> Option<String> {
 pub(super) async fn note(tx: &mut PgConnection, id: Uuid, look: Option<&str>) -> Result<()> {
     let before: Option<String> = sqlx::query_scalar("SELECT look FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
     let before = before.unwrap_or_default();
-    let mut all: Vec<&str> = look.into_iter().collect();
-    if before.contains(CAME_TWICE) && !look.is_some_and(|l| l.contains(CAME_TWICE)) {
+    // What stood beside it already stays where it stood.
+    let same = look.is_some() && besides_twice(&before).as_deref() == look;
+    let mut all: Vec<&str> = look.into_iter().filter(|_| !same).collect();
+    if same || before.contains(CAME_TWICE) && !look.is_some_and(|l| l.contains(CAME_TWICE)) {
         all.push(&before);
     } else {
         all.extend(LEFT_OVER.into_iter().filter(|mark| before.contains(mark) && !look.is_some_and(|l| l.contains(mark))));
     }
     let put = "UPDATE billing.payment SET look = nullif($2, ''), version = version + $3 WHERE id = $1";
-    sqlx::query(put).bind(id).bind(all.join(" ")).bind(1).execute(&mut *tx).await?;
-    if all.len() > look.iter().len() && still_twice(tx, id).await?.is_none() {
+    let said = all.join(" ");
+    sqlx::query(put).bind(id).bind(&said).bind(1).execute(&mut *tx).await?;
+    if said != look.unwrap_or_default() && still_twice(tx, id).await?.is_none() {
         sqlx::query(put).bind(id).bind(look.unwrap_or_default()).bind(0).execute(&mut *tx).await?;
     }
     Ok(())
