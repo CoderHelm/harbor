@@ -19,6 +19,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::asking::{self, Asking};
+use crate::db::{let_go, lock_key};
 use crate::developer::{self, parts};
 use crate::directory::{self, Directory, Question};
 use crate::error::{Error, Result};
@@ -32,9 +33,9 @@ use crate::{
     access, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, seal, signing, stock, stock_find, texts, webhooks,
 };
 use crate::{
-    adults, billing, blocks, change, club_find, club_sets, companies, company_find, content, events, export, family, imports, keys, mapping, memberships,
-    merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, setup, staff, staff_find, updates,
-    watch, web,
+    adults, billing, blocks, change, club_find, club_page, club_sets, companies, company_find, content, events, export, family, imports, jobs, keys, mapping,
+    memberships, merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, schedule, setup, staff,
+    staff_find, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -58,6 +59,9 @@ pub struct App {
     /// Set when this is one team of many. Its database, its files and its secrets are its own.
     pub team: Option<Arc<Team>>,
 }
+
+/// The name of the lock that whoever does the hourly work of a database holds.
+pub const HOURLY: &str = "hourly work";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Work {
@@ -236,6 +240,33 @@ impl App {
         Ok(())
     }
 
+    /// The hourly work. Only one server does it for a database at a time, and another one leaves it out.
+    async fn hourly(&self, deadline: Option<Instant>) -> Result<()> {
+        let key = lock_key(HOURLY);
+        // The connection is quiet for as long as the work takes.
+        let Some(held_by) = jobs::hold(&self.pool, key).await? else {
+            tracing::info!("the hourly work is being done by another server");
+            return Ok(());
+        };
+        let done = Box::pin(self.daily(deadline)).await;
+        let free = let_go(held_by, key).await;
+        done?;
+        Ok(free?)
+    }
+
+    /// Does the hourly work for as long as this program runs. On AWS a clock starts it.
+    pub async fn every_hour(&self) {
+        // Soon after the start, for a server that never runs for an hour.
+        let mut wait = Duration::from_secs(60);
+        loop {
+            tokio::time::sleep(wait).await;
+            if let Err(e) = self.run(Job::Tidy, None).await {
+                tracing::error!(error = %e, "the hourly work was not finished");
+            }
+            wait = Duration::from_secs(3600);
+        }
+    }
+
     /// The work of one job. It is on the heap, so whoever waits for a job does not carry the largest of all on the stack.
     fn work_on(&self, job: Job, deadline: Option<Instant>) -> Step<'_> {
         match job {
@@ -243,19 +274,22 @@ impl App {
             Job::Route | Job::Send | Job::Word(_) | Job::Remind | Job::Sender(_) if self.place.is_some() => Box::pin(async { Ok(()) }),
             Job::Check(id) => Box::pin(imports::check(self, id)),
             Job::Load(id) => Box::pin(async move { self.or_later(job, imports::load(self, id, deadline).await?).await }),
-            Job::Export(id) => Box::pin(export::run(self, id)),
+            Job::Export(id) => Box::pin(async move { self.or_later(job, jobs::export(self, id).await?).await }),
             Job::Turn(id) => Box::pin(turn::run(self, id)),
             Job::Follow => Box::pin(self.follow()),
             Job::MemberCode(id) => Box::pin(developer::oauth::send_code(self, id)),
             Job::Memberships => Box::pin(async move { self.or_later(job, memberships::settle::run(self, Utc::now(), deadline).await?).await }),
-            Job::PriceIncrease(id) => Box::pin(async move { self.or_later(job, memberships::increases::run(self, id, deadline).await?).await }),
-            Job::Tidy => Box::pin(self.daily(deadline)),
+            Job::PriceIncrease(id) => Box::pin(async move { self.or_later(job, jobs::increase(self, id, deadline).await?).await }),
+            Job::Tidy => Box::pin(self.hourly(deadline)),
             Job::Route => Box::pin(routing::route(self)),
             Job::Send => Box::pin(routing::send(self)),
             Job::Word(id) => Box::pin(routing::take_word(self, id)),
             Job::Remind => Box::pin(messages::remind::run(self)),
             Job::Sender(id) => Box::pin(routing::check_sender(self, id)),
-            Job::Preview(id) => Box::pin(billing::runs::preview(self, id)),
+            Job::Preview(id) => Box::pin(async move {
+                billing::runs::preview(self, id).await?;
+                billing::by_itself::worked_out(self, id).await
+            }),
             Job::Bill(id) => Box::pin(async move { self.or_later(job, billing::runs::bill(self, id, deadline).await?).await }),
             Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)),
             Job::Prove(id) => Box::pin(async move { self.or_later(job, moving_payments::proving::go_on(self, id, deadline).await?).await }),
@@ -272,7 +306,7 @@ impl App {
         Ok(())
     }
 
-    /// Everything that is looked after once a day, one after the other. What goes wrong with one is no
+    /// Everything that is looked after regularly, one after the other. What goes wrong with one is no
     /// reason to leave the rest out: a paper that cannot be deleted holds up no bill.
     async fn daily(&self, deadline: Option<Instant>) -> Result<()> {
         let billing = async {
@@ -281,13 +315,12 @@ impl App {
         };
         // A server with many teams has no shorter clock for what others are waited for.
         let follow = async { if self.team.is_some() { self.follow().await } else { Ok(()) } };
-        let steps: [Step<'_>; 13] = [
+        let steps: [Step<'_>; 12] = [
             Box::pin(tidy(self)),
             Box::pin(messages::setup::note_address(self)),
             Box::pin(follow),
             self.work_on(Job::Memberships, deadline),
             Box::pin(billing),
-            Box::pin(moving_payments::proving::carry_on(self)),
             self.work_on(Job::Schedule, deadline),
             self.work_on(Job::Keep, deadline),
             Box::pin(seal::run(self)),
@@ -312,10 +345,16 @@ impl App {
         done
     }
 
-    /// Billing runs nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, and card readers.
+    /// Billing runs, price increases and exports nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, card readers, and the look at stored cards.
     async fn follow(&self) -> Result<()> {
         if let Err(e) = Box::pin(billing::runs::carry_on(self)).await {
             tracing::error!(error = %e, "billing runs could not be carried on");
+        }
+        if let Err(e) = Box::pin(billing::by_itself::look(self)).await {
+            tracing::error!(error = %e, "the billing that starts by itself could not be looked at");
+        }
+        if let Err(e) = Box::pin(jobs::take_up(self, false)).await {
+            tracing::error!(error = %e, "price increases and exports that stood still could not be begun again");
         }
         if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
             tracing::error!(error = %e, "could not follow the pages payers have open");
@@ -333,6 +372,9 @@ impl App {
         if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
             tracing::error!(error = %e, "could not ask the card readers");
         }
+        if let Err(e) = Box::pin(moving_payments::proving::carry_on(self)).await {
+            tracing::error!(error = %e, "looking up the stored cards could not be carried on");
+        }
         fed
     }
 
@@ -346,6 +388,7 @@ impl App {
 
 /// Clears what is no longer needed: uploaded files, old answers, dead links and sessions.
 async fn tidy(app: &App) -> Result<()> {
+    app.files.clear_unfinished().await?;
     let old: Vec<(Uuid, Vec<String>)> = sqlx::query_as(
         "SELECT b.id, array_agg(f.object_key) FROM platform.import_batch b JOIN platform.import_file f ON f.batch_id = b.id
          WHERE b.files_removed_at IS NULL AND b.updated_at < now() - interval '7 days' GROUP BY b.id",
@@ -359,7 +402,7 @@ async fn tidy(app: &App) -> Result<()> {
         sqlx::query("UPDATE platform.import_batch SET files_removed_at = now(), sketch = NULL WHERE id = $1").bind(id).execute(&app.pool).await?;
     }
     let old: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT id, object_key FROM platform.export WHERE file_removed_at IS NULL AND object_key IS NOT NULL AND created_at < now() - interval '1 day'",
+        "SELECT id, object_key FROM platform.export WHERE file_removed_at IS NULL AND object_key IS NOT NULL AND coalesce(finished_at, created_at) < now() - interval '1 day'",
     )
     .fetch_all(&app.pool)
     .await?;
@@ -373,6 +416,8 @@ async fn tidy(app: &App) -> Result<()> {
         "DELETE FROM platform.staff_session WHERE expires_at < now() - interval '7 days'",
         "DELETE FROM platform.sign_in_attempt WHERE expires_at < now() - interval '1 day'",
         "DELETE FROM platform.outbox_event WHERE published_at < now() - interval '30 days'",
+        // The export says itself that it failed. A price increase keeps its row until a person goes on with it.
+        "DELETE FROM platform.job_try WHERE kind = 'export' AND given_up_at < now() - interval '1 day'",
     ] {
         sqlx::query(sql).execute(&app.pool).await?;
     }
@@ -486,6 +531,7 @@ fn staff_routes() -> OpenApiRouter<App> {
 fn people_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(plans::clubs, plans::add_club))
+        .routes(routes!(club_page::read, club_page::update))
         .routes(routes!(plans::plans))
         .routes(routes!(people::find, people::create))
         .routes(routes!(people::read, people::update))
@@ -730,6 +776,9 @@ fn ledger_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::ledger::journal))
         .routes(routes!(billing::ledger::journal_file))
         .routes(routes!(billing::settings::read, billing::settings::update, billing::settings::set_part))
+        .routes(routes!(billing::by_itself::read, billing::by_itself::set, billing::by_itself::act))
+        .routes(routes!(billing::slips::confirm))
+        .routes(routes!(billing::slips::answer))
         .routes(routes!(billing::refusals::to_go_on, billing::refusals::works_again))
         .routes(routes!(billing::terminals::list, billing::terminals::add))
         .routes(routes!(billing::terminals::remove))

@@ -6,7 +6,8 @@ mod common;
 
 use common::desk::{Place, agrees, email, id, member, person, place};
 use common::{Client, Reply};
-use harbor::app::Job;
+use harbor::app::{App, Job, Work};
+use harbor::files::Files;
 use harbor::seal;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -462,7 +463,7 @@ async fn no_file_somebody_added_can_run_at_harbors_address(pool: PgPool) {
 async fn a_line_says_what_happened_and_holds_no_key(pool: PgPool) {
     let p = place(pool).await;
     let owner = common::with_key(&p.app, &["webhooks.manage"]).await;
-    let mut hook = json!({ "name": "Books", "url": "https://books.example.com/in/4f9a7?key=9c1e", "events": [] });
+    let mut hook = json!({ "name": "Books", "url": "https://books.example.com/in/north-shelf?key=south-shelf", "events": [] });
     let made = owner.send("POST", "/v1/webhooks", Some(hook.clone())).await;
     assert_eq!(made.status, 201, "{}", made.body);
     let path = format!("/v1/webhooks/{}", id(&made.body["endpoint"]));
@@ -474,7 +475,7 @@ async fn a_line_says_what_happened_and_holds_no_key(pool: PgPool) {
     assert_eq!(lines.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["webhook.added", "webhook.switched_off"]);
     assert!(lines.iter().all(|l| l.1["url"] == "https://books.example.com"), "{lines:?}");
     let all = p.one::<String>("SELECT string_agg(a::text, ' ') FROM platform.audit_log a").await;
-    assert!(!all.contains("4f9a7") && !all.contains("9c1e") && !all.contains("hbs_"));
+    assert!(!all.contains("north-shelf") && !all.contains("south-shelf") && !all.contains("hbs_"));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -569,6 +570,59 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
     }
     assert_eq!((names.iter().filter(|n| n.starts_with("papers/")).count(), names.iter().filter(|n| n.starts_with("files/")).count()), (1, 1));
     assert!(all.contains("An inhaler") && !all.contains("Zoltan") && !all.contains("token_hash"));
+}
+
+/// An export of one person that a stop cut off goes on. One that never came leaves its day to the next.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_export_that_was_cut_off_goes_on_and_keeps_its_day(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    sqlx::query("UPDATE platform.role SET permissions = permissions || ARRAY['health.read', 'export.read'] WHERE name LIKE 'person-%'")
+        .execute(db)
+        .await
+        .unwrap();
+    let ask = async || {
+        let r = p.post(&format!("/v1/people/{}/export", p.ada), json!({})).await;
+        assert_eq!(r.status, 202, "{}", r.body);
+        id(&r.body)
+    };
+    let read = async |of: Uuid| p.staff.get(&format!("/v1/exports/{of}")).await.body;
+    let server = App { work: Work::Here, ..crate::common::program(&p.app).await };
+    let first = ask().await;
+    // As a server from before the update makes one: without the day it was asked for.
+    sqlx::query("UPDATE platform.export SET asked_at = NULL, created_at = now() - interval '9 days'").execute(db).await.unwrap();
+    let asked = read(first).await["asked_at"].clone();
+    assert_eq!(asked, read(first).await["created_at"]);
+
+    // A file lies where the folder should be, so nothing can be written.
+    let file = std::env::temp_dir().join(format!("harbor-no-folder-{first}"));
+    std::fs::write(&file, "x").unwrap();
+    let broken = App { files: Files::Folder(file), work: Work::Caller, ..server.clone() };
+    for tries in 1..=3 {
+        assert_eq!(read(first).await["state"], "writing", "before try {tries}");
+        broken.run(Job::Export(first), None).await.unwrap();
+    }
+    let failed = read(first).await;
+    assert_eq!(failed["state"], "failed");
+    assert!(failed["reason"].as_str().unwrap().starts_with("Harbor began this copy three times"));
+    assert!(harbor::watch::overdue(&server).await.unwrap().contains(&("stands_still", 1)));
+
+    let second = ask().await;
+    assert_eq!(read(second).await["asked_at"], asked);
+    sqlx::query("UPDATE platform.export SET created_at = now() - interval '2 days' WHERE id = $1").bind(second).execute(db).await.unwrap();
+    server.run(Job::Follow, None).await.unwrap();
+    for _ in 0..600 {
+        if read(second).await["state"] != "writing" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    // The file stays for a day from when it was there, however long ago it was asked for.
+    server.run(Job::Tidy, None).await.unwrap();
+    let done = read(second).await;
+    assert_eq!((&done["state"], &done["asked_at"], done["url"].is_string()), (&json!("done"), &asked, true));
+    let third = ask().await;
+    assert_ne!(read(third).await["asked_at"], asked, "that one came, so the next has a day of its own");
 }
 
 const AHEAD: &str = "Pacific/Kiritimati";

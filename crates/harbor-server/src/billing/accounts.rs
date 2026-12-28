@@ -21,6 +21,7 @@ use super::ledger::{self, PAYER, Post, post};
 use super::payments::{self, ByHand, by_hand, question, send};
 use super::provider::{About, Ask, Notice, StorePage, What};
 use super::{agreements, settings};
+use crate::address::Address;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, Secret, audit, begin_change, event, expected_version};
@@ -484,7 +485,7 @@ pub struct NewMethod {
 /// Ask the club's provider for a page where a card or bank account can be stored.
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/methods", operation_id = "storePaymentMethod", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewMethod,
     responses((status = 201, body = StoreSetup), (status = 409, body = Problem)))]
-pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewMethod>) -> Result<Answer> {
+pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, from: Address, headers: HeaderMap, body: Sent<NewMethod>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     let Json(body) = body?;
     // What a payer agrees to at the desk, somebody there has seen. A program sends them a link.
@@ -502,7 +503,7 @@ pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let (setup, ask) = begin_store(tx, &payer, &body.kind, |setup| format!("{origin}/billing/stored/{setup}")).await?;
     match body.agreed.as_deref() {
         Some(version) => {
-            let by = agreements::Given { version, how: "desk", headers: &headers, by: caller.actor() };
+            let by = agreements::Given { version, how: "desk", from: &from, headers: &headers, by: caller.actor() };
             agreements::keep(tx, &payer, setup, &body.kind, by).await?;
         }
         None if body.kind == "bank" => {
@@ -840,7 +841,7 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
     }
     // Credit pays for it before anything else does, and whoever makes the card gets its code.
     if caller.is_key() && invoices::paid_ahead(tx, payer.id).await? + ledger::credit(tx, payer.id).await? > 0 {
-        return Err(Error::forbidden("This account has credit, which would pay for the gift card. A person has to sell it."));
+        return Err(Error::forbidden("This account has credit. A person has to sell the gift card."));
     }
     let club = settings::club(tx, payer.club_id).await?;
     let (id, actor) = (Uuid::now_v7(), caller.actor());
@@ -865,9 +866,9 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
             once_key: None,
             fixed: None,
         };
-        let made = invoices::issue(tx, &club, &payer, New { lines: vec![line], due_on: None, period: None, run_id: None, taxed_on: club.today, actor: &actor })
-            .await?;
-        if body.how != "bill" && made.open > 0 {
+        let new = New { lines: vec![line], due_on: None, period: None, run_id: None, taxed_on: club.today, actor: &actor };
+        let made = if body.how == "bill" { invoices::issue(tx, &club, &payer, new).await? } else { invoices::issue_to_be_paid(tx, &club, &payer, new).await? };
+        if body.how != "bill" {
             by_hand(
                 tx,
                 &club,

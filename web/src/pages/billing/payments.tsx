@@ -34,7 +34,7 @@ function columnsOf(clubs: Clubs, view: string | null): Col<Payment>[] {
 }
 const views: View[] = [
   { id: "all", name: "All" }, { id: "paid", name: "Paid", where: ["status:any:paid"] }, { id: "declined", name: "Declined", where: ["status:any:declined"] },
-  { id: "open", name: "Without an answer", where: ["status:any:open"] }, { id: "look", name: "To look at", where: ["status:any:look"] },
+  { id: "open", name: "Without an answer", where: ["status:any:open"] }, { id: "look", name: "To look at", where: ["status:any:look"], sort: "-paid_twice,-on" },
 ];
 
 /** Every payment, the newest first. */

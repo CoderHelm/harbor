@@ -187,13 +187,22 @@ pub async fn paid_ahead(db: &mut PgConnection, account: Uuid) -> Result<i64> {
 
 /// Issues an invoice, posts it, and uses up what the payer had paid ahead. The payer must be held.
 pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'_>) -> Result<Made> {
+    issued(tx, club, payer, new, true).await
+}
+
+/// The same for what is paid at once in a way somebody chose. Nothing they had paid ahead is used, so all of it is open.
+pub async fn issue_to_be_paid(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'_>) -> Result<Made> {
+    issued(tx, club, payer, new, false).await
+}
+
+async fn issued(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'_>, uses_credit: bool) -> Result<Made> {
     let rates = settings::rates(tx, club.id, new.taxed_on).await?;
     let priced = priced(&new.lines, &rates, club.settings.prices_include_tax);
     let total = priced.total();
     if total <= 0 || priced.net < 0 || priced.tax < 0 {
         return Err(Error::invalid("lines", "An invoice has to come to more than zero."));
     }
-    let ahead = paid_ahead(tx, payer.id).await?;
+    let ahead = if uses_credit { paid_ahead(tx, payer.id).await? } else { 0 };
     let id = Uuid::now_v7();
     let terms = payer.terms_days.unwrap_or(club.settings.terms_days).max(0) as u64;
     let due_on = new.due_on.unwrap_or(if payer.collect == "invoice" { club.today + Days::new(terms) } else { club.today });
@@ -215,7 +224,7 @@ pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'
     if ahead > 0 {
         left -= settle(tx, id, ahead.min(left), "balance", None).await?;
     }
-    let credit = ledger::free_credit(tx, payer.id).await?.min(left);
+    let credit = if uses_credit { ledger::free_credit(tx, payer.id).await?.min(left) } else { 0 };
     if credit > 0 {
         let source = Uuid::now_v7();
         left -= settle(tx, id, credit, "credit", Some(source)).await?;
@@ -767,7 +776,7 @@ pub async fn give_back(tx: &mut PgConnection, club: &Club, payer: &Payer, lines:
 pub struct InvoiceFind {
     pub club_id: Option<Uuid>,
     pub account_id: Option<Uuid>,
-    /// `open`, `overdue`, `paid` or `credit_notes`.
+    /// `open`, `overdue`, `paid`, `written_off` or `credit_notes`.
     pub state: Option<String>,
     /// A number or part of a payer's name.
     pub search: Option<String>,
@@ -790,8 +799,11 @@ pub struct InvoiceRow {
     pub total_minor: i64,
     /// What is still to be paid.
     pub open_minor: i64,
+    /// What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it.
+    pub paid_minor: i64,
     pub currency: String,
-    /// `paid`, `open`, `overdue`, `credited` or `credit_note`.
+    /// `paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay
+    /// on it and at least a part of it was written off.
     pub state: String,
 }
 
@@ -812,8 +824,9 @@ pub struct Sum {
 
 const ROWS: &str = "
   SELECT i.id, i.kind, i.prefix || lpad(i.number::text, 5, '0') AS number, i.number AS raw, i.club_id, c.name AS club, i.account_id, a.person_id, i.bill_to ->> 'name' AS payer,
-    i.issued_on, i.due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, i.currency::text AS currency,
-    CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited' WHEN s.open_minor = 0 THEN 'paid'
+    i.issued_on, i.due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, coalesce(s.settled_minor - i.written_off_minor, 0) AS paid_minor, i.currency::text AS currency,
+    CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited'
+      WHEN s.open_minor = 0 AND i.written_off_minor > 0 THEN 'written_off' WHEN s.open_minor = 0 THEN 'paid'
       WHEN billing.late(i.id, platform.local(now(), c.zone_moments, c.zone_offsets)::date) > 0 THEN 'overdue' ELSE 'open' END AS state
   FROM billing.invoice i JOIN platform.club c ON c.id = i.club_id JOIN billing.account a ON a.id = i.account_id LEFT JOIN billing.invoice_standing s ON s.id = i.id
   WHERE ($1::uuid[] IS NULL OR i.club_id = ANY($1)) AND ($2::uuid IS NULL OR i.club_id = $2) AND ($3::uuid IS NULL OR i.account_id = $3)";
@@ -831,7 +844,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Invoic
         None | Some("") => None,
         Some("credit_notes") => Some(vec!["credit_note"]),
         Some("open") => Some(vec!["open", "overdue"]),
-        Some(s @ ("overdue" | "paid")) => Some(vec![s]),
+        Some(s @ ("overdue" | "paid" | "written_off")) => Some(vec![s]),
         Some(_) => return Err(Error::invalid("state", "That is not something invoices can be filtered by.")),
     };
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));

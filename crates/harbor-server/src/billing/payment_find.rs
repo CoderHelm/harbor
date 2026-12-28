@@ -12,7 +12,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::desk::Sight;
-use super::payments::{PaymentRow, rows, standing, to_look_at};
+use super::payments::{PaymentRow, rows, standing, to_look_at, twice};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::db::fixed;
@@ -65,6 +65,8 @@ static PAYMENTS: LazyLock<List> = LazyLock::new(|| {
         format!("('look' = ANY({{}}) AND r.id = ANY(ARRAY({})))", to_look_at("({at}::uuid[] IS NULL OR p.club_id = ANY({at}))")),
     ]
     .join(" OR ");
+    // The same as `twice_minor` of the row, so that what waits for a decision can stand first.
+    let first = format!("(SELECT CASE WHEN {} IS NULL THEN '' ELSE 'twice' END FROM billing.payment p WHERE p.id = r.id)", twice());
     List {
         name: "payments",
         from: "billing.payment r {sample}",
@@ -76,6 +78,7 @@ static PAYMENTS: LazyLock<List> = LazyLock::new(|| {
         short: "",
         fields: Vec::leak(vec![
             Field::new("on", Holds::Moment).is("r.created_at").local(on!()).sort(&["r.created_at"]),
+            Field::new("paid_twice", Holds::Text).sort(Vec::leak(vec![String::leak(first)])),
             Field::new("status", Holds::OneOf(STATES)).is(String::leak(states)).alone(ALONE),
             Field::new("club_id", Holds::Id).is("r.club_id = ANY({})"),
             Field::new("how", Holds::OneOf(WAYS)).is("r.how = ANY({})"),

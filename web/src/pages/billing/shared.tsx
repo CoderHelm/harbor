@@ -137,3 +137,7 @@ export const looked = (p: Schemas["ProviderAccount"]) => (p.looked_at || p.look_
 );
 
 export const NothingHere = () => <Empty title="Nothing matches">Try other words, or look at all of them.</Empty>;
+
+/** A price far above what it was, in the same words wherever somebody is asked about it. */
+export const priceWords = (p: Schemas["RaisedPrice"], currency: string) =>
+  `${p.kind === "corrected" ? `Billed later for days before, ${p.name}` : p.name} ${p.was_minor ? `from ${money(p.was_minor, currency)} to` : "costs"} ${money(p.price_minor, currency)}`;

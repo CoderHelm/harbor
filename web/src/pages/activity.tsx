@@ -28,6 +28,7 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "import.allowed": return "Looked at files a program sent, and loaded them";
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "export.started": return "Took a copy of everything";
+    case "export.stands_still": return "Could not make a copy that was asked for";
     case "update.asked": return `Asked for the update to ${after.version}`;
     case "setup.left": return "Left a step of the setup for later";
     case "setup.taken_up": return "Took up a step of the setup again";
@@ -53,6 +54,8 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "membership.state_changed": return `Membership ${String(after.state) === "frozen" ? "frozen" : after.state === "ended" ? "ended" : "active"} for`;
     case "price_increase.drafted": return `Prepared a price increase for ${after.plan}`;
     case "price_increase.committed": return `Planned a price increase on ${after.plan} for ${count(Number(after.count ?? 0))} members`;
+    case "price_increase.stands_still": return "Could not come to the end of a price increase";
+    case "price_increase.gone_on": return `Went on with the price increase on ${after.plan}`;
     case "price_increase.dropped": return `Dropped a price increase for ${after.plan}`;
     case "price_increase.left_out": return "Left a member out of a price increase";
     case "price_increase.put_back": return "Put a member back into a price increase";

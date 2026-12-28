@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use harbor_core::paying::{Cause, Next, cause};
 use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
@@ -1492,13 +1492,10 @@ const LEFT_OVER: [&str; 5] = [SURPLUS, LINK_SURPLUS, TWICE_ON_PAGE, CAME_BACK, T
 /// Begins what is said when a payment came after all and the credit is from the other one.
 const CAME_TWICE: &str = "The money came twice";
 
-/// What Harbor puts on no other bill by itself, as SQL about a payment `p`.
-pub(super) fn held_apart() -> String {
-    format!("(strpos(p.look, '{SURPLUS}') > 0 OR strpos(p.look, '{TOOK_MORE}') > 0)")
-}
-
 /// The part of a payment `p` that came twice, was never asked for or came back from a refund, and is still account credit.
-/// None once it was given back, used or kept, and for a payment that has no such note.
+/// None once it was given back, used or kept, and for a payment that has no such note. No more is left of it than the least
+/// credit they had since it came, so credit that somebody gave later is not taken for it.
+/// When two records became one, that counts from the day the credit moved.
 pub(super) fn twice() -> String {
     let says = |what: &str| format!("strpos(p.look, '{what}') > 0");
     let (any, came) = (LEFT_OVER.map(says).join(" OR "), says(CAME_TWICE));
@@ -1506,7 +1503,11 @@ pub(super) fn twice() -> String {
     format!(
         "CASE WHEN p.state = 'paid' AND ({any} OR {came}) AND NOT EXISTS (SELECT 1 FROM billing.dispute WHERE payment_id = p.id AND state = 'lost') THEN nullif(greatest(least(
            p.taken_minor - (SELECT coalesce(sum(amount_minor), 0) FROM billing.refund WHERE payment_id = p.id AND state = 'done'),
-           (SELECT coalesce(-sum(amount_minor), 0) FROM billing.ledger_entry WHERE account_id = p.account_id AND ledger_code = 'credit'),
+           (SELECT coalesce(min(b.has), 0) FROM (SELECT created_at, -sum(amount_minor) OVER (ORDER BY created_at) AS has FROM billing.ledger_entry WHERE account_id = p.account_id AND ledger_code = 'credit') b
+             WHERE b.created_at >= greatest(
+               (SELECT max(e.created_at) FROM (SELECT 'payment' AS kind, p.id AS source_id UNION ALL SELECT 'refund_returned', id FROM billing.refund WHERE payment_id = p.id UNION ALL SELECT 'there_after_all', id FROM billing.dispute WHERE payment_id = p.id) s
+                 JOIN billing.ledger_txn t ON t.kind = s.kind AND t.source_id = s.source_id JOIN billing.ledger_entry e ON e.txn_id = t.id AND e.ledger_code = 'credit' AND e.amount_minor < 0),
+               (SELECT max(e.created_at) FROM billing.ledger_entry e WHERE e.account_id = p.account_id AND e.ledger_code = 'credit' AND e.amount_minor < 0 AND NOT EXISTS (SELECT 1 FROM billing.ledger_txn WHERE id = e.txn_id)))),
            CASE WHEN {only_more} THEN p.taken_minor - p.amount_minor ELSE p.taken_minor END,
            CASE WHEN {came} THEN p.taken_minor ELSE (SELECT coalesce(-sum(e.amount_minor), 0)
              FROM (SELECT 'payment' AS kind, p.id AS source_id UNION ALL SELECT k.kind, r.id FROM billing.refund r CROSS JOIN (VALUES ('refund'), ('refund_returned')) k (kind) WHERE r.payment_id = p.id) s
@@ -2579,6 +2580,7 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
     let all = disputes(tx, pay.id).await?;
     let before = all.iter().find(|d| d.provider_ref == provider_ref);
     let counted: i64 = all.iter().filter(|d| d.state != "won").map(|d| d.counted_minor).sum();
+    let was_twice = still_twice(tx, pay.id).await?.is_some();
     let mut owed_again = false;
     let mut look: Option<String> = None;
     // The provider has the last word over what somebody here recorded.
@@ -2731,7 +2733,24 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
             matching::learned(tx, account, &format!("{NOT_COLLECTED}{payment}")).await?;
         }
     }
+    // What the bank left of money that came twice waits for nobody any more, so it pays what is owed. News is never refused
+    // because of a charge, so beside one the credit is left to the regular work.
+    if was_twice && still_twice(tx, pay.id).await?.is_none() && !on_its_way(tx, payer.id).await? {
+        pay_with_kept(tx, &club, payer, pay.id, &harbor()).await?;
+        owed_again &= debts::overdue(tx, payer.id, club.today + Days::new(1)).await? > 0;
+    }
     if owed_again { debts::open(tx, &club, payer.id).await } else { debts::look(tx, &club, payer.id).await }
+}
+
+/// Whether money of a payer may be moving at this moment. A page they have open is closed when less is owed.
+async fn on_its_way(tx: &mut PgConnection, account: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = $1 AND (state = 'pending' OR (state IN ('sent', 'unknown') AND cause <> 'link')))
+           OR EXISTS (SELECT 1 FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.account_id = $1 AND r.state IN ('sent', 'unknown'))",
+    )
+    .bind(account)
+    .fetch_one(tx)
+    .await?)
 }
 
 #[derive(FromRow)]
@@ -3301,10 +3320,19 @@ pub(super) fn to_look_at(at: &str) -> String {
     )
 }
 
+/// Whether a row stands after payment `$7` where money that came twice comes first.
+fn after_twice(twice: &str, id: &str) -> String {
+    format!("({twice}, {id}) < ((SELECT {} FROM billing.payment p WHERE p.id = $7) IS NOT NULL, $7)", self::twice())
+}
+
 /// Picks the page before anything is joined to it. With one payer or a search the page is only known afterwards, so then it picks all of them.
 fn needs_a_look() -> String {
-    let these = to_look_at("($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) AND ($7::uuid IS NULL OR p.id < $7)");
-    format!("WHERE p.id IN ({these} ORDER BY id DESC LIMIT CASE WHEN $3::uuid IS NULL AND $6::text IS NULL THEN $8 END)")
+    let these = to_look_at("($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2)");
+    let (twice, after) = (twice(), after_twice("n.twice", "n.id"));
+    format!(
+        "WHERE p.id IN (SELECT n.id FROM (SELECT p.id, {twice} IS NOT NULL AS twice FROM billing.payment p WHERE p.id IN ({these})) n
+           WHERE $7::uuid IS NULL OR {after} ORDER BY n.twice DESC, n.id DESC LIMIT CASE WHEN $3::uuid IS NULL AND $6::text IS NULL THEN $8 END)"
+    )
 }
 
 /// The newest of each club and then of all of them. Asked for several clubs in one go, the database walks past the payments of
@@ -3318,7 +3346,7 @@ pub struct PaymentPage {
     pub next: Option<Uuid>,
 }
 
-/// Find payments, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.
+/// Find payments, newest first. Among those to look at, money that came twice stands first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.
 #[utoipa::path(get, path = "/v1/payments", operation_id = "findPayments", tag = "Billing", params(PaymentFind), responses((status = 200, body = PaymentPage)))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<PaymentFind>) -> Result<Json<PaymentPage>> {
     let right = match q.account_id {
@@ -3344,9 +3372,12 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Paymen
     } else {
         String::new()
     };
+    let (after, order) =
+        if look { (after_twice("twice_minor IS NOT NULL", "id"), "twice_minor IS NOT NULL DESC, id DESC") } else { ("id < $7".into(), "id DESC") };
     let sql = format!(
         "SELECT * FROM ({} {}) x WHERE ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR club_id = $2) AND ($3::uuid IS NULL OR account_id = $3) AND ($4::text[] IS NULL OR state = ANY($4))
-         AND (NOT $5 OR look IS NOT NULL OR late OR collects_until <= now()) AND ($6::text IS NULL OR lower(payer) LIKE $6 OR lower(reference) LIKE $6) AND ($7::uuid IS NULL OR id < $7) ORDER BY id DESC LIMIT $8",
+         AND (NOT $5 OR look IS NOT NULL OR late OR collects_until <= now()) AND ($6::text IS NULL OR lower(payer) LIKE $6 OR lower(reference) LIKE $6)
+         AND ($7::uuid IS NULL OR {after}) ORDER BY {order} LIMIT $8",
         rows(),
         these
     );
@@ -3595,17 +3626,22 @@ pub(crate) async fn as_seen(tx: &mut PgConnection, payer: &Payer, m: &Meant) -> 
     Ok(())
 }
 
-/// What a bill still has open. Refuses one that has been paid.
+/// What a bill still has open. Refuses one that has nothing open, and says how that came.
 async fn still_open(tx: &mut PgConnection, payer: &Payer, bill: Uuid) -> Result<i64> {
-    let open: Option<i64> = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1 AND account_id = $2")
+    let found: Option<(i64, bool, bool)> = sqlx::query_as(
+        "SELECT s.open_minor, i.written_off_minor > 0, EXISTS (SELECT 1 FROM billing.settlement t WHERE t.invoice_id = i.id AND t.kind IN ('payment', 'balance', 'gift_card'))
+         FROM billing.invoice_standing s JOIN billing.invoice i ON i.id = s.id WHERE s.id = $1 AND s.account_id = $2",
+    )
         .bind(bill)
         .bind(payer.id)
         .fetch_optional(tx)
         .await?;
-    match open {
+    match found {
         None => Err(Error::invalid("invoice_id", "This invoice belongs to somebody else.")),
-        Some(open) if open <= 0 => Err(Error::conflict("This bill has been paid already. Nothing was taken.")),
-        Some(open) => Ok(open),
+        Some((open, ..)) if open > 0 => Ok(open),
+        Some((_, true, _)) => Err(Error::conflict("Nothing was taken. This bill was written off, so nothing is open on it. Take the money for their account.")),
+        Some((_, _, true)) => Err(Error::conflict("This bill has been paid already. Nothing was taken.")),
+        Some(_) => Err(Error::conflict("Nothing was taken. All of this bill was taken off, so nothing is open on it.")),
     }
 }
 

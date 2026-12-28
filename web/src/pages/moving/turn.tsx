@@ -6,6 +6,7 @@ import { useClub } from "../../club";
 import { ago, count, date, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
+import { useCan } from "../billing/shared";
 import { failure, match, type Move, other, type Turn, underWay, useDo, wait } from "./use";
 import { Why } from "./why";
 
@@ -84,8 +85,8 @@ function GoBack({ move: m, turn: t, onClose }: { move: Move; turn: Turn; onClose
 function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const q = useQuery({ queryKey: ["move", m.id, "off", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/payers", { params: { path: { id: m.id, turn: t.id } } })) });
   const [most, setMost] = useState(20);
-  const [asking, setAsking] = useState(false);
-  const off = useDo((payers: number, key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/confirm", { params: { path: { id: m.id, turn: t.id } }, headers: key, body: { payers } })), () => setAsking(false));
+  const [asking, setAsking] = useState(false), [itself, setItself] = useState(true), sets = useCan(null)("settings.manage"), club = t.what === "club" && sets;
+  const off = useDo((payers: number, key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/confirm", { params: { path: { id: m.id, turn: t.id } }, headers: key, body: { payers, bills_by_itself: club ? itself : null } })), () => setAsking(false));
   if (t.confirmed_at) return null;
   return (
     <Section title="Take them off the old billing" aside={<a href={`/v1/moves/${m.id}/turns/${t.id}/payers.csv`} download>Download the list</a>}>
@@ -101,6 +102,7 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
           {asking && (
             <Dialog title="Your current system bills none of them" onClose={() => setAsking(false)}>
               <Effect><p>Harbor may charge these {many(q.data.length, "payer")} from now on.</p><p><Problem>If your current system still bills one of them, that person pays twice.</Problem></p></Effect>
+              {club && <><Tick label="Harbor bills this club by itself after the first run" checked={itself} onChange={(e) => setItself(e.target.checked)} /><p className="quiet">{itself ? "A person starts the first run with a small group. After it, Harbor bills on the 1st at 6:00 AM and charges what is stored. You can change the day under Billing setup." : "A person works out each month and starts it."}</p></>}
               {off.error && <Failed error={off.error} again={() => { off.reset(); q.refetch(); }} />}
               <div className="actions"><Button onClick={() => setAsking(false)}>Cancel</Button><Button kind="blue" busy={off.isPending} onClick={() => off.mutate(q.data.length)}>I have checked, they are off</Button></div>
             </Dialog>
@@ -207,6 +209,13 @@ function Parts({ move: m, here }: { move: Move; here: boolean }) {
   );
 }
 
+/** What became of a bill. What was paid is only said beside it where that is not all of it. */
+function became(b: Schemas["BilledHere"]) {
+  const parts = b.state === "paid" || b.state === "credited" ? [] : [b.paid_minor > 0 && `${money(b.paid_minor, b.currency)} paid`, b.written_off_minor > 0 && `${money(b.written_off_minor, b.currency)} written off`].filter(Boolean);
+  const whole = parts.length && b.bill_minor !== b.amount_minor ? ` of ${money(b.bill_minor ?? 0, b.currency)}` : "";
+  return `${b.state.charAt(0).toUpperCase()}${b.state.slice(1)}${parts.length ? `: ${parts.join(" and ")}${whole}` : ""}`;
+}
+
 function Billed({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const q = useQuery({ queryKey: ["move", m.id, "billed", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/billed", { params: { path: { id: m.id, turn: t.id } } })) });
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
@@ -217,7 +226,7 @@ function Billed({ move: m, turn: t }: { move: Move; turn: Turn }) {
         <>
           <p><Problem>Set these paid through dates in your current system before you turn its billing on.</Problem></p>
           <List label="What Harbor billed" first="Paid for" rows={q.data} id={(b) => `${b.membership_old_id}${b.old_id}${b.payer}${b.plan}${b.from}`} name={(b) => b.members.map((p) => p.name).join(", ") || b.payer} sub={(b) => [b.plan, b.membership_old_id && `number ${b.membership_old_id}`, `paid by ${b.payer}`].filter(Boolean).join(", ")} columns={[
-            { name: "Paid through", phone: true, cell: (b) => date(b.to) }, { name: "Amount", right: true, cell: (b) => money(b.amount_minor, b.currency) }, { name: "Payment", right: true, cell: (b) => b.state },
+            { name: "Paid through", phone: true, cell: (b) => date(b.to) }, { name: "Amount", right: true, cell: (b) => money(b.amount_minor, b.currency) }, { name: "Payment", right: true, cell: became },
           ]} />
         </>
       )}

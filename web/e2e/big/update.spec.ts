@@ -66,7 +66,7 @@ test("the overview opens while the server does not say how people are found", as
   await page.goto("/");
   const needs = page.getByRole("list", { name: "Needs attention" });
   await expect(needs.getByRole("listitem").first()).toBeVisible();
-  await expect(needs.getByRole("link")).toHaveCount(0);
+  await expect(needs.locator('a[href^="/members"]')).toHaveCount(0);
 });
 
 test("the sign in page opens while the server is still the one of before", async ({ page }) => {

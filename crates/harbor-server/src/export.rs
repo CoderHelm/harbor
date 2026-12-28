@@ -100,36 +100,30 @@ pub async fn folder(pool: &PgPool) -> anyhow::Result<(Folder, i64)> {
     Ok((out, total))
 }
 
+/// Writes one that was asked for. A failure leaves it to be begun again.
 pub async fn run(app: &App, id: Uuid) -> Result<()> {
-    let made = async {
-        let person: Option<Uuid> =
-            sqlx::query_scalar("SELECT person_id FROM platform.export_person WHERE export_id = $1").bind(id).fetch_optional(&app.pool).await?;
-        let (folder, rows) = match person {
-            Some(person) => crate::keeping::everything(app, person).await?,
-            None => folder(&app.pool).await?,
-        };
-        let bytes = tokio::task::spawn_blocking(move || zip_up(&folder)).await??;
-        let key = format!("exports/{id}.zip");
-        let size = bytes.len() as i64;
-        app.files.put(&key, bytes).await?;
-        anyhow::Ok((key, size, rows))
+    if sqlx::query("SELECT 1 FROM platform.export WHERE id = $1 AND state = 'writing'").bind(id).fetch_optional(&app.pool).await?.is_none() {
+        return Ok(());
     }
-    .await;
-    match made {
-        Ok((key, size, rows)) => {
-            sqlx::query("UPDATE platform.export SET state = 'done', object_key = $2, size_bytes = $3, rows_total = $4, finished_at = now() WHERE id = $1")
-                .bind(id)
-                .bind(key)
-                .bind(size)
-                .bind(rows)
-                .execute(&app.pool)
-                .await?;
-        }
-        Err(e) => {
-            tracing::error!(error = %format!("{e:#}"), "an export failed");
-            sqlx::query("UPDATE platform.export SET state = 'failed', finished_at = now() WHERE id = $1").bind(id).execute(&app.pool).await?;
-        }
-    }
+    let person: Option<Uuid> =
+        sqlx::query_scalar("SELECT person_id FROM platform.export_person WHERE export_id = $1").bind(id).fetch_optional(&app.pool).await?;
+    let (folder, rows) = match person {
+        Some(person) => crate::keeping::everything(app, person).await?,
+        None => folder(&app.pool).await?,
+    };
+    let bytes = tokio::task::spawn_blocking(move || zip_up(&folder)).await.map_err(anyhow::Error::from)??;
+    let key = format!("exports/{id}.zip");
+    let size = bytes.len() as i64;
+    app.files.put(&key, bytes).await?;
+    sqlx::query(
+        "UPDATE platform.export SET state = 'done', object_key = $2, size_bytes = $3, rows_total = $4, finished_at = now() WHERE id = $1 AND state = 'writing'",
+    )
+    .bind(id)
+    .bind(key)
+    .bind(size)
+    .bind(rows)
+    .execute(&app.pool)
+    .await?;
     Ok(())
 }
 
@@ -142,7 +136,11 @@ pub struct Export {
     pub size: Option<i64>,
     /// Where to get the zip, once it is done. Good for a day.
     pub url: Option<String>,
+    /// Why there is none, once Harbor has given up.
+    pub reason: Option<String>,
     pub created_at: DateTime<Utc>,
+    /// When it was asked for first. One about a person keeps this when it is asked for again because the one before never came.
+    pub asked_at: DateTime<Utc>,
 }
 
 /// Write everything out as a zip in the import format.
@@ -166,7 +164,11 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) 
         .fetch_one(&mut **tx)
         .await?;
     audit(tx, &actor, "export.started", ("export", id), None, None, None).await?;
-    let answer = Answer::new(StatusCode::ACCEPTED, 1, &Export { id, state: "writing".into(), rows: None, size: None, url: None, created_at })?;
+    let answer = Answer::new(
+        StatusCode::ACCEPTED,
+        1,
+        &Export { id, state: "writing".into(), rows: None, size: None, url: None, reason: None, created_at, asked_at: created_at },
+    )?;
     let answer = change.finish(&app, answer).await?;
     app.start(Job::Export(id)).await?;
     Ok(answer)
@@ -175,11 +177,14 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) 
 #[utoipa::path(get, path = "/v1/exports/{id}", operation_id = "readExport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Export), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Export>> {
     caller.need("export.read")?;
-    let r = sqlx::query("SELECT e.*, p.person_id FROM platform.export e LEFT JOIN platform.export_person p ON p.export_id = e.id WHERE e.id = $1")
-        .bind(id)
-        .fetch_optional(&app.pool)
-        .await?
-        .ok_or_else(|| Error::not_found("export"))?;
+    let r = sqlx::query(
+        "SELECT e.*, p.person_id, t.reason FROM platform.export e LEFT JOIN platform.export_person p ON p.export_id = e.id
+           LEFT JOIN platform.job_try t ON t.kind = 'export' AND t.job_id = e.id WHERE e.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&app.pool)
+    .await?
+    .ok_or_else(|| Error::not_found("export"))?;
     if r.get::<Option<Uuid>, _>("person_id").is_some() {
         caller.need("health.read")?;
     }
@@ -190,7 +195,9 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
         rows: r.get("rows_total"),
         size: r.get("size_bytes"),
         url: ready.then(|| format!("/v1/exports/{id}/file")),
+        reason: r.get("reason"),
         created_at: r.get("created_at"),
+        asked_at: r.get::<Option<_>, _>("asked_at").unwrap_or_else(|| r.get("created_at")),
     }))
 }
 
